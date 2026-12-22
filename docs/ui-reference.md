@@ -3090,8 +3090,16 @@ must be Handheld.
 - `Request`, `RequestStr` and `Text` give errors 1440, 1450 and 1460 while the screen is open.
 
 **Conditions [TI].** `x^2|x=5` is 25 whatever x holds. TI works out the right sides with the stored values (`x+1|x=x+3` is 6 for x = 2);
-then they count in place of these, in lists, matrices, strings and called functions too. An inequality on a name with a value is
-checked: `x^2|x>0` is `undef` for x = −3. In a function it is a branch: after `f(x):=x^2|x>0`, `f(x)` shows `piecewise(x^2,x>0)`.
+then they count in place of these, in lists, matrices, strings and called functions too. They go in before the expression is worked out:
+`gcd(x,12)|x=8` is 4 and `factor(t^2-x)|x=4` is `(t-2)*(t+2)`. The variable of `d`, `solve`, `seq` and so on stays a name:
+`d(x^2,x)|x=5` is 10. An inequality on a name with a value is checked: `x^2|x>0` is `undef` for x = −3. In a function it is a
+branch: after `f(x):=x^2|x>0`, `f(x)` shows `piecewise(x^2,x>0)`. `x^2|x=5 and x>0` is 25; error 200 when the value does not meet the
+other condition. An earlier value counts in a later one: `x+2*y|x=y and y=z` is `3*z`, in both orders. Of two values for one name
+the first counts, `x^2|x=a and x=b` is `a^2`; `x=5 and x=6` is error 200, and so is `x=x+1`. TI leaves out a condition with `or`,
+and one on what `solve` is to find. `x=y|x=5` is `5=y`.
+
+**Stored expressions [TI].** After `a:=b+1` and `b:=4`, `a` is 5, also in lists, matrices and functions. A store works out its value
+first: `c:=a` keeps 5 when b changes. A value that names its own target is error 190 (`a:=a+1` with a undefined).
 
 ### 12.21 Geometry
 

@@ -1431,6 +1431,197 @@ fn shared_exponentials_and_tcollect_as_ti() {
 }
 
 #[test]
+fn a_stored_expression_follows_its_names() {
+	// TI 6.3's answers, in this order in one problem.
+	session(
+		&DisplaySettings::default(),
+		&[
+			("za:=zb+1", "zb+1"),
+			("zb:=4", "4"),
+			("za", "5"),
+			("za+zc", "zc+5"),
+			("{za,zb}", "{5,4}"),
+			("za^2|zb=2", "9"),
+			("zf(x):=za*x", "Done"),
+			("zf(2)", "10"),
+			("zb:=5", "5"),
+			("zd:=za", "6"),
+			("zb:=6", "6"),
+			("zd", "6"),
+			("za", "7"),
+			("zb:=za+zb", "13"),
+			("DelVar zb", "Done"),
+			("za", "zb+1"),
+			("zb:=za", "Error: Circular definition"),
+			("za:=za+1", "zb+2"),
+			("DelVar za", "Done"),
+			("za:=za+1", "Error: Circular definition"),
+			("zl:={zb,2}", "{zb,2}"),
+			("zb:=3", "3"),
+			("zl", "{3,2}"),
+			("zl[1]", "3"),
+			("sum(zl)", "5"),
+			("zm:=[[zb,zn]]", "[[3,zn]]"),
+			("zn:=1", "1"),
+			("zm", "[[3,1]]"),
+			("zm[1,2]", "1"),
+			("zy:=x^2", "x^2"),
+			("x:=3", "3"),
+			("zy", "9"),
+			("d(zy,x)", "6"),
+			("∫(zy,x)", "9"),
+			("solve(zy=4,x)", "x=-2 or x=2"),
+			("DelVar x", "Done"),
+			("zy", "x^2"),
+			("d(zy,x)", "2*x"),
+			("zy|x=3", "9"),
+		],
+	);
+}
+
+#[test]
+fn conditions_one_after_the_other() {
+	// TI 6.3's answers, in this order in one problem.
+	session(
+		&DisplaySettings::default(),
+		&[
+			("x+2*y|x=y and y=z", "3*z"),
+			("x+2*y|y=z and x=y", "3*z"),
+			("x+2*y|y=x and x=a", "3*a"),
+			("x+2*y|x=y+1 and y=x", "Error: Invalid constraint"),
+			("x+2*y+3*z|x=y and y=z and z=x", "6*x"),
+			("x+2*y|x=y and y=x", "3*x"),
+			("x+2*y|y=x and x=y", "3*y"),
+			("x|x=x^2", "Error: Invalid constraint"),
+			("x|x=x", "Error: Invalid constraint"),
+			("x^2|x=5 and x=5", "25"),
+			("x^2|x=a and x=b", "a^2"),
+			("x^2|x=5 and x=a", "25"),
+			("x=y|x=a", "a=y"),
+			("x=y|x=5", "5=y"),
+			("x=√(2)|x=√(2)", "true"),
+			("x=√(2)|x=√(3)", "false"),
+			("x:=5", "5"),
+			("x=y+1", "5=y+1"),
+			("{x=y,x=z}", "{5=y,5=z}"),
+			("solve(x=y,y)", "y=5"),
+			("x=z|x=7", "7=z"),
+			("DelVar x", "Done"),
+			("e1:=x=y", "x=y"),
+			("e1|x=5", "5=y"),
+			("x:=5", "5"),
+			("e1", "5=y"),
+			("DelVar x", "Done"),
+			("e1", "x=y"),
+			// The formula of b comes back after the condition, not its value.
+			("b:=a+1", "a+1"),
+			("a:=4", "4"),
+			("b|a=6 and b=2", "2"),
+			("a:=9", "9"),
+			("b*t", "10*t"),
+			("DelVar a", "Done"),
+			("b", "a+1"),
+			("l:={a,a^2}", "{a,a^2}"),
+			("a:=2", "2"),
+			("l|a=5", "{5,25}"),
+			("l|l=3", "3"),
+			("DelVar a", "Done"),
+			("l", "{a,a^2}"),
+			("m:=[[a,1][1,a]]", "[[a,1][1,a]]"),
+			("a:=2", "2"),
+			("det(m)", "3"),
+			("DelVar a", "Done"),
+			("m", "[[a,1][1,a]]"),
+			("m[1,1]", "a"),
+			// The variable of seq is its own, also in a formula of a formula.
+			("a:=x^2+1", "x^2+1"),
+			("b:=a+c", "x^2+c+1"),
+			("x:=10", "10"),
+			("seq(a,x,1,3)", "{2,5,10}"),
+			("seq(b,x,1,3)", "{c+2,c+5,c+10}"),
+			("seq(a+k,k,1,2)", "{102,103}"),
+			("polyRoots(a-5,x)", "{-2,2}"),
+			("polyRoots(x^2-4,x)", "{-2,2}"),
+			("cPolyRoots(x^2-4,x)", "{-2,2}"),
+			// A stored form stays as it is.
+			("DelVar m", "Done"),
+			("q:=(m*n+o*p)/(√(m^2+o^2))", "(m*n+o*p)/(√(m^2+o^2))"),
+			("q", "(m*n+o*p)/(√(m^2+o^2))"),
+			("Define z=t+t", "Done"),
+			("z", "2*t"),
+		],
+	);
+}
+
+#[test]
+fn stored_equations_that_double_each_other_end_quickly() {
+	if !giac() {
+		return;
+	}
+	// A document holds what no entry could store. 200 names in each value, and equations 900 deep.
+	let wide = |v: &str| vec![format!("{v}={v}"); 100].join(" and ");
+	let list = |v: &str| format!("{{{}}}=1", [v; 40].join(","));
+	let deep = |v: &str| format!("{}{v}={v}{}", "(".repeat(900), "+1)".repeat(900));
+	let run = move || {
+		let s = DisplaySettings::default();
+		let mut cas = GiacCas::new();
+		// Giac opens the names that are left itself, up to its time limit.
+		cas.set_timeout(Duration::from_secs(2));
+		for (name, value) in [
+			("a", wide("b")),
+			("b", wide("c")),
+			("c", wide("d")),
+			("d", wide("k")),
+			("p", deep("q")),
+			("q", deep("r")),
+			("r", deep("t")),
+			("u", list("u")),
+			("v", list("w")),
+			("w", list("v")),
+		] {
+			if let Ok(value) = parse(&value) {
+				cas.define(name, Definition::Value(value), &s).unwrap();
+			}
+		}
+		for entry in [
+			"a",
+			"a=a",
+			"{a,a,a,a,a,a,a,a}",
+			"p",
+			"p=p",
+			"a|k=2",
+			"p|t=2",
+			"u",
+			"u=1",
+			"v",
+			"v|u=2",
+		] {
+			let start = std::time::Instant::now();
+			_ = cas.evaluate(&parse(entry).unwrap(), &s);
+			assert!(start.elapsed().as_secs() < 20, "{entry}");
+		}
+	};
+	// The app gives the engine 32 MiB.
+	let thread = std::thread::Builder::new().stack_size(16 << 20).spawn(run).unwrap();
+	thread.join().expect("no stack overflow");
+}
+
+#[test]
+fn a_document_may_hold_a_formula_after_its_names() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	let mut cas = engine();
+	for (name, value) in [("a", "4"), ("b", "a+1")] {
+		cas.define(name, Definition::Value(parse(value).unwrap()), &s).unwrap();
+	}
+	assert_eq!(show(&mut cas, &s, "b*t"), "5*t");
+	assert_eq!(show(&mut cas, &s, "a:=9"), "9");
+	assert_eq!(show(&mut cas, &s, "b*t"), "10*t");
+}
+
+#[test]
 fn conditions_count_in_place_of_stored_values() {
 	// TI 6.3's answers, in this order in one problem.
 	session(
@@ -1464,6 +1655,47 @@ fn conditions_count_in_place_of_stored_values() {
 			("zq|zq≥2", "2"),
 			("zq|zq≠2", "undef"),
 			("zq|zq<0", "undef"),
+			// The value goes in before the function runs.
+			("factor(t^2-zu)|zu=4", "(t-2)*(t+2)"),
+			("factor(t^2-zq)|zq=4", "(t-2)*(t+2)"),
+			("string(zu)|zu=8", "\"8\""),
+			("expand((t+zq)^2)|zq=3", "t^2+6*t+9"),
+			("polyRoots(t^2-zu,t)|zu=4", "{-2,2}"),
+			("getNum(zu/6)|zu=4", "2"),
+			("comDenom(1/t+zu)|zu=2", "(2*t+1)/t"),
+			("left({1,2,3},zq)|zq=1", "{1}"),
+			("seq(k,k,1,zu)|zu=3", "{1,2,3}"),
+			("gcd(zu,12)|zu=8", "4"),
+			("when(zu=5,1,2)|zu=5", "1"),
+			("zu≠5|zu=5", "false"),
+			("ifFn({zu,2}=5,1,2)|zu=5", "{1,2}"),
+			("fMin((t-zu)^2,t)|zu=4", "t=4"),
+			("zq^2|zq=5 and zq>9", "Error: Invalid constraint"),
+			("zu^2|zu=5 and zu>0", "25"),
+			("zu^2|zu<9 and zu=5", "25"),
+			("zq^2|zq=5 and zq≠0", "25"),
+			("abs(zu*zv)|zu=5 and zv<0", "-5*zv"),
+			("zu*t|zu=5 and t=zu", "25"),
+			("zu^2|0<zu<3", "zu^2"),
+			("zu|zu=1 or zu=5", "zu"),
+			("solve(t^2=4,t)|t=2", "t=-2 or t=2"),
+			// A value with a root goes in first too.
+			("solve(zu*t>1,t)|zu=√(2)", "t>(√(2))/2"),
+			("solve(abs(t)=zu,t)|zu=√(2)", "t=-√(2) or t=√(2)"),
+			("countIf({1,2,3},?>zu)|zu=√(2)", "2"),
+			("string(zu)|zu=√(2)+1", "\"√(2)+1\""),
+			("zu>1|zu=ln(3)", "true"),
+			("zu^3-2*zu|zu=√(3)", "√(3)"),
+			("zu^2|zu=√(3) and zu>0", "3"),
+			("zu^2|zu=√(3) and zu<0", "Error: Invalid constraint"),
+			("zu^2|zu=zv and zv=zu and zu>0", "Error: Invalid constraint"),
+			("zu|zu=2 and zu=3", "Error: Invalid constraint"),
+			("zq^2|true", "4"),
+			("zu|false", "undef"),
+			// The variable of solve is its own.
+			("solve(zq^2=4,zq)|zq>0", "zq=2"),
+			("solve(zq^2=4,zq)|zq>0 and zq<9", "zq=2"),
+			("zq", "2"),
 			// Inside an expression, and under a variable of a call.
 			("2*(zq^2|zq=5)", "50"),
 			("zq+(zq^2|zq=5)", "27"),
@@ -1491,6 +1723,9 @@ fn conditions_count_in_place_of_stored_values() {
 			("DelVar x", "Done"),
 			("zp(x)", "piecewise(x^2,x>0)"),
 			("zp(x)|x=3", "9"),
+			("zr(x):=x^2|0<x<3", "Done"),
+			("zr(2)", "4"),
+			("zr(5)", "undef"),
 			// Lists, matrices and strings.
 			("zl:={1,2}", "{1,2}"),
 			("zl+1|zl=4", "5"),

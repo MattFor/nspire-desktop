@@ -24,6 +24,7 @@ use nspire_math::format::{
 	AngleMode, CalculationMode, CasMode, ComplexFormat, DisplaySettings, format_full, format_result,
 };
 use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp};
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -36,6 +37,9 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Definition code longer than this goes to the engine only when an evaluation needs it.
 const LONG_VALUE: usize = 64 * 1024;
+
+/// Nodes that [`GiacCas::opened`] puts into one entry at most.
+const OPENED_NODES: usize = 1000;
 
 /// TI-Nspire CAS semantics on top of a Giac child process. One instance per problem.
 pub struct GiacCas {
@@ -249,8 +253,170 @@ impl GiacCas {
 				rhs,
 			} => self.assign(lhs, rhs, s),
 			MathNode::Command { name, args } => self.command(name, args, s),
-			_ => self.expression(n, s),
+			_ => self.current(n, s),
 		}
+	}
+
+	/// An expression with today's values: after a:=b+1 and b:=4, `a` is 5, where the engine shows the stored b+1.
+	fn current(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		// With no name in it that has a value, it is still the answer it was: the engine would give another form.
+		if let MathNode::Symbol(name) = n
+			&& s.calculation == CalculationMode::Auto
+			&& let Some(Definition::Value(value)) = self.find(name)
+			&& !free_names(value).is_empty()
+			&& !has_imaginary(value)
+		{
+			let mut same = true;
+			visit(value, &mut |c| {
+				if let MathNode::Symbol(v) | MathNode::Call { name: v, .. } = c {
+					same &= self.find(v).is_none();
+				}
+			});
+			if same {
+				return Ok(value.clone());
+			}
+		}
+		let n = &self.opened(n);
+		let mut v = self.expression(n, s)?;
+		// Its answer is a table of names.
+		if mentions_call(n, "getVarInfo") {
+			return Ok(v);
+		}
+		for _ in 0..32 {
+			let mut old = free_names(&v);
+			old.retain(|k| matches!(self.find(k), Some(Definition::Value(_))));
+			// solve(x^2=4,x) answers in x, whatever x holds.
+			if old.is_empty() || {
+				let own = self.own_variables(n);
+				old.iter().all(|k| own.contains(k))
+			} {
+				return Ok(v);
+			}
+			let next = self.expression(&v, s)?;
+			if next == v {
+				return Ok(v);
+			}
+			v = next;
+		}
+		Err(CasError::ti(190))
+	}
+
+	/// The names that stand for a variable of their own in `n` (`solve(…,x)`, `…|x=5`) and in the functions it calls.
+	fn own_variables(&self, n: &MathNode) -> Vec<String> {
+		let (mut own, mut seen, mut pending) = (Vec::new(), Vec::new(), vec![n]);
+		while let Some(n) = pending.pop() {
+			visit(n, &mut |c| match c {
+				MathNode::Call { name, args } => {
+					let vars = args.iter().skip(1).take(variable_arguments(name));
+					vars.for_each(|a| own.extend(free_names(a)));
+					let key = name_key(name);
+					if let Some(Definition::Function { body, .. }) = self.find(&key)
+						&& !seen.contains(&key)
+					{
+						seen.push(key);
+						pending.push(body);
+					}
+				}
+				MathNode::Binary {
+					op: BinaryOp::With,
+					rhs,
+					..
+				} => {
+					let mut conds = Vec::new();
+					split_and(rhs, &mut conds);
+					own.extend(conds.iter().filter_map(|c| condition(c)).map(|(v, _)| v.to_lowercase()));
+				}
+				_ => {}
+			});
+		}
+		own
+	}
+
+	/// `n` with the stored values in that the engine would leave out: that of the x in `x=y`, and of a formula with the
+	/// variable of `seq` in it.
+	fn opened(&self, n: &MathNode) -> MathNode {
+		let mut n = n.clone();
+		// A document can hold definitions in a circle, or some that double each other's length.
+		let mut room = OPENED_NODES;
+		for _ in 0..32 {
+			let own = self.own_variables(&n);
+			let counted = counted_variables(&n);
+			let mut opens = std::collections::HashMap::new();
+			let mut found = false;
+			let next = replaced_names(&n, &mut |c, left| {
+				let MathNode::Symbol(name) = c else { return None };
+				if room == 0 || own.contains(&name.to_lowercase()) {
+					return None;
+				}
+				let Some(Definition::Value(value)) = self.find(name) else {
+					return None;
+				};
+				let opens = opens
+					.entry(name_key(name))
+					.or_insert_with(|| self.reaches(value, &counted));
+				let put = (left || *opens).then(|| value.clone())?;
+				let mut nodes = 0;
+				visit(&put, &mut |_| nodes += 1);
+				if nodes > room {
+					// This name and all later ones stay names.
+					room = 0;
+					return None;
+				}
+				room -= nodes;
+				found = true;
+				Some(put)
+			});
+			if !found {
+				break;
+			}
+			n = next;
+		}
+		n
+	}
+
+	/// Whether the stored formula `n` has one of `names`, also in the formulas of its names.
+	fn reaches(&self, n: &MathNode, names: &[String]) -> bool {
+		let mut pending = if names.is_empty() { Vec::new() } else { free_names(n) };
+		let mut seen = Vec::new();
+		while let Some(name) = pending.pop() {
+			if names.contains(&name) {
+				return true;
+			}
+			if !seen.contains(&name) {
+				if let Some(Definition::Value(value)) = self.find(&name) {
+					pending.extend(free_names(value));
+				}
+				seen.push(name);
+			}
+		}
+		false
+	}
+
+	/// Whether `n` has only numbers, names, arithmetic and elementary functions, also in the functions it calls.
+	fn is_plain(&self, n: &MathNode) -> bool {
+		const ELEMENTARY: [&str; 9] = ["√", "ln", "log", "exp", "sin", "cos", "tan", "abs", "root"];
+		let (mut plain, mut seen, mut pending) = (true, Vec::new(), vec![n]);
+		while let Some(n) = pending.pop() {
+			visit(n, &mut |c| match c {
+				MathNode::Call { name, .. } if !ELEMENTARY.contains(&name.to_lowercase().as_str()) => {
+					let key = name_key(name);
+					match self.find(&key) {
+						_ if seen.contains(&key) => {}
+						Some(Definition::Function { body, .. }) => {
+							seen.push(key);
+							pending.push(body);
+						}
+						_ => plain = false,
+					}
+				}
+				MathNode::Binary { op, .. } => {
+					use BinaryOp::*;
+					plain &= matches!(op, Add | Sub | Mul | Div | Pow);
+				}
+				_ => {}
+			});
+		}
+		plain
 	}
 
 	/// `target := value` / `value → target`.
@@ -262,7 +428,10 @@ impl GiacCas {
 			}
 			MathNode::Symbol(name) => {
 				check_name(name)?;
-				let v = self.expression(value, s)?;
+				let v = self.current(value, s)?;
+				if free_names(&v).contains(&name.to_lowercase()) {
+					return Err(CasError::ti(190));
+				}
 				self.define(name, Definition::Value(v.clone()), s)?;
 				Ok(v)
 			}
@@ -1761,20 +1930,9 @@ impl GiacCas {
 		let mut eqs = Vec::new();
 		let mut assumed: Vec<String> = Vec::new();
 		let mut t = Translator::new(s);
-		// solve(a*x=10,x)|a=5 and x>0: without a, x=10/a does not meet x>0.
-		let mut body = body.clone();
 		for c in conds {
 			match c {
-				MathNode::Binary { op: BinaryOp::Eq, .. } => match (&mut body, condition(c)) {
-					(MathNode::Call { name, args }, Some((v, value)))
-						if matches!(name.to_lowercase().as_str(), "solve" | "csolve")
-							&& args.len() == 2
-							&& !free_names(&args[1]).contains(&v.to_lowercase()) =>
-					{
-						args[0] = substitute(&args[0], v, value);
-					}
-					_ => eqs.push((*c).clone()),
-				},
+				MathNode::Binary { op: BinaryOp::Eq, .. } => eqs.push((*c).clone()),
 				MathNode::Binary {
 					op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
 					lhs,
@@ -1798,8 +1956,8 @@ impl GiacCas {
 			}
 		}
 		let inner = match eqs.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
-			Some(e) => MathNode::binary(BinaryOp::With, body, e),
-			None => body,
+			Some(e) => MathNode::binary(BinaryOp::With, body.clone(), e),
+			None => body.clone(),
 		};
 		let result = self.symbolic(&inner, s);
 		assumed.sort();
@@ -2475,7 +2633,7 @@ impl GiacCas {
 
 	/// Stored variables that a command in `n` takes free, with their values and whether the result gets the value
 	/// back. TI 6.3 (oracle session W), after x:=3: d(), tangentLine, normalLine, the indefinite ∫, series and
-	/// taylor put it back (∫(x^2,x) is 9); zeros, cZeros, arcLen and nInt do not (zeros(x^2-4,x) is {−2,2}).
+	/// taylor put it back (∫(x^2,x) is 9); zeros, polyRoots, arcLen and nInt do not (zeros(x^2-4,x) is {−2,2}).
 	/// dominantTerm has its own path in `symbolic` and puts it back too (TI: 3).
 	fn held_variables(&self, n: &MathNode) -> Vec<(String, MathNode, bool)> {
 		let mut held: Vec<(String, MathNode, bool)> = Vec::new();
@@ -2486,7 +2644,10 @@ impl GiacCas {
 			let line = matches!(lower.as_str(), "tangentline" | "normalline");
 			let indefinite = (lower == nspire_math::INTEGRAL || lower == "integral") && args.len() == 2;
 			let put_back = derivative || line || indefinite || matches!(lower.as_str(), "series" | "taylor");
-			let free = matches!(lower.as_str(), "zeros" | "czeros" | "arclen" | "nint");
+			let free = matches!(
+				lower.as_str(),
+				"zeros" | "czeros" | "polyroots" | "cpolyroots" | "arclen" | "nint"
+			);
 			let var = match args.as_slice() {
 				[_, MathNode::Symbol(v), ..] if put_back || free => v,
 				[
@@ -2509,9 +2670,11 @@ impl GiacCas {
 		held
 	}
 
-	/// `expr|x=5` when x has a stored value, or gets a list, a matrix or a string. TI works out the right sides with
-	/// the stored values, then they count in place of these, in the functions that `expr` calls too. None when no
-	/// condition is of that kind.
+	/// `expr|x=5`: TI works out the right sides with the stored values, then they count in place of these while it
+	/// works out `expr`, in the functions that it calls too: `factor(t^2-x)|x=4` is `(t-2)*(t+2)`. A value with a
+	/// name in it, and one for a variable of a command (`d(…,x)|x=5`), goes into the answer instead; one with a
+	/// root in a plain expression too, because the engine adds up like roots only then. None when its own
+	/// substitution does all that.
 	fn given(
 		&mut self,
 		expr: &MathNode,
@@ -2520,41 +2683,123 @@ impl GiacCas {
 	) -> Result<Option<MathNode>, CasError> {
 		// TI shows piecewise(x,x>0)|x="a" with the string in it.
 		let choice = mentions_call(expr, "when") || mentions_call(expr, "piecewise");
-		let whole = |n: &MathNode| match n {
+		let own = self.own_variables(expr);
+		let plain = self.is_plain(expr);
+		let first = |v: &str, value: &MathNode| match value {
 			MathNode::List(_) | MathNode::Matrix(_) => true,
 			MathNode::Str(_) => !choice,
-			_ => false,
+			value => free_names(value).is_empty() && !(plain && has_root(value)) && !own.contains(&v.to_lowercase()),
 		};
 		let mut conds = Vec::new();
 		split_and(conditions, &mut conds);
-		if !conds
+		if conds.contains(&&MathNode::Constant(Constant::False)) {
+			return Ok(Some(MathNode::Constant(Constant::Undef)));
+		}
+		// TI leaves out a condition with `or`, and one on what solve is to find: solve(x^2=4,x)|x=2 has two answers.
+		let sought = match expr {
+			MathNode::Call { name, args } if ["solve", "csolve"].contains(&name.to_lowercase().as_str()) => {
+				args.get(1).map(free_names).unwrap_or_default()
+			}
+			_ => Vec::new(),
+		};
+		let all = conds.len();
+		conds.retain(|c| match c {
+			MathNode::Constant(Constant::True) | MathNode::Binary { op: BinaryOp::Or, .. } => false,
+			c => condition(c).is_none_or(|(v, _)| !sought.contains(&v.to_lowercase())),
+		});
+		// solve(x^2=4,x)|x>0 is about the x of solve, whatever x holds.
+		let mut hidden: Vec<String> = conds
+			.iter()
+			.filter(|c| condition(c).is_none())
+			.flat_map(|c| free_names(c))
+			.collect();
+		hidden.retain(|v| own.contains(v) && matches!(self.find(v), Some(Definition::Value(_))));
+		let mut given: Vec<String> = conds
 			.iter()
 			.filter_map(|c| condition(c))
-			.any(|(v, value)| whole(value) || matches!(self.find(v), Some(Definition::Value(_))))
-		{
+			.map(|(v, _)| v.to_lowercase())
+			.collect();
+		let count = given.len();
+		given.sort_unstable();
+		given.dedup();
+		let names_given = |value: &MathNode| free_names(value).iter().any(|k| given.contains(k));
+		let about = |c: &MathNode| condition(c).is_none() && free_names(c).iter().any(|v| given.contains(v));
+		if conds.len() == all
+			&& given.len() == count
+			&& !conds.iter().any(|c| about(c))
+			&& hidden.is_empty()
+			&& !conds.iter().filter_map(|c| condition(c)).any(|(v, value)| {
+				first(v, value) || names_given(value) || matches!(self.find(v), Some(Definition::Value(_)))
+			}) {
 			return Ok(None);
 		}
-		let (mut rest, mut values) = (Vec::new(), Vec::new());
+		let (mut rest, mut values) = (Vec::new(), Vec::<(&str, MathNode)>::new());
 		for c in conds {
-			match condition(c) {
-				Some((v, value)) => values.push((v, self.expression(value, s)?)),
-				None => rest.push(c.clone()),
+			let Some((v, value)) = condition(c) else {
+				rest.push(c.clone());
+				continue;
+			};
+			let value = self.expression(value, s)?;
+			// The values before it count in this one: with y=z and x=y, x is z.
+			let mut put = values.iter().fold(value.clone(), |n, (k, old)| substitute(&n, k, old));
+			if put != value {
+				put = self.expression(&put, s)?;
+			}
+			if let Some((_, old)) = values.iter().find(|(k, _)| k.eq_ignore_ascii_case(v)) {
+				// TI takes the first of two values, unless they are known to differ.
+				let same = MathNode::binary(BinaryOp::Eq, old.clone(), put);
+				if self.expression(&same, s)? == MathNode::Constant(Constant::False) {
+					return Err(CasError::ti(200));
+				}
+			} else if !itself(v, &put) {
+				values.push((v, put));
+			} else if matches!(put, MathNode::Symbol(_)) && !itself(v, &value) {
+				// x=y and y=x
+				values.push((v, value));
+			} else {
+				return Err(CasError::ti(200));
 			}
 		}
+		for i in 0..values.len() {
+			let put = values[i + 1..]
+				.iter()
+				.fold(values[i].1.clone(), |n, (k, later)| substitute(&n, k, later));
+			values[i].1 = put;
+		}
+		values.retain(|(v, value)| !itself(v, value));
+		// x^2|x=5 and x>0 is 25: the value must meet the other conditions.
+		let mut open = Vec::new();
+		for c in rest {
+			let put = values.iter().fold(c.clone(), |c, (v, value)| substitute(&c, v, value));
+			let met = if put == c {
+				None
+			} else {
+				Some(self.expression(&put, s)?)
+			};
+			match met {
+				Some(MathNode::Constant(Constant::True)) => {}
+				_ if !about(&put) && met != Some(MathNode::Constant(Constant::False)) => open.push(put),
+				_ => return Err(CasError::ti(200)),
+			}
+		}
+		let mut rest = open;
 		let mut before = Vec::new();
 		for (v, value) in values {
 			let key = name_key(v);
-			let own = whole(&value).then(|| Definition::Value(value.clone()));
-			if own.is_none() {
+			let now = first(v, &value).then(|| Definition::Value(value.clone()));
+			if now.is_none() {
 				rest.push(MathNode::binary(BinaryOp::Eq, MathNode::Symbol(v.to_owned()), value));
 			}
-			before.push((key.clone(), self.swap(&key, own, s)));
+			before.push((key.clone(), self.swap(&key, now, s)));
+		}
+		for key in hidden {
+			before.push((key.clone(), self.swap(&key, None, s)));
 		}
 		let n = match rest.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
 			Some(c) => MathNode::binary(BinaryOp::With, expr.clone(), c),
 			None => expr.clone(),
 		};
-		let answer = self.expression(&n, s);
+		let answer = self.current(&n, s);
 		for (key, old) in before.into_iter().rev() {
 			self.swap(&key, old, s);
 		}
@@ -2890,15 +3135,41 @@ struct Env<'a> {
 	vars: &'a [(String, Definition)],
 }
 
-impl Environment for Env<'_> {
+/// A name in a stored expression, with `left` steps and `room` values to go: a document can hold definitions in a
+/// circle, or some that name the next one many times. The engine takes over then.
+struct Stored<'a> {
+	env: &'a Env<'a>,
+	left: u8,
+	room: &'a Cell<u16>,
+}
+
+impl Environment for Stored<'_> {
 	fn variable(&self, name: &str) -> Option<Value> {
 		let key = name_key(name);
-		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
+		match self.env.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
 			Some(Definition::Value(v)) => {
-				evaluate(v, &nspire_math::eval::NoEnvironment, &DisplaySettings::default()).ok()
+				let left = self.left.checked_sub(1)?;
+				self.room.set(self.room.get().checked_sub(1)?);
+				evaluate(v, &Stored { left, ..*self }, &DisplaySettings::default()).ok()
 			}
 			_ => None,
 		}
+	}
+
+	fn function(&self, name: &str) -> Option<UserFunction> {
+		self.env.function(name)
+	}
+}
+
+impl Environment for Env<'_> {
+	fn variable(&self, name: &str) -> Option<Value> {
+		let room = &Cell::new(500);
+		Stored {
+			env: self,
+			left: 4,
+			room,
+		}
+		.variable(name)
 	}
 
 	fn function(&self, name: &str) -> Option<UserFunction> {
@@ -2917,6 +3188,10 @@ impl Environment for Env<'_> {
 fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<String> {
 	let mut t = Translator::new(s);
 	match def {
+		// Without the quote a formula keeps today's values of the names in it.
+		Definition::Value(v) if !free_names(v).is_empty() => {
+			Some(format!("{}:=quote({})", mangle(key), t.expr(v).ok()?))
+		}
 		Definition::Value(v) => Some(format!("{}:={}", mangle(key), t.expr(v).ok()?)),
 		Definition::Function { params, body } => {
 			let params: Vec<String> = params.iter().map(|p| mangle(p)).collect();
@@ -3478,6 +3753,90 @@ fn condition(n: &MathNode) -> Option<(&str, &MathNode)> {
 	}
 }
 
+/// The variables of `seq` in `n`: with `a:=x^2+1`, the x of `seq(a,x,1,3)` is not the stored x.
+fn counted_variables(n: &MathNode) -> Vec<String> {
+	let mut names = Vec::new();
+	visit(n, &mut |c| {
+		if let MathNode::Call { name, args } = c
+			&& name.eq_ignore_ascii_case("seq")
+			&& let Some(MathNode::Symbol(v)) = args.get(1)
+		{
+			names.push(name_key(v));
+		}
+	});
+	names
+}
+
+/// Whether `value` has the name `v`.
+fn itself(v: &str, value: &MathNode) -> bool {
+	free_names(value).contains(&v.to_lowercase())
+}
+
+/// `n` with another node for each name and each call that `other` knows, except where a command needs the name.
+/// `other` also hears whether the name is the left side of an equation.
+fn replaced_names(n: &MathNode, other: &mut dyn FnMut(&MathNode, bool) -> Option<MathNode>) -> MathNode {
+	if let MathNode::Binary {
+		op: BinaryOp::Eq,
+		lhs,
+		rhs,
+	} = n
+		&& matches!(lhs.as_ref(), MathNode::Symbol(_))
+	{
+		let lhs = other(lhs, true).unwrap_or_else(|| lhs.as_ref().clone());
+		return MathNode::binary(BinaryOp::Eq, lhs, replaced_names(rhs, other));
+	}
+	if matches!(n, MathNode::Symbol(_) | MathNode::Call { .. })
+		&& let Some(other) = other(n, false)
+	{
+		return other;
+	}
+	match n {
+		MathNode::Call { name, .. } if ["gettype", "getlockinfo"].contains(&name.to_lowercase().as_str()) => n.clone(),
+		MathNode::Call { name, args } => {
+			let vars = variable_arguments(name);
+			let args = args.iter().enumerate();
+			let args = args.map(|(i, a)| {
+				if (1..=vars).contains(&i) {
+					a.clone()
+				} else {
+					replaced_names(a, other)
+				}
+			});
+			MathNode::Call {
+				name: name.clone(),
+				args: args.collect(),
+			}
+		}
+		n => map_children(n, |c| Ok(replaced_names(c, other))).unwrap_or_else(|_| n.clone()),
+	}
+}
+
+fn has_root(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| {
+		found |= matches!(c, MathNode::Call { .. } | MathNode::Binary { op: BinaryOp::Pow, .. });
+	});
+	found
+}
+
+/// TI's chained comparisons in a condition: `0<x<3` is `0<x and x<3`.
+fn unchained(n: &MathNode) -> MathNode {
+	let MathNode::Binary { op, lhs, rhs } = n else {
+		return n.clone();
+	};
+	match lhs.as_ref() {
+		_ if *op == BinaryOp::And => MathNode::binary(BinaryOp::And, unchained(lhs), unchained(rhs)),
+		MathNode::Binary {
+			op: first, rhs: middle, ..
+		} if is_relation(*op) && is_relation(*first) => MathNode::binary(
+			BinaryOp::And,
+			unchained(lhs),
+			MathNode::binary(*op, middle.as_ref().clone(), rhs.as_ref().clone()),
+		),
+		_ => n.clone(),
+	}
+}
+
 fn has_conditions(n: &MathNode) -> bool {
 	let mut found = false;
 	visit(n, &mut |c| {
@@ -3499,8 +3858,9 @@ fn own_names(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 	else {
 		return n;
 	};
+	let rhs = unchained(rhs);
 	let mut conds = Vec::new();
-	split_and(rhs, &mut conds);
+	split_and(&rhs, &mut conds);
 	let and = |a, b| MathNode::binary(BinaryOp::And, a, b);
 	let checked = |c: &&MathNode| {
 		let names = free_names(c);
@@ -3875,16 +4235,7 @@ fn string_for_variable(n: &MathNode) -> bool {
 	visit(n, &mut |c| {
 		let MathNode::Call { name, args } = c else { return };
 		let lower = name.to_lowercase();
-		// How many arguments from the second on are variables.
-		let vars = match lower.as_str() {
-			"impdif" | "desolve" | "rk23" | "euler" => 2,
-			"solve" | "csolve" | "zeros" | "czeros" | "nsolve" | "d" | "derivative" | "∫" | "integral" | "limit"
-			| "lim" | "seq" | "sumseq" | "∑" | "prodseq" | "∏" | "taylor" | "series" | "fmin" | "fmax" | "nderiv"
-			| "nint" | "arclen" | "tangentline" | "normalline" | "dominantterm" | "domain" | "factor" | "cfactor"
-			| "expand" | "comdenom" | "propfrac" | "linsolve" => 1,
-			_ if lower == nspire_math::DERIVATIVE => 1,
-			_ => return,
-		};
+		let vars = variable_arguments(name);
 		// A number too in the solvers; TI leaves d(9,3) as it is (program session S3).
 		let solver = matches!(
 			lower.as_str(),
@@ -3893,6 +4244,61 @@ fn string_for_variable(n: &MathNode) -> bool {
 		found |= args.iter().skip(1).take(vars).any(|a| not_a_name(a, solver));
 	});
 	found
+}
+
+/// How many arguments of a built-in from the second on are variables.
+fn variable_arguments(name: &str) -> usize {
+	match name.to_lowercase().as_str() {
+		"impdif" | "desolve" | "rk23" | "euler" | "constructmat" => 2,
+		"solve"
+		| "csolve"
+		| "zeros"
+		| "czeros"
+		| "nsolve"
+		| "d"
+		| "derivative"
+		| "∫"
+		| "integral"
+		| "limit"
+		| "lim"
+		| "seq"
+		| "sumseq"
+		| "∑"
+		| "prodseq"
+		| "∏"
+		| "taylor"
+		| "series"
+		| "fmin"
+		| "fmax"
+		| "nderiv"
+		| "nint"
+		| "arclen"
+		| "tangentline"
+		| "normalline"
+		| "dominantterm"
+		| "domain"
+		| "factor"
+		| "cfactor"
+		| "expand"
+		| "comdenom"
+		| "propfrac"
+		| "linsolve"
+		| "nfmin"
+		| "nfmax"
+		| "nderivative"
+		| "avgrc"
+		| "centraldiff"
+		| "polycoeffs"
+		| "polydegree"
+		| "polyroots"
+		| "cpolyroots"
+		| "completesquare"
+		| "charpoly"
+		| "seqgen"
+		| "seqn"
+		| nspire_math::DERIVATIVE => 1,
+		_ => 0,
+	}
 }
 
 /// TI's answer for a relation or a calculation of two values with a string in it: a string is not a number (`"a"=0`

@@ -114,7 +114,7 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(170, "Bound"),
 	(180, "Break"),
 	(190, "Circular definition"),
-	(200, "Constraint expression invalid"),
+	(200, "Invalid constraint"),
 	(210, "Invalid Data type"),
 	(220, "Dependent limit"),
 	(230, "Dimension"),
