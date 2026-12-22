@@ -288,6 +288,7 @@ fn editor_graphs_3d(c: &Ctx) -> Result<(), String> {
 	key(&["Escape"])?;
 	menu("delete-all")?;
 	c.h.answer("Delete all", "Yes")?;
+	focus_main(c)?;
 	c.wait("empty", || v.faces().is_empty())?;
 	w.activate("undo");
 	c.wait("both back", || t.space_view().is_some_and(|v| v.faces().len() == 2))?;
