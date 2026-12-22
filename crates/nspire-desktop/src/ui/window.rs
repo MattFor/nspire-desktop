@@ -680,6 +680,18 @@ impl Window {
 			.tab_pos(gtk::PositionType::Bottom)
 			.scrollable(true)
 			.build();
+		// On the first and the last page the actions of these keys are off, and GTK would open another document.
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		keys.connect_key_pressed(|_, key, _, state| {
+			let pages = matches!(key, gdk::Key::Page_Up | gdk::Key::Page_Down);
+			if pages && state.contains(gdk::ModifierType::CONTROL_MASK) {
+				glib::Propagation::Stop
+			} else {
+				glib::Propagation::Proceed
+			}
+		});
+		notebook.add_controller(keys);
 		// TI's ≡ at the right end of the document tabs: the open documents.
 		notebook.set_action_widget(
 			&gtk::MenuButton::builder()

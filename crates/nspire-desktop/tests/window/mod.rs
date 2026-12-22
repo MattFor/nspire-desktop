@@ -10,6 +10,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_icons", window_icons),
 	("window_half_screen", window_half_screen),
 	("window_tab_menu", window_tab_menu),
+	("window_page_keys", window_page_keys),
 	("window_sorter_rows", window_sorter_rows),
 	("window_default_settings", window_default_settings),
 	("window_sorter_pictures", window_sorter_pictures),
@@ -371,6 +372,50 @@ fn shown_scroll(w: &gtk::Widget) -> Option<gtk::Adjustment> {
 	let stack = find_named(w, "toolbox").and_downcast::<gtk::Stack>()?;
 	let page = stack.visible_child().and_downcast::<gtk::ScrolledWindow>()?;
 	Some(page.hadjustment())
+}
+
+/// Ctrl+Page Up and Ctrl+Page Down stay in the document at its first and its last page.
+fn window_page_keys(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	super::close_documents(c, &[]);
+	let tabs: Vec<DocTab> = (0..3).map(|_| w.new_document()).collect();
+	let t = &tabs[1];
+	w.show_tab(t);
+	t.insert_app(NewApp::Graphs);
+	for app in [NewApp::Graphs, NewApp::Calculator, NewApp::Lists] {
+		let name = format!("{app:?}");
+		w.activate("insert-page");
+		c.wait("an empty page", || t.pane_count() == 0)?;
+		t.insert_app(app);
+		c.h.pump(300);
+		super::focus_main(c)?;
+		let last = t.page();
+		check(last.page > 0, || format!("{name}: page {last:?}"))?;
+		for (key, want) in [
+			("Page_Down", last.page),
+			("Page_Down", last.page),
+			("Page_Up", last.page - 1),
+			("Page_Down", last.page),
+		] {
+			t.focus_page();
+			c.h.xdotool(&["key", &format!("ctrl+{key}")])?;
+			c.h.pump(200);
+			let shown = w.current_tab().map(|t| t.tab_label.label().to_string());
+			check(
+				w.current_tab().is_some_and(|c| c.root == t.root) && t.page().page == want,
+				|| format!("{name}, {key}: page {:?} of {shown:?}, not {want}", t.page()),
+			)?;
+		}
+	}
+	t.go_to(PageId { problem: 0, page: 0 });
+	t.focus_page();
+	c.h.xdotool(&["key", "ctrl+Page_Up"])?;
+	c.h.pump(200);
+	check(w.current_tab().is_some_and(|c| c.root == t.root), || {
+		"Page_Up on the first page left the document".into()
+	})?;
+	super::close_documents(c, &[]);
+	Ok(())
 }
 
 /// A right click on a document tab puts it in front and opens TI's menu: Close; Close Others and Close All with
