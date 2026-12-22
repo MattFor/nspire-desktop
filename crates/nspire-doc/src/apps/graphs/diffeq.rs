@@ -236,14 +236,21 @@ fn settings_of(text: &str) -> Stored {
 		.collect();
 	let count = count(list.next());
 	let xs: Vec<Option<f64>> = (0..count).map(|_| number(list.next())).collect();
-	let mut starts = Vec::new();
-	for x in xs {
-		let y: Vec<Option<f64>> = names.iter().map(|_| number(list.next())).collect();
-		let y: Option<Vec<f64>> = y.into_iter().collect();
-		if let (Some(x), Some(y)) = (x, y) {
-			starts.push(Start { x, y });
-		}
+	// Every start of y1, then every start of y2.
+	let mut ys: Vec<Vec<Option<f64>>> = vec![Vec::new(); xs.len()];
+	for _ in &names {
+		ys.iter_mut().for_each(|y| y.push(number(list.next())));
 	}
+	let starts = xs
+		.into_iter()
+		.zip(ys)
+		.filter_map(|(x, y)| {
+			Some(Start {
+				x: x?,
+				y: y.into_iter().collect::<Option<_>>()?,
+			})
+		})
+		.collect();
 	// `1`, the boxes, `4,1` (`1,1` with custom axes) and the two axes.
 	list.next();
 	let ticked = number(list.next()).unwrap_or(-1.0) as i64;
@@ -285,7 +292,8 @@ fn variable_text(de: &DiffEq) -> String {
 		de.starts.len().to_string(),
 	];
 	out.extend(de.starts.iter().map(|p| ti_number(p.x)));
-	out.extend(de.starts.iter().flat_map(|p| p.y.iter().map(|v| ti_number(*v))));
+	let unknown = |i: usize| de.starts.iter().filter_map(move |p| p.y.get(i));
+	out.extend((0..names.len()).flat_map(unknown).map(|v| ti_number(*v)));
 	out.push("1".into());
 	out.push(ti_number((-1 - hidden) as f64));
 	let [x, y] = s.axes.clone().unwrap_or([String::new(), "y1".into()]);
@@ -694,7 +702,7 @@ mod tests {
 	}
 
 	/// What TI 6.3 saved for y1'=0.2*y1 with (0,1), without an initial condition, with Runge-Kutta from (1,2), and with
-	/// y2'=-y1 beside it: its box not ticked, then on custom axes with a direction field.
+	/// y2'=-y1 beside it: its box not ticked, with two initial conditions, then on custom axes with a direction field.
 	#[test]
 	fn tis_settings_are_read_and_written() {
 		let text = |head: &str, tail: &str| format!("{head}\"y1{tail}\"1,2,").replace('-', "\u{2212}");
@@ -734,6 +742,15 @@ mod tests {
 				rk,
 				two(),
 				vec![start(1.0, &[2.0, 0.0])],
+			),
+			(
+				text(
+					"0,1,0,-10,10,0.1,14,1,0.001,0,2,",
+					",y2\",2,0,1,1,2,0,0,1,-3,4,1,\"\",\"y1",
+				),
+				DiffEqSettings::default(),
+				two(),
+				vec![start(0.0, &[1.0, 0.0]), start(1.0, &[2.0, 0.0])],
 			),
 			(
 				text("1,2,1,-10,10,0.1,14,0,0.001,0,2,", ",y2\",1,1,2,0,1,-3,1,1,\"y1\",\"y2"),
