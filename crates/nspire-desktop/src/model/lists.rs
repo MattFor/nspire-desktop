@@ -810,7 +810,8 @@ pub fn lists_form(id: &str) -> bool {
 }
 
 /// The Pdf and Cdf forms with Draw (TI run 8): the dialog, the curve's `FunctionSubType` and the command's place in
-/// the Calculator's statistics menu (`statIndex`; 36, 37, 39 and 43 seen, the others in the menu's order).
+/// the Calculator's statistics menu (`statIndex`), each read in a file that TI's software saved: it ends on a document
+/// with a wrong place.
 const DRAWN: [(&str, u32, u32); 8] = [
 	("normPdf", 14, 36),
 	("normCdf", 14, 37),
@@ -818,8 +819,8 @@ const DRAWN: [(&str, u32, u32); 8] = [
 	("tCdf", 15, 40),
 	("chi2Pdf", 16, 42),
 	("chi2Cdf", 16, 43),
-	("FPdf", 17, 49),
-	("FCdf", 17, 50),
+	("FPdf", 17, 44),
+	("FCdf", 17, 45),
 ];
 
 /// The `Draw:` box of form `id` in Lists & Spreadsheet: `Plot pdf` for a Pdf, `Shade area` for a Cdf.
@@ -2076,7 +2077,10 @@ mod tests {
 		let n = drawn("normCdf", "normCdf(−∞, 1,2,0.5)", 5).expect("drawn");
 		assert_eq!(n.link.values, words("-∞ 1 2 0.5"));
 		assert_eq!(n.curve.shade.map(|s| s.1), Some([0.25, 1.0]));
-		assert!(drawn("FPdf", "\u{F021}Pdf(1,5,7)", 1).is_some_and(|f| f.curve.subtype == 17));
+		let f = drawn("FPdf", "\u{F021}Pdf(1,5,7)", 1).expect("drawn");
+		assert_eq!((f.curve.subtype, f.link.stat_index), (17, 44));
+		let f = drawn("FCdf", "\u{F021}Cdf(0,2,5,7)", 1).expect("drawn");
+		assert_eq!((f.curve.subtype, f.link.stat_index), (17, 45));
 		assert!(drawn("normCdf", "normCdf(0,1,a,1)", 1).is_none());
 		assert!(drawn("normCdf", "normCdf(0,1,0)", 1).is_none());
 		assert!(drawn("invNorm", "invNorm(0.5,0,1)", 1).is_none());

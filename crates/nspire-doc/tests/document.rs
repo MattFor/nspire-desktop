@@ -9,7 +9,7 @@ mod common;
 use common::{panes_of, random_edit, sample_document};
 use nspire_doc::apps::{
 	CalculatorEdit, Cell, GraphsEdit, HistoryEntry, ImageRef, Inline, ListsEdit, MathBox, NotesEdit, Paragraph,
-	ProgramEdit, PythonEdit,
+	ProgramEdit, PythonEdit, StatLink,
 };
 use nspire_doc::deps::Dependent;
 use nspire_doc::image::Image;
@@ -1235,6 +1235,48 @@ fn copied_pages_bring_only_their_own_attachments() {
 	})
 	.unwrap();
 	assert_eq!(reopen(&doc).file("data.py").unwrap().data, b"# data\n");
+}
+
+/// F Pdf and F Cdf with Draw as version 1.0.1 saved them (places 49 and 50 of TI's menu): TI's software ends on such a
+/// document, so it is corrected at open and stays so when saved. Another command with place 49 keeps it.
+#[test]
+fn f_distributions_of_1_0_1_get_the_place_that_ti_knows() {
+	let xml = |doc: &Document| {
+		let pkg = nspire_tns::Package::read(&doc.save().unwrap()).unwrap();
+		let problem = pkg.entries.iter().find(|e| e.name == "Problem1.xml").unwrap();
+		String::from_utf8(problem.decode().unwrap()).unwrap()
+	};
+	let mut doc = Document::new(NewApp::Lists);
+	let cells = [("\u{F021}Pdf", 49), ("\u{F021}Cdf", 50), ("normCdf", 49)];
+	for (row, (function, stat_index)) in (1..).zip(cells) {
+		let cell = Cell {
+			row,
+			formula: format!("={function}(1,5,7)"),
+			data: "0.5".into(),
+		};
+		let link = StatLink {
+			function: function.into(),
+			symbols: vec!["zzz_p1".into()],
+			values: vec!["5".into()],
+			stat_index,
+		};
+		let edit = ListsEdit::Batch(vec![
+			ListsEdit::SetCell { column: 0, cell },
+			ListsEdit::SetLink {
+				column: 0,
+				row,
+				link: Some(link),
+			},
+		]);
+		doc.apply(Edit::Lists { pane: P0, edit }).unwrap();
+	}
+	let old = xml(&doc);
+	let [pdf, cdf] = [49, 50].map(|n| format!("<tb:statIndex>{n}</tb:statIndex>"));
+	assert_eq!((old.matches(&pdf).count(), old.matches(&cdf).count()), (2, 1));
+	let want = old
+		.replacen(&pdf, "<tb:statIndex>44</tb:statIndex>", 1)
+		.replace(&cdf, "<tb:statIndex>45</tb:statIndex>");
+	assert_eq!(xml(&reopen(&Document::open(&doc.save().unwrap()).unwrap())), want);
 }
 
 #[test]

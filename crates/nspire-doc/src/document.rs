@@ -377,7 +377,8 @@ impl Document {
 			if raw.name == "Document.xml" && doc_xml.is_none() {
 				doc_xml = Some((parse_entry(&raw.name, &content, "doc", &mut room)?, i));
 			} else if let Some(n) = problem_number(&raw.name) {
-				let dom = parse_entry(&raw.name, &content, "prob", &mut room)?;
+				let mut dom = parse_entry(&raw.name, &content, "prob", &mut room)?;
+				apps::mend_links(&mut dom.root);
 				problems.push((n, ProblemData { dom, origin: Some(i) }));
 			} else {
 				files.push(File {

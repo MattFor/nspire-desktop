@@ -273,6 +273,27 @@ fn link_element(ns: &Ns, link: &StatLink) -> Result<Element, Error> {
 		.child_with(ns.text_element("stat", "0")))
 }
 
+/// Corrects the links of F Pdf and F Cdf that versions up to 1.0.1 wrote: TI's software ends when it opens one.
+pub(crate) fn mend_links(e: &mut Element) {
+	if e.local_name() == "dnsLink" {
+		let text = |e: &Element, local: &str| e.elements().find(|c| c.local_name() == local).map(Element::text);
+		let place = match (text(e, "functionName").as_deref(), text(e, "statIndex").as_deref()) {
+			(Some("\u{F021}Pdf"), Some("49")) => "44",
+			(Some("\u{F021}Cdf"), Some("50")) => "45",
+			_ => return,
+		};
+		let mut parts = e.children.iter_mut().filter_map(Node::as_element_mut);
+		if let Some(index) = parts.find(|c| c.local_name() == "statIndex") {
+			index.set_text(place);
+		}
+		return;
+	}
+	e.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.for_each(mend_links);
+}
+
 /// `new` in place of the cell `old`, with `old`'s link when the formula stays.
 fn replaced(ns: &Ns, old: &Node, mut new: Element) -> Element {
 	if let Some(old) = old.as_element()
