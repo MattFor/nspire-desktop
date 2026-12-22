@@ -907,10 +907,12 @@ impl Document {
 				let Ok(apps::App::Lists(sheet)) = pane.app() else {
 					continue;
 				};
-				for (i, c) in sheet.columns.iter().enumerate() {
-					let bound = c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&var.name));
+				let bound = |c: &apps::Column| {
+					c.formula.is_none() && c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&var.name))
+				};
+				for (i, c) in sheet.columns.iter().enumerate().filter(|(_, c)| bound(c)) {
 					let have = apps::list_items(&c.list_text()).unwrap_or_default();
-					if bound && c.formula.is_none() && have.iter().map(|s| s.trim()).ne(want.iter().copied()) {
+					if have.iter().map(|s| s.trim()).ne(want.iter().copied()) {
 						targets.push((pane.id(), i));
 					}
 				}

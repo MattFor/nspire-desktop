@@ -697,16 +697,18 @@ impl Ns {
 
 	/// Whether `e` is `local` in this namespace (an element redeclaring the prefix is in another one).
 	pub(crate) fn is(&self, e: &Element, local: &str) -> bool {
-		let decl = if self.prefix.is_empty() {
-			"xmlns".to_owned()
-		} else {
-			format!("xmlns:{}", self.prefix)
+		// No strings are built: a full spreadsheet page asks this some 400 000 times.
+		let colon = |name: &str, before: &str, after: &str| {
+			name.strip_prefix(before).and_then(|n| n.strip_prefix(':')) == Some(after)
 		};
-		let named = match self.prefix.is_empty() {
-			true => e.name == local,
-			false => e.name.len() == self.prefix.len() + 1 + local.len() && e.name == self.name(local),
+		let (named, decl) = match self.prefix.is_empty() {
+			true => (e.name == local, e.attrs.iter().find(|a| a.name == "xmlns")),
+			false => (
+				colon(&e.name, &self.prefix, local),
+				e.attrs.iter().find(|a| colon(&a.name, "xmlns", &self.prefix)),
+			),
 		};
-		named && e.attr(&decl).is_none_or(|u| u == self.uri)
+		named && decl.is_none_or(|a| unescape(&a.value) == self.uri)
 	}
 
 	/// The first child `local` of `e` and its index in `e.children`.
