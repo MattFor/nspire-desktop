@@ -1251,6 +1251,29 @@ pub fn editor_datastats_summary_list(c: &Ctx) -> Result<(), String> {
 	let p = Page::new(c, &lists, None, None)?;
 	let has = |item: &str| p.on().iter().any(|l| l == item);
 	check(!has(ITEM), || format!("{:?}", p.on()))?;
+	// A page without lists asks for both, and starts with the first strings and the first numbers.
+	let on = || p.page().map(|d| (d.x, d.y, p.plot().summary)).unwrap_or_default();
+	let name = |n: &str| Some(n.to_owned());
+	p.menu("sums-of-y")?;
+	p.answer("Summary Plot", &[("summary list", "e1")])?;
+	c.h.answer("Error", "OK")?;
+	p.answer("Summary Plot", &[("summary list", "b1")])?;
+	c.wait("lying bars", || on() == (None, name("e1"), name("b1")))?;
+	c.h.shot("datastats-summary-asked.png")?;
+	c.w.activate("undo");
+	c.wait("no list", || on().1.is_none())?;
+	let axis = {
+		let v = p.view()?;
+		(f64::from(v.area.width()) * 0.6, f64::from(v.area.height()) * 0.97)
+	};
+	p.press("3", axis, axis)?;
+	p.choose("Add X Variable with Summary List")?;
+	c.h.dialog("Summary Plot", 10)?;
+	c.h.shot("datastats-summary-plot.png")?;
+	p.answer("Summary Plot", &[])?;
+	c.wait("bars", || on() == (name("e1"), None, name("a1")))?;
+	c.w.activate("undo");
+	c.wait("no list", || on().0.is_none())?;
 	p.view()?.set_variable(true, Some("a1".into()));
 	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
 	check(has(ITEM) && !has("Remove Y Variable"), || format!("{:?}", p.on()))?;

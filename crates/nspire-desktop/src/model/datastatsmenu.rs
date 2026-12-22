@@ -98,7 +98,13 @@ pub const fn context(kind: PlotKind) -> &'static [Item] {
 		PlotKind::DotChart => &[BAR_CHART, PIE_CHART, SORT],
 		PlotKind::BarChart => &[DOT_CHART, PIE_CHART, Separator, ALL_LABELS, SORT],
 		PlotKind::PieChart => &[DOT_CHART, BAR_CHART, Separator, ALL_LABELS, SORT],
-		PlotKind::Case => &[ADD_X, ADD_Y, Insert("Set Caption", "set-caption")],
+		PlotKind::Case => &[
+			ADD_X,
+			ADD_Y,
+			Insert("Add X Variable with Summary List", "sums-of-x"),
+			Insert("Add Y Variable with Summary List", "sums-of-y"),
+			Insert("Set Caption", "set-caption"),
+		],
 	}
 }
 

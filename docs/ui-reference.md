@@ -3009,7 +3009,11 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   hangs from the zero line. Graph Trace writes the sum and its share of the signed total (`5 (58.8%)`). A histogram and
   a pie chart with a sum below zero show only `Invalid Summary Plot data`. A histogram of sums stays a histogram. On its
   bars the app writes `[2.000, 3.000) b1 = 8`; TI's label is not seen.
-- The app has no summary list on a page without lists. It opens the menus with the Menu key and Shift+F10 too.
+- **[TI]** On a page without lists the right click has `Add X Variable with Summary List` and `Add Y Variable with
+  Summary List`, on an axis the one of that axis. Each opens the dialog `Summary Plot` with two drop-downs: `X List` (or
+  `Y List`) starts with the first list of strings, `Summary List` with the first list. The app starts `Summary List` with
+  the first list of numbers. A list of strings there is an error.
+- The app opens the menus with the Menu key and Shift+F10 too.
 - **Color** has Fill Color and Line Color with the fifteen colours of the palette, also in Edit ▸ Color. A line, fit,
   plotted value or function and normal curve have a line colour, a shaded region has both. With nothing selected, Fill
   Color fills the category that was clicked, or all points and bars of a numeric list. **[TI]** A scatter plot has the
@@ -3430,7 +3434,7 @@ question to the answer area, Down moves between choices, Enter selects one.
 
 **Pictures in the text [files].** The question's r2dtotree holds a picture as a Notes page does: `leaf` `1widgetNode`
 with `baseWidth` and `baseHeight`, in a `1para` of its own. The app shows each under its line, not wider than the page.
-`Insert ▸ Image...` is grey on a Question page: the answer of a student is stored as plain text.
+**[TI]** `Insert ▸ Image...` is grey on a Question page: the answer of a student is stored as plain text.
 
 **Menu [TI].**
 

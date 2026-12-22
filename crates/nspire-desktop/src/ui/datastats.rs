@@ -247,6 +247,11 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		)),
 		// Run 8: a page with a list or sums on y takes no other there.
 		"add-y" => Some((label.to_owned(), !split && !has[1] && (lying || !sums))),
+		// A page without lists asks for both **[TI]**.
+		"pick-x-summary" | "pick-y-summary" if kind == Some(PlotKind::Case) => {
+			let axis = if command == "pick-x-summary" { "X" } else { "Y" };
+			view.map(|v| (format!("Add {axis} Variable with Summary List"), v.has_numbers()))
+		}
 		"add-x-summary" | "pick-x-summary" => {
 			let one = has == [false, true] && !split && kind != Some(PlotKind::Case);
 			Some((label.to_owned(), one))
@@ -255,6 +260,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 			let one = has == [true, false] && !split && kind != Some(PlotKind::Case);
 			Some((label.to_owned(), one))
 		}
+		"sums-of-x" | "sums-of-y" => view.map(|v| (label.to_owned(), v.has_numbers())),
 		"remove-x" => Some((label.to_owned(), has[0] || sums && lying)),
 		"remove-y" => Some((label.to_owned(), has[1] || sums)),
 		"split" => Some((
@@ -1551,6 +1557,10 @@ impl DataStatsView {
 		self.plot(spec);
 	}
 
+	fn is_case_plot(&self) -> bool {
+		self.state.borrow().page.as_ref().and_then(DataStats::kind) == Some(PlotKind::Case)
+	}
+
 	/// A `win.datastats-menu` command: a Plot Type or Plot Properties item.
 	pub fn menu(&self, command: &str) {
 		if command == "insert-slider" {
@@ -1582,8 +1592,13 @@ impl DataStatsView {
 			"scale-1" => return self.set_scale(HistogramScale::Percent),
 			"scale-2" => return self.set_scale(HistogramScale::Density),
 			"split" => return self.pick_for(Pick::Split),
+			"pick-x-summary" | "pick-y-summary" if self.is_case_plot() => {
+				return self.ask_summary(command == "pick-x-summary");
+			}
 			"add-x-summary" | "pick-x-summary" => return self.pick_for(Pick::Summary(true)),
 			"add-y-summary" | "pick-y-summary" => return self.pick_for(Pick::Summary(false)),
+			"sums-of-x" => return self.ask_summary(true),
+			"sums-of-y" => return self.ask_summary(false),
 			"unsplit" => return self.split(None),
 			"set-caption" => return self.pick_for(Pick::Caption),
 			"force-x" => return self.force(true),

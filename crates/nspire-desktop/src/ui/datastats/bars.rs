@@ -62,6 +62,41 @@ impl DataStatsView {
 		});
 	}
 
+	/// Whether the problem has a list of numbers, whose sums bars can show.
+	pub(super) fn has_numbers(&self) -> bool {
+		self.state.borrow().columns.iter().any(model::Column::is_numeric)
+	}
+
+	/// Add X (or Y) Variable with Summary List: TI's box starts with the first list of strings and the first of
+	/// numbers **[TI]**.
+	pub(super) fn ask_summary(&self, horizontal: bool) {
+		let Some(parent) = self.dialog_parent() else { return };
+		let (lists, names, sums) = {
+			let s = self.state.borrow();
+			let first = |numeric: bool| s.columns.iter().find(|c| c.is_numeric() == numeric);
+			let Some(sums) = first(true) else { return };
+			let names = first(false).unwrap_or(sums).name.clone();
+			let lists: Vec<String> = s.columns.iter().map(|c| c.name.clone()).collect();
+			(lists, names, sums.name.clone())
+		};
+		let list = if horizontal { "X List" } else { "Y List" };
+		let rows = vec![
+			Field::Choice(list, lists.clone(), names),
+			Field::Choice("Summary List", lists, sums),
+		];
+		let view = self.clone();
+		ask(&parent, "Summary Plot", rows, move |v| {
+			let on = v.first().map(String::as_str);
+			let on = if horizontal { [on, None] } else { [None, on] };
+			let edit = v
+				.get(1)
+				.and_then(|list| model::summary_plot(&view.state.borrow().columns, on, list, PlotKind::Case));
+			let edit = edit.ok_or("The summary list must be a list of numbers.")?;
+			view.step("Add Summary List", vec![edit]);
+			Ok(())
+		});
+	}
+
 	/// Extend Box Plot Whiskers, or Show Box Plot Outliers.
 	pub(super) fn whiskers(&self) {
 		let extended = {
