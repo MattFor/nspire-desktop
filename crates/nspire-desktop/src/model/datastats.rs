@@ -524,9 +524,10 @@ pub fn overlay(
 				(width * 185.0 / PAGE.0, 80.0 * unit),
 			),
 		};
-		s.line(is(selected), page, &Coloured::Plotted(o.name.clone()), pieces);
+		let of = Coloured::Plotted(o.name.clone());
+		s.line(is(selected), page, &of, pieces);
 		if is(labelled.as_ref()) {
-			s.anchored.push((shown(&o.label), at.0, at.1, 0.0, 0.0));
+			s.label(page, &of, (shown(&o.label), at.0, at.1, 0.0, 0.0));
 		}
 	}
 }
@@ -851,7 +852,8 @@ pub fn vertical_lines(s: &mut Scene, page: &DataStats, selected: Option<&Selecte
 			continue;
 		};
 		let chosen = matches!(selected, Some(Selected::Line(n)) if nspire_doc::sym::same_name(n, &l.name));
-		s.line(chosen, Some(page), &Coloured::Line(l.name.clone()), [(x0, y0, x1, y1)]);
+		let of = Coloured::Line(l.name.clone());
+		s.line(chosen, Some(page), &of, [(x0, y0, x1, y1)]);
 		if chosen {
 			if l.on_y {
 				let foot = s.frame.map_or(y0, |f| f[6]);
@@ -860,8 +862,8 @@ pub fn vertical_lines(s: &mut Scene, page: &DataStats, selected: Option<&Selecte
 				} else {
 					(y0 - 2.0 * unit, 1.0)
 				};
-				s.anchored
-					.push((shown(&l.label()), (x0 + x1) / 2.0 - 29.0 * unit, y, 0.5, side));
+				let label = (shown(&l.label()), (x0 + x1) / 2.0 - 29.0 * unit, y, 0.5, side);
+				s.label(Some(page), &of, label);
 				continue;
 			}
 			let (x, side) = if x0 < width - 60.0 * unit {
@@ -869,7 +871,7 @@ pub fn vertical_lines(s: &mut Scene, page: &DataStats, selected: Option<&Selecte
 			} else {
 				(x0 - 12.0 * unit, 1.0)
 			};
-			s.anchored.push((shown(&l.label()), x, 95.5 * unit, side, 0.5));
+			s.label(Some(page), &of, (shown(&l.label()), x, 95.5 * unit, side, 0.5));
 		}
 	}
 }
@@ -1213,7 +1215,9 @@ pub struct Scene {
 	pub wedges: Vec<(f64, f64, f64, f64, f64, u32)>,
 	/// Texts placed by a point: text, the point, and where the point lies on the text as fractions of its width
 	/// and height (0, 0: its top left).
-	pub anchored: Vec<(String, f64, f64, f64, f64)>,
+	pub anchored: Vec<Anchored>,
+	/// The labels among them that have the colour of their line: which, and the colour.
+	pub inked: Vec<(usize, u32)>,
 	/// Shaded regions under a curve, filled in TI's grey without an outline.
 	pub areas: Vec<Vec<(f64, f64)>>,
 	/// The curve and both edges of each region of Shade Under Function, in the order of `areas`.
@@ -1276,7 +1280,18 @@ pub struct Scene {
 	pub on_y: bool,
 }
 
+/// A text, the point it is placed by, and where that lies on the text.
+type Anchored = (String, f64, f64, f64, f64);
+
 impl Scene {
+	/// Adds the label of the line `of` in the line's colour, as in TI's software.
+	fn label(&mut self, page: Option<&DataStats>, of: &Coloured, label: Anchored) {
+		if let Some(colour) = page.and_then(|p| p.plots.first()?.colour(of)) {
+			self.inked.push((self.anchored.len(), colour));
+		}
+		self.anchored.push(label);
+	}
+
 	/// Adds the pieces of the line `of` in the colour that `page` has for it, thick when it is selected.
 	fn line(
 		&mut self,
@@ -1842,7 +1857,8 @@ pub fn layout(
 						text = format!("{text}\n{r2}");
 					}
 					let first = 0.5 / text.lines().count() as f64;
-					s.anchored.push((shown(&text), right, 81.5 * down, 1.0, first));
+					let label = (shown(&text), right, 81.5 * down, 1.0, first);
+					s.label(page, &Coloured::Fit(f.fit), label);
 				}
 				Some(Err(l)) => {
 					let (text, first) = match l.squares {
@@ -1852,7 +1868,8 @@ pub fn layout(
 						),
 						None => (l.label(), 0.5),
 					};
-					s.anchored.push((shown(&text), right, 115.5 * down, 1.0, first));
+					let label = (shown(&text), right, 115.5 * down, 1.0, first);
+					s.label(page, &Coloured::Line(l.name.clone()), label);
 				}
 				None => {}
 			}
@@ -1890,7 +1907,8 @@ pub fn layout(
 				if labelled(Some(page), selected) == Some(Selected::NormalPdf) {
 					// TI's text box: 125 to 146, up to the page's right edge.
 					let right = width - 2.0 * unit;
-					s.anchored.push((shown(&pdf.label()), right, 135.5 * unit, 1.0, 0.5));
+					let label = (shown(&pdf.label()), right, 135.5 * unit, 1.0, 0.5);
+					s.label(Some(page), &Coloured::NormalPdf, label);
 				}
 			}
 			return s;
@@ -3410,7 +3428,10 @@ mod tests {
 		assert!(scene.anchored.is_empty(), "{:?}", scene.anchored);
 		page.plots[0].newest = Some(Coloured::Fit(Regression::LinearMx));
 		let opened = layout(&cols, Some(&page), &fits[..1], None, 318.0, 212.0);
-		assert_eq!(opened.anchored.len(), 1);
+		assert_eq!((opened.anchored.len(), opened.inked.len()), (1, 0));
+		page.plots[0].colours = vec![(Coloured::Fit(Regression::LinearMx), 0xFF_0000)];
+		let red = layout(&cols, Some(&page), &fits[..1], None, 318.0, 212.0);
+		assert_eq!(red.inked, [(0, 0xFF_0000)]);
 		residual_plot(&mut scene, &points, 318.0, 212.0);
 		let below: Vec<&str> = scene
 			.y_texts

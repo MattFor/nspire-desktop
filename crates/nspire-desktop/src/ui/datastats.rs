@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, gio, glib, pango};
 use nspire_doc::apps::{
 	self, App, CATEGORY_COLOURS, Coloured, DataStats, DataStatsEdit, HistogramScale, ListsEdit, Movable, NewApp,
 	PlotKind, PlotSpec, Regression, ResidualTarget, Sort, StatCurve, stats_settings,
@@ -1144,8 +1144,16 @@ impl DataStatsView {
 			self.marks.put(&l, *x, y - lh / 2.0);
 			labels.push(l);
 		}
-		for (text, x, y, ax, ay) in &scene.anchored {
+		let dark = super::graphs::is_dark(&self.area.color());
+		for (i, (text, x, y, ax, ay)) in scene.anchored.iter().enumerate() {
 			let l = label(text, "datastats-mark");
+			let rgb = scene.inked.iter().find(|c| c.0 == i).map(|c| c.1);
+			if let Some(c) = rgb.and_then(|rgb| super::graphs::colour_of(rgb, dark)) {
+				let [r, g, b] = [c.red(), c.green(), c.blue()].map(|v| (v * 65535.0) as u16);
+				let attrs = pango::AttrList::new();
+				attrs.insert(pango::AttrColor::new_foreground(r, g, b));
+				l.set_attributes(Some(&attrs));
+			}
 			let (lw, lh) = size(&l);
 			self.marks.put(&l, x - ax * lw, y - ay * lh);
 			labels.push(l);
@@ -2648,6 +2656,13 @@ impl DataStatsView {
 			.map(|a| a.0.clone())
 			.filter(|t| t.contains(":="))
 			.collect()
+	}
+
+	/// For tests: the labels drawn in the colour of their line.
+	pub fn coloured_labels(&self) -> Vec<String> {
+		let labels = self.labels.borrow();
+		let own = labels.iter().filter(|l| l.attributes().is_some());
+		own.map(|l| l.text().into()).collect()
 	}
 
 	/// For tests: the thick lines drawn (the selected line, fit, plotted value or function).

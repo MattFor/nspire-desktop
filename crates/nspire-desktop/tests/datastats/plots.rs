@@ -1006,6 +1006,9 @@ pub fn editor_datastats_colour(c: &Ctx) -> Result<(), String> {
 	c.wait("a magenta line", || {
 		p.plot().colours.first().is_some_and(|l| l.1 == 0xFE_00FF)
 	})?;
+	c.wait("its label in that colour", || {
+		p.view().is_ok_and(|v| v.coloured_labels().len() == 1)
+	})?;
 	c.h.shot("datastats-colour-line.png")?;
 	// A drag of the line keeps its colour.
 	let at = p.view()?.line_point("m1", 0.5).ok_or("line")?;
