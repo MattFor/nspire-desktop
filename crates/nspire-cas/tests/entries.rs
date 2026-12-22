@@ -1209,3 +1209,18 @@ fn the_integral_of_an_equation() {
 		("∫(x<2,x,0,1)", "∫(x<2,x,0,1)"),
 	]);
 }
+
+#[test]
+fn infinity_beside_a_number() {
+	auto(&[
+		("∞=π", "false"),
+		("−∞=1", "false"),
+		("∞≠π", "true"),
+		("∞=−∞", "false"),
+		("∞≠−∞", "true"),
+		("∞=∞", "true"),
+		("∞=x", "∞=x"),
+		("{∞,x}={∞,1}", "{true,x=1}"),
+		("when(∞=π,1,2)", "2"),
+	]);
+}
