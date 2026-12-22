@@ -59,7 +59,7 @@ pub fn variable(values: &[f64], edges: &[f64]) -> Result<Vec<Bin>, &'static str>
 
 /// The bars of the page as sums of its summary list, if it has one: a bar's cases become the list's values beside them.
 pub fn sums(mut bins: Vec<Bin>, columns: &[Column], page: &DataStats) -> Vec<Bin> {
-	let (Some(x), Some(list)) = (find(columns, page.x.as_deref()), summary(columns, page)) else {
+	let (Some(x), Some(list)) = (find(columns, page.binned()), summary(columns, page)) else {
 		return bins;
 	};
 	bins.iter_mut().for_each(|b| b.cases = 0.0);
@@ -87,6 +87,11 @@ pub fn of_page(columns: &[Column], page: &DataStats, x: &Column) -> Result<Vec<B
 	};
 	let bars = bins.map_or(Vec::new(), |b| equal(&values, b));
 	Ok(sums(bars, columns, page))
+}
+
+/// The window `[bars, counts]` for the axes of `page`: a lying histogram counts on the horizontal axis.
+pub fn on_axes<T>(page: &DataStats, [bars, counts]: [T; 2]) -> [T; 2] {
+	if page.lying() { [counts, bars] } else { [bars, counts] }
 }
 
 /// How high the axis `scale` draws `bin`, one of bars that hold `total` cases.

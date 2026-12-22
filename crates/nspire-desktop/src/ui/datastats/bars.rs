@@ -11,10 +11,7 @@ impl DataStatsView {
 	fn histogram(&self) -> Option<(Plot, Vec<f64>)> {
 		let s = self.state.borrow();
 		let page = s.page.as_ref().filter(|p| p.kind() == Some(PlotKind::Histogram))?;
-		Some((
-			page.plots.first()?.clone(),
-			model::values(&s.columns, page.x.as_deref()?),
-		))
+		Some((page.plots.first()?.clone(), model::values(&s.columns, page.binned()?)))
 	}
 
 	/// Histogram Scale ▸ Frequency, Percent, Density: the axis runs to the highest bar again, and the normal curve
@@ -24,14 +21,15 @@ impl DataStatsView {
 		let Some((plot, values)) = self.histogram().filter(|(p, _)| other(p)) else {
 			return;
 		};
-		let spec = {
+		let counts = {
 			let s = self.state.borrow();
 			s.page.clone().and_then(|mut page| {
 				page.plots.first_mut()?.scale = scale;
-				model::page_spec(&s.columns, &page)
+				let spec = model::page_spec(&s.columns, &page)?;
+				if page.lying() { spec.x_range } else { spec.y_range }
 			})
 		};
-		let Some([_, top]) = spec.and_then(|s| s.y_range) else {
+		let Some([_, top]) = counts else {
 			return;
 		};
 		let mut edits = vec![DataStatsEdit::Scale(scale, top)];

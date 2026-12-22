@@ -64,7 +64,8 @@ impl DataStatsView {
 		} else {
 			to
 		};
-		let window = model::zoomed(&s.scene, kind, from, to, closer);
+		let lying = s.page.as_ref().is_some_and(DataStats::lying);
+		let window = model::zoomed(&s.scene, (kind, lying), from, to, closer);
 		drop(s);
 		if window.iter().any(Option::is_some) {
 			let label = if closer { "Zoom - In" } else { "Zoom - Out" };
@@ -74,19 +75,25 @@ impl DataStatsView {
 		}
 	}
 
-	/// TI's dialog: the ends of each axis that has a scale. An axis of counts starts at 0 and has no `YMin:`.
+	/// TI's dialog: the ends of each axis that has a scale. An axis of counts starts at 0 and has no lower end.
 	fn window_settings(&self) {
 		let Some(parent) = self.dialog_parent() else {
 			return;
 		};
 		let window = self.window();
-		let kind = self.state.borrow().page.as_ref().and_then(DataStats::kind);
-		let counted = matches!(kind, Some(PlotKind::Histogram | PlotKind::BarChart));
+		let (kind, lying) = {
+			let s = self.state.borrow();
+			let page = s.page.as_ref();
+			(page.and_then(DataStats::kind), page.is_some_and(DataStats::lying))
+		};
+		let counts = matches!(kind, Some(PlotKind::Histogram | PlotKind::BarChart));
+		let counted = [lying, counts && !lying];
 		let mut rows = Vec::new();
-		for (range, labels) in window.iter().zip([["XMin:", "XMax:"], ["YMin:", "YMax:"]]) {
+		let labels = [["XMin:", "XMax:"], ["YMin:", "YMax:"]];
+		for ((range, labels), counted) in window.iter().zip(labels).zip(counted) {
 			let ends = labels.into_iter().zip(range.iter().flatten());
 			rows.extend(
-				ends.filter(|(l, _)| !(counted && *l == "YMin:"))
+				ends.skip(usize::from(counted))
 					.map(|(l, v)| Field::Text(l, ti_number(*v))),
 			);
 		}
@@ -101,9 +108,10 @@ impl DataStatsView {
 				.map(|v| model::number(v).filter(|v| v.is_finite()))
 				.collect();
 			let mut ends = numbers.ok_or(wrong)?.into_iter();
+			let mut read = |counted: bool| Some([if counted { 0.0 } else { ends.next()? }, ends.next()?]);
 			let [x, y] = window;
-			let x = x.and_then(|_| Some([ends.next()?, ends.next()?]));
-			let y = y.and_then(|_| Some([if counted { 0.0 } else { ends.next()? }, ends.next()?]));
+			let x = x.and_then(|_| read(counted[0]));
+			let y = y.and_then(|_| read(counted[1]));
 			let window = [x, y];
 			if window.iter().flatten().any(|[lo, hi]| lo >= hi) {
 				return Err(wrong.into());

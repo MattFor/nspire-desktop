@@ -2945,7 +2945,8 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
 - While the pointer is near an end of the plot, a box `−∞` or `∞` stands there. A click in it takes the region to the
   end of the numbers. An area without end has no label in the app; TI writes a number such as `-3.318E+28`.
 - A numeric list on the vertical axis alone gives an upright dot plot, its stacks growing to the right, or an upright
-  box plot. TI has a lying histogram for it too; the app greys Histogram there.
+  box plot. Its histogram lies: the bars grow to the right, and the horizontal axis counts. Histogram Scale, Bin
+  Settings and Window / Zoom act on the same axes there, and Window Settings has no `XMin:`.
 - **Add Movable Line** on a dot plot, box plot, histogram or normal probability plot adds a vertical line in the middle
   of the window, with its value beside it (`5.5`). Its variable `m1` is that number, and a drag moves it sideways.
 - **Plot Type** offers what the page's lists can make: a numeric list alone gives a dot plot, box plot, histogram or
@@ -2963,8 +2964,9 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   - Every menu ends with Color.
 - **Add Y Summary List** opens the lists beside the vertical axis: the bars become the sums of the list, with its name on
   the axis. TI has it only with one list, on the horizontal axis. The app greys it on a split page and on a plot of
-  cases, greys lists that are not numeric, and takes the list off with Remove Y Variable. Add X Summary List needs a
-  lying histogram and is grey.
+  cases, greys lists that are not numeric, and takes the list off with Remove Y Variable.
+- **Add X Summary List** does the same for a numeric list on the vertical axis alone: the bars of a lying histogram become
+  sums. Remove X Variable takes them off.
 - **[TI]** A bar chart of sums has the sums and zero in its window, and a tenth of that range at each end. A sum below zero
   hangs from the zero line. Graph Trace writes the sum and its share of the signed total (`5 (58.8%)`). A histogram and
   a pie chart with a sum below zero show only `Invalid Summary Plot data`. A histogram of sums stays a histogram. On its

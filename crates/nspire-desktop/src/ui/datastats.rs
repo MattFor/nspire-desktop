@@ -165,6 +165,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		.as_ref()
 		.and_then(|p| p.plots.first())
 		.is_some_and(|p| p.residual.is_some());
+	let lying = page.as_ref().is_some_and(DataStats::lying);
 	let (lines, fits, squared, plotted) = page
 		.and_then(|p| p.plots.into_iter().next())
 		.map(|p| (p.movables, p.regressions, p.fit_squares, p.plotted))
@@ -229,14 +230,21 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		// Run 9: a split page and a pie chart take no second list.
 		"add-x" => Some((
 			label.to_owned(),
-			!split && !matches!(kind, Some(PlotKind::PieChart | PlotKind::Scatter | PlotKind::XyLine)),
+			!split
+				&& !(sums && lying)
+				&& !matches!(kind, Some(PlotKind::PieChart | PlotKind::Scatter | PlotKind::XyLine)),
 		)),
-		"add-y" => Some((label.to_owned(), !split)),
+		// Run 8: a page with a list or sums on y takes no other there.
+		"add-y" => Some((label.to_owned(), !split && !has[1] && (lying || !sums))),
+		"add-x-summary" | "pick-x-summary" => {
+			let plotted = upright && kind != Some(PlotKind::Case);
+			Some((label.to_owned(), has == [false, true] && plotted))
+		}
 		"add-y-summary" | "pick-y-summary" => {
-			let one = has[0] && !has[1] && !split && kind != Some(PlotKind::Case);
+			let one = has == [true, false] && !split && kind != Some(PlotKind::Case);
 			Some((label.to_owned(), one))
 		}
-		"remove-x" => Some((label.to_owned(), has[0])),
+		"remove-x" => Some((label.to_owned(), has[0] || sums && lying)),
 		"remove-y" => Some((label.to_owned(), has[1] || sums)),
 		"split" => Some((
 			label.to_owned(),
@@ -454,8 +462,8 @@ enum Pick {
 	/// Split Categories by Variable.
 	#[default]
 	Split,
-	/// Add Y Summary List.
-	Summary,
+	/// Add X Summary List (true) or Add Y Summary List.
+	Summary(bool),
 }
 
 #[derive(Default)]
@@ -1304,7 +1312,7 @@ impl DataStatsView {
 	/// Opens the list of variables for `pick`.
 	fn pick_for(&self, pick: Pick) {
 		self.close_popup();
-		let horizontal = matches!(pick, Pick::Axis(true) | Pick::Split);
+		let horizontal = matches!(pick, Pick::Axis(true) | Pick::Summary(true) | Pick::Split);
 		let stored = if pick == Pick::Split {
 			self.stored_lists()
 		} else {
@@ -1328,9 +1336,9 @@ impl DataStatsView {
 						Pick::Split => {
 							return s.page.as_ref().is_some_and(|p| model::split(&stored, p, n).is_some());
 						}
-						Pick::Summary => {
-							let on = x.as_deref().zip(n);
-							return on.is_some_and(|(x, n)| model::summary_plot(&s.columns, x, n, kind).is_some());
+						Pick::Summary(_) => {
+							let on = [x.as_deref(), y.as_deref()];
+							return n.is_some_and(|n| model::summary_plot(&s.columns, on, n, kind).is_some());
 						}
 					}
 					let (x, y) = if horizontal {
@@ -1432,7 +1440,7 @@ impl DataStatsView {
 		match pick {
 			Pick::Axis(horizontal) => self.set_variable(horizontal, name),
 			Pick::Split => self.split(name.as_deref()),
-			Pick::Summary => self.add_sums(choice),
+			Pick::Summary(_) => self.add_sums(choice),
 		}
 	}
 
@@ -1440,9 +1448,10 @@ impl DataStatsView {
 	fn add_sums(&self, list: &str) {
 		let edit = {
 			let s = self.state.borrow();
-			let kind = s.page.as_ref().and_then(DataStats::kind).unwrap_or(PlotKind::Case);
-			let x = s.page.as_ref().and_then(|p| p.x.as_deref());
-			x.and_then(|x| model::summary_plot(&s.columns, x, list, kind))
+			s.page.as_ref().and_then(|p| {
+				let kind = p.kind().unwrap_or(PlotKind::Case);
+				model::summary_plot(&s.columns, [p.x.as_deref(), p.y.as_deref()], list, kind)
+			})
 		};
 		if let Some(edit) = edit {
 			self.step("Add Summary List", vec![edit]);
@@ -1456,8 +1465,9 @@ impl DataStatsView {
 			let mut x = s.page.as_ref().and_then(|p| p.x.clone());
 			let mut y = s.page.as_ref().and_then(|p| p.y.clone());
 			let axis = if horizontal { &mut x } else { &mut y };
-			// Remove Y Variable takes a summary list off.
-			let sums = !horizontal && s.page.as_ref().is_some_and(|p| model::summary(&s.columns, p).is_some());
+			// The Remove of the axis of sums takes the summary list off.
+			let page = s.page.as_ref();
+			let sums = page.is_some_and(|p| p.lying() == horizontal && model::summary(&s.columns, p).is_some());
 			if *axis == name && !sums {
 				return;
 			}
@@ -1495,7 +1505,8 @@ impl DataStatsView {
 			"scale-1" => return self.set_scale(HistogramScale::Percent),
 			"scale-2" => return self.set_scale(HistogramScale::Density),
 			"split" => return self.pick_for(Pick::Split),
-			"add-y-summary" | "pick-y-summary" => return self.pick_for(Pick::Summary),
+			"add-x-summary" | "pick-x-summary" => return self.pick_for(Pick::Summary(true)),
+			"add-y-summary" | "pick-y-summary" => return self.pick_for(Pick::Summary(false)),
 			"unsplit" => return self.split(None),
 			"force-x" => return self.force(true),
 			"force-y" => return self.force(false),
@@ -1545,10 +1556,12 @@ impl DataStatsView {
 		// A plot of sums keeps its summary list while the new plot can show it.
 		let sums = {
 			let s = self.state.borrow();
-			let page = s.page.as_ref();
-			page.and_then(|p| model::summary(&s.columns, p))
-				.zip(page.and_then(|p| p.x.as_deref()))
-				.and_then(|(list, x)| model::summary_plot(&s.columns, x, &list.name, kind))
+			s.page
+				.as_ref()
+				.and_then(|p| {
+					let list = &model::summary(&s.columns, p)?.name;
+					model::summary_plot(&s.columns, [p.x.as_deref(), p.y.as_deref()], list, kind)
+				})
 				.filter(|e| matches!(e, DataStatsEdit::Summary { plot, .. } if plot.kind == kind))
 		};
 		if let Some(edit) = sums {
@@ -2168,11 +2181,11 @@ impl DataStatsView {
 			s.page.as_ref().and_then(|p| {
 				p.kind().filter(|k| *k == PlotKind::Histogram)?;
 				let plot = p.plots.first()?;
-				let values = model::values(&s.columns, p.x.as_deref()?);
-				Some((plot.bins?, plot.scale, plot.normal_pdf.is_some(), values))
+				let values = model::values(&s.columns, p.binned()?);
+				Some((plot.bins?, plot.scale, plot.normal_pdf.is_some(), values, p.lying()))
 			})
 		};
-		let Some(([width, _, alignment], scale, curved, values)) = found else {
+		let Some(([width, _, alignment], scale, curved, values, lying)) = found else {
 			return;
 		};
 		let rows = vec![
@@ -2193,7 +2206,8 @@ impl DataStatsView {
 				bars = model::histogram::sums(bars, &state.columns, page);
 			}
 			drop(state);
-			let (x_range, y_range) = model::histogram::window(&bars, scale).ok_or(small)?;
+			let (along, counts) = model::histogram::window(&bars, scale).ok_or(small)?;
+			let (x_range, y_range) = if lying { (counts, along) } else { (along, counts) };
 			let mut edits = vec![DataStatsEdit::Bins { bins, x_range, y_range }];
 			if curved {
 				let pdf = model::histogram::normal(&values, w, scale).map(|(pdf, _)| pdf);

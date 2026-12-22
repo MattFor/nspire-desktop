@@ -58,7 +58,7 @@ impl ListsView {
 		];
 		let plot = move |v: &[String]| {
 			let name = |i: usize| Some(lists.get(v.get(i)?.parse::<usize>().ok()?)?.name.as_str());
-			model::summary_plot(&lists, name(0)?, name(1)?, PlotKind::Case)
+			model::summary_plot(&lists, [Some(name(0)?), None], name(1)?, PlotKind::Case)
 		};
 		glib::spawn_future_local(async move {
 			let check = {

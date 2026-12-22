@@ -76,6 +76,7 @@ const RESIDUAL_PLOT: Item = Insert("Show Residual Plot", "residual-plot");
 const CONNECT: Item = Insert("Connect Data Points", "connect-points");
 const ADD_X: Item = Insert("Add X Variable", "add-x");
 const ADD_Y: Item = Insert("Add Y Variable", "add-y");
+const ADD_X_SUMS: Item = Insert("Add X Summary List", "add-x-summary");
 const ADD_SUMS: Item = Insert("Add Y Summary List", "add-y-summary");
 const REMOVE_X: Item = Insert("Remove X Variable", "remove-x");
 const REMOVE_Y: Item = Insert("Remove Y Variable", "remove-y");
@@ -133,7 +134,10 @@ pub const fn axis(horizontal: bool) -> &'static [Item] {
 /// The menu of a right click on an axis without one.
 pub const fn empty_axis(horizontal: bool) -> &'static [Item] {
 	if horizontal {
-		&[Insert("Add Variable", "pick-x")]
+		&[
+			Insert("Add Variable", "pick-x"),
+			Insert("Add Summary List", "pick-x-summary"),
+		]
 	} else {
 		&[
 			Insert("Add Variable", "pick-y"),
@@ -162,7 +166,7 @@ pub const MENU: &[Item] = &[
 			ALL_LABELS,
 			Separator,
 			ADD_X,
-			Off("Add X Summary List"),
+			ADD_X_SUMS,
 			REMOVE_X,
 			ADD_Y,
 			ADD_SUMS,

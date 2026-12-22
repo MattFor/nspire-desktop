@@ -956,6 +956,13 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 		normal: None,
 	};
 	let (x, y) = (find(columns, x), find(columns, y));
+	// The histogram of a list on y alone is that of the list on x, lying.
+	if let (PlotKind::Histogram, None, Some(y)) = (kind, x, y.filter(|y| y.is_numeric())) {
+		let mut s = spec(columns, Some(&y.name), None, kind)?;
+		(s.x, s.y) = (s.y, s.x);
+		(s.x_range, s.y_range) = (s.y_range, s.x_range);
+		return Some(s);
+	}
 	// Numbers on y without numbers on x: a dot plot or box plot upright, one for each category.
 	if let Some(y) = y.filter(|y| y.is_numeric())
 		&& x.is_none_or(|x| !x.is_numeric())
@@ -1249,17 +1256,19 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 		.collect()
 }
 
-/// The edit that plots `x` with the sums of the numeric list `list` for bars: a histogram of numbers **[TI]**, a bar
-/// chart of strings, or their pie chart when `kind` asks for one.
-pub fn summary_plot(columns: &[Column], x: &str, list: &str, kind: PlotKind) -> Option<DataStatsEdit> {
-	let kind = match find(columns, Some(x))?.is_numeric() {
+/// The edit that plots the list on x with the sums of the numeric list `list` for bars: a histogram of numbers **[TI]**,
+/// a bar chart of strings, or their pie chart when `kind` asks for one. Numbers on y alone give a lying histogram.
+pub fn summary_plot(columns: &[Column], on: [Option<&str>; 2], list: &str, kind: PlotKind) -> Option<DataStatsEdit> {
+	let on = if on[0].is_some() { [on[0], None] } else { on };
+	let kind = match find(columns, on[0].or(on[1]))?.is_numeric() {
 		true => PlotKind::Histogram,
 		false if kind == PlotKind::PieChart => kind,
 		false => PlotKind::BarChart,
 	};
+	let [x, y] = on.map(|n| n.map(str::to_owned));
 	let page = DataStats {
-		x: Some(x.to_owned()),
-		y: None,
+		x,
+		y,
 		plots: vec![nspire_doc::apps::Plot {
 			plot_type: Some(kind.galileo()),
 			summary: Some(list.to_owned()),
@@ -1283,14 +1292,14 @@ pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
 	let mut s = spec(columns, x.map(|c| c.name.as_str()), y.map(|c| c.name.as_str()), kind)?;
 	// TI picks bins once (when the plot has none) and keeps their width and alignment; the first edge and the
 	// window follow the data.
-	if let (Some(x), PlotKind::Histogram) = (x, s.kind) {
+	if let (Some(list), PlotKind::Histogram) = (find(columns, page.binned()), s.kind) {
 		if let Some([width, _, alignment]) = page.plots.first().and_then(|p| p.bins) {
-			s.bins = equal_bins(&x.numbers().collect::<Vec<_>>(), width, alignment).or(s.bins);
+			s.bins = equal_bins(&list.numbers().collect::<Vec<_>>(), width, alignment).or(s.bins);
 		}
 		// Boundaries that do not fit the data leave the window of TI's own bins.
-		let bars = histogram::of_page(columns, page, x).unwrap_or_default();
-		if let Some((xr, yr)) = histogram::window(&bars, page.scale()) {
-			(s.x_range, s.y_range) = (Some(xr), Some(yr));
+		let bars = histogram::of_page(columns, page, list).unwrap_or_default();
+		if let Some((values, counts)) = histogram::window(&bars, page.scale()) {
+			[s.x_range, s.y_range] = histogram::on_axes(page, [values, counts]).map(Some);
 		}
 	}
 	if let (Some(x), PlotKind::BarChart, Some(list)) = (x, s.kind, summary(columns, page)) {
@@ -1322,8 +1331,15 @@ enum Place {
 /// The window after Zoom - In (`closer`) or Zoom - Out with a press at `from` and a release at `to`, `None` for an axis
 /// that keeps its own. As TI's (0x180be4550, 0x180c12e80 **[TI]**): a click halves or doubles the window and leaves the
 /// value under the pointer where it is; a drag zooms in to its box or shrinks the window into it; a click on an axis
-/// band zooms that axis alone. An axis of counts (`counted`) keeps its foot at 0; a bar chart's zooms from its band only.
-pub fn zoomed(scene: &Scene, kind: PlotKind, from: (f64, f64), to: (f64, f64), closer: bool) -> [Option<[f64; 2]>; 2] {
+/// band zooms that axis alone. An axis of counts (the horizontal one of a `lying` histogram) keeps its foot at 0; a bar
+/// chart's zooms from its band only.
+pub fn zoomed(
+	scene: &Scene,
+	(kind, lying): (PlotKind, bool),
+	from: (f64, f64),
+	to: (f64, f64),
+	closer: bool,
+) -> [Option<[f64; 2]>; 2] {
 	let Some([lo, hi, vlo, vhi, left, right, bottom]) = scene.frame else {
 		return [None, None];
 	};
@@ -1367,9 +1383,9 @@ pub fn zoomed(scene: &Scene, kind: PlotKind, from: (f64, f64), to: (f64, f64), c
 	let usable = |r: &[f64; 2]| r[0] < r[1] && r.iter().all(|v| v.is_finite());
 	[
 		across
-			.then(|| axis([lo, hi], [left, right], [from.0, to.0], false))
+			.then(|| axis([lo, hi], [left, right], [from.0, to.0], lying))
 			.filter(usable),
-		up.then(|| axis([vlo, vhi], [bottom, 0.0], [from.1, to.1], counted))
+		up.then(|| axis([vlo, vhi], [bottom, 0.0], [from.1, to.1], counted && !lying))
 			.filter(usable),
 	]
 }
@@ -1414,14 +1430,16 @@ pub fn layout(
 	let kind = spec.as_ref().map(|s| s.kind);
 	let residual = kind.is_some_and(PlotKind::two_lists)
 		&& page.and_then(|p| p.plots.first()).is_some_and(|p| p.residual.is_some());
+	let lying = page.is_some_and(DataStats::lying);
 	let foot = match (x, kind) {
+		(None, _) if lying => BAND_X,
 		(None, _) | (_, Some(PlotKind::PieChart)) => BAND,
 		(_, Some(k)) if k.chart() || upright => BAND_CATEGORIES,
 		_ => BAND_X,
 	};
 	let bottom = height - foot * unit;
 	let sums = page.and_then(|p| summary(columns, p));
-	// What a vertical axis of cases counts; sums need no whole marks.
+	// What an axis of cases counts; sums need no whole marks.
 	let scale = match kind {
 		Some(PlotKind::Histogram) => Some(page.map(DataStats::scale).unwrap_or_default()),
 		Some(PlotKind::BarChart) => Some(HistogramScale::Frequency),
@@ -1439,7 +1457,7 @@ pub fn layout(
 		) => spec
 			.as_ref()
 			.and_then(|s| s.y_range)
-			.map_or(BAND, |range| label_band(range, bottom / unit, scale)),
+			.map_or(BAND, |range| label_band(range, bottom / unit, scale.filter(|_| !lying))),
 		_ if upright => spec
 			.as_ref()
 			.and_then(|s| s.y_range)
@@ -1478,6 +1496,24 @@ pub fn layout(
 	let Some(spec) = spec else {
 		return s;
 	};
+	let counted = |s: HistogramScale| s.name().to_owned();
+	let counted = scale.map(counted).or(sums.map(|l| l.name.clone()));
+	if let (Some(page), Some(y), Some([lo, hi]), Some([vlo, vhi])) =
+		(page.filter(|_| lying), y, spec.x_range, spec.y_range)
+	{
+		horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit, scale);
+		vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, None);
+		s.x_caption = counted;
+		s.frame = Some([lo, hi, vlo, vhi, left, width, bottom]);
+		let px = |v: f64| left + (v - lo) / (hi - lo) * (width - left);
+		let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
+		let middle = ((left + width) / 2.0, bottom / 2.0);
+		histogram_bars(&mut s, columns, page, y, middle, |b, cases| {
+			let foot = px(0.0).max(left);
+			[foot, py(b.hi), (px(cases) - foot).max(0.0), py(b.lo) - py(b.hi)]
+		});
+		return s;
+	}
 	let extended = page.and_then(|p| p.plots.first()).is_some_and(|p| p.extended);
 	let boxes = (spec.kind == PlotKind::Box).then_some(extended);
 	if let (true, Some(y), Some([lo, hi])) = (upright, y, spec.y_range) {
@@ -1525,17 +1561,14 @@ pub fn layout(
 		return s;
 	};
 	let px = |v: f64| left + (v - lo) / (hi - lo) * (width - left);
-	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit);
+	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit, None);
 	let two = spec.kind.two_lists();
 	// The vertical scale of a histogram, normal probability plot or scatter plot.
 	let [vlo, vhi] = spec.y_range.unwrap_or([0.0, 1.0]);
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
 	if matches!(spec.kind, PlotKind::Histogram | PlotKind::NormalProbability) || two {
 		match spec.kind {
-			PlotKind::Histogram => {
-				let name = |s: HistogramScale| s.name().to_owned();
-				s.y_caption = scale.map(name).or(sums.map(|l| l.name.clone()));
-			}
+			PlotKind::Histogram => s.y_caption = counted,
 			PlotKind::NormalProbability => s.y_caption = Some("Expected z".into()),
 			_ => {}
 		}
@@ -1668,25 +1701,13 @@ pub fn layout(
 				return s;
 			};
 			let scale = page.scale();
-			let bars = match histogram::of_page(columns, page, x) {
-				Ok(bars) if sums.is_none() || bars.iter().all(|b| b.cases >= 0.0) => bars,
-				// TI writes the reason in the plot's place.
-				refused => {
-					let why = refused.err().unwrap_or(INVALID_SUMS);
-					s.anchored
-						.push((why.into(), (left + width) / 2.0, bottom / 2.0, 0.5, 0.5));
-					return s;
-				}
-			};
-			let total = histogram::total(&bars);
-			for b in bars.iter().filter(|b| b.cases != 0.0) {
-				let (x0, x1) = (px(b.lo), px(b.hi));
-				let (top, foot) = (py(histogram::height(scale, b, total)), py(0.0).min(bottom));
-				let (top, foot) = (top.min(foot), top.max(foot));
-				s.rects.push((x0, top, x1 - x0, foot - top, CATEGORY_COLOURS[0]));
-				let inside = |it: &Item| matches!(it, Item::Num(v) if (b.lo..b.hi).contains(v));
-				let rows = x.items.iter().enumerate().filter(|c| inside(c.1));
-				s.cases.bars.push(rows.map(|c| c.0).collect());
+			let middle = ((left + width) / 2.0, bottom / 2.0);
+			let drawn = histogram_bars(&mut s, columns, page, x, middle, |b, cases| {
+				let (top, foot) = (py(cases), py(0.0).min(bottom));
+				[px(b.lo), top.min(foot), px(b.hi) - px(b.lo), (foot - top).abs()]
+			});
+			if !drawn {
+				return s;
 			}
 			let plot = page.plots.first();
 			let curve = plot
@@ -1854,10 +1875,19 @@ fn rows(
 	}
 }
 
-/// The horizontal axis: its line, grid lines and long marks at the labels, short marks between them.
-fn horizontal_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bottom: f64, unit: f64) {
+/// The horizontal axis: its line, grid lines and long marks at the labels, short marks between them (`scale`: what an
+/// axis of cases counts).
+fn horizontal_axis(
+	s: &mut Scene,
+	[lo, hi]: [f64; 2],
+	left: f64,
+	width: f64,
+	bottom: f64,
+	unit: f64,
+	scale: Option<HistogramScale>,
+) {
 	s.axes.push((left, bottom + 0.5, width, bottom + 0.5));
-	for (t, text) in marks(lo, hi, (width - left) / unit, true, false) {
+	for (t, text) in scale_marks([lo, hi], (width - left) / unit, true, scale) {
 		let x = (left + (t - lo) / (hi - lo) * (width - left)).round() + 0.5;
 		let long = !text.is_empty();
 		if long {
@@ -1869,9 +1899,9 @@ fn horizontal_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bot
 	}
 }
 
-/// The marks of a vertical axis `length` handheld pixels long: whole numbers for `scale`'s cases, `%` for its percent.
-fn vertical_marks([lo, hi]: [f64; 2], length: f64, scale: Option<HistogramScale>) -> Vec<(f64, String)> {
-	let mut out = marks(lo, hi, length, false, scale == Some(HistogramScale::Frequency));
+/// The marks of an axis `length` handheld pixels long: whole numbers for `scale`'s cases, `%` for its percent.
+fn scale_marks([lo, hi]: [f64; 2], length: f64, horizontal: bool, scale: Option<HistogramScale>) -> Vec<(f64, String)> {
+	let mut out = marks(lo, hi, length, horizontal, scale == Some(HistogramScale::Frequency));
 	if scale == Some(HistogramScale::Percent) {
 		for (_, text) in out.iter_mut().filter(|m| !m.1.is_empty()) {
 			text.push('%');
@@ -1896,7 +1926,7 @@ fn label_width(text: &str) -> f64 {
 /// TI's band beside a vertical axis: 32 handheld pixels and its widest label.
 fn label_band(range: [f64; 2], length: f64, scale: Option<HistogramScale>) -> f64 {
 	// Labels that would push the plot off the page are cut.
-	let widest = vertical_marks(range, length, scale)
+	let widest = scale_marks(range, length, false, scale)
 		.iter()
 		.map(|m| label_width(&m.1))
 		.fold(DIGIT, f64::max);
@@ -1915,7 +1945,7 @@ fn vertical_axis(
 	scale: Option<HistogramScale>,
 ) {
 	s.axes.push((left - 0.5, top, left - 0.5, bottom));
-	for (t, text) in vertical_marks([lo, hi], (bottom - top) / unit, scale) {
+	for (t, text) in scale_marks([lo, hi], (bottom - top) / unit, false, scale) {
 		let y = (bottom - (t - lo) / (hi - lo) * (bottom - top)).round() + 0.5;
 		let long = !text.is_empty();
 		if long {
@@ -2090,7 +2120,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 	if !(hi > lo && vhi > vlo && width > left && bottom > 0.0) {
 		return s;
 	}
-	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit);
+	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit, None);
 	vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, None);
 	let px = |x: f64| left + (x - lo) / (hi - lo) * (width - left);
 	let py = |y: f64| (bottom - (y - vlo) / (vhi - vlo) * bottom).clamp(0.0, bottom);
@@ -2309,6 +2339,36 @@ fn count_labels(s: &mut Scene, x: &Column, sums: Option<&Column>, order: &[usize
 			s.anchored.push((percent, x, y, 0.5, 0.5));
 		}
 	}
+}
+
+/// The bars of the page's histogram of `list`, each where `place` puts one of that height, or in the plot's `middle`
+/// TI's reason why there are none. Whether they are drawn.
+fn histogram_bars(
+	s: &mut Scene,
+	columns: &[Column],
+	page: &DataStats,
+	list: &Column,
+	middle: (f64, f64),
+	place: impl Fn(&histogram::Bin, f64) -> [f64; 4],
+) -> bool {
+	let sums = summary(columns, page).is_some();
+	let bars = match histogram::of_page(columns, page, list) {
+		Ok(bars) if !sums || bars.iter().all(|b| b.cases >= 0.0) => bars,
+		refused => {
+			let why = refused.err().unwrap_or(INVALID_SUMS);
+			s.anchored.push((why.into(), middle.0, middle.1, 0.5, 0.5));
+			return false;
+		}
+	};
+	let total = histogram::total(&bars);
+	for b in bars.iter().filter(|b| b.cases != 0.0) {
+		let [x, y, w, h] = place(b, histogram::height(page.scale(), b, total));
+		s.rects.push((x, y, w, h, CATEGORY_COLOURS[0]));
+		let inside = |it: &Item| matches!(it, Item::Num(v) if (b.lo..b.hi).contains(v));
+		let rows = list.items.iter().enumerate().filter(|c| inside(c.1));
+		s.cases.bars.push(rows.map(|c| c.0).collect());
+	}
+	true
 }
 
 /// A string list on x (run 4): a dot chart stacks a dot per case over its category, a bar chart draws the counts,
@@ -3021,6 +3081,85 @@ mod tests {
 		assert_eq!(pie.anchored.len(), 7);
 	}
 
+	/// TI's page of `a1` on y alone: the bars of its histogram lie, the horizontal axis counts, and Add X Summary List
+	/// makes them sums.
+	#[test]
+	fn the_histogram_of_a_list_on_y_lies() {
+		let list = |name: &str, value: &str| Variable::new(name, VarKind::List, value);
+		let cols = columns(&[list("a1", "{1,2,2,3,3,3,4,5,10}"), list("b1", "{2,4,4,6,8,9,12,13,15}")]);
+		let bins = Some([1.0, 1.0, 0.0]);
+		let plan = spec(&cols, None, Some("a1"), PlotKind::Histogram).expect("a histogram");
+		assert!(plan.x.is_none() && plan.y.is_some() && plan.bins == bins);
+		let counts = Some([0.0, 1.15 * 3.0]);
+		assert_eq!((plan.x_range, plan.y_range), (counts, Some([0.5, 12.5])));
+		let mut page = DataStats {
+			x: None,
+			y: Some("a1".into()),
+			plots: vec![nspire_doc::apps::Plot {
+				plot_type: Some(PlotKind::Histogram.galileo()),
+				bins,
+				..nspire_doc::apps::Plot::default()
+			}],
+			nominal: [false; 2],
+			split: None,
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		let draw = |page: &DataStats| layout(&cols, Some(page), &[], None, 318.0, 212.0);
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+		let s = draw(&page);
+		assert_eq!(s.x_caption.as_deref(), Some("Frequency"));
+		assert_eq!(s.y_caption.as_deref(), Some("a1"));
+		let marks: Vec<&str> = s.texts.iter().map(|t| t.0.as_str()).collect();
+		assert_eq!(marks, ["0", "1", "2", "3"]);
+		let marks: Vec<&str> = s.y_texts.iter().map(|t| t.0.as_str()).collect();
+		assert_eq!(marks, ["2", "5", "8", "11"]);
+		// From 1 up: one case, two, three; 170 pixels for 12, and 270 for 3.45 from the axis at 48.
+		let bar = |n: f64, cases: f64| {
+			(
+				48.0,
+				170.0 - (n + 0.5) / 12.0 * 170.0,
+				cases / 3.45 * 270.0,
+				170.0 / 12.0,
+			)
+		};
+		assert_eq!(s.rects.len(), 6);
+		for (r, (n, cases)) in s.rects.iter().zip([(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)]) {
+			let want = bar(n, cases);
+			assert!(
+				near(r.0, want.0) && near(r.1, want.1) && near(r.2, want.2) && near(r.3, want.3),
+				"{r:?} {want:?}"
+			);
+		}
+		assert_eq!(s.cases.bars[2], [3, 4, 5]);
+		// Percent and Zoom - Data turn the same axes round.
+		page.plots[0].scale = HistogramScale::Percent;
+		let s = draw(&page);
+		assert_eq!(s.x_caption.as_deref(), Some("Percent"));
+		assert!(s.texts.iter().all(|t| t.0.ends_with('%')) && !s.y_texts.iter().any(|t| t.0.contains('%')));
+		let edit = zoom_data(&cols, &page);
+		let Some(DataStatsEdit::Bins { x_range, y_range, .. }) = edit else {
+			panic!("{edit:?}");
+		};
+		assert!(near(x_range[1], 115.0 / 3.0) && y_range == [0.5, 12.5]);
+		page.plots[0].scale = HistogramScale::Frequency;
+		// The sums of b1.
+		let edit = summary_plot(&cols, [None, Some("a1")], "b1", PlotKind::Dot);
+		let Some(DataStatsEdit::Summary { plot, list }) = edit else {
+			panic!("{edit:?}");
+		};
+		assert_eq!((plot.kind, list.as_str()), (PlotKind::Histogram, "b1"));
+		assert_eq!(
+			(plot.x_range, plot.y_range),
+			(Some([0.0, 1.15 * 23.0]), Some([0.5, 12.5]))
+		);
+		page.plots[0].summary = Some("b1".into());
+		let s = draw(&page);
+		assert_eq!(s.x_caption.as_deref(), Some("b1"));
+		assert!(near(s.rects[2].2, 23.0 / 26.45 * 270.0));
+		assert_eq!(stops(&s, &cols, &page, 1.0).0[2].label, "[3.000, 4.000) b1 = 23");
+	}
+
 	#[test]
 	fn a_wrong_entry_is_named_in_tis_words() {
 		assert_eq!(function_body("2x+"), Err("Syntax error".to_owned()));
@@ -3042,7 +3181,7 @@ mod tests {
 			list("ones", "{1,2,3,4,5}"),
 			list("counts", "{3,5,2,2.5,−4}"),
 		]);
-		let plot = |x: &str, l: &str, kind| match summary_plot(&cols, x, l, kind) {
+		let plot = |x: &str, l: &str, kind| match summary_plot(&cols, [Some(x), None], l, kind) {
 			Some(DataStatsEdit::Summary { plot, list }) => Some((plot, list)),
 			_ => None,
 		};
@@ -3206,12 +3345,6 @@ mod tests {
 		assert!(number("√(4)/3").is_some_and(|v| (v - 2.0 / 3.0).abs() < 1e-9));
 	}
 
-	#[test]
-	fn a_wrong_entry_is_named_in_tis_words() {
-		assert_eq!(function_body("2x+"), Err("Syntax error".to_owned()));
-		assert_eq!(function_body("abs(x"), Err("Missing )".to_owned()));
-	}
-
 	/// Two lists with 2500 different names have 6.25 million pairs: only those with a case are drawn.
 	#[test]
 	fn long_split_charts_stay_small() {
@@ -3357,7 +3490,7 @@ mod tests {
 			frame: Some([0.0, 14.0, 0.0, 3.0, 40.0, 320.0, 170.0]),
 			..Scene::default()
 		};
-		let zoom = |from, to, closer| zoomed(&scene, PlotKind::Histogram, from, to, closer);
+		let zoom = |from, to, closer| zoomed(&scene, (PlotKind::Histogram, false), from, to, closer);
 		assert_eq!(
 			zoom((180.0, 85.0), (180.0, 85.0), true),
 			[Some([3.5, 10.5]), Some([0.0, 1.5])]
@@ -3368,7 +3501,11 @@ mod tests {
 		);
 		assert_eq!(zoom((60.0, 200.0), (60.0, 200.0), true), [Some([0.5, 7.5]), None]);
 		assert_eq!(zoom((10.0, 85.0), (10.0, 85.0), true), [None, Some([0.0, 1.5])]);
-		let points = |from, to, closer| zoomed(&scene, PlotKind::Scatter, from, to, closer);
+		// The horizontal axis of a lying one counts.
+		let at = (180.0, 85.0);
+		let lying = zoomed(&scene, (PlotKind::Histogram, true), at, at, true);
+		assert_eq!(lying, [Some([0.0, 7.0]), Some([0.75, 2.25])]);
+		let points = |from, to, closer| zoomed(&scene, (PlotKind::Scatter, false), from, to, closer);
 		assert_eq!(
 			points((60.0, 170.0), (180.0, 85.0), true),
 			[Some([1.0, 7.0]), Some([0.0, 1.5])]
@@ -3380,7 +3517,13 @@ mod tests {
 		// A box without a width leaves its axis; a page without a scale does nothing.
 		assert_eq!(points((60.0, 170.0), (60.0, 85.0), true), [None, Some([0.0, 1.5])]);
 		assert_eq!(
-			zoomed(&Scene::default(), PlotKind::Scatter, (0.0, 0.0), (0.0, 0.0), true),
+			zoomed(
+				&Scene::default(),
+				(PlotKind::Scatter, false),
+				(0.0, 0.0),
+				(0.0, 0.0),
+				true
+			),
 			[None, None]
 		);
 	}

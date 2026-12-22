@@ -53,7 +53,21 @@ impl DataStats {
 			.filter(|c| !c.is_empty())
 	}
 
-	/// What a histogram's vertical axis counts.
+	/// Whether the page is a histogram of the list on y: its bars lie, and the horizontal axis counts **[TI]**.
+	pub fn lying(&self) -> bool {
+		self.x.is_none() && self.y.is_some() && self.kind() == Some(PlotKind::Histogram)
+	}
+
+	/// The list a histogram counts.
+	pub fn binned(&self) -> Option<&str> {
+		if self.lying() {
+			self.y.as_deref()
+		} else {
+			self.x.as_deref()
+		}
+	}
+
+	/// What a histogram's axis of bars counts.
 	pub fn scale(&self) -> HistogramScale {
 		self.plots.first().map(|p| p.scale).unwrap_or_default()
 	}
@@ -622,7 +636,7 @@ pub enum DataStatsEdit {
 	/// Lists & Spreadsheet's Summary Plot: a histogram, bar chart or pie chart whose bars are the sums of a numeric
 	/// list.
 	Summary {
-		/// The list on x, with the bins and the window of the sums.
+		/// The list on x, or for a lying histogram on y, with the bins and the window of the sums.
 		plot: PlotSpec,
 		/// The summary list.
 		list: String,
@@ -1288,7 +1302,11 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					.filter(|t| crate::sym::valid_name(t)),
 				scale: ns
 					.children(g, "DG_AXIS")
-					.find(|a| a.attr("Orientation").as_deref() == Some("vertical"))
+					.find(|a| {
+						let lies = ns.child(p, "Histogram").and_then(|h| ns.text(h, "Orientation"));
+						let lies = lies.is_some_and(|t| t.trim() == "0");
+						a.attr("Orientation").as_deref() == Some(if lies { "horizontal" } else { "vertical" })
+					})
 					.and_then(|a| ns.text(a, "ScaleMode"))
 					.and_then(|t| HistogramScale::ALL.get(t.trim().parse::<usize>().ok()?).copied())
 					.unwrap_or_default(),
@@ -1739,9 +1757,9 @@ fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error
 	Ok(())
 }
 
-fn histogram(ns: &Ns, [width, edge, alignment]: [f64; 3]) -> Element {
+fn histogram(ns: &Ns, [width, edge, alignment]: [f64; 3], lying: bool) -> Element {
 	Element::new(&ns.name("Histogram"))
-		.child_with(ns.text_element("Orientation", "1"))
+		.child_with(ns.text_element("Orientation", if lying { "0" } else { "1" }))
 		.child_with(ns.text_element("BinWidth", &dg_number(width)))
 		.child_with(ns.text_element("BinEdge", &dg_number(edge)))
 		.child_with(ns.text_element("BinAlignment", &dg_number(alignment)))
@@ -1754,7 +1772,10 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 		PlotKind::Case => spec.x.is_none() && spec.y.is_none(),
 		// Numbers on one axis; categories on the other split them.
 		PlotKind::Dot | PlotKind::Box => numeric(&spec.x) != numeric(&spec.y),
-		PlotKind::Histogram => numeric(&spec.x) && spec.y.is_none() && spec.bins.is_some(),
+		PlotKind::Histogram => {
+			let one = [(&spec.x, &spec.y), (&spec.y, &spec.x)];
+			one.iter().any(|(list, other)| numeric(list) && other.is_none()) && spec.bins.is_some()
+		}
 		PlotKind::NormalProbability => numeric(&spec.x) && spec.y.is_none() && spec.normal.is_some(),
 		PlotKind::Scatter | PlotKind::XyLine => numeric(&spec.x) && numeric(&spec.y),
 		PlotKind::DotChart | PlotKind::BarChart | PlotKind::PieChart => {
@@ -2028,17 +2049,25 @@ fn histogram_of<'a>(w: &'a mut Element, ns: &Ns) -> Result<&'a mut Element, Erro
 		.ok_or_else(|| invalid("this page shows no histogram"))
 }
 
-/// Histogram Scale: the vertical axis's `ScaleMode`s, title and range (run 9).
-fn set_scale(w: &mut Element, ns: &Ns, scale: HistogramScale, top: f64) -> Result<(), Error> {
-	histogram_of(w, ns)?;
-	set_window(w, ns, [None, Some([0.0, top])])?;
-	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
-	let axis = graph
+/// The axis that counts the bars: the vertical one, or the horizontal one of a lying histogram.
+fn count_axis<'a>(graph: &'a mut Element, ns: &Ns, lying: bool) -> Result<&'a mut Element, Error> {
+	let side = if lying { "horizontal" } else { "vertical" };
+	graph
 		.children
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
-		.find(|e| ns.is(e, "DG_AXIS") && e.attr("Orientation").as_deref() == Some("vertical"))
-		.ok_or_else(|| structure("Data & Statistics page without its vertical axis"))?;
+		.find(|e| ns.is(e, "DG_AXIS") && e.attr("Orientation").as_deref() == Some(side))
+		.ok_or_else(|| structure("Data & Statistics page without its two axes"))
+}
+
+/// Histogram Scale: the `ScaleMode`s, title and range of the axis that counts (run 9).
+fn set_scale(w: &mut Element, ns: &Ns, scale: HistogramScale, top: f64) -> Result<(), Error> {
+	histogram_of(w, ns)?;
+	let lying = read(w, ns).lying();
+	let bars = Some([0.0, top]);
+	set_window(w, ns, if lying { [bars, None] } else { [None, bars] })?;
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	let axis = count_axis(graph, ns, lying)?;
 	let mode = (scale as usize).to_string();
 	put(axis, ns, "TicsEnabled", "1", &["FrequencyAxis"]);
 	for (local, after) in [
@@ -2151,10 +2180,10 @@ fn add_source(root: &mut Element, ns: &Ns, v: &AxisVar) -> Result<(), Error> {
 	Ok(())
 }
 
-/// Plots `plot` with the sums of `list` for bars, as [`DataStatsEdit::Summary`]: TI's plot of the list on x with the
-/// summary list on the vertical axis.
+/// Plots `plot` with the sums of `list` for bars, as [`DataStatsEdit::Summary`]: TI's plot of the list on one axis with
+/// the summary list on the other.
 fn summary_page(w: &mut Element, ns: &Ns, plot: PlotSpec, list: &str) -> Result<(), Error> {
-	let kind = plot.kind;
+	let (kind, lying) = (plot.kind, plot.x.is_none());
 	if !matches!(kind, PlotKind::Histogram | PlotKind::BarChart | PlotKind::PieChart) || !crate::sym::valid_name(list) {
 		return Err(invalid("a summary list needs a histogram, a bar chart or a pie chart"));
 	}
@@ -2164,18 +2193,14 @@ fn summary_page(w: &mut Element, ns: &Ns, plot: PlotSpec, list: &str) -> Result<
 	let categories = Vec::new();
 	add_source(root, ns, &AxisVar { name, categories })?;
 	let graph = need(root, ns, "DG_GRAPH")?;
-	let attr = attr_element(ns, "AddFreqAttr", list, ("2", "YAxis"), ("3", "FrequencyNumeric"));
-	insert(graph, ns, attr, &["right", "XAttr"]);
+	let place = if lying { ("1", "XAxis") } else { ("2", "YAxis") };
+	let attr = attr_element(ns, "AddFreqAttr", list, place, ("3", "FrequencyNumeric"));
+	insert(graph, ns, attr, &["right", "XAttr", "YAttr"]);
 	put(need(graph, ns, "DG_PLOT")?, ns, "FreqAttr", list, &["Caption"]);
 	if kind == PlotKind::PieChart {
 		return Ok(());
 	}
-	let axis = graph
-		.children
-		.iter_mut()
-		.filter_map(Node::as_element_mut)
-		.find(|e| ns.is(e, "DG_AXIS") && e.attr("Orientation").as_deref() == Some("vertical"))
-		.ok_or_else(|| structure("Data & Statistics page without its vertical axis"))?;
+	let axis = count_axis(graph, ns, lying)?;
 	put(axis, ns, "ScaleMode", "3", &["TicsEnabled"]);
 	put(axis, ns, "ScaleMode2", "3", &["ScaleMode"]);
 	put(axis, ns, "ScaleMode3", "5", &["ScaleMode2"]);
@@ -2222,14 +2247,16 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		insert(graph, ns, e, &["right", "XAttr"]);
 	}
 	let kind = spec.kind;
+	// A histogram of the list on y: its horizontal axis counts.
+	let lying = alone && kind == PlotKind::Histogram;
 	// TI's axis band is a pixel higher under category names.
 	let bottom = match (&spec.x, categorical) {
-		(None, _) => "192",
+		(None, _) if !lying => "192",
 		(Some(_), true) => "171",
-		(Some(_), false) => "170",
+		_ => "170",
 	};
 	let band = match (upright, alone) {
-		(_, true) => 40,
+		(_, true) if !lying => 40,
 		(true, _) => 48,
 		_ => kind.band(spec.y.is_some()),
 	};
@@ -2250,6 +2277,8 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	if ns.text(plot, "FreqAttr").is_some_and(|t| !t.trim().is_empty()) {
 		put(plot, ns, "FreqAttr", " ", &[]);
 	}
+	// TI leaves the plot's vertical range when a lying histogram gets a summary list.
+	let lay = lying && ns.child(plot, "Histogram").is_some();
 	let ty = need(plot, ns, "PlotType")?;
 	ty.set_attr("galileoType", &kind.galileo().to_string());
 	// TI leaves `>` unescaped here.
@@ -2263,12 +2292,12 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	let sorted = kind == PlotKind::Box && spec.y.is_some() && !alone;
 	put(plot, ns, "sortOrder", if sorted { "1" } else { "0" }, &["right"]);
 	// A scatter plot leaves them (TI keeps the new page's 0 to 1).
-	if let (false, [h, v]) = (kind.two_lists() || alone, shown.as_slice()) {
+	if let (false, [h, v]) = (kind.two_lists() || alone && !lying, shown.as_slice()) {
 		if matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some() {
 			put(plot, ns, "MinWorldX", &h[0], &["sortOrder"]);
 			put(plot, ns, "MaxWorldX", &h[1], &["MinWorldX"]);
 		}
-		if spec.y.is_some() {
+		if spec.y.is_some() && !lay {
 			put(plot, ns, "MinWorldY", &v[0], &["MaxWorldX"]);
 			put(plot, ns, "MaxWorldY", &v[1], &["MinWorldY"]);
 		}
@@ -2313,7 +2342,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	}
 	let extra = match kind {
 		PlotKind::Box => Some(ns.text_element("WhiskerType", "1")),
-		PlotKind::Histogram => spec.bins.map(|b| histogram(ns, b)),
+		PlotKind::Histogram => spec.bins.map(|b| histogram(ns, b, lying)),
 		PlotKind::NormalProbability => spec.normal.map(|[m, s]| normal_line(ns, m, s)),
 		_ => None,
 	};
@@ -2359,20 +2388,34 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	put(h, ns, "WorldMin", &dg_number(x_range[0]), &["AxisMax"]);
 	put(h, ns, "WorldMax", &dg_number(x_range[1]), &["WorldMin"]);
 	let numeric_x = spec.x.is_some() && !categorical;
+	let flag = |on: bool| if on { "1" } else { "0" };
+	put(h, ns, "TicsEnabled", flag(numeric_x || lying), &["FrequencyAxis"]);
+	let modes = match (numeric_x, lying) {
+		(true, _) => ["3", "3", "5"],
+		(_, true) => ["0", "0", "0"],
+		_ => ["3", "3", "3"],
+	};
+	put(h, ns, "ScaleMode", modes[0], &["TicsEnabled"]);
+	put(h, ns, "ScaleMode2", modes[1], &["ScaleMode"]);
+	put(h, ns, "ScaleMode3", modes[2], &["ScaleMode2"]);
 	put(
 		h,
 		ns,
-		"TicsEnabled",
-		if numeric_x { "1" } else { "0" },
-		&["FrequencyAxis"],
+		"LockedZero",
+		flag(lying || alone && kind == PlotKind::Box),
+		&["WorldMax"],
 	);
-	put(h, ns, "ScaleMode3", if numeric_x { "5" } else { "3" }, &["ScaleMode2"]);
-	let flag = |on: bool| if on { "1" } else { "0" };
-	put(h, ns, "LockedZero", flag(alone && kind == PlotKind::Box), &["WorldMax"]);
-	put(h, ns, "FrequencyAxis", flag(upright && !alone), &["LockedZero"]);
+	put(
+		h,
+		ns,
+		"FrequencyAxis",
+		flag(lying || upright && !alone),
+		&["LockedZero"],
+	);
 	remove(h, ns, "AxisCell");
 	match &spec.x {
 		Some(x) => put(h, ns, "Label", &x.name, &["LabelMode"]),
+		None if lying => put(h, ns, "Label", "Frequency", &["LabelMode"]),
 		None => remove(h, ns, "Label"),
 	}
 	put(v, ns, "bottom", bottom, &["top"]);
@@ -2383,10 +2426,12 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	let locked = !upright && matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::BarChart);
 	put(v, ns, "LockedZero", if locked { "1" } else { "0" }, &["WorldMax"]);
 	// A split dot plot stacks counts; a split box plot does not.
-	let frequency = matches!(
-		kind,
-		PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
-	) || (spec.y.is_some() && !upright && kind == PlotKind::Dot);
+	let frequency = !lying
+		&& matches!(
+			kind,
+			PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
+		)
+		|| (spec.y.is_some() && !upright && kind == PlotKind::Dot);
 	put(
 		v,
 		ns,
@@ -2401,7 +2446,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		|| upright;
 	put(v, ns, "TicsEnabled", if ticks { "1" } else { "0" }, &["FrequencyAxis"]);
 	let modes = match kind {
-		PlotKind::Histogram | PlotKind::BarChart => ["0", "0", "0"],
+		PlotKind::Histogram | PlotKind::BarChart if !lying => ["0", "0", "0"],
 		PlotKind::NormalProbability => ["3", "4", "4"],
 		PlotKind::Scatter | PlotKind::XyLine => ["3", "3", "5"],
 		_ if upright => ["3", "3", "5"],
@@ -2411,7 +2456,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	put(v, ns, "ScaleMode2", modes[1], &["ScaleMode"]);
 	put(v, ns, "ScaleMode3", modes[2], &["ScaleMode2"]);
 	let label = match (&spec.y, kind) {
-		(_, PlotKind::Histogram | PlotKind::BarChart) => Some("Frequency"),
+		(_, PlotKind::Histogram | PlotKind::BarChart) if !lying => Some("Frequency"),
 		(Some(y), _) => Some(y.name.as_str()),
 		_ => None,
 	};
@@ -2528,6 +2573,49 @@ mod tests {
 			let theirs = dg_widget(&widget(alone[to])).replace("9999997E-00002", "9999996E-00002");
 			assert_eq!(dg_widget(&w), theirs);
 		}
+		// Its histogram lies, and Add X Summary List makes its bars sums; TI's 1.15 × 3 and 1.15 × 23 are a digit lower.
+		let lying = |top: f64| PlotSpec {
+			x: None,
+			y: num("a1"),
+			kind: PlotKind::Histogram,
+			x_range: Some([0.0, top]),
+			y_range: Some([0.5, 12.5]),
+			bins: Some([1.0, 1.0, 0.0]),
+			normal: None,
+		};
+		let theirs = |xml: &str| {
+			dg_widget(&widget(xml))
+				.replace("3.449999999999999E+00000", &dg_number(1.15 * 3.0))
+				.replace("2.644999999999999E+00001", &dg_number(1.15 * 23.0))
+		};
+		let mut w = widget(alone[1]);
+		apply(&mut w, &ns, DataStatsEdit::Plot(lying(1.15 * 3.0))).expect("lying histogram");
+		assert_eq!(dg_widget(&w), theirs(include_str!("../../tests/datastats/ti-123.xml")));
+		let page = read(&w, &ns);
+		assert!(page.lying() && page.binned() == Some("a1"));
+		let mut percent = w.clone();
+		apply(&mut percent, &ns, DataStatsEdit::Scale(HistogramScale::Percent, 40.0)).expect("scale");
+		let page = read(&percent, &ns);
+		assert_eq!(
+			(page.scale(), page.range(true)),
+			(HistogramScale::Percent, Some([0.0, 40.0]))
+		);
+		assert_eq!(page.range(false), Some([0.5, 12.5]));
+		let plot = lying(1.15 * 23.0);
+		let list = "b1".to_owned();
+		apply(&mut w, &ns, DataStatsEdit::Summary { plot, list }).expect("sums");
+		assert_eq!(dg_widget(&w), theirs(include_str!("../../tests/datastats/ti-124.xml")));
+		assert_eq!(read(&w, &ns).plots[0].summary.as_deref(), Some("b1"));
+		// Another plot of the list stands again.
+		let dot = PlotSpec {
+			kind: PlotKind::Dot,
+			bins: None,
+			x_range: None,
+			..lying(1.0)
+		};
+		apply(&mut w, &ns, DataStatsEdit::Plot(dot)).expect("dot plot");
+		let xml = dg_widget(&w);
+		assert!(!xml.contains("AddFreqAttr") && !xml.contains(">Frequency<"), "{xml}");
 		// Run 3: a scatter plot of a1 and b1 and the same plot as an X-Y line plot.
 		let scatter = PlotSpec {
 			x: num("a1"),

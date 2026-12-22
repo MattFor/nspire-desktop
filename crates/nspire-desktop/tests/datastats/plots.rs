@@ -28,6 +28,7 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_many_labels", editor_datastats_many_labels),
 	("editor_datastats_tools", editor_datastats_tools),
 	("editor_datastats_summary_list", editor_datastats_summary_list),
+	("editor_datastats_lying_histogram", editor_datastats_lying_histogram),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -854,7 +855,7 @@ pub fn editor_datastats_vertical_list(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Escape"])?;
 	let on = p.on();
 	check(
-		on.iter().any(|l| l == "Box Plot") && !on.iter().any(|l| l == "Histogram" || l == "Add Movable Line"),
+		on.iter().any(|l| l == "Box Plot") && !on.iter().any(|l| l == "Add Movable Line"),
 		|| format!("{on:?}"),
 	)?;
 	p.menu("box-plot")?;
@@ -1057,6 +1058,60 @@ pub fn editor_datastats_summary_list(c: &Ctx) -> Result<(), String> {
 	p.menu("remove-y")?;
 	c.wait("no sums", || {
 		sums().is_none() && p.page().is_ok_and(|d| d.x.as_deref() == Some("a1"))
+	})?;
+	p.close()
+}
+
+/// A list on y alone: its histogram lies, Bin Settings and Histogram Scale take the right axes, Add X Summary List
+/// makes the bars sums, and Remove X Variable takes them off.
+pub fn editor_datastats_lying_histogram(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,2,3,3,3,4,5,10}"), ("b1", "{2,4,4,6,8,9,12,13,15}")];
+	let p = Page::new(c, &lists, None, None)?;
+	let has = |item: &str| p.on().iter().any(|l| l == item);
+	p.view()?.set_variable(false, Some("a1".into()));
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	check(
+		has("Add X Summary List") && !has("Add Y Summary List") && !has("Add Y Variable"),
+		|| format!("{:?}", p.on()),
+	)?;
+	p.menu("histogram")?;
+	c.wait("lying bars", || {
+		p.page().is_ok_and(|d| d.lying()) && p.view().is_ok_and(|v| v.rects() == 6)
+	})?;
+	let ranges = || p.page().map(|d| (d.range(true), d.range(false))).unwrap_or_default();
+	// The file keeps 16 digits of a number.
+	let counts_to = |top: f64| {
+		let counted = |[lo, hi]: [f64; 2]| lo == 0.0 && (hi - top).abs() < 1e-9;
+		ranges().0.is_some_and(counted) && ranges().1 == Some([0.5, 12.5])
+	};
+	check(counts_to(1.15 * 3.0), || format!("{:?}", ranges()))?;
+	c.h.shot("datastats-lying.png")?;
+	p.menu("scale-1")?;
+	c.wait("percent", || {
+		p.plot().scale == nspire_doc::apps::HistogramScale::Percent
+	})?;
+	check(counts_to(115.0 / 3.0), || format!("{:?}", ranges()))?;
+	c.h.shot("datastats-lying-percent.png")?;
+	p.menu("scale-0")?;
+	c.wait("cases", || counts_to(1.15 * 3.0))?;
+	p.menu("add-x-summary")?;
+	c.wait("the lists", || p.view().is_ok_and(|v| v.picking()))?;
+	p.view()?.choose("b1");
+	c.wait("sums", || p.plot().summary.as_deref() == Some("b1"))?;
+	check(counts_to(1.15 * 23.0), || format!("{:?}", ranges()))?;
+	check(has("Remove X Variable") && !has("Add X Variable"), || {
+		format!("{:?}", p.on())
+	})?;
+	c.h.shot("datastats-lying-sums.png")?;
+	p.menu("graph-trace")?;
+	let label = || p.view().ok().and_then(|v| v.trace_label()).unwrap_or_default();
+	c.wait("the first sum", || label() == "[1.000, 2.000) b1 = 2")
+		.map_err(|e| format!("{e}: {}", label()))?;
+	c.h.shot("datastats-lying-trace.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	p.menu("remove-x")?;
+	c.wait("no sums", || {
+		p.plot().summary.is_none() && p.page().is_ok_and(|d| d.y.as_deref() == Some("a1"))
 	})?;
 	p.close()
 }

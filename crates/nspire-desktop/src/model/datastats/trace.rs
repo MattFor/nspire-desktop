@@ -149,17 +149,19 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 			}
 		}
 		PlotKind::Histogram => {
-			let Some(x) = x else {
-				return (out, 0);
-			};
+			let lying = page.lying();
 			let scale = page.scale();
-			let Ok(bins) = histogram::of_page(columns, page, x) else {
+			let Some(Ok(bins)) = find(columns, page.binned()).map(|list| histogram::of_page(columns, page, list))
+			else {
 				return (out, 0);
 			};
 			let total = histogram::total(&bins);
-			let per_pixel = s.frame.map_or(1.0, |[lo, hi, _, _, left, right, _]| {
-				(hi - lo) / ((right - left) / unit).max(1.0)
-			});
+			let per_pixel = s
+				.frame
+				.map_or(1.0, |[lo, hi, vlo, vhi, left, right, bottom]| match lying {
+					true => (vhi - vlo) / (bottom / unit).max(1.0),
+					false => (hi - lo) / ((right - left) / unit).max(1.0),
+				});
 			for (i, b) in bins.iter().filter(|b| b.cases != 0.0).enumerate() {
 				let Some(&(x0, top, w, _, _)) = s.rects.get(i) else {
 					break;
