@@ -29,7 +29,7 @@ use crate::model::doc as model;
 pub(super) const UNIT: f64 = 1.5;
 /// How long Save waits for a script's `on.save`.
 const SAVE_WAIT: Duration = Duration::from_millis(500);
-/// How long one `math.eval` may take.
+/// How long one `math.eval` may take on the engine.
 const EVAL_WAIT: Duration = Duration::from_secs(10);
 /// Bytes of all variables of a problem once a script stores into it.
 const MAX_VARIABLES: usize = 4 << 20;
@@ -606,7 +606,18 @@ async fn evaluate(
 		runs.store(false, Ordering::SeqCst);
 		out
 	});
-	let (result, before, after) = glib::future_with_timeout(EVAL_WAIT, call).await.ok()???;
+	let mut call = std::pin::pin!(call);
+	let mut ran = Duration::ZERO;
+	let (result, before, after) = loop {
+		const TURN: Duration = Duration::from_millis(500);
+		match glib::future_with_timeout(TURN, call.as_mut()).await {
+			Ok(out) => break out??,
+			Err(_) if ran >= EVAL_WAIT => return None,
+			// Not the engine's start, nor what runs there before this.
+			Err(_) if waiting.runs.load(Ordering::SeqCst) => ran += TURN,
+			Err(_) => {}
+		}
+	};
 	drop(waiting);
 	if before != after && !tab.is_read_only() {
 		let vars = tab

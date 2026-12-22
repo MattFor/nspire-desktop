@@ -346,7 +346,7 @@ fn lua_variables(c: &Ctx) -> Result<(), String> {
 	}
 	let writer = "function on.construction()
   var.store('squares', {1, 4, 9}) var.store('half', 0.5) var.store('m', {{1, 2}, {3, 4}})
-  var.monitor('n')
+  var.monitor('n') var.store('ready', 1)
 end
 function on.varChange(names)
   local n = var.recall('n')
@@ -364,6 +364,7 @@ function on.varChange(names) var.store('seen', var.recall(names[1])[3]) end
 	wait_value(c, "squares", "{1,4,9}")?;
 	wait_value(c, "half", "0.5")?;
 	wait_value(c, "m", "[[1,2][3,4]]")?;
+	wait_value(c, "ready", "1")?;
 	set(c, "exact", "1/3")?;
 	set(c, "squares", "{1,4,16}")?;
 	wait_value(c, "seen", "16")?;
