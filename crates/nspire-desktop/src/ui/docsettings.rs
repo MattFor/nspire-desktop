@@ -1,5 +1,5 @@
-//! File ▸ Settings ▸ Document Settings...: TI's nine General Settings, and the Graphs & Geometry Settings of those
-//! pages; stored in the document (`Document.xml` `settings`) as one undo step.
+//! File ▸ Settings ▸ Document Settings...: TI's nine General Settings, and the Settings of Graphs & Geometry and Data &
+//! Statistics pages; stored in the document (`Document.xml` `settings`) as one undo step.
 
 use gtk::prelude::*;
 use nspire_doc::apps::{Geometry, GeometryEdit, GraphsEdit, measurement_settings};
@@ -24,13 +24,26 @@ fn digits(space: &str) -> Vec<(String, u8)> {
 		.collect()
 }
 
+/// Display Digits of the pages: Auto comes first.
+fn page_digits() -> Vec<(String, u8)> {
+	let mut digits = digits(" ");
+	digits.insert(0, ("Auto".to_owned(), 0));
+	digits
+}
+
+/// The Data & Statistics Settings.
+fn stats_fields() -> Vec<Field> {
+	vec![
+		("ds_dispdig", "Display Digits:", page_digits()),
+		("ds_diagnostics", "Diagnostics", Vec::new()),
+	]
+}
+
 /// The Graphs & Geometry Settings in TI's order.
 fn graph_fields() -> Vec<Field> {
 	let angles = || list(&[("Auto", 0), ("Radian", 1), ("Degree", 2), ("Gradian", 3)]);
-	let mut digits = digits(" ");
-	digits.insert(0, ("Auto".to_owned(), 0));
 	vec![
-		("gg_ddig", "Display Digits:", digits),
+		("gg_ddig", "Display Digits:", page_digits()),
 		("gg_graphang", "Graphing Angle:", angles()),
 		("gg_geomang", "Geometry Angle:", angles()),
 		(
@@ -97,7 +110,7 @@ fn factory(name: &str) -> u8 {
 		"gg_ddig" => 5,
 		"gg_geomang" => 2,
 		"gg_graphang" | "gg_grid" | "gg_hideplotlabels" | "gg_tooltipfunman" | "gg_integerangles"
-		| "gg_autolabeling" => 0,
+		| "gg_autolabeling" | "ds_dispdig" | "ds_diagnostics" => 0,
 		_ => 1,
 	}
 }
@@ -107,6 +120,7 @@ pub fn defaults(config: &Config) -> Vec<Edit> {
 	fields()
 		.into_iter()
 		.chain(graph_fields())
+		.chain(stats_fields())
 		.filter_map(|(name, _, choices)| {
 			let v = config.document_setting(name)?;
 			let valid = if choices.is_empty() {
@@ -134,6 +148,12 @@ pub fn show(tab: &DocTab) {
 pub fn show_graphs(tab: &DocTab) {
 	let title = "Graphs & Geometry Settings";
 	dialog(tab, (title, "Graphs & Geometry"), graph_fields(), page_edits);
+}
+
+/// Settings ▸ Settings... of a Data & Statistics page.
+pub fn show_stats(tab: &DocTab) {
+	let title = "Data & Statistics Settings";
+	dialog(tab, (title, "Data & Statistics"), stats_fields(), |_, _| Vec::new());
 }
 
 /// The pages' part of changed Graphs & Geometry Settings, before the document's own: measurements are converted from

@@ -17,6 +17,7 @@ use nspire_math::format::DisplaySettings;
 
 mod bars;
 mod categories;
+mod context;
 mod dialog;
 mod select;
 mod shade;
@@ -25,6 +26,7 @@ mod window;
 
 use self::dialog::{Field, ask};
 use super::editor::{DocTab, WeakTab};
+use crate::model::calcmenu::Item;
 use crate::model::datastats::{self as model, Column, Scene};
 
 /// Lists & Spreadsheet's Quick Graph: the current page, holding one application, gets a Data & Statistics pane
@@ -117,7 +119,12 @@ pub fn curve_edits(tab: &DocTab, page: PageId, curve: StatCurve, window: [f64; 4
 
 /// The Data & Statistics menu as TI shows it for the page: each fit shown reads `Hide …` (TI's strings 95 to 117).
 pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
-	let menu = super::editor::calc_menu(crate::model::datastatsmenu::MENU, "datastats-menu");
+	menu_of(view, crate::model::datastatsmenu::MENU)
+}
+
+/// `items` as the page has them: relabelled, and grey where the page has no use for them.
+fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
+	let menu = super::editor::calc_menu(items, "datastats-menu");
 	// From the document, not the view's copy: the menu is rebuilt before the view reloads.
 	let page = view.and_then(
 		|v| match v.tab.upgrade()?.doc.borrow().pane(v.pane).and_then(|p| p.app()) {
@@ -273,13 +280,35 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			Some(l) if l.locked => ("Unlock Movable Line Intercept".to_owned(), true),
 			l => ("Lock Intercept at Zero".to_owned(), l.is_some()),
 		}),
-		c => c
-			.strip_prefix("regression-")
-			.and_then(|n| Regression::ALL.get(n.parse::<usize>().ok()?))
-			.filter(|f| fits.contains(f))
-			.map(|f| (format!("Hide {}", f.name()), true)),
+		"movable-line" => Some((label.to_owned(), kind.is_some_and(PlotKind::two_lists))),
+		c => match plot_type(c) {
+			Some(kind) => view.map(|v| (label.to_owned(), v.spec_of(kind).is_some())),
+			None => c
+				.strip_prefix("regression-")
+				.and_then(|n| Regression::ALL.get(n.parse::<usize>().ok()?))
+				.map(|f| match fits.contains(f) {
+					true => (format!("Hide {}", f.name()), true),
+					false => (label.to_owned(), kind.is_some_and(PlotKind::two_lists)),
+				}),
+		},
 	});
 	menu
+}
+
+/// The plot type of a menu command.
+fn plot_type(command: &str) -> Option<PlotKind> {
+	Some(match command {
+		"dot-plot" => PlotKind::Dot,
+		"box-plot" => PlotKind::Box,
+		"histogram" => PlotKind::Histogram,
+		"normal-probability" => PlotKind::NormalProbability,
+		"scatter" => PlotKind::Scatter,
+		"xy-line" => PlotKind::XyLine,
+		"dot-chart" => PlotKind::DotChart,
+		"bar-chart" => PlotKind::BarChart,
+		"pie-chart" => PlotKind::PieChart,
+		_ => return None,
+	})
 }
 
 /// Takes an item's command and label and gives its label and whether it can be used, or none to leave it.
@@ -661,6 +690,7 @@ impl DataStatsView {
 			}
 		});
 		v.marks.add_controller(motion);
+		v.add_context_menu();
 		let twice = gtk::GestureClick::new();
 		let weak = Rc::downgrade(&v.0);
 		twice.connect_pressed(move |_, n, _, _| {
@@ -1362,8 +1392,8 @@ impl DataStatsView {
 		}
 		self.set_zoom(None);
 		match command {
-			"add-x" => return self.pick(true),
-			"add-y" => return self.pick(false),
+			"add-x" | "pick-x" => return self.pick(true),
+			"add-y" | "pick-y" => return self.pick(false),
 			"remove-x" => return self.set_variable(true, None),
 			"remove-y" => return self.set_variable(false, None),
 			"clear-all" => {
@@ -1389,11 +1419,17 @@ impl DataStatsView {
 			"normal-pdf" => return self.normal_pdf(),
 			"graph-trace" => return self.start_trace(),
 			"select-all" => return self.select_all(),
+			"settings" => {
+				if let Some(tab) = self.tab.upgrade() {
+					super::docsettings::show_stats(&tab);
+				}
+				return;
+			}
 			"insert-text" => return self.insert_text(),
 			"shade" => return self.start_shade(),
 			"hide-text" => return self.hide_text(),
 			"all-labels" => return self.all_labels(),
-			"remove" => return self.remove(),
+			"remove" | "remove-selected" => return self.remove(),
 			"lock-intercept" => return self.lock(),
 			"residual-squares" => return self.residual_squares(),
 			"residual-plot" => return self.residual_plot(),
@@ -1416,24 +1452,10 @@ impl DataStatsView {
 		if let Some(&fit) = fit {
 			return self.show_fit(fit);
 		}
-		let kind = match command {
-			"dot-plot" => PlotKind::Dot,
-			"box-plot" => PlotKind::Box,
-			"histogram" => PlotKind::Histogram,
-			"normal-probability" => PlotKind::NormalProbability,
-			"scatter" => PlotKind::Scatter,
-			"xy-line" => PlotKind::XyLine,
-			"dot-chart" => PlotKind::DotChart,
-			"bar-chart" => PlotKind::BarChart,
-			"pie-chart" => PlotKind::PieChart,
-			_ => return,
+		let Some(kind) = plot_type(command) else {
+			return;
 		};
-		let spec = {
-			let s = self.state.borrow();
-			let x = s.page.as_ref().and_then(|p| p.x.clone());
-			let y = s.page.as_ref().and_then(|p| p.y.clone());
-			model::spec(&s.columns, x.as_deref(), y.as_deref(), kind).filter(|p| p.kind == kind)
-		};
+		let spec = self.spec_of(kind);
 		// A dot chart and a bar chart keep the split of the other.
 		let by = self.state.borrow().page.as_ref().and_then(|p| p.split.clone());
 		if let (Some(spec), Some(by), PlotKind::DotChart | PlotKind::BarChart) = (&spec, &by, kind) {
@@ -1769,6 +1791,7 @@ impl DataStatsView {
 		if self.press_shade(x) || self.press_text(x, y) {
 			return true;
 		}
+		self.area.grab_focus();
 		let taken = {
 			let s = self.state.borrow();
 			let lines = s
@@ -2332,6 +2355,14 @@ impl DataStatsView {
 				v.select(Some(model::Selected::Fit(fit)));
 			}
 		});
+	}
+
+	/// The page's lists drawn as `kind`, if they can be.
+	fn spec_of(&self, kind: PlotKind) -> Option<PlotSpec> {
+		let s = self.state.borrow();
+		let page = s.page.as_ref()?;
+		page.x.as_ref()?;
+		model::spec(&s.columns, page.x.as_deref(), page.y.as_deref(), kind).filter(|p| p.kind == kind)
 	}
 
 	/// Write a plot as one undo step.

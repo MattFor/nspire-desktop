@@ -93,27 +93,34 @@ impl DataStatsView {
 		true
 	}
 
-	/// A press in a region selects it (true), and one at its edge takes the edge.
-	pub(super) fn press_region(&self, x: f64, y: f64) -> bool {
+	/// The region at a place of the page, and which of its edges is near.
+	pub(super) fn region_at(&self, x: f64, y: f64) -> Option<(ShadeTarget, Option<usize>)> {
 		const REACH: f64 = 4.0;
-		let hit = {
-			let s = self.state.borrow();
-			let near = |(i, (target, edges)): (usize, &(ShadeTarget, [f64; 2]))| {
+		let s = self.state.borrow();
+		s.scene
+			.shaded
+			.iter()
+			.enumerate()
+			.rev()
+			.find_map(|(i, (target, edges))| {
 				let edge = edges.iter().position(|e| (e - x).abs() <= REACH);
 				let area = s.scene.areas.get(i)?;
 				let nudged = x.clamp(edges[0] + 0.5, (edges[1] - 0.5).max(edges[0] + 0.5));
 				(model::inside(area, x, y) || edge.is_some() && model::inside(area, nudged, y))
 					.then(|| (target.clone(), edge))
-			};
-			let hit = s.scene.shaded.iter().enumerate().rev().find_map(near);
-			hit.map(|(target, edge)| {
-				let plot = s.page.as_ref().and_then(|p| p.plots.first());
-				let edges = plot
-					.and_then(|p| p.shades.iter().find(|(t, _)| *t == target))
-					.map(|r| r.1);
-				(target, edge.zip(edges))
 			})
-		};
+	}
+
+	/// A press in a region selects it (true), and one at its edge takes the edge.
+	pub(super) fn press_region(&self, x: f64, y: f64) -> bool {
+		let hit = self.region_at(x, y).map(|(target, edge)| {
+			let s = self.state.borrow();
+			let plot = s.page.as_ref().and_then(|p| p.plots.first());
+			let edges = plot
+				.and_then(|p| p.shades.iter().find(|(t, _)| *t == target))
+				.map(|r| r.1);
+			(target, edge.zip(edges))
+		});
 		let Some((target, edge)) = hit else {
 			return false;
 		};

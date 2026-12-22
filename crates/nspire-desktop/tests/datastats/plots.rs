@@ -7,7 +7,7 @@ use nspire_doc::apps::{App, Cell, DataStats, ListsEdit, Plot, PlotKind, Residual
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, PaneId};
 
-use super::menu_labels;
+use super::{menu_items, menu_labels};
 use crate::{Ctx, check, focus_main};
 
 /// The cases of this file, run in this order by one app.
@@ -21,6 +21,8 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_shade", editor_datastats_shade),
 	("editor_datastats_curves", editor_datastats_curves),
 	("editor_datastats_cell_formulas", editor_datastats_cell_formulas),
+	("editor_datastats_settings", editor_datastats_settings),
+	("editor_datastats_context_menu", editor_datastats_context_menu),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -120,8 +122,24 @@ impl<'c> Page<'c> {
 		self.page().map_or([None, None], |d| [d.range(true), d.range(false)])
 	}
 
+	/// The items of the menu that can be used.
+	fn on(&self) -> Vec<String> {
+		let items = self.t.tools_menu().map(|m| menu_items(&m)).unwrap_or_default();
+		items.into_iter().filter(|i| i.1).map(|i| i.0).collect()
+	}
+
+	/// The open menu of a right click.
+	fn context(&self) -> Option<gtk::Widget> {
+		let v = self.view().ok()?;
+		crate::frame::find_type(&v.area.parent()?, "GtkPopoverMenu").filter(gtk::Widget::is_visible)
+	}
+
 	/// Presses the left button at `from` on the page and lets it go at `to` (view pixels).
 	fn drag(&self, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
+		self.press("1", from, to)
+	}
+
+	fn press(&self, button: &str, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
 		let v = self.view()?;
 		let at = |p: (f64, f64)| -> Result<[String; 2], String> {
 			let p = v
@@ -133,13 +151,13 @@ impl<'c> Page<'c> {
 		let ([x0, y0], [x1, y1]) = (at(from)?, at(to)?);
 		self.c.h.xdotool(&["mousemove", &x0, &y0])?;
 		self.c.h.pump(150);
-		self.c.h.xdotool(&["mousedown", "1"])?;
+		self.c.h.xdotool(&["mousedown", button])?;
 		self.c.h.pump(100);
 		if from != to {
 			self.c.h.xdotool(&["mousemove", &x1, &y1])?;
 			self.c.h.pump(150);
 		}
-		self.c.h.xdotool(&["mouseup", "1"])?;
+		self.c.h.xdotool(&["mouseup", button])?;
 		self.c.h.pump(200);
 		Ok(())
 	}
@@ -597,6 +615,119 @@ pub fn editor_datastats_curves(c: &Ctx) -> Result<(), String> {
 	c.wait("nothing selected", || !selected())?;
 	p.drag(middle, middle)?;
 	c.wait("selected by a click", selected)?;
+	p.close()
+}
+
+/// Settings ▸ Settings... stores Display Digits and Diagnostics in the document, and Undo takes them back; the plot
+/// types that the page's lists cannot make are grey.
+pub fn editor_datastats_settings(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,3,10}"), ("b1", "{2,4,6,15}")];
+	let p = Page::new(c, &lists, Some("a1"), None)?;
+	let has = |on: &[&str], off: &[&str]| {
+		let items = p.on();
+		let has = |l: &&str| items.iter().any(|i| i == l);
+		check(on.iter().all(has) && !off.iter().any(has), || format!("{items:?}"))
+	};
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	has(
+		&["Dot Plot", "Box Plot", "Histogram", "Normal Probability Plot"],
+		&[
+			"Scatter Plot",
+			"XY Line Plot",
+			"Bar Chart",
+			"Show Linear (mx+b)",
+			"Add Movable Line",
+		],
+	)?;
+	p.view()?.set_variable(false, Some("b1".into()));
+	c.wait("a scatter plot", || kind_of(&p) == Some(PlotKind::Scatter))?;
+	has(
+		&["Scatter Plot", "XY Line Plot", "Show Linear (mx+b)", "Add Movable Line"],
+		&["Dot Plot", "Histogram", "Pie Chart"],
+	)?;
+	let stored = || {
+		let doc = p.t.doc.borrow();
+		["ds_dispdig", "ds_diagnostics"].map(|n| doc.setting(n))
+	};
+	let before = stored();
+	p.menu("settings")?;
+	let (dlg, body) = c.h.dialog("Data & Statistics Settings", 10)?;
+	check(body.contains("Display Digits:") && body.contains("Diagnostics"), || {
+		body.clone()
+	})?;
+	c.h.shot("datastats-settings.png")?;
+	crate::find_named(dlg.upcast_ref(), "ds_diagnostics")
+		.and_then(|w| w.downcast::<gtk::CheckButton>().ok())
+		.ok_or("Diagnostics")?
+		.set_active(true);
+	p.answer("Data & Statistics Settings", &[("ds_dispdig", "Float 3")])?;
+	let after = [Some("4".to_owned()), Some("1".to_owned())];
+	c.wait("stored", || stored() == after)?;
+	c.w.activate("undo");
+	c.wait("undone", || stored() == before)?;
+	p.close()
+}
+
+/// A right click opens the menu of the plot, or of the line under the pointer; so does the Menu key.
+pub fn editor_datastats_context_menu(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,3,4,10}"), ("b1", "{1,2,3,4,10}")];
+	let p = Page::new(c, &lists, Some("a1"), None)?;
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	let shown = || p.context().map(|m| crate::texts(&m)).unwrap_or_default();
+	let size = |v: &DataStatsView| (f64::from(v.area.width()), f64::from(v.area.height()));
+	let (w, h) = size(&p.view()?);
+	p.press("3", (w * 0.7, h * 0.2), (w * 0.7, h * 0.2))?;
+	let plots = ["Box Plot", "Histogram", "Normal Probability Plot"];
+	c.wait("the plot's menu", || {
+		plots.iter().all(|l| shown().iter().any(|s| s == l))
+	})?;
+	c.h.shot("datastats-context.png")?;
+	let m = p.context().ok_or("menu")?;
+	let item = crate::find_label(&m, "Box Plot")
+		.and_then(|l| l.ancestor(gtk::glib::Type::from_name("GtkModelButton")?))
+		.ok_or("Box Plot")?;
+	check(item.activate(), || "Box Plot does not activate".into())?;
+	c.wait("a box plot", || kind_of(&p) == Some(PlotKind::Box))?;
+	c.wait("the menu closes", || p.context().is_none())?;
+	p.view()?.set_variable(false, Some("b1".into()));
+	c.wait("five points", || p.view().is_ok_and(|v| v.dots().len() == 5))?;
+	p.menu("regression-0")?;
+	c.wait("a fit", || p.view().is_ok_and(|v| v.fit_label().is_some()))?;
+	let dots = p.view()?.dots();
+	let middle = ((dots[3].0 + dots[4].0) / 2.0, (dots[3].1 + dots[4].1) / 2.0);
+	p.press("3", middle, middle)?;
+	let line = [
+		"Remove Regression",
+		"Shade Under Function",
+		"Show Residual Squares",
+		"Show Residual Plot",
+		"Graph Trace",
+	];
+	c.wait("the line's menu", || shown() == line)?;
+	c.h.shot("datastats-context-line.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the menu closes", || p.context().is_none())?;
+	// Under the plot and beside it: the menus of the axes.
+	p.press("3", (w * 0.4, h * 0.88), (w * 0.4, h * 0.88))?;
+	// The items of the Zoom submenu are texts of the menu too.
+	let has = |on: &[&str], off: &[&str]| {
+		let items = shown();
+		let has = |l: &&str| items.iter().any(|i| i == l);
+		on.iter().all(has) && !off.iter().any(has)
+	};
+	let plot = ["Zoom", "Connect Data Points"];
+	let axis = ["Force Categorical X", "Remove X Variable", "Zoom"];
+	c.wait("the horizontal axis's menu", || {
+		has(&axis, &["Add X Variable", "Split Categories by Variable", plot[1]])
+	})?;
+	c.h.shot("datastats-context-axis.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the menu closes", || p.context().is_none())?;
+	p.drag((middle.0, middle.1 + 60.0), (middle.0, middle.1 + 60.0))?;
+	c.h.xdotool(&["key", "Menu"])?;
+	c.wait("the Menu key", || has(&plot, &["Histogram", axis[1]]))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the menu closes", || p.context().is_none())?;
 	p.close()
 }
 

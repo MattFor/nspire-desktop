@@ -180,12 +180,7 @@ impl DataStatsView {
 	/// A press at `(x, y)` takes the text there, if any (true), and selects it. A second press opens it for typing.
 	pub(super) fn press_text(&self, x: f64, y: f64) -> bool {
 		self.end_text();
-		let (sx, sy) = self.scale();
-		let hit = self.texts().into_iter().rev().find(|t| {
-			let [left, top, right, bottom] = t.area;
-			t.shown && (left * sx..=right * sx).contains(&x) && (top * sy..=bottom * sy).contains(&y)
-		});
-		let Some(text) = hit else {
+		let Some(text) = self.text_at(x, y) else {
 			return false;
 		};
 		let id = text.id;
@@ -197,6 +192,15 @@ impl DataStatsView {
 		self.area.grab_focus();
 		self.select(Some(model::Selected::Text(id)));
 		true
+	}
+
+	/// The text at a place of the page.
+	pub(super) fn text_at(&self, x: f64, y: f64) -> Option<UserText> {
+		let (sx, sy) = self.scale();
+		self.texts().into_iter().rev().find(|t| {
+			let [left, top, right, bottom] = t.area;
+			t.shown && (left * sx..=right * sx).contains(&x) && (top * sy..=bottom * sy).contains(&y)
+		})
 	}
 
 	/// The pointer moves with a text.

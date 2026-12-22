@@ -2759,6 +2759,23 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   shows its place (`6.220`) and the area so far. The second click ends it: the region under the curve is grey and holds
   its area (`9.384`). It works on a plotted function, a fit and a normal curve. **[TI]** A tap on a region selects it,
   its edges can be dragged, and the menu has Remove Shaded Region.
+- **Plot Type** offers what the page's lists can make: a numeric list alone gives a dot plot, box plot, histogram or
+  normal probability plot, two numeric lists a scatter plot or X-Y line plot, a list of names a chart. The other types
+  are grey.
+- **[TI]** A **right click** opens a menu; what does not apply is left out of it.
+  - On a plot of one numeric list: the other plots of that list, then Extend Box Plot Whiskers (box plot) or Scale and
+    Bin Settings (histogram), then Zoom.
+  - On a plot of two numeric lists: Zoom, Connect Data Points.
+  - On a chart: the other charts, Show All Labels, Sort.
+  - On the case plot: Add X Variable, Add Y Variable, the same two with a summary list, Set Caption.
+  - On a line or curve: its Remove, Shade Under Function, Residual Squares, Residual Plot, Graph Trace. On a region: Remove
+    Shaded Region, Zoom.
+  - On an axis with a list: Force, Add and Remove Variable, Split, the summary list, Zoom. On one without: Add Variable.
+  - Every menu ends with Color.
+- The app has no Color, no Set Caption and no summary list in these menus yet. It opens them with the Menu key and
+  Shift+F10 too.
+- **Settings...** opens `Data & Statistics Settings`: `Display Digits:` (`Auto`, `Float`, `Float 1`, and more) and
+  `Diagnostics`. The document keeps both (`ds_dispdig`, `ds_diagnostics`).
 
 ### 12.19 Program Editor (TI-Basic)
 

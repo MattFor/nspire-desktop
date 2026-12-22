@@ -21,12 +21,18 @@ const PAGE: PaneId = PaneId {
 /// Undo takes each variable off again.
 /// Every item label of `menu`, its sections and submenus.
 fn menu_labels(menu: &gtk::gio::Menu) -> Vec<String> {
-	fn walk(m: &gtk::gio::MenuModel, out: &mut Vec<String>) {
+	menu_items(menu).into_iter().map(|i| i.0).collect()
+}
+
+/// The items of `menu`, and whether each can be used.
+fn menu_items(menu: &gtk::gio::Menu) -> Vec<(String, bool)> {
+	fn walk(m: &gtk::gio::MenuModel, out: &mut Vec<(String, bool)>) {
 		for i in 0..m.n_items() {
-			out.extend(
-				m.item_attribute_value(i, "label", Some(gtk::glib::VariantTy::STRING))
-					.and_then(|v| v.get::<String>()),
-			);
+			let text = |name: &str| {
+				m.item_attribute_value(i, name, Some(gtk::glib::VariantTy::STRING))
+					.and_then(|v| v.get::<String>())
+			};
+			out.extend(text("label").map(|l| (l, text("action").as_deref() != Some("win.unavailable"))));
 			for link in ["section", "submenu"] {
 				if let Some(sub) = m.item_link(i, link) {
 					walk(&sub, out);
