@@ -35,13 +35,13 @@ fn editor_sorter_full_sheet(c: &Ctx) -> Result<(), String> {
 	w.open_computer_document(path);
 	c.wait("opened", || w.document_titles().len() == open + 1)?;
 	let row = || find_named(w.sorter.upcast_ref(), "page:0:1");
-	c.wait("sorter row", || row().is_some())?;
-	let text = common::texts(&row().ok_or("no row")?).join(" ");
+	// The picture of a page comes once the row is in sight.
+	let text = || row().map(|r| common::texts(&r).join(" ")).unwrap_or_default();
+	let first = || text().contains("7001") && text().contains("7010");
+	c.wait("the first rows in the sorter", first)?;
+	let text = text();
 	w.show_toolbox("explorer");
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
-	check(text.contains("7001") && text.contains("7010"), || {
-		format!("the first rows are missing: {text}")
-	})?;
 	check(!text.contains("7100"), || format!("{} bytes of rows", text.len()))
 }
