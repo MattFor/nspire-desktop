@@ -21,30 +21,36 @@ pub fn no_document() -> gtk::Label {
 		.build()
 }
 
-/// The tab, for a scrolled window; `current` gives the current document. Its pages are `sections` and `none` (no document open).
+/// The tab, for a scrolled window; `current` gives the current document. Its pages are `sections` and `none` (no
+/// document open). The sections are made when the tab first shows: their lists and grids take a good part of the start.
 pub fn pane(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Stack {
 	let sections = gtk::Box::new(gtk::Orientation::Vertical, 2);
 	sections.add_css_class("utilities");
 	// The pane's overlay scrollbar covers its right edge: keep the grids and boxes clear of it.
 	sections.set_margin_end(8);
-	let [catalog, operators, units] = super::calc::catalog_bars();
-	let bars = [
-		super::mathview::template_palette(),
-		super::mathview::symbol_palette(),
-		catalog,
-		operators,
-		units,
-		super::calc::libraries_bar(current),
-	];
-	for bar in &bars {
-		sections.append(bar);
-	}
-	accordion(&bars);
+	let current = std::cell::Cell::new(Some(current));
+	sections.connect_map(move |sections| {
+		let Some(current) = current.take() else { return };
+		let [catalog, operators, units] = super::calc::catalog_bars();
+		let bars = [
+			super::mathview::template_palette(),
+			super::mathview::symbol_palette(),
+			catalog,
+			operators,
+			units,
+			super::calc::libraries_bar(current),
+		];
+		for bar in &bars {
+			sections.append(bar);
+		}
+		accordion(&bars);
+	});
 	let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
-	stack.add_named(&sections, Some("sections"));
+	// The first one shows until a document opens.
 	let none = no_document();
 	none.set_widget_name("utilities-none");
 	stack.add_named(&none, Some("none"));
+	stack.add_named(&sections, Some("sections"));
 	stack
 }
 
