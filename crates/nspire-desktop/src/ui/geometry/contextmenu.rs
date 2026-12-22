@@ -41,7 +41,10 @@ impl GeometryView {
 			.build();
 		let weak = Rc::downgrade(&self.0);
 		click.connect_pressed(move |g, _, x, y| {
-			if weak.upgrade().is_some_and(|v| GeometryView(v).context_menu(x, y)) {
+			let Some(v) = weak.upgrade().map(GeometryView) else {
+				return;
+			};
+			if v.context_menu(v.text_at(x, y).or_else(|| v.hit(x, y, false)), (x, y)) {
 				g.set_state(gtk::EventSequenceState::Claimed);
 			}
 		});
@@ -51,11 +54,12 @@ impl GeometryView {
 	/// The menu key: on the object selected last, or else where the pointer is.
 	pub(super) fn context_key(&self) -> bool {
 		let selected = self.selected.borrow().last().copied();
-		let (x, y) = selected
-			.and_then(|id| self.handle(id))
-			.or(self.pointer.get())
-			.unwrap_or((f64::from(self.area.width()) / 2.0, f64::from(self.area.height()) / 2.0));
-		self.context_menu(x, y)
+		if let Some((id, at)) = selected.and_then(|id| Some((id, self.handle(id)?))) {
+			return self.context_menu(Some(id), at);
+		}
+		let middle = (f64::from(self.area.width()) / 2.0, f64::from(self.area.height()) / 2.0);
+		let (x, y) = self.pointer.get().unwrap_or(middle);
+		self.context_menu(self.text_at(x, y).or_else(|| self.hit(x, y, false)), (x, y))
 	}
 
 	/// A place on object `id`, in widget pixels.
@@ -66,11 +70,12 @@ impl GeometryView {
 		Some(self.px_of(at))
 	}
 
-	/// Opens the menu for widget pixel `(x, y)`; false when it belongs to the page under this view.
-	fn context_menu(&self, x: f64, y: f64) -> bool {
+	/// Opens the menu of object `id`, or the page's, at widget pixel `(x, y)`; false when it belongs to the page under
+	/// this view.
+	fn context_menu(&self, id: Option<u32>, (x, y): (f64, f64)) -> bool {
 		self.input.grab_focus();
 		let menu = gio::Menu::new();
-		if let Some(id) = self.text_at(x, y).or_else(|| self.hit(x, y, false)) {
+		if let Some(id) = id {
 			self.set_tool(Tool::Pointer);
 			let held = self.selected.borrow().contains(&id);
 			if !held {

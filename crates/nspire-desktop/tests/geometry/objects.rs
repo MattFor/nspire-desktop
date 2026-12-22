@@ -1,6 +1,7 @@
 //! Actions on the objects of a Geometry page, with the mouse: Redefine and Set Conditions.
 
 use super::*;
+use nspire_doc::sym::{VarKind, Variable};
 
 /// Redefine takes a point, then the segment it goes onto. Set Conditions hides the segment while its condition does
 /// not hold; Hide/Show on it offers to change the condition, and an empty one shows it again.
@@ -183,7 +184,8 @@ pub fn editor_geometry_mathdraw(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
-/// On a page with graphs a drawn bow is a function; scales that differ keep MathDraw off, in TI's words.
+/// On a page with graphs a drawn bow is a function under a name that the problem does not use; scales that differ keep
+/// MathDraw off, in TI's words.
 pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -193,6 +195,12 @@ pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "2"])?;
 	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
 	let t = tab(c)?;
+	// The problem's `f1`, stored outside this page.
+	let variable = Variable {
+		params: Some("x".into()),
+		..Variable::new("f1", VarKind::Function, "x^2")
+	};
+	check(t.apply(Edit::SetVariable { problem: 0, variable }), || "f1".into())?;
 	let g = t.graphs_view().ok_or("no Graphs view")?;
 	// The page's scale is known only when it has its size.
 	let wide = |v: &GeometryView| v.px_of(Pt::new(40.0, 50.0)).0 - v.px_of(Pt::new(35.0, 50.0)).0 > 20.0;
@@ -205,10 +213,10 @@ pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 		.map(|[x, y]| (x, y))
 		.collect();
 	g.figure().ok_or("no figure")?.draw_page(&bow);
-	c.wait("f1", || g.values_at(2.0).iter().any(|(_, _, y)| y.is_some()))?;
+	c.wait("the function", || g.values_at(2.0).iter().any(|(_, _, y)| y.is_some()))?;
 	let at = g.values_at(2.0);
 	check(
-		at.iter().all(|(_, _, y)| y.is_some_and(|y| (y + 3.0).abs() < 0.3)),
+		matches!(&at[..], [(name, _, Some(y))] if name == "f2" && (y + 3.0).abs() < 0.3),
 		|| format!("{at:?}"),
 	)?;
 	c.h.shot("graphs-mathdraw.png")?;
@@ -435,7 +443,7 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("the triangle selected", || v.selected().is_some())?;
 	c.h.xdotool(&["key", "Menu"])?;
 	c.wait("the triangle's menu", || items().contains(&"Delete".to_owned()))?;
-	c.h.xdotool(&["key", "End", "Return"])?;
+	c.h.xdotool(&["key", "Down", "Down", "Down", "Return"])?;
 	c.wait("the triangle deleted", || {
 		count("triangle_ppp") == 0 && count("side_pol") == 0
 	})

@@ -3799,12 +3799,16 @@ impl GraphsView {
 		}
 	}
 
-	/// The next free function becomes `body`.
+	/// The next function that neither the page nor the problem has becomes `body`.
 	fn define_function(&self, body: &str) {
 		let (Some(tab), Ok(expr)) = (self.tab.upgrade(), nspire_math::parse(body)) else {
 			return;
 		};
-		let name = format!("f{}", free_slot(&self.curves.borrow()));
+		let name = format!("f{}", self.free_slot(&["f"]));
+		// With every slot in use the first one comes back.
+		if self.variable(&name).is_some() {
+			return;
+		}
 		let edit = Edit::Graphs {
 			pane: self.pane,
 			edit: GraphsEdit::SetFunction { name, expr },
