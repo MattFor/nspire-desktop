@@ -121,15 +121,7 @@ fn keypad_many_pages(c: &Ctx) -> Result<(), String> {
 		let made = notes_in(&t.root).len();
 		check(made < 30, || format!("{made} pictures at first"))
 	};
-	show()?;
-	press(c, "Down", 13)?;
-	c.wait("the last pages", || notes_in(&t.root).iter().any(|n| n == "Note 39"))?;
-	c.h.pump(300);
-	c.h.shot("keypad-pages-keys.png")?;
-	press(c, "Return", 1)?;
-	c.wait("page 1.40", || t.page().page == 39)?;
-	t.go_to(PageId { problem: 0, page: 0 });
-	c.h.pump(300);
+	// The wheel goes first: a page that was shown keeps its picture, which holds no text to look for.
 	show()?;
 	let (x, y) = (t.root.width() as f32 / 2.0, 150.0);
 	let at = t.root.compute_point(&w.win, &gtk::graphene::Point::new(x, y));
@@ -141,6 +133,20 @@ fn keypad_many_pages(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.pump(300);
 	c.h.shot("keypad-pages-wheel.png")?;
+	c.h.xdotool(&["mousemove", "200", "685"])?;
+	w.keypad.close();
+	show()?;
+	press(c, "Down", 13)?;
+	c.wait("the last page by keys", || {
+		notes_in(&t.root).iter().any(|n| n == "Note 39")
+	})?;
+	c.h.pump(300);
+	c.h.shot("keypad-pages-keys.png")?;
+	press(c, "Return", 1)?;
+	c.wait("page 1.40", || t.page().page == 39)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.h.pump(300);
+	show()?;
 	// Behind another document the open popup takes no keys.
 	w.new_document();
 	c.h.pump(300);
@@ -176,9 +182,15 @@ fn sorter_many_pages(c: &Ctx) -> Result<(), String> {
 	let (width, height) = (w.win.width(), w.win.height());
 	w.win.set_default_size(width, height + 80);
 	c.wait("page 3.2", || notes().iter().any(|n| n == "Note 101"))?;
+	// The list follows to a page also while the window takes a new size.
+	for (problem, page, near) in [(4, 0, "Note 199"), (5, 49, "Note 298")] {
+		w.win.set_default_size(width, height);
+		t.go_to(PageId { problem, page });
+		c.wait(near, || notes().iter().any(|n| n == near))?;
+		w.win.set_default_size(width, height + 80);
+		c.h.pump(300);
+	}
 	w.win.set_default_size(width, height);
-	t.go_to(PageId { problem: 5, page: 49 });
-	c.wait("the last pages", || notes().iter().any(|n| n == "Note 298"))?;
 	c.h.pump(300);
 	c.h.shot("sorter-many-end.png")?;
 	let made = notes().len();

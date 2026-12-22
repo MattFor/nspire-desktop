@@ -686,6 +686,8 @@ impl Keypad {
 		}
 		let over: &gtk::Widget = tab.as_ref().map_or(self.root.upcast_ref(), |t| t.root.upcast_ref());
 		if kind == Popup::Sorter {
+			// Room for the scrollbar, which lies over the pictures.
+			grid.set_margin_end(12);
 			let scroll = gtk::ScrolledWindow::builder()
 				.child(&grid)
 				.hscrollbar_policy(gtk::PolicyType::Never)

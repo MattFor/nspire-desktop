@@ -2345,8 +2345,11 @@ impl DocTab {
 			let Some(t) = weak.upgrade() else {
 				return glib::ControlFlow::Break;
 			};
-			// The first frame lays new rows out.
-			if !t.laid_out.replace(true) {
+			// New and moved rows get their places and heights with the next layout, which can come some frames later
+			// while the window takes a new size. The rows of a document behind another one are not in the list.
+			let no_place = |r: &SorterRow| r.row.parent().is_some() && r.row.height() == 0;
+			let waits = || list.is_mapped() && t.rows.borrow().iter().any(no_place);
+			if !t.laid_out.replace(true) || waits() {
 				return glib::ControlFlow::Continue;
 			}
 			if t.sorter_at.replace(Some(t.page.get())) != Some(t.page.get())
