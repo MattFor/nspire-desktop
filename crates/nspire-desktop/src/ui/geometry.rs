@@ -1733,6 +1733,7 @@ impl GeometryView {
 					);
 				}
 			}
+			self.place_hint();
 			self.area.queue_draw();
 			return;
 		}

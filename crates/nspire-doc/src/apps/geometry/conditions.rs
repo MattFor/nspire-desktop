@@ -101,6 +101,11 @@ impl Values {
 	}
 }
 
+/// The value of each variable that is one number, by its [`name_key`].
+pub(super) fn numbers(vars: &[Variable]) -> HashMap<String, f64> {
+	Values::new(vars).known.0
+}
+
 /// The form in which TI stores the line colour `rgb`.
 fn line_colour(rgb: u32) -> u32 {
 	rgb ^ 0x01_0000

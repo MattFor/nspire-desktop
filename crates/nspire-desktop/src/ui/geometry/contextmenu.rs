@@ -210,6 +210,7 @@ impl GeometryView {
 					Tool::Trace => self.traced.borrow_mut().push(id),
 					_ => self.take(id),
 				}
+				self.place_hint();
 				self.area.queue_draw();
 			}
 		}

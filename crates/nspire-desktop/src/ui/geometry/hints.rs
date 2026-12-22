@@ -111,8 +111,22 @@ impl GeometryView {
 		let words = words(self.tool.get());
 		self.hint.set_visible(words.is_some());
 		if let Some([name, clicks]) = words {
-			self.hint.set_markup(&format!("<small>{name}: {clicks}</small>"));
+			let next = self.next_value();
+			let clicks = next.as_deref().unwrap_or(clicks);
+			self.hint
+				.set_markup(&format!("<small>{name}: {}</small>", glib::markup_escape_text(clicks)));
 		}
+	}
+
+	/// What Calculate waits for once it has its expression.
+	fn next_value(&self) -> Option<String> {
+		let taken = self.taken.borrow();
+		let (&text, values) = taken.split_first().filter(|_| self.tool.get() == Tool::Calculate)?;
+		let names = self.page.borrow().as_ref()?.variables(text)?;
+		Some(match names.get(values.len()) {
+			Some(name) => format!("click a value for {name}"),
+			None => "click the place of the result".to_owned(),
+		})
 	}
 
 	/// For tests: the line in the page's corner.

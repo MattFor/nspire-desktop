@@ -3349,3 +3349,88 @@ fn a_label_of_a_line_or_a_circle_follows_it() {
 	let bad = name(triangle, "t", middle);
 	assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
 }
+
+/// TI's own results of these expressions with a picked 5: it asks for names in the alphabet's order, and reads the
+/// variables and functions of the problem by itself.
+#[test]
+fn calculate_reads_functions_and_the_problems_variables() {
+	let (mut doc, [a, b, ..]) = triangle();
+	for (name, kind, value) in [
+		("m", nspire_doc::sym::VarKind::Number, "7"),
+		("f1", nspire_doc::sym::VarKind::Function, "x^2/9-6"),
+		("f2", nspire_doc::sym::VarKind::Function, "f2(x)+1"),
+	] {
+		let mut variable = nspire_doc::sym::Variable::new(name, kind, value);
+		variable.params = name.starts_with('f').then(|| "x".to_owned());
+		doc.apply(Edit::SetVariable { problem: 0, variable }).expect("stores");
+	}
+	let mut measure = |of: Vec<u32>| {
+		let (kind, at) = (Measurement::Length, Some([44.0, 29.0]));
+		edit(&mut doc, GeometryEdit::Measure { kind, of, at }) - 1
+	};
+	let eight = measure(vec![a, b]);
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [45.0, 30.0])]));
+	let far = edit(&mut doc, GeometryEdit::AddPoint { at: [42.0, 30.0] });
+	let (kind, at) = (Measurement::Length, Some([44.0, 25.0]));
+	let two = edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind,
+			of: vec![a, far],
+			at,
+		},
+	) - 1;
+	let mut y = 40.0;
+	let mut calculate = |text: &str, values: Vec<u32>| {
+		y += 1.0;
+		let at = [30.0, y];
+		let text = edit(&mut doc, GeometryEdit::AddText { at, text: text.into() });
+		let asked = page(&doc).variables(text);
+		let at = [50.0, y];
+		let done = doc.apply(Edit::Geometry {
+			pane: PANE,
+			edit: GeometryEdit::Calculate { text, values, at },
+		});
+		let g = page(&doc);
+		let n = g.objects.iter().rev().find(|o| o.constructor == "calc");
+		(asked, done.is_ok().then(|| n.and_then(|n| n.value)).flatten())
+	};
+	let asked = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+	for (text, value) in [
+		("a*2", 10.0),
+		("nCr(a,2)", 10.0),
+		("sum({1,2,a})", 8.0),
+		("f1(a)", -29.0 / 9.0),
+		("round(a/3,2)", 1.67),
+		("a!", 120.0),
+		("a+m", 12.0),
+	] {
+		let (names, v) = calculate(text, vec![eight]);
+		assert_eq!(names, asked(&["a"]), "{text}");
+		assert!(v.is_some_and(|v| (v - value).abs() < 1e-9), "{text}: {v:?}");
+	}
+	assert_eq!(calculate("b-a", vec![two, eight]), (asked(&["a", "b"]), Some(3.0)));
+	assert_eq!(calculate("m^2", vec![]), (asked(&[]), Some(49.0)));
+	// A function that calls itself, a list, a sequence and a store.
+	for refused in ["f2(a)", "{a,2}", "seq(i,i,1,a)", "a\u{2192}b"] {
+		assert_eq!(calculate(refused, vec![eight]), (None, None), "{refused}");
+	}
+
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for want in [
+		"<gg:vars>a f1 </gg:vars><gg:type>0 1 </gg:type><gg:iobj>1 </gg:iobj>",
+		"<gg:vars>a b </gg:vars><gg:type>0 0 </gg:type><gg:iobj>1 1 </gg:iobj>",
+		"<gg:vars>m </gg:vars><gg:type>1 </gg:type><gg:iobj></gg:iobj>",
+	] {
+		assert!(xml.contains(want), "{want}: {xml}");
+	}
+	// The results follow the figure, the picked numbers in the stored order.
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [46.0, 30.0])]));
+	let values: Vec<f64> = page(&doc)
+		.objects
+		.iter()
+		.filter(|o| o.constructor == "calc")
+		.filter_map(|o| o.value)
+		.collect();
+	assert_eq!(values, [12.0, 15.0, 9.0, -2.0, 2.0, 720.0, 13.0, 4.0, 49.0]);
+}

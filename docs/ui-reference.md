@@ -3241,8 +3241,11 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   xmin + k · step. In this app the step and the number of points follow each other.
 - Actions ▸ Calculate takes a free text that reads as an expression (`a*2`), then a value for each variable, then
   the place of the result. TI saves an `expression`, a `text_ref`, the result (`number` `calc`) and its text (run
-  6, one variable). The result follows its values. This app asks for the variables in the order the expression
-  names them (TI's order with two or more was not seen) and takes arithmetic and scalar functions only.
+  6, one variable). The result follows its values. It asks for the names in the order of the alphabet, and reads the
+  variables and functions of the problem itself **[TI]**. This app takes arithmetic, functions of numbers, `!`, `nCr`,
+  `nPr`, the sum, product and mean of a list, and the problem's own functions made of these. It refuses a result that
+  is no number, where TI writes `undef`. TI also keeps the exact result (`tge`, `−29/9`); here `tge` is empty and
+  `isgm` 1. A number inside a free text cannot be picked here yet.
 - Construction ▸ Measurement transfer takes a value's text or a typed value, then a ray, a vector, an axis, a circle
   or a polygon (runs 6, 23 and 24). The new point lies that many units along a ray or vector from its start (`point`
   `meastr_r`, `meastr_v`) or at that coordinate of the axis (`meastr_a`). A circle and a polygon take one more click:

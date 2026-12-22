@@ -900,6 +900,9 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 	w.activate_with("geometry-menu", "calculate");
 	let (ex, ey) = v.px_of(Pt::new(52.0, 58.0));
 	click_px(c, &v, ex + 6.0, ey + 6.0)?;
+	c.wait("the name it asks for", || {
+		v.hint_shown().is_some_and(|h| h.ends_with("click a value for a"))
+	})?;
 	click_length()?;
 	click(c, &v, 52.0, 52.0)?;
 	// The result is twice the length, and its text shows on the page.

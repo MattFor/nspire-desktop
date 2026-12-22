@@ -24,6 +24,7 @@
 
 mod analytic;
 mod automatic;
+mod calculate;
 mod conditions;
 mod labels;
 mod numbers;
@@ -71,6 +72,8 @@ pub struct Geometry {
 	frame: Page,
 	/// The functions' graphs by object id.
 	graphs: HashMap<u32, Graph>,
+	/// What Calculate reads of the problem.
+	known: calculate::Known,
 }
 
 impl Default for Geometry {
@@ -89,6 +92,7 @@ impl Default for Geometry {
 			graphing: false,
 			frame: Page::new(None, None),
 			graphs: HashMap::new(),
+			known: calculate::Known::default(),
 		}
 	}
 }
@@ -292,6 +296,11 @@ fn load(w: &Element, ns: &Ns, vars: &[sym::Variable], settings: Settings) -> Geo
 	let objs = ns.child(w, "fig").and_then(|f| ns.child(f, "objs"));
 	page.graphs = analytic::graphs(objs, ns, page.frame, vars, settings.mode, settings.stored);
 	page.follow_variables(vars);
+	// Nothing else reads them.
+	let reads = |o: &FigObject| o.constructor == "calc" || analytic::is_free_text(o);
+	if page.objects.iter().any(reads) {
+		page.known = calculate::Known::new(vars);
+	}
 	page
 }
 
@@ -331,6 +340,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		graphing,
 		frame,
 		graphs: HashMap::new(),
+		known: calculate::Known::default(),
 	}
 }
 
@@ -417,7 +427,8 @@ impl Geometry {
 	/// Actions ▸ Calculate: the variables of free text `id` read as an expression, in the order Calculate asks for
 	/// their values; none when it is no expression.
 	pub fn variables(&self, id: u32) -> Option<Vec<String>> {
-		calculate(self.free_text(id)?, &[]).map(|(names, _)| names)
+		let expr = self.known.read(self.free_text(id)?)?;
+		Some(expr.asked().map(str::to_owned).collect())
 	}
 
 	/// What Measurement transfer builds: the point `v` along object `on`, or at coordinate `v` of an axis. A length
@@ -910,8 +921,8 @@ impl nspire_math::eval::Environment for Vars<'_> {
 	}
 }
 
-/// Actions ▸ Calculate of the text `expr`: its variables in the order TI asks for them, and its value with `values`
-/// given to them in that order (none when it is not one real number).
+/// The text `expr`: its variables in the order they stand in, and its value with `values` given to them in that order
+/// (none when it is not one real number).
 fn calculate(expr: &str, values: &[f64]) -> Option<(Vec<String>, Option<f64>)> {
 	let node = formula(expr, false)?;
 	let env = Vars {
@@ -927,12 +938,13 @@ fn calculate(expr: &str, values: &[f64]) -> Option<(Vec<String>, Option<f64>)> {
 
 /// `expr` as an expression a page may evaluate, also a comparison with `logic`.
 fn formula(expr: &str, logic: bool) -> Option<nspire_math::MathNode> {
-	// TI's expressions are short; a foreign one is not parsed past this.
-	if expr.len() > 1000 {
-		return None;
-	}
-	let node = nspire_math::parse(&expr.replace('\u{2212}', "-")).ok()?;
-	scalar(&node, logic).then_some(node)
+	formula_node(expr).filter(|node| scalar(node, logic))
+}
+
+/// `expr` as it is written. TI's expressions are short; a foreign one is not parsed past 1000 characters.
+fn formula_node(expr: &str) -> Option<nspire_math::MathNode> {
+	let short = (expr.len() <= 1000).then(|| expr.replace('\u{2212}', "-"))?;
+	nspire_math::parse(&short).ok()
 }
 
 fn approximate(
@@ -946,30 +958,32 @@ fn approximate(
 	nspire_math::eval::evaluate(node, env, &settings).ok()
 }
 
-/// Whether Calculate evaluates `n`: numbers, names, arithmetic and scalar functions, with `logic` comparisons too.
-/// Lists, sequences, sums, stores and user functions are refused: a foreign file must not start an evaluation that
+/// The functions that a page evaluates everywhere.
+const CALLS: [&str; 17] = [
+	"sin",
+	"cos",
+	"tan",
+	"sin⁻¹",
+	"cos⁻¹",
+	"tan⁻¹",
+	"sinh",
+	"cosh",
+	"tanh",
+	"ln",
+	"log",
+	"exp",
+	"abs",
+	"sqrt",
+	nspire_math::SQRT,
+	"min",
+	"max",
+];
+
+/// Whether a condition or a coordinate evaluates `n`: numbers, names, arithmetic and scalar functions, with `logic`
+/// comparisons too. Lists, sequences, sums, stores and user functions are refused: a foreign file must not start an evaluation that
 /// runs for minutes.
 fn scalar(n: &nspire_math::MathNode, logic: bool) -> bool {
 	use nspire_math::{BinaryOp, MathNode, PostfixOp};
-	const CALLS: [&str; 17] = [
-		"sin",
-		"cos",
-		"tan",
-		"sin⁻¹",
-		"cos⁻¹",
-		"tan⁻¹",
-		"sinh",
-		"cosh",
-		"tanh",
-		"ln",
-		"log",
-		"exp",
-		"abs",
-		"sqrt",
-		nspire_math::SQRT,
-		"min",
-		"max",
-	];
 	let mut stack = vec![n];
 	while let Some(n) = stack.pop() {
 		match n {
@@ -1115,6 +1129,11 @@ impl Geometry {
 				if !pay(&mut budget, 1000 + expr.len() + vars.len()) {
 					break;
 				}
+				let picked = calculate::picked(o);
+				let expr = self.known.read(expr).filter(|_| picked.len() == vars.len());
+				let Some(expr) = expr.filter(|e| pay(&mut budget, e.cost)) else {
+					continue;
+				};
 				let values: Option<Vec<f64>> = vars
 					.iter()
 					.map(|v| match (out.get(v), coordinates.get(v)) {
@@ -1123,9 +1142,7 @@ impl Geometry {
 						_ => by_id.get(v)?.value,
 					})
 					.collect();
-				if let Some((names, Some(value))) = values.and_then(|v| calculate(expr, &v))
-					&& names.len() == vars.len()
-				{
+				if let Some(value) = values.and_then(|v| self.known.value(&expr, picked.into_iter(), &v)) {
 					let text = before + &float(value, self.digits_of(o));
 					out.insert(
 						o.id,
@@ -3243,12 +3260,19 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let expr = page.free_text(text);
 			let (names, value) = expr
 				.zip(numbers)
-				.and_then(|(e, v)| calculate(e, &v))
-				.filter(|(names, _)| names.len() == values.len())
-				.and_then(|(names, v)| Some((names, v?)))
+				.and_then(|(e, v)| {
+					let e = page.known.read(e).filter(|e| e.asked().count() == v.len())?;
+					let value = page.known.value(&e, e.asked(), &v)?;
+					Some((e.names, value))
+				})
 				.ok_or_else(|| invalid("Calculate takes an expression and a number for each of its variables"))?;
 			let expr = xml::escape(expr.unwrap_or_default());
-			let each = |s: &str| s.repeat(names.len());
+			let types: String = names
+				.iter()
+				.map(|(_, known)| if *known { "1 " } else { "0 " })
+				.collect();
+			// TI marks a result that reads the document.
+			let stat = if types.contains('1') { 8208 } else { 16 };
 			let shown = float(value, page.digits);
 			let mut parents = vec![next];
 			parents.extend(&values);
@@ -3264,7 +3288,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				<{p}:number><{p}:id>{c}</{p}:id>{par}<{p}:calc><{p}:vars>{vars}</{p}:vars><{p}:type>{types}</{p}:type>\
 				<{p}:iobj>{iobj}</{p}:iobj><{p}:varl></{p}:varl><{p}:isgm>1</{p}:isgm></{p}:calc><{p}:num>{v}</{p}:num>\
 				<{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>{d}</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho>\
-				<{p}:acol>0</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
+				<{p}:acol>0</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>{stat}</{p}:stat>{tl}</{p}:number>\
 				<{p}:text><{p}:id>{tid}</{p}:id>{text_par}<{p}:{ctor}><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>0</{p}:t>\
 				{place}</{p}:{ctor}><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
 				<{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis>\
@@ -3274,9 +3298,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				c = next + 2,
 				tid = next + 3,
 				par = par_xml(&p, &parents),
-				vars = xml::escape(&names.iter().map(|n| format!("{n} ")).collect::<String>()),
-				types = each("0 "),
-				iobj = each("1 "),
+				vars = xml::escape(&names.iter().map(|(n, _)| format!("{n} ")).collect::<String>()),
+				iobj = "1 ".repeat(values.len()),
 				d = stored_digits(page.digits),
 				v = n(value),
 				chrs = xml::escape(&format!("1 1 1 0 0 1 {shown}\n")),
