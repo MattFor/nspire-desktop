@@ -118,6 +118,7 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(210, "Invalid Data type"),
 	(220, "Dependent limit"),
 	(230, "Dimension"),
+	(232, "Dimension error. The matrix must be square"),
 	(235, "Dimension Error. Not enough elements in the lists"),
 	(240, "Dimension mismatch"),
 	(250, "Divide by zero"),

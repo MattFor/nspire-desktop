@@ -43,6 +43,7 @@ mod limits;
 mod ode;
 mod periodic;
 mod pieces;
+mod shapes;
 mod solve;
 mod sums;
 mod systems;
@@ -578,8 +579,8 @@ impl GiacCas {
 						pending.push(body);
 					}
 				}
-				MathNode::Binary {
 				// Also in x=1 or x=2.
+				MathNode::Binary {
 					op: BinaryOp::With,
 					rhs,
 					..
@@ -1151,7 +1152,7 @@ impl GiacCas {
 			}
 			n = own_names(&n, &|v| matches!(self.find(v), Some(Definition::Value(_))));
 		}
-		n = self.valued(&n);
+		n = self.sized(&self.valued(&n))?;
 		if string_for_variable(&n) {
 			return Err(CasError::ti(140));
 		}
@@ -1645,7 +1646,6 @@ impl GiacCas {
 	fn symbolic(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		if let MathNode::Call { name, args } = n {
 			let lower = name.to_lowercase();
-			// exact(solve(…)) solves in Exact mode: TI keeps the equation that has no exact solution.
 			// solve({x^3-x-3=0},x): one equation in a list is the equation itself.
 			if let ("solve" | "zeros" | "csolve" | "czeros", [what, x @ MathNode::Symbol(_)]) =
 				(lower.as_str(), args.as_slice())
@@ -1670,6 +1670,7 @@ impl GiacCas {
 				};
 				return Ok(MathNode::binary(BinaryOp::Eq, side(lhs)?, side(rhs)?));
 			}
+			// exact(solve(…)) solves in Exact mode: TI keeps the equation that has no exact solution.
 			if lower == "exact"
 				&& let [inner @ MathNode::Call { .. }] = args.as_slice()
 				&& matches!(top_call(inner).as_deref(), Some("solve" | "zeros"))
@@ -6054,14 +6055,20 @@ fn top_call(n: &MathNode) -> Option<String> {
 /// Whether a flat engine vector in the result should read back as a TI vector: the entry has a matrix (literal or
 /// stored) and no list.
 fn prefers_vector(n: &MathNode, vars: &[(String, Definition)]) -> bool {
-	let walk = |n: &MathNode, lists: &mut bool, matrices: &mut bool| walk_shapes(n, vars, lists, matrices);
 	let (mut lists, mut matrices) = (false, false);
-	walk(n, &mut lists, &mut matrices);
+	walk_shapes(n, vars, &mut Vec::new(), &mut lists, &mut matrices);
 	matrices && !lists
 }
 
-fn walk_shapes(n: &MathNode, vars: &[(String, Definition)], lists: &mut bool, matrices: &mut bool) {
-	let walk = |n: &MathNode, lists: &mut bool, matrices: &mut bool| walk_shapes(n, vars, lists, matrices);
+/// `called` holds the functions whose bodies count already.
+fn walk_shapes<'v>(
+	n: &MathNode,
+	vars: &'v [(String, Definition)],
+	called: &mut Vec<&'v str>,
+	lists: &mut bool,
+	matrices: &mut bool,
+) {
+	let mut walk = |n: &MathNode, lists: &mut bool, matrices: &mut bool| walk_shapes(n, vars, called, lists, matrices);
 	{
 		match n {
 			MathNode::Symbol(name) => {
@@ -6080,7 +6087,17 @@ fn walk_shapes(n: &MathNode, vars: &[(String, Definition)], lists: &mut bool, ma
 				*matrices = true;
 				rows.iter().flatten().for_each(|i| walk(i, lists, matrices));
 			}
-			MathNode::Call { args, .. } => args.iter().for_each(|i| walk(i, lists, matrices)),
+			MathNode::Call { name, args } => {
+				args.iter().for_each(|i| walk(i, lists, matrices));
+				let key = name_key(name);
+				if let Some((k, Definition::Function { body, .. })) = vars.iter().find(|(k, _)| *k == key)
+					&& !called.contains(&k.as_str())
+				{
+					called.push(k);
+					*lists |= top_call(body).is_some_and(|t| LIST_RESULTS.contains(&t.as_str()));
+					walk_shapes(body, vars, called, lists, matrices);
+				}
+			}
 			MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => walk(arg, lists, matrices),
 			MathNode::Binary { lhs, rhs, .. } => {
 				walk(lhs, lists, matrices);
