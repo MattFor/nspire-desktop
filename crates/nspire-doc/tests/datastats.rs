@@ -446,4 +446,26 @@ fn colours_are_shared_and_captions_stay() {
 		colours.contains(&("num2".into(), vec![(String::new(), 0xFF_0100)])),
 		"{colours:?}"
 	);
+	// TI's software draws a movable line in the colour of its variable.
+	let line = Movable {
+		name: "m1".into(),
+		m: 2.5,
+		vertical: true,
+		..Movable::default()
+	};
+	edit(&mut doc, DataStatsEdit::MovableLine(line));
+	let variable = Variable::new("m1", VarKind::Number, "2.5");
+	let problem = 0;
+	doc.apply(Edit::SetVariable { problem, variable })
+		.expect("the line's variable");
+	let of = nspire_doc::apps::Coloured::Line("m1".into());
+	edit(
+		&mut doc,
+		DataStatsEdit::Colour {
+			of,
+			name: "Blue".into(),
+		},
+	);
+	let entry = "f=\"0\" c=\"255\"><n>m1</n>";
+	assert!(xml(&doc).contains(entry), "{}", xml(&doc));
 }

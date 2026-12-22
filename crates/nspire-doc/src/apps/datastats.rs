@@ -6,8 +6,8 @@ mod colour;
 mod shade;
 mod texts;
 
-pub(crate) use colour::set_list as colour_list;
 pub use colour::{Coloured, ListColours};
+pub(crate) use colour::{set_list as colour_list, set_variable as colour_variable};
 pub use shade::ShadeTarget;
 pub use texts::{UserText, new_text_id};
 

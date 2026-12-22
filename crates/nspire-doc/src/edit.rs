@@ -919,7 +919,10 @@ impl Document {
 						return apps::colour_datastats_list(root, &ns, (list, category.as_deref()), name);
 					}
 					let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-					apps::apply_datastats(w, &ns, edit)?;
+					apps::apply_datastats(w, &ns, edit.clone())?;
+					if let DataStatsEdit::Colour { of, name } = &edit {
+						apps::colour_variable(root, of, name);
+					}
 					apps::share_datastats_sources(root, &ns);
 					Ok(())
 				})

@@ -132,6 +132,14 @@ pub(super) fn set(w: &mut Element, ns: &Ns, of: &Coloured, name: &str) -> Result
 	Ok(())
 }
 
+/// Gives the variable of a movable line or of a plotted value or function its colour: TI's software draws a movable
+/// line on one list in the colour of the variable **[TI]**.
+pub(crate) fn set_variable(root: &mut Element, of: &Coloured, name: &str) {
+	if let (Coloured::Line(variable) | Coloured::Plotted(variable), Some(rgb)) = (of, graphs::palette_colour(name)) {
+		graphs::set_sym_colour(root, variable, rgb);
+	}
+}
+
 /// Colours a list on every page of the problem: TI keeps one data source for all of them.
 pub(crate) fn set_list(
 	root: &mut Element,
