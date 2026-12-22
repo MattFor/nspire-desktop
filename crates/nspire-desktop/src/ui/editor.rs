@@ -1737,15 +1737,21 @@ impl DocTab {
 		}
 		self.flush();
 		let page = self.page.get();
-		let mut edits = vec![Edit::RemoveApp {
-			pane: PaneId {
-				problem: page.problem,
-				page: page.page,
-				pane: self.active.get().min(n - 1),
-			},
-		}];
-		if let Some(layout) = model::layout_after_delete(layout, n) {
-			edits.push(Edit::SetLayout { page, layout });
+		let pages = self.doc.borrow().problem(page.problem).map_or(1, |p| p.page_count());
+		let mut edits = Vec::new();
+		// A program that closes takes a page of its own along, as in TI.
+		if keep.is_some() && n == 1 && pages > 1 {
+			edits.push(Edit::DeletePage { page });
+		} else {
+			edits.push(Edit::RemoveApp {
+				pane: PaneId {
+					problem: page.problem,
+					page: page.page,
+					pane: self.active.get().min(n - 1),
+				},
+			});
+			let layout = model::layout_after_delete(layout, n);
+			edits.extend(layout.map(|layout| Edit::SetLayout { page, layout }));
 		}
 		edits.extend(keep);
 		self.active.set(0);

@@ -43,7 +43,8 @@ fn editor_python_open_close(c: &Ctx) -> Result<(), String> {
 	b.insert(&mut b.end_iter(), "x=5\n");
 	drop(b);
 	activate_with(c, "python-edit", "close")?;
-	c.wait("closed", || t.python_view().is_none())?;
+	let closed = || pages() == 1 && shown().is_some_and(|s| s.contains("first"));
+	c.wait("closed, with its page", closed)?;
 	let kept = t.doc.borrow().file("second.py").map(|f| f.data.clone());
 	check(kept.as_deref() == Some(b"print(\"second\")\nx=5\n".as_slice()), || {
 		format!("kept {:?}", kept.map(|k| String::from_utf8_lossy(&k).into_owned()))
@@ -51,11 +52,8 @@ fn editor_python_open_close(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("back with Undo", || shown().is_some_and(|s| s.contains("x=5")))?;
 	w.activate("redo");
-	c.wait("closed again", || t.python_view().is_none())?;
+	c.wait("closed again", closed)?;
 	// From the first program's page: the list has both, and the closed one opens in a new editor.
-	t.go_to(PageId { problem: 0, page: 0 });
-	c.wait("the first editor", || shown().is_some_and(|s| s.contains("first")))
-		.map_err(|e| format!("{e}: {} pages, {:?}", pages(), shown()))?;
 	let before = pages();
 	focus_main(c)?;
 	activate_with(c, "python-edit", "open")?;
@@ -74,6 +72,36 @@ fn editor_python_open_close(c: &Ctx) -> Result<(), String> {
 	check(after == before + 1 && pages() == after, || {
 		format!("{before} pages, then {after}, then {}", pages())
 	})?;
+	// An editor beside a free half takes its page along too, and the split page behind it stays split.
+	let layout = nspire_doc::Layout::LEFT_RIGHT;
+	for page in 0..2 {
+		let page = PageId { problem: 0, page };
+		check(t.apply(Edit::SetLayout { page, layout }), || {
+			format!("no split of {page:?}")
+		})?;
+	}
+	let pane = PaneId {
+		problem: 0,
+		page: 1,
+		pane: 1,
+	};
+	let app = NewApp::Calculator;
+	check(t.apply(Edit::InsertApp { pane, app }), || "no Calculator".into())?;
+	activate_with(c, "python-edit", "close")?;
+	c.wait("the split page", || pages() == 1 && t.pane_count() == 2)?;
+	check(t.layout_info().0 == layout, || format!("{:?}", t.layout_info()))?;
+	// As the last page as well.
+	t.insert_app(NewApp::PythonEditor {
+		name: "third".into(),
+		source: "z=1\n".into(),
+	});
+	c.wait("the third editor", || shown().is_some_and(|s| s.contains("z=1")))?;
+	let page = t.page();
+	check(t.apply(Edit::SetLayout { page, layout }), || {
+		"no split of the last page".into()
+	})?;
+	activate_with(c, "python-edit", "close")?;
+	c.wait("the split page again", || pages() == 1 && t.pane_count() == 2)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

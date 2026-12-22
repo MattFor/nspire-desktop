@@ -1478,8 +1478,8 @@ impl EditorView {
 		true
 	}
 
-	/// Actions ▸ Close: the editor leaves the page, and its program stays in the document for Open... The app stores
-	/// a program as it is typed, so TI's question about unsaved changes has nothing to ask.
+	/// Actions ▸ Close: the editor goes, with its page if it stands there alone, and its program stays in the document
+	/// for Open... The app stores a program as it is typed, so TI's question about unsaved changes has nothing to ask.
 	fn close(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		if tab.is_read_only() {

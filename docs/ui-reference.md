@@ -2271,6 +2271,9 @@ Student Software 6.3.0.119, Handheld page size, 2026-12-21.
   `recall_list` of a number raises `TypeError: Variable must be a list`. `store_list` does not store a tuple.
 - **`set_window` with a minimum that is not below its maximum** shows a dialog with the title `Error` in TI and ends the
   program there, past every `except`. Nspire Desktop raises a `ValueError`.
+- **Python `Actions ▸ Close`** deletes the page of the editor and keeps the program in the document. After changes that
+  `Check Syntax & Save` did not store, the dialog `Close` asks first (`Yes`, `No`, `Cancel`), and `Create Copy...` and
+  `Rename...` are disabled.
 - **Python `Actions ▸ Settings...`** is a dialog `Settings...` with the list `Font Size`, `OK` and `Cancel`. `Open...`
   marks the current program in its list.
 
