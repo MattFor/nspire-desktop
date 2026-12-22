@@ -924,8 +924,7 @@ impl DocTab {
 	/// Write the document to `path`, or to the file that a link there names; marks it saved under that name. After an
 	/// error the file is as it was and the document is still unsaved.
 	pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
-		self.flush_all();
-		let bytes = self.doc.borrow().save().map_err(|e| e.to_string())?;
+		let bytes = self.bytes()?;
 		files::write(path, &bytes).map_err(|e| errors::save(path, &e))?;
 		*self.seen.borrow_mut() = std::fs::metadata(path).ok().map(|m| files::Seen::new(&m, &bytes));
 		self.steps.borrow_mut().saved();
@@ -938,10 +937,12 @@ impl DocTab {
 		Ok(())
 	}
 
-	/// The document as `.tns` bytes, pending typing included.
+	/// The document as `.tns` bytes, pending typing and entries that still run included.
 	pub fn bytes(&self) -> Result<Vec<u8>, String> {
 		self.flush_all();
-		self.doc.borrow().save().map_err(|e| e.to_string())
+		let doc = self.doc.borrow();
+		let stopped = super::calc::with_runs(self, &doc);
+		stopped.as_ref().unwrap_or(&doc).save().map_err(|e| e.to_string())
 	}
 
 	// ----- edits -----

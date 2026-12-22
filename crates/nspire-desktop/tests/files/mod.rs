@@ -262,11 +262,23 @@ fn files_save_while_calculating(c: &Ctx) -> Result<(), String> {
 	check(v.busy() && first(&path)?.contains("123"), || {
 		format!("the running entry is not in the file: {:?}", first(&path))
 	})?;
+	// With other text in the line the file has both.
+	v.entry.set_text("55+6");
+	c.w.save_tab_to(&t, &path)?;
+	let both = first(&path)?;
+	check(
+		v.busy() && v.rows().is_empty() && ["123", "Error: Break", "55"].iter().all(|s| both.contains(s)),
+		|| format!("the running entry and the typed line are not in the file: {both}"),
+	)?;
 	gate.send(()).map_err(|e| e.to_string())?;
 	c.wait("the result", || v.rows().len() == 1)?;
 	check(t.dirty(), || "the result is no unsaved change".into())?;
 	c.w.save_tab_to(&t, &path)?;
-	check(first(&path)?.contains("127"), || "no result in the file".into())?;
+	let done = first(&path)?;
+	check(
+		done.contains("127") && done.contains("55") && !done.contains("Break"),
+		|| format!("no result in the file, or the typed line is gone: {done}"),
+	)?;
 	drop((v, t));
 	close_all(c, start)
 }

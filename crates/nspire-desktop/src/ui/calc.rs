@@ -15,7 +15,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{App, Calculator, CalculatorEdit, HistoryEntry};
-use nspire_doc::{Edit, PageSize, PaneId};
+use nspire_doc::{Document, Edit, PageSize, PaneId};
 use nspire_math::edit::Editor;
 use nspire_math::format::CalculationMode;
 
@@ -110,9 +110,10 @@ pub fn undo_run(tab: &DocTab) -> bool {
 	if let Some(v) = view.as_ref().filter(held) {
 		v.entry.set_text(&run.text);
 	}
-	let line = view
-		.as_ref()
-		.map_or_else(|| stored_line(tab, pane), |v| v.entry.text().trim().to_owned());
+	let line = view.as_ref().map_or_else(
+		|| stored_line(&tab.doc.borrow(), pane),
+		|v| v.entry.text().trim().to_owned(),
+	);
 	if line == run.text {
 		run.discard(tab);
 	} else {
@@ -126,6 +127,24 @@ pub fn undo_run(tab: &DocTab) -> bool {
 	true
 }
 
+/// `doc` as a file gets it while entries run whose lines hold something else by now: each is in the history as after
+/// Break. `None` when there is no such entry.
+pub fn with_runs(tab: &DocTab, doc: &Document) -> Option<Document> {
+	let mut copy = None;
+	for run in tab.runs.borrow().iter() {
+		let Some(pane) = run.pane.filter(|p| stored_line(doc, *p) != run.text) else {
+			continue;
+		};
+		let node = nspire_math::parse(&run.text).ok();
+		let stopped = Err(model::error_text(&nspire_cas::CasError::ti(180)));
+		let edit = CalculatorEdit::Push(model::history_entry(&run.text, node.as_ref(), &stopped));
+		let _ = copy
+			.get_or_insert_with(|| doc.clone())
+			.apply(Edit::Calculator { pane, edit });
+	}
+	copy
+}
+
 /// The text of the entry line that the document has.
 fn entry_line(c: &Calculator) -> String {
 	c.entry_line_expr()
@@ -134,8 +153,8 @@ fn entry_line(c: &Calculator) -> String {
 }
 
 /// [`entry_line`] of the Calculator `pane`.
-fn stored_line(tab: &DocTab, pane: PaneId) -> String {
-	match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+fn stored_line(doc: &Document, pane: PaneId) -> String {
+	match doc.pane(pane).and_then(|p| p.app()) {
 		Ok(App::Calculator(c)) => entry_line(&c),
 		_ => String::new(),
 	}
@@ -1338,7 +1357,7 @@ impl CalcView {
 		let empties = self.entry.text().trim() == ran;
 		// What the document has: a view that was left does not know what a later one stored.
 		let line = if self.detached.get() {
-			stored_line(tab, pane)
+			stored_line(&tab.doc.borrow(), pane)
 		} else {
 			self.stored.borrow().clone()
 		};
