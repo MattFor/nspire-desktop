@@ -1250,3 +1250,69 @@ fn decimals_do_not_change_an_integral() {
 		}
 	}
 }
+
+/// Most are TI's own answers; at an open end TI has a number beside it (1.9999999999992).
+#[test]
+fn extrema_at_ends_corners_poles_and_far_out() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for (entry, answer) in [
+		("fMin(cos(x)+sin(x),x,0,2*π)", "x=5*π/4"),
+		("fMax(sin(x),x,0,10)", "x=π/2 or x=5*π/2"),
+		("fMin(1/(1+x^2),x)", "x=−∞ or x=∞"),
+		("fMin(x^4-2*x^2,x)", "x=−1 or x=1"),
+		("fMax(1/x,x,0,3)", "x=0"),
+		("fMin(1/(x^2-1),x)", "x=−1 or x=1"),
+		("fMax(tan(x),x,0,2)", "x=π/2"),
+		("fMin(√(4-x^2),x,−5,5)", "x=−2 or x=2"),
+		("fMax(ln(x),x)", "x=∞"),
+		("fMax(tan⁻¹(x),x)", "x=∞"),
+		("fMin(1/x,x,1,∞)", "x=∞"),
+		("fMin(abs(x-1)+abs(x-3),x)", "1≤x≤3"),
+		("fMax(−abs(x),x,−1,2)", "x=0"),
+		("fMin(max(x,1-x),x,0,1)", "x=1/2"),
+		("fMax(5,x,0,2)", "0≤x≤2"),
+		("fMax(piecewise(x^2,x>0),x,0,3)", "x=3"),
+		("fMax(piecewise(x,x<2,5-2*x,x>2),x,0,3)", "x=2"),
+		("fMin(piecewise(x^2,x<1,x-3,x≥1),x)", "x=1"),
+		("fMax(a*x^2,x)", "x=0 and a<0"),
+		("fMin(abs(x-a),x)", "x=a"),
+		("fMax(x^2+y^2,x,0,1)", "x=1"),
+		("fMin(1-(x-a)^2-(x-b)^2,x)", "x=−∞ or x=∞"),
+		("fMax(x^2,x,0,b)", "fMax(x^2,x,0,b)"),
+		("fMax(ℯ^(−x),x,0,3)", "x=0"),
+		("fMax(x*sin(x),x)", "fMax(x*sin(x),x)"),
+	] {
+		assert_eq!(session.text(entry), answer, "{entry}");
+	}
+	assert!(session.ask("fMax(x^2,x,3,1)").is_err_and(|e| e.code() == 1110));
+}
+
+/// `x+1|x>0` as the body of a function is `piecewise(x+1,x>0)`, as TI keeps it.
+#[test]
+fn a_domain_in_a_definition_stays_with_the_function() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for entry in [
+		"g(x):=x+1|x>0",
+		"h(x):=x*b|b=3",
+		"k(x):=x+1|x>0 or x<−5",
+		"Define v(x)=x^(2|x>0)",
+	] {
+		assert_eq!(session.text(entry), "Done", "{entry}");
+	}
+	for (entry, answer) in [
+		("g(x)", "piecewise(x+1,x>0)"),
+		("g(−1)", "undef"),
+		("h(x)", "3*x"),
+		("d(g(x),x)", "piecewise(1,x>0)"),
+		("∫(g(x),x,−1,2)", "undef"),
+		("k(−1)", "undef"),
+		("k(−6)", "−5"),
+		("v(x)", "x^(piecewise(2,x>0))"),
+	] {
+		assert_eq!(session.text(entry), answer, "{entry}");
+	}
+}

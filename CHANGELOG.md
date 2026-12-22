@@ -97,6 +97,8 @@
 - Decimals that differ in the last digit only count as equal when the exact numbers are: `1/3.*3=1` is `true`.
 - `x^2>0|x>−1` is `x^2≠0`, not `true`. `20!*1.-2432902008176640000` is 0. `(−8)^(1/3)` is `1+√(3)*i` in the complex
   formats.
+- `fMin` and `fMax` find the ends, corners and poles of a function, every equal place, and a value that is only reached
+  far out. `fMin(cos(x)+sin(x),x,0,2π)` was at an end, and `fMax(1/x,x,0,3)` at 3.
 - `nInt`, `nfMin` and `nfMax` are right at narrow peaks and breaks. `dbd` reads US dates in the year 2000.
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)` and `solve(x^2)` was `x=0`.
 - `chi2Cdf`, `chi2Pdf`, `invChi2`, `chi2GOF` and `chi22way` from the Catalog compute.

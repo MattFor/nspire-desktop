@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 mod calculus;
 mod calls;
 mod cases;
+mod extrema;
 mod inequalities;
 mod integrals;
 mod inverse;
@@ -1024,10 +1025,11 @@ impl GiacCas {
 						params,
 						lines: lines.clone(),
 					},
-					_ => Definition::Function {
-						params,
-						body: body.clone(),
-					},
+					_ => {
+						let mut body = body.clone();
+						nspire_math::eval::domains_to_pieces(&mut body);
+						Definition::Function { params, body }
+					}
 				};
 				self.define(name, def, s)
 			}
@@ -3249,11 +3251,11 @@ impl GiacCas {
 		{
 			let (lo, hi) = bounds_of(conds, x);
 			if lo.is_some() || hi.is_some() {
-				let big = MathNode::Number(nspire_math::Number::Float(nspire_math::Decimal::new(1u32.into(), 10)));
-				let lo = lo.unwrap_or_else(|| MathNode::negate(big.clone()));
+				let far = MathNode::Constant(Constant::Infinity);
+				let lo = lo.unwrap_or_else(|| MathNode::negate(far.clone()));
 				let call = MathNode::call(
 					name,
-					vec![eq.clone(), MathNode::Symbol(x.clone()), lo, hi.unwrap_or(big)],
+					vec![eq.clone(), MathNode::Symbol(x.clone()), lo, hi.unwrap_or(far)],
 				);
 				return self.expression(&call, s);
 			}
@@ -3728,89 +3730,6 @@ impl GiacCas {
 				.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
 				.unwrap_or(MathNode::Constant(Constant::False))
 		})
-	}
-
-	/// `fMax`/`fMin` of `f` in `x` on [lo, hi] (unbounded where `None`): `x=…` at the extremum, `x=∞` (or `-∞`)
-	/// when the function grows without bound there.
-	fn extremum(
-		&mut self,
-		f: &MathNode,
-		x: &str,
-		lo: Option<MathNode>,
-		hi: Option<MathNode>,
-		max: bool,
-		s: &DisplaySettings,
-	) -> Result<MathNode, CasError> {
-		let g = if max { f.clone() } else { MathNode::negate(f.clone()) };
-		let (gx, xv) = (Translator::new(s).expr(&g)?, mangle(x));
-		let back = Back {
-			settings: s,
-			flat_is_vector: false,
-			keep_ln: false,
-			keep_order: false,
-		};
-		let ask = |me: &mut Self, code: String| -> Result<MathNode, CasError> {
-			let tree = me.giac(&format!("ts__({code})"), s)?;
-			back.node(&tree)
-		};
-		let infinity = MathNode::Constant(Constant::Infinity);
-		let end = |me: &mut Self, bound: &Option<MathNode>, side: &str| -> Result<bool, CasError> {
-			Ok(match bound {
-				None => ask(me, format!("limit({gx},{xv},{side}infinity)"))? == infinity,
-				Some(_) => false,
-			})
-		};
-		let (left, right) = (end(self, &lo, "-")?, end(self, &hi, "+")?);
-		let at = |v: MathNode| MathNode::binary(BinaryOp::Eq, MathNode::Symbol(x.to_owned()), v);
-		match (left, right) {
-			(true, true) => {
-				return Ok(MathNode::binary(
-					BinaryOp::Or,
-					at(MathNode::negate(infinity.clone())),
-					at(infinity),
-				));
-			}
-			(false, true) => return Ok(at(infinity)),
-			(true, false) => return Ok(at(MathNode::negate(infinity))),
-			_ => {}
-		}
-		let mut approx = *s;
-		approx.calculation = CalculationMode::Approximate;
-		let number = |n: &MathNode| match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
-			Ok(Value::Number(v)) => Some(v.to_f64()),
-			_ => None,
-		};
-		let (lo_v, hi_v) = (lo.as_ref().and_then(number), hi.as_ref().and_then(number));
-		let mut candidates: Vec<MathNode> = match ask(self, format!("zeros(diff({gx},{xv}),{xv})"))? {
-			MathNode::List(items) => items,
-			other => vec![other],
-		};
-		candidates.retain(|c| match number(c) {
-			Some(v) => lo_v.is_none_or(|l| v >= l) && hi_v.is_none_or(|h| v <= h),
-			None => true,
-		});
-		candidates.extend(lo.into_iter().chain(hi));
-		if candidates.iter().any(|c| number(c).is_none()) {
-			return Ok(match candidates.as_slice() {
-				[only] => at(only.clone()),
-				_ => MathNode::Constant(Constant::Undef),
-			});
-		}
-		let mut best: Vec<(f64, MathNode)> = Vec::new();
-		for c in candidates {
-			let code = format!("evalf(subst({gx},{xv}={}))", Translator::new(s).expr(&c)?);
-			let Some(v) = number(&ask(self, code)?) else { continue };
-			match best.first().map(|b| b.0) {
-				Some(b) if v < b - 1e-12 * b.abs().max(1.0) => {}
-				Some(b) if v <= b + 1e-12 * b.abs().max(1.0) => best.push((v, c)),
-				_ => best = vec![(v, c)],
-			}
-		}
-		Ok(best
-			.into_iter()
-			.map(|(_, c)| at(c))
-			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
-			.unwrap_or(MathNode::Constant(Constant::Undef)))
 	}
 
 	/// Drop the alternatives `x=value` and `x=value and y=value`, and the rows of zeros(), that violate a condition.
