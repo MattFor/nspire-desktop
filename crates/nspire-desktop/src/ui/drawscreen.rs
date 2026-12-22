@@ -28,6 +28,7 @@ pub struct DrawScreen {
 	canvas: Mutex<Canvas>,
 	changed: AtomicBool,
 	finished: AtomicBool,
+	failed: AtomicBool,
 }
 
 impl DrawScreen {
@@ -39,9 +40,11 @@ impl DrawScreen {
 		self.changed.store(true, Ordering::Release);
 	}
 
-	/// The program ended: what its buffer still holds shows, the title says so, and a key leaves the screen.
-	pub fn finish(&self) {
+	/// The program ended: what its buffer still holds shows, the title says so, and a key leaves the screen. After an
+	/// error the screen closes at once.
+	pub fn finish(&self, failed: bool) {
 		self.draw(Draw::PaintBuffer);
+		self.failed.store(failed, Ordering::Release);
 		self.finished.store(true, Ordering::Release);
 	}
 
@@ -183,10 +186,10 @@ pub fn open(
 	});
 	area.add_controller(keys);
 	let click = gtk::GestureClick::new();
-	let s = screen.clone();
+	let (s, l) = (screen.clone(), leave.clone());
 	click.connect_released(move |c, _, _, _| {
 		if let Some(w) = c.widget().filter(|_| s.finished.load(Ordering::Acquire)) {
-			leave(&w);
+			l(&w);
 		}
 	});
 	area.add_controller(click);
@@ -201,6 +204,9 @@ pub fn open(
 			area.queue_draw();
 		}
 		if finished {
+			if screen.failed.load(Ordering::Acquire) {
+				leave(area.upcast_ref());
+			}
 			glib::ControlFlow::Break
 		} else {
 			glib::ControlFlow::Continue

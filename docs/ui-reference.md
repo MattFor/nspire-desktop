@@ -2778,15 +2778,16 @@ program then has changes to store. `Rename...` shows `Name:`, asks `Rename As:` 
 the program under the new name and deletes the old variable. Its refusals: `"Rename As" field is empty`, TI's
 `Invalid name.` text, `Renamed as name already in use.`. Open, Import, View, Create Copy, Go Back and Close: 12.19.1.
 
-**Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of
-its own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or
-`Text` (`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1 (session S3); an entry
-that mixes echoes with `Disp` lines keeps them right-aligned in the app (TI's rule not observed). The lines are
-saved with the entry, so the history shows them again when the document opens; the app writes them in TI's form,
-fractions and lists as TI's `0fraction` and `0list` templates (session S3).
-An error opens an
-in-page dialog `Error` with the message and TI's explanation (buttons `View`, `Edit`, `Cancel` for an error in a
-called program).
+**Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of its
+own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or `Text`
+(`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1 (session S3); an entry that mixes
+echoes with `Disp` lines keeps them right-aligned in the app (TI's rule not observed). The lines are saved with the
+entry, so the history shows them again when the document opens; the app writes them in TI's form, fractions and lists
+as TI's `0fraction` and `0list` templates (session S3). An error in a program or function opens a dialog `Error` over
+the page with the message and `View`, `Edit`, `Cancel`; the entry has its row already, and a drawing screen is closed.
+An error of the entry itself (`Goto a`, `zzcoa()+1`) has TI's explanation and `OK`. In the app `View` and `Edit` show
+the line where the innermost definition stopped; `Edit` is not there for a library object. The app shows the dialog
+after a Break too: the guide says that the caret then goes to the command where the break occurred.
 
 **Session S4 (TI 6.3, 2026-12-12, a handheld-size document) [TI].** Run (Ctrl+R) in the editor of `zzsq(x)`, on a
 page without a Calculator, inserts a new Calculator page right after it, although a Calculator page follows later,
@@ -2823,7 +2824,7 @@ reads the folder on first use and again on Refresh Libraries. Objects of one lib
 - The proposed name is the name itself while it is free. Else the number at its end counts up in as many digits (`f1`, `f2`, …, `f9`,
   `f0`), or a `1` goes after it. It has at most 15 characters.
 - Refusals: an empty field gives `Input Error`; `Name already in use. Choose a different name.` and the `Invalid name.` text have the
-  title `Error`. The dialog stays open.
+  title `Error`. The dialog stays open. In the app `Rename...` does the same.
 
 **Place of the editor [TI].** `New...`, `Open...`, `Import...` and `Create Copy...` put the editor on the same page, from every menu. One
 application gets it at its right, two get it at the bottom right, three at the bottom left. A page of four gets a new page after it. One

@@ -299,7 +299,9 @@ fn break_stops_endless_loops() {
 		break_after: Some(std::cell::Cell::new(1000)),
 		..Log::default()
 	};
-	assert_eq!(enter(&mut c, &mut io, "spin()"), "Error: Break");
+	let e = run_entry(&mut c, &parse("spin()").unwrap(), &DisplaySettings::default(), &mut io).unwrap_err();
+	assert_eq!((e.error.code(), e.program.as_deref()), (180, Some("spin")));
+	assert!(e.line.is_some());
 }
 
 #[test]

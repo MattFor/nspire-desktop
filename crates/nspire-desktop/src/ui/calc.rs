@@ -828,28 +828,34 @@ impl CalcView {
 				.call(move |c| {
 					c.set_ans(ans);
 					let before = c.definitions();
-					let r = nspire_basic::run_entry(c, &n, &settings, &mut io).map_err(|e| model::error_text(&e.error));
-					(r, before, c.definitions(), io.lines)
+					let r = nspire_basic::run_entry(c, &n, &settings, &mut io);
+					let at = r.as_ref().err().and_then(|e| e.program.clone().zip(e.line));
+					let r = r.map_err(|e| model::error_text(&e.error));
+					(r, at, before, c.definitions(), io.lines)
 				})
 				.await;
 			v.busy.set(false);
-			if let Some(s) = screen {
-				s.finish();
-			}
-			let Some(tab) = v.tab.upgrade() else { return };
-			let (r, before, after, lines) = result.unwrap_or_else(|| {
+			let (r, at, before, after, lines) = result.unwrap_or_else(|| {
 				(
 					Err("Error: Internal error".to_owned()),
+					None,
 					Vec::new(),
 					Vec::new(),
 					nspire_basic::Shown::default(),
 				)
 			});
+			if let Some(s) = screen {
+				s.finish(r.is_err());
+			}
+			let Some(tab) = v.tab.upgrade() else { return };
 			let mut entry = model::history_entry(&text, Some(&node), &r);
 			// What a program showed (Disp, Text), saved with the entry as TI does.
 			entry.left = lines.left();
 			entry.output = nspire_basic::output_tree(&lines.into_lines(), entry.left);
 			v.commit(&tab, entry, &before, &after);
+			if let (Some((name, line)), Err(text)) = (at, r) {
+				super::progactions::failed(&tab, v.pane, &name, line, &text);
+			}
 		});
 	}
 

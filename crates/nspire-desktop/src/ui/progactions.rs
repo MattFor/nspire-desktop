@@ -203,6 +203,48 @@ fn open(tab: &DocTab, v: &Variable) {
 	}
 }
 
+/// The function or program `name` stopped at a body line (from 0) of an entry of the Calculator `calc`: TI's `Error`
+/// with View and Edit, which show that line. A definition that is local to a program has neither.
+pub fn failed(tab: &DocTab, calc: PaneId, name: &str, line: usize, message: &str) {
+	let Some(win) = tab.window().map(|w| w.win.clone().upcast::<gtk::Window>()) else {
+		return;
+	};
+	// The history has the error too.
+	if tab.page() != calc.page_id() {
+		return;
+	}
+	let message = message.strip_prefix("Error: ").unwrap_or(message).to_owned();
+	let own = programs(tab).into_iter().find(|v| sym::same_name(&v.name, name));
+	let editable = own.is_some() && !tab.is_read_only();
+	let library = || {
+		let mut all = crate::libraries::objects().into_iter();
+		all.find(|o| sym::same_name(&o.qualified_name(), name))
+			.map(|o| o.variable)
+	};
+	let Some(v) = own.or_else(library) else {
+		return dialogs::show_error(&win, message);
+	};
+	let tab = tab.clone();
+	gtk::glib::spawn_future_local(async move {
+		let buttons: &[&str] = if editable {
+			&["View", "Edit", "Cancel"]
+		} else {
+			&["View", "Cancel"]
+		};
+		let edit = match dialogs::ask(&win, "Error", &message, buttons, 0).await {
+			Some(0) => confirm(&win, &v.name, &viewer(&v, line), ("Edit", editable)).await,
+			Some(1) => editable,
+			_ => false,
+		};
+		if edit {
+			open(&tab, &v);
+			if let Some(e) = tab.program_view().0 {
+				e.go_to(line);
+			}
+		}
+	});
+}
+
 /// Open...: TI's list of the problem's functions and programs, over the middle of the page.
 fn open_list(tab: &DocTab) {
 	let all = programs(tab);
@@ -404,14 +446,15 @@ async fn view(tab: &DocTab, win: &gtk::Window) {
 		return;
 	};
 	let editable = here && place.selected() == 0;
-	if !confirm(win, &v.name, &viewer(v), ("Edit", editable && !tab.is_read_only())).await {
+	if !confirm(win, &v.name, &viewer(v, 0), ("Edit", editable && !tab.is_read_only())).await {
 		return;
 	}
 	open(tab, v);
 }
 
-/// The definition of `v` in the editor's colours, under the editor's line counter.
-fn viewer(v: &Variable) -> gtk::Box {
+/// The definition of `v` in the editor's colours, under the editor's line counter, with the caret in a body line
+/// (from 0).
+fn viewer(v: &Variable, line: usize) -> gtk::Box {
 	let text = gtk::TextView::builder()
 		.editable(false)
 		.monospace(true)
@@ -441,8 +484,10 @@ fn viewer(v: &Variable) -> gtk::Box {
 		format!("{}/{count}", (line - before).clamp(0, count))
 	});
 	b.connect_cursor_position_notify(move |b| l.set_label(&show(b)));
-	if let Some(body) = b.iter_at_line(before + 1) {
+	let line = i32::try_from(line).unwrap_or(i32::MAX).min(count - 1);
+	if let Some(body) = b.iter_at_line(before + 1 + line) {
 		b.place_cursor(&body);
+		text.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
 	}
 	let page = gtk::ScrolledWindow::builder()
 		.child(&text)

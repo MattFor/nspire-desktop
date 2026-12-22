@@ -167,6 +167,7 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	c.h.wait("Break", 20, || calc_rows(c).len() == rows + 1)?;
 	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
 	check(r == "Error: Break", || r.clone())?;
+	c.h.answer("Error", "Cancel")?;
 	// F12, TI's Break on a computer, works in a program's dialog: a Text in an endless loop stops.
 	calc_type(
 		c,
@@ -186,6 +187,7 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	c.h.wait("Break from the dialog", 20, || calc_rows(c).len() == rows + 1)?;
 	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
 	check(r == "Error: Break", || r.clone())?;
+	c.h.answer("Error", "Cancel")?;
 	// The broken dialog's text is not added to the history.
 	let shown = calc_output(&t);
 	check(shown.is_empty(), || format!("{shown:?}"))?;
@@ -218,6 +220,7 @@ pub fn editor_program_keys(c: &Ctx) -> Result<(), String> {
 	c.h.wait("Break", 20, || calc_rows(c).len() == rows + 1)?;
 	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
 	check(r == "Error: Break", || r.clone())?;
+	c.h.answer("Error", "Cancel")?;
 	let shown = calc_output(&t);
 	check(shown == ["a", "B", "esc", "enter", "down", "7"], || {
 		format!("{shown:?}")
@@ -392,7 +395,7 @@ pub fn editor_program_actions(c: &Ctx) -> Result<(), String> {
 	ok(&dlg, "OK")?;
 	let text = c.h.answer("Input Error", "OK")?;
 	check(text.contains("\"Rename As\" field is empty"), || text.clone())?;
-	w.activate("program-rename");
+	// The dialog comes back.
 	let (dlg, _) = c.h.dialog("Rename", 10)?;
 	entries(dlg.upcast_ref())
 		.get(1)
@@ -754,6 +757,7 @@ pub fn editor_program_draw(c: &Ctx) -> Result<(), String> {
 	check(r.contains("Draw commands are only available on the handheld"), || {
 		r.clone()
 	})?;
+	c.h.answer("Error", "Cancel")?;
 	t.set_preview(nspire_doc::PageSize::Handheld);
 	c.wait("handheld view", || t.calc_view().is_some())?;
 	c.h.pump(200);
@@ -777,5 +781,63 @@ pub fn editor_program_draw(c: &Ctx) -> Result<(), String> {
 	c.h.shot("71-program-draw-finished.png")?;
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("page back", || screen().is_none() && v.entry.is_visible())?;
+	close_unsaved(c)
+}
+
+/// A program that stops with an error shows TI's `Error`: View and Edit go to the line, and a drawing screen closes.
+pub fn editor_program_errors(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	t.set_preview(nspire_doc::PageSize::Handheld);
+	c.h.pump(200);
+	use nspire_doc::sym::{VarKind, Variable, block_value};
+	use nspire_math::BlockKind::{Func, Prgm};
+	for (name, kind, block, params, body) in [
+		(
+			"inner",
+			VarKind::Function,
+			Func,
+			"d",
+			"If d>0 Then\nReturn dim(d)\nEndIf",
+		),
+		("outer", VarKind::Program, Prgm, "", "DrawLine 0,0,9,9\nDisp inner(5)"),
+	] {
+		let body: Vec<String> = body.lines().map(str::to_owned).collect();
+		let variable = Variable {
+			params: Some(params.into()),
+			..Variable::new(name, kind, &block_value(block, &body))
+		};
+		let edit = Edit::SetVariable { problem: 0, variable };
+		t.doc.borrow_mut().apply(edit).map_err(|e| e.to_string())?;
+	}
+	let v = t.calc_view().ok_or("calculator")?;
+	let rows = calc_rows(c).len();
+	v.entry.set_text("outer()");
+	v.entry.emit_activate();
+	let (dlg, text) = c.h.dialog("Error", 20)?;
+	check(
+		text.contains("Invalid Data type") && calc_rows(c).len() == rows + 1,
+		|| text.clone(),
+	)?;
+	c.wait("the drawing screen closes", || {
+		find_named(v.root.upcast_ref(), "program-screen").is_none() && v.entry.is_visible()
+	})?;
+	c.h.shot("77-program-error.png")?;
+	drop(dlg);
+	c.h.answer("Error", "View")?;
+	// The error is in the function that the program called.
+	let (dlg, text) = c.h.dialog("inner", 10)?;
+	check(text.contains("2/3"), || text.clone())?;
+	c.h.shot("78-program-error-view.png")?;
+	drop(dlg);
+	c.h.answer("inner", "Edit")?;
+	c.wait("the editor at the line", || {
+		t.program_view().0.is_some_and(|p| {
+			let b = p.buffer();
+			texts(p.root.upcast_ref()).contains(&"inner".to_owned()) && b.iter_at_mark(&b.get_insert()).line() == 1
+		})
+	})?;
 	close_unsaved(c)
 }

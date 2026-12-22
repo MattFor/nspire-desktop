@@ -865,14 +865,8 @@ impl ProgramView {
 		let Some(w) = tab.window() else { return false };
 		match check_syntax(&p) {
 			Err(e) => {
-				if let Some(it) = e
-					.line
-					.and_then(|l| i32::try_from(l).ok())
-					.and_then(|l| self.buffer.iter_at_line(l))
-				{
-					self.buffer.place_cursor(&it);
-					self.view
-						.scroll_to_mark(&self.buffer.get_insert(), 0.0, false, 0.0, 0.0);
+				if let Some(line) = e.line {
+					self.go_to(line);
 				}
 				self.view.grab_focus();
 				let message = e.error.display();
@@ -1040,17 +1034,19 @@ impl ProgramView {
 		let Some((_, texts, _)) = form(win, "Go to Line", &[("Line Number:", "")], 0, None, &["OK"]).await else {
 			return;
 		};
-		let Some(n) = texts
-			.first()
-			.and_then(|t| t.trim().parse::<i32>().ok())
-			.filter(|n| *n >= 1)
-		else {
-			return;
-		};
-		if let Some(it) = self.buffer.iter_at_line((n - 1).min(self.buffer.line_count() - 1)) {
-			self.buffer.place_cursor(&it);
-			self.view
-				.scroll_to_mark(&self.buffer.get_insert(), 0.1, false, 0.0, 0.0);
+		let line = texts.first().and_then(|t| t.trim().parse::<usize>().ok());
+		if let Some(line) = line.and_then(|n| n.checked_sub(1)) {
+			self.go_to(line);
+		}
+	}
+
+	/// The caret to the start of a body line, counted from 0; past the end, to the last line.
+	pub(super) fn go_to(&self, line: usize) {
+		let b = &self.buffer;
+		let line = i32::try_from(line).unwrap_or(i32::MAX).min(b.line_count() - 1);
+		if let Some(it) = b.iter_at_line(line) {
+			b.place_cursor(&it);
+			self.view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
 		}
 	}
 
@@ -1093,12 +1089,6 @@ impl ProgramView {
 	/// Rename: the program's variable takes the new name; the editor's text is stored under it.
 	async fn rename_dialog(&self, win: &gtk::Window) {
 		let Some((tab, p)) = self.stored() else { return };
-		let fields = [("Name:", p.name.as_str()), ("Rename As:", "")];
-		let Some((_, texts, picked)) = form(win, "Rename", &fields, 1, Some(access_index(p.access)), &["OK"]).await
-		else {
-			return;
-		};
-		let name = texts.get(1).map_or("", |t| t.trim());
 		let problem = self.pane.problem;
 		let taken = |n: &str| {
 			tab.doc
@@ -1106,21 +1096,31 @@ impl ProgramView {
 				.problem(problem)
 				.is_ok_and(|pr| pr.variable(n).is_some())
 		};
-		let refusal = if name.is_empty() {
-			Some("\"Rename As\" field is empty")
-		} else if !nspire_doc::sym::valid_name(name) {
-			Some(INVALID_NAME)
-		} else if !nspire_doc::sym::same_name(name, &p.name) && taken(name) {
-			Some("Renamed as name already in use.")
-		} else if super::progactions::is_locked(&tab.doc.borrow(), problem, &p.name) {
-			Some(LOCKED)
-		} else {
-			None
-		};
-		if let Some(message) = refusal {
-			super::dialogs::ask(win, "Input Error", message, &["OK"], 0).await;
+		if super::progactions::is_locked(&tab.doc.borrow(), problem, &p.name) {
+			super::dialogs::ask(win, "Error", LOCKED, &["OK"], 0).await;
 			return;
 		}
+		// The dialog comes back with what was typed until the name is good.
+		let (mut name, mut picked) = (String::new(), access_index(p.access));
+		loop {
+			let fields = [("Name:", p.name.as_str()), ("Rename As:", name.as_str())];
+			let Some((_, texts, access)) = form(win, "Rename", &fields, 1, Some(picked), &["OK"]).await else {
+				return;
+			};
+			name = texts.get(1).map_or("", |t| t.trim()).to_owned();
+			picked = access;
+			let refusal = if name.is_empty() {
+				"\"Rename As\" field is empty"
+			} else if !nspire_doc::sym::valid_name(&name) {
+				INVALID_NAME
+			} else if !nspire_doc::sym::same_name(&name, &p.name) && taken(&name) {
+				"Renamed as name already in use."
+			} else {
+				break;
+			};
+			super::dialogs::ask(win, "Input Error", refusal, &["OK"], 0).await;
+		}
+		let name = name.as_str();
 		// The store under the new name checks the text first, as Ctrl+B does.
 		if taken(&p.name) && !self.check(false) {
 			return;

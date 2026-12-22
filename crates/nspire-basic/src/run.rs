@@ -520,8 +520,7 @@ impl<'a> Interpreter<'a> {
 	fn exec(&mut self, code: &Code, f: &mut Frame, name: Option<&str>) -> Result<Flow, Halt> {
 		let mut ip = 0;
 		while let Some(ins) = code.ins.get(ip) {
-			self.broken()?;
-			match self.step(code, f, ip) {
+			match self.broken().and_then(|()| self.step(code, f, ip)) {
 				Ok(Next::Go(to)) => {
 					// A jump out of a Try block drops its handler.
 					let depth = code.ins.get(to).map_or(0, |i| i.tries);

@@ -4250,6 +4250,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("editor_program_keys", program::editor_program_keys),
 		("editor_program_actions", program::editor_program_actions),
 		("editor_program_draw", program::editor_program_draw),
+		("editor_program_errors", program::editor_program_errors),
 		("editor_program_files", program::editor_program_files),
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),
