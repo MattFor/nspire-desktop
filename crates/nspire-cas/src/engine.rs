@@ -2171,6 +2171,11 @@ impl GiacCas {
 		if let Some(r) = self.with_pieces(n, s)? {
 			return Ok(r);
 		}
+		if let (Some("nint"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let Some(r) = self.sum_of_slopes(n, args, s)?
+		{
+			return Ok(r);
+		}
 		if let (Some("fmax" | "fmin"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x), bounds @ ..] = args.as_slice()
 		{

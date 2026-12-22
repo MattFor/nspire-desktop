@@ -1547,3 +1547,16 @@ fn equations_that_hold_on_a_stretch() {
 		("x", "7"),
 	]);
 }
+
+#[test]
+fn nint_of_a_derivative() {
+	auto(&[
+		("nInt(d(abs(x),x),x,−1,2)", "1."),
+		("nInt(d(max(x,1),x),x,0,2)", "1."),
+		("nInt(d(max(x,1),x)*x,x,0,2)", "1.5"),
+		("nInt(d(sin(x),x),x,0,1)", "0.841471"),
+		("x:=7", "7"),
+		("nInt(d(abs(x),x),x,−1,2)", "1."),
+		("x", "7"),
+	]);
+}

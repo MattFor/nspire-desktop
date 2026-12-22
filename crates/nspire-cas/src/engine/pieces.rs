@@ -78,6 +78,36 @@ impl GiacCas {
 		r
 	}
 
+	/// nInt with a derivative in it: of the worked-out function, or the exact integral where a derivative stays, as
+	/// that of `max(x,1)`. The engine's own answer is a pair of numbers or an error.
+	pub(super) fn sum_of_slopes(
+		&mut self,
+		n: &MathNode,
+		args: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let [f, MathNode::Symbol(x), a, b] = args else {
+			return Ok(None);
+		};
+		let slope = |n: &MathNode| calculus::holds(n, &|c| limits::derivative_of(c).is_some());
+		if !slope(f) {
+			return Ok(None);
+		}
+		let old = self.swap(&name_key(x), None, s);
+		let worked = self.expression(f, s);
+		self.swap(&name_key(x), old, s);
+		let worked = worked?;
+		let of = |name: &str, f: MathNode| MathNode::call(name, vec![f, MathNode::sym(x), a.clone(), b.clone()]);
+		if !slope(&worked) {
+			return self.expression(&of("nInt", worked), s).map(Some);
+		}
+		let whole = self.expression(&of(nspire_math::INTEGRAL, f.clone()), s)?;
+		Ok(Some(match solve::value_of(&whole, s) {
+			Some(_) => self.decimals(&whole, s)?,
+			None => n.clone(),
+		}))
+	}
+
 	/// The exact value of ∫(d(f(x),x),x,a,b) with pieces in f, where `r` has it as a decimal: f(b)−f(a), if that is
 	/// the same number.
 	pub(super) fn between_ends(&mut self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
