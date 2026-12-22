@@ -39,9 +39,8 @@ impl GiacCas {
 			MathNode::List(items) => Some(items),
 			_ => None,
 		};
-		if let (from, to) = (place(a), place(b))
-			&& let Some(size) = from.as_ref().or(to.as_ref()).map(Vec::len)
-		{
+		let (from, to) = (place(a), place(b));
+		if let Some(size) = from.as_ref().or(to.as_ref()).map(Vec::len) {
 			if from.iter().chain(&to).any(|l| l.len() != size) {
 				return Err(CasError::ti(230));
 			}
