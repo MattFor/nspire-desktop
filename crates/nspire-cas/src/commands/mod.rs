@@ -1621,7 +1621,14 @@ fn numeric_extremum(host: &mut dyn Host, args: &[MathNode], max: bool) -> Result
 	};
 	let (lo, hi) = match (args.get(2), args.get(3)) {
 		(Some(a), Some(b)) => (num_arg(host, a)?, num_arg(host, b)?),
-		_ => (-1e3, 1e3),
+		_ => (f64::NEG_INFINITY, f64::INFINITY),
+	};
+	// The scan needs an end: 1000, or 1000 past the other bound.
+	let (lo, hi) = match (lo.is_finite(), hi.is_finite()) {
+		(true, true) => (lo, hi),
+		(true, false) => (lo, (lo + 1e3).max(1e3)),
+		(false, true) => ((hi - 1e3).min(-1e3), hi),
+		(false, false) => (-1e3, 1e3),
 	};
 	let compiled = host.compiled(f, &var).ok_or_else(|| CasError::ti(1260))?;
 	let g = |x: f64| {

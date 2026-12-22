@@ -275,6 +275,26 @@ fn numeric_commands_follow_stored_expressions() {
 	);
 }
 
+/// TI's answers: 5.0000000000345 where the bound is 5, and 3, −3 inside.
+#[test]
+fn a_minimum_keeps_to_one_bound() {
+	session(
+		CalculationMode::Auto,
+		&[
+			("nfMin((z-4)^2,z)|z>5", "5."),
+			("nfMin((z-x)^2,z)|x=4 and z>5", "5."),
+			("nfMin((z-x)^2,z)|z>5 and x=4", "5."),
+			("nfMax(-(z-x)^2,z)|x=4 and z>5", "5."),
+			("nfMin((z-4)^2,z)|z<3", "3."),
+			("nfMin((z-4)^2,z)|z>5 and z<9", "5."),
+			("nfMin((z-2000)^2,z)|z>1500", "2000."),
+			("nfMin((z-4)^2,z)", "4."),
+			("x:=4", "4"),
+			("nfMin((z-x)^2,z)|z>5", "5."),
+		],
+	);
+}
+
 /// `nDerivative` has every digit, as in TI (6 for x² at 3, π/180 for sin at 0°), also without a formula.
 #[test]
 fn numeric_derivatives_have_every_digit() {

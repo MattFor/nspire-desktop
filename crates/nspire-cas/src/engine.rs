@@ -4266,7 +4266,7 @@ pub(crate) fn substitute(n: &MathNode, var: &str, value: &MathNode) -> MathNode 
 }
 
 /// `nDerivative(f,x)|x=a` is `nDerivative(f,x=a)` (the constraint gives the point), and
-/// `nfMin(f,x)|a≤x and x≤b` is `nfMin(f,x,a,b)`.
+/// `nfMin(f,x)|a≤x and x≤b` is `nfMin(f,x,a,b)`, a missing bound infinite.
 fn rewrite_constraint(n: MathNode) -> MathNode {
 	// avgRC(f,x=a,h) and centralDiff(f,x=a,h) are the value at a.
 	if let MathNode::Call { name, args } = &n
@@ -4289,9 +4289,20 @@ fn rewrite_constraint(n: MathNode) -> MathNode {
 	{
 		let mut conds = Vec::new();
 		split_and(rhs, &mut conds);
-		let (lo, hi) = bounds_of(&conds, v);
-		if let (Some(lo), Some(hi)) = (lo, hi) {
-			return MathNode::call(name, vec![f.clone(), x.clone(), lo, hi]);
+		let (bounds, others): (Vec<_>, Vec<_>) = conds
+			.into_iter()
+			.partition(|c| !matches!(bounds_of(&[c], v), (None, None)));
+		if !bounds.is_empty() {
+			let (lo, hi) = bounds_of(&bounds, v);
+			let far = MathNode::Constant(Constant::Infinity);
+			let lo = lo.unwrap_or_else(|| MathNode::negate(far.clone()));
+			let call = MathNode::call(name, vec![f.clone(), x.clone(), lo, hi.unwrap_or(far)]);
+			// nfMin((z-x)^2,z)|x=4 and z>5: the other conditions stay.
+			return others
+				.into_iter()
+				.cloned()
+				.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+				.map_or(call.clone(), |c| MathNode::binary(BinaryOp::With, call, c));
 		}
 	}
 	if let MathNode::Binary {
