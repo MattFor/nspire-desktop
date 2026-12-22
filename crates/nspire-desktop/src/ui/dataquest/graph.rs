@@ -459,6 +459,20 @@ impl DataQuestView {
 			polyline(cr, self.drawn.borrow().iter().map(|p| f.at(*p)));
 		}
 		self.draw_examined(cr, f, &traces, &set);
+		if let Some(text) = self.waiting_text(f.graph) {
+			set(0.6);
+			let size = |points: f64| {
+				cr.set_font_size(points);
+				cr.text_extents(&text).map_or((0.0, 0.0), |e| (e.width(), e.height()))
+			};
+			let room = 0.9 * (f.right - f.left);
+			let (mut w, mut h) = size(24.0);
+			if w > room {
+				(w, h) = size(24.0 * room / w);
+			}
+			cr.move_to((f.left + f.right - w) / 2.0, (f.top + f.bottom + h) / 2.0);
+			let _ = cr.show_text(&text);
+		}
 	}
 
 	fn draw_labels(&self, cr: &cairo::Context, f: &Frame, traces: &[Trace], (xt, yt): (&[f64], &[f64])) {

@@ -8,7 +8,10 @@ use super::columns::{
 };
 use super::edit::{apply, child_mut, controller_mut, decimal, edit_run, last_stamp, list_number, object, push};
 use super::edit::{set_text, store_lists};
-use super::{ColumnSpec, DataColumn, Run, VernierEdit, data_world, variable_name, vernier};
+use super::{
+	ColumnSpec, DataColumn, EVENTS_WITH_ENTRY, Run, SELECTED_EVENTS, TIME_BASED, TRIGGER_TYPES, Trigger, VernierEdit,
+	data_world, variable_name, vernier,
+};
 use crate::sym::{VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, invalid};
@@ -31,6 +34,8 @@ pub struct Recorded {
 	pub spec: ColumnSpec,
 	/// The calibration for degrees Celsius, or the sensor's own unit.
 	pub k: [f64; 3],
+	/// The calibration belongs to the document.
+	pub saved: bool,
 	/// The readings are turned over.
 	pub reversed: bool,
 	/// The lowest and the highest value it usually gives.
@@ -50,8 +55,20 @@ pub struct Collection {
 	pub at: Vec<Option<f64>>,
 	/// The sensors.
 	pub sensors: Vec<Recorded>,
-	/// How long the collection takes.
-	pub duration: f64,
+	/// The times it starts and ends at. Those before 0 come before the event of a trigger.
+	pub span: (f64, f64),
+}
+
+/// Which of the sensors `names` is number `at` of the sensors `others`: the one of its name at the same place, else the
+/// only one of its name. Two sensors of a kind have one name, and settings must not go over to the wrong one.
+pub fn same_sensor(names: &[&str], others: &[&str], at: usize) -> Option<usize> {
+	let name = others.get(at)?;
+	if names.get(at) == Some(name) {
+		return Some(at);
+	}
+	let places = |all: &[&str]| all.iter().filter(|n| *n == name).count();
+	let only = places(names) == 1 && places(others) == 1;
+	names.iter().position(|n| n == name).filter(|_| only)
 }
 
 /// A column that a collection writes.
@@ -141,9 +158,10 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 
 /// Lists the sensors in the problem, each with its column, and gives their stamps.
 fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<u32>, Error> {
+	store_base(root, ids[0])?;
+	let world = data_world(root);
 	let mut stamps = last_stamp(root);
 	let (controller, ns) = controller_mut(root)?;
-	set_text(controller, &ns, "dataCollection/time", &ids[0].to_string())?;
 	let list = child_mut(controller, &ns, "snsw")?;
 	let old = |e: &Node| {
 		let e = e.as_element();
@@ -162,7 +180,7 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 			("dstm", (stamps - 1).to_string()),
 			("col", id.to_string()),
 			("auto", s.number.to_string()),
-			("savecal", "0".into()),
+			("savecal", u8::from(s.saved).to_string()),
 			("reversed", u8::from(s.reversed).to_string()),
 			("roc", "1".into()),
 			("unit", unit_code(&s.spec.unit).to_string()),
@@ -183,7 +201,134 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 			push(list, &ns, e);
 		}
 	}
+	// The trigger stays with its sensor, and is off without it.
+	if let Some(t) = &world.trigger {
+		let names: Vec<&str> = c.sensors.iter().map(|s| s.spec.name.as_str()).collect();
+		let others: Vec<&str> = world.sensors.iter().map(|s| s.name.as_str()).collect();
+		let new = t
+			.sensor
+			.and_then(|old| same_sensor(&names, &others, old))
+			.map(|i| out[i]);
+		set_text(controller, &ns, "dataCollection/trigsen", &new.unwrap_or(0).to_string())?;
+		if new.is_none() {
+			set_text(controller, &ns, "dataCollection/triggerenable", "0")?;
+		}
+	}
 	Ok(out)
+}
+
+/// The stamps of the columns `names` of a run.
+fn column_ids(run: &Run, names: &[String]) -> Result<Vec<u32>, Error> {
+	let find = |n: &String| run.columns.iter().find(|c| same(&c.name, n)).and_then(|c| c.id);
+	let ids: Vec<u32> = names.iter().filter_map(find).collect();
+	if ids.len() != names.len() {
+		return Err(invalid("a collection without its columns"));
+	}
+	Ok(ids)
+}
+
+/// Gives the runs the columns of the sensors and the problem their settings. Readings stay as they are.
+pub(super) fn set_up(root: &mut Element, c: &Collection) -> Result<(), Error> {
+	let newest = data_world(root).runs.pop();
+	let Some((newest, stamp)) = newest.and_then(|r| r.id.map(|id| (r, id))) else {
+		return Err(invalid("no data set to collect into"));
+	};
+	if c.sensors.is_empty() {
+		return Err(invalid("no sensor to set up"));
+	}
+	let names = names(&newest, c);
+	add_columns(root, c, &names)?;
+	let newest = data_world(root).runs.pop().unwrap_or(newest);
+	let ids = column_ids(&newest, &names)?;
+	let sensors = store_sensors(root, c, &ids)?;
+	edit_run(root, stamp, |set, ns| {
+		for (id, sensor) in ids[1..].iter().zip(&sensors) {
+			set_text(column_mut(set, ns, *id)?, ns, "snst", &sensor.to_string())?;
+		}
+		Ok(())
+	})
+}
+
+/// Triggering ▸ Set Up, which also turns the trigger on.
+pub(super) fn set_trigger(root: &mut Element, t: &Trigger) -> Result<(), Error> {
+	let (controller, ns) = controller_mut(root)?;
+	let stamps = ns.children(controller, "snsw").flat_map(|s| ns.children(s, "snsr"));
+	let sensor = t.sensor.and_then(|i| super::stamp(stamps.into_iter().nth(i)?, &ns));
+	let Some(sensor) = sensor.filter(|_| t.threshold.is_finite() && (0.0..=100.0).contains(&t.prestore)) else {
+		return Err(invalid(format!("no trigger {t:?}")));
+	};
+	for (field, text) in [
+		("trigsen", sensor.to_string()),
+		("trigtype", TRIGGER_TYPES[usize::from(!t.rising)].to_string()),
+		("trigthresh", decimal(t.threshold)),
+		("trigpre", decimal(t.prestore)),
+		("triggerenable", u8::from(t.enabled).to_string()),
+	] {
+		set_text(controller, &ns, &format!("dataCollection/{field}"), &text)?;
+	}
+	Ok(())
+}
+
+/// Names the column the runs are recorded over in the settings of the mode. TI does it for Time **[TI]**; for events it
+/// follows from the names of the fields.
+fn store_base(root: &mut Element, id: u32) -> Result<(), Error> {
+	let field = match data_world(root).mode {
+		Some(EVENTS_WITH_ENTRY) => "ewe",
+		Some(SELECTED_EVENTS) => "se",
+		_ => "time",
+	};
+	let (controller, ns) = controller_mut(root)?;
+	set_text(controller, &ns, &format!("dataCollection/{field}"), &id.to_string())
+}
+
+/// Collection Mode. The column the runs are recorded over takes the name and the unit; an events mode makes one when
+/// there is none, so that they are not lost before a sensor is connected.
+pub(super) fn set_mode(root: &mut Element, mode: u32, base: &ColumnSpec, average: bool) -> Result<(), Error> {
+	if !(TIME_BASED..=SELECTED_EVENTS).contains(&mode) {
+		return Err(invalid(format!("no collection mode {mode}")));
+	}
+	let (controller, ns) = controller_mut(root)?;
+	set_text(controller, &ns, "dataCollection/mode", &mode.to_string())?;
+	let average_of = match mode {
+		EVENTS_WITH_ENTRY => Some("dataCollection/ewea"),
+		SELECTED_EVENTS => Some("dataCollection/sea"),
+		_ => None,
+	};
+	if let Some(field) = average_of {
+		set_text(controller, &ns, field, if average { "1" } else { "0" })?;
+	}
+	let bases = |root: &Element| -> Vec<DataColumn> {
+		let first = |r: Run| r.columns.into_iter().find(|c| c.base && is_recorded(c));
+		data_world(root).runs.into_iter().filter_map(first).collect()
+	};
+	let old = bases(root);
+	if old.is_empty() && mode != TIME_BASED {
+		let c = Collection {
+			base: base.clone(),
+			..Collection::default()
+		};
+		if data_world(root)
+			.runs
+			.iter()
+			.flat_map(|r| &r.columns)
+			.any(|o| same(&o.name, &base.name))
+		{
+			return Err(invalid(format!("column name {:?} is taken", base.name)));
+		}
+		add_columns(root, &c, std::slice::from_ref(&base.name))?;
+	}
+	for column in old {
+		let spec = ColumnSpec {
+			colour: column.colour,
+			marker: column.marker,
+			..base.clone()
+		};
+		columns::set_columns(root, column.id.as_slice(), &spec)?;
+	}
+	match bases(root).last().and_then(|c| c.id) {
+		Some(id) => store_base(root, id),
+		None => Ok(()),
+	}
 }
 
 /// TI's number of a unit, as far as it is known **[TI]**. 1 is no unit.
@@ -225,11 +370,7 @@ pub(super) fn collect(
 	let Some((run, stamp)) = run.or(world.runs.last()).and_then(|r| Some((r, r.id?))) else {
 		return Err(invalid("a data set without a number"));
 	};
-	let find = |n: &String| run.columns.iter().find(|c| same(&c.name, n)).and_then(|c| c.id);
-	let ids: Vec<u32> = names.iter().filter_map(find).collect();
-	if ids.len() != names.len() {
-		return Err(invalid("a collection without its columns"));
-	}
+	let ids = column_ids(run, &names)?;
 	let sensors = store_sensors(root, c, &ids)?;
 	edit_run(root, stamp, |set, ns| {
 		for old in run.columns.iter().filter(|c| is_recorded(c)) {
@@ -237,7 +378,7 @@ pub(super) fn collect(
 				set_text(column_mut(set, ns, id)?, ns, "cels", "")?;
 			}
 		}
-		let base = (&c.base, &c.at, (0.0, c.duration), 0);
+		let base = (&c.base, &c.at, c.span, 0);
 		let others = c.sensors.iter().zip(&sensors);
 		let others = others.map(|(s, stamp)| (&s.spec, &s.values, s.range, *stamp));
 		for (id, (spec, values, range, sensor)) in ids.iter().zip(std::iter::once(base).chain(others)) {
@@ -322,11 +463,7 @@ fn show(
 		1 => data.map(|(a, b)| (a.min(0.0), b.max(0.0))),
 		_ => None,
 	};
-	let span = if started {
-		Some((0.0, c.duration))
-	} else {
-		fitted(ends(&c.at))
-	};
+	let span = if started { Some(c.span) } else { fitted(ends(&c.at)) };
 	edits.extend(
 		span.filter(|(a, b)| a < b)
 			.map(|data| VernierEdit::Autoscale { graph: None, data }),
@@ -432,7 +569,7 @@ mod tests {
 			base: spec("Time", "Time", "s", 1),
 			at: (0..rows).map(|i| Some(i as f64 / 2.0)).collect(),
 			sensors,
-			duration: 10.0,
+			span: (0.0, 10.0),
 		})
 	}
 
@@ -523,6 +660,127 @@ mod tests {
 			let traces: Vec<_> = page.graphs.iter().map(|g| g.traces.clone()).collect();
 			assert_eq!(traces, [vec![r.columns[1].id.unwrap()], vec![r.columns[2].id.unwrap()]]);
 		}
+	}
+
+	/// The events column takes the name before any sensor is there, a collection fills it, and Time Based names it back.
+	#[test]
+	fn a_mode_names_the_column_of_its_runs() {
+		let mut root = experiment();
+		let mode = |mode: u32, name: &str, unit: &str| VernierEdit::SetMode {
+			mode,
+			base: spec(name, name, unit, 0),
+			average: true,
+		};
+		let text = |root: &Element, field: &str| {
+			let c = root.elements().find(|e| e.name == "controller").unwrap();
+			let c = c.elements().find(|c| Ns::of(c, "urn:vstController").is_some()).unwrap();
+			let ns = Ns::of(c, "urn:vstController").unwrap();
+			ns.child(c, "dataCollection").and_then(|d| ns.text(d, field)).unwrap()
+		};
+		// Time Based needs no column yet.
+		let (world, _) = edit(&mut root, mode(1, "Time", "s")).unwrap();
+		assert_eq!(names(&world.runs[0]), ["x", "y"]);
+		let before = root.clone();
+		assert!(edit(&mut root, mode(2, "X", "")).is_err() && edit(&mut root, mode(4, "Gate", "")).is_err());
+		root = before;
+
+		let (world, _) = edit(&mut root, mode(2, "Volume", "mL")).unwrap();
+		assert_eq!((world.mode, world.average), (Some(2), true));
+		let run = &world.runs[0];
+		assert_eq!(names(run), ["Volume", "x", "y"]);
+		assert!(run.columns[0].base && !run.columns[0].manual);
+		assert_eq!(run.columns[0].unit, "mL");
+		let id = run.columns[0].id.unwrap().to_string();
+		assert_eq!(
+			(text(&root, "ewe"), text(&root, "ewea"), text(&root, "sea")),
+			(id, "1".into(), "0".into())
+		);
+
+		let VernierEdit::Collect(mut c) = collection(
+			run.id,
+			2,
+			vec![sensor("USB_TMP", spec("T", "T", "°C", 1), &[Some(3.0)])],
+		) else {
+			unreachable!()
+		};
+		c.base = spec("Volume", "Volume", "mL", 1);
+		c.at = vec![Some(5.0), Some(-2.5)];
+		let (world, page) = edit(&mut root, VernierEdit::Collect(c)).unwrap();
+		let run = &world.runs[0];
+		assert_eq!(names(run), ["Volume", "T", "x", "y"]);
+		assert_eq!(run.columns[0].values, [Some(5.0), Some(-2.5)]);
+		assert_eq!(page.x_axis.unwrap().label, "Volume (mL)");
+		assert_eq!(text(&root, "time"), text(&experiment(), "time"));
+
+		let (world, page) = edit(&mut root, mode(3, "Trial", "")).unwrap();
+		assert_eq!(
+			(names(&world.runs[0]), world.mode),
+			(vec!["Trial", "T", "x", "y"], Some(3))
+		);
+		assert_eq!(page.x_axis.unwrap().label, "Trial");
+		assert!(value(&root, "run1.trial").is_some() && value(&root, "run1.volume").is_none());
+		edit(&mut root, mode(1, "Time", "s")).unwrap();
+		assert_eq!(text(&root, "time"), text(&root, "se"));
+	}
+
+	#[test]
+	fn settings_stay_with_their_sensor() {
+		assert_eq!(same_sensor(&["a", "b"], &["b", "a"], 0), Some(1));
+		assert_eq!(same_sensor(&["a", "a"], &["a", "a"], 1), Some(1));
+		// One of two is gone: nobody knows which.
+		assert_eq!(same_sensor(&["a"], &["a", "a"], 1), None);
+		assert_eq!(same_sensor(&["b", "a", "a"], &["a"], 0), None);
+		assert_eq!(same_sensor(&["b"], &["a"], 0), None);
+	}
+
+	/// Setting up sensors leaves readings alone. A trigger stays with its sensor over the next collections and goes off
+	/// without it; a saved calibration is read back.
+	#[test]
+	fn a_trigger_follows_its_sensor() {
+		let mut root = experiment();
+		let temperature = |values: &[Option<f64>]| sensor("USB_TMP", spec("Temperature", "Temp", "°C", 1), values);
+		let pressure = |values: &[Option<f64>]| Recorded {
+			number: 24,
+			k: [1.5, 50.0, 0.0],
+			saved: true,
+			..sensor("UNKNOWN", spec("Pressure", "P", "kPa", 1), values)
+		};
+		let run = data_world(&root).runs[0].id;
+		edit(&mut root, collection(run, 1, vec![temperature(&[Some(20.0)])])).unwrap();
+		let trigger = |sensor: usize| Trigger {
+			sensor: Some(sensor),
+			rising: false,
+			threshold: 101.25,
+			prestore: 25.0,
+			enabled: true,
+		};
+		assert!(edit(&mut root.clone(), VernierEdit::SetTrigger(trigger(1))).is_err());
+		let VernierEdit::Collect(both) = collection(None, 0, vec![temperature(&[]), pressure(&[])]) else {
+			unreachable!()
+		};
+		let (world, _) = edit(&mut root, VernierEdit::SetUp(both)).unwrap();
+		assert_eq!(world.runs.len(), 1);
+		assert_eq!(names(&world.runs[0]), ["Time", "Temperature", "Pressure", "x", "y"]);
+		assert_eq!(world.runs[0].columns[1].values, [Some(20.0)]);
+		let s = &world.sensors[1];
+		assert_eq!(
+			(s.number, s.k, s.saved, world.sensors[0].saved),
+			(24, [1.5, 50.0, 0.0], true, false)
+		);
+
+		let (world, _) = edit(&mut root, VernierEdit::SetTrigger(trigger(1))).unwrap();
+		assert_eq!(world.trigger, Some(trigger(1)));
+		// The other way round.
+		let swapped = collection(None, 1, vec![pressure(&[Some(1.0)]), temperature(&[Some(1.0)])]);
+		let (world, _) = edit(&mut root, swapped).unwrap();
+		assert_eq!((world.trigger, world.runs.len()), (Some(trigger(0)), 2));
+		let (world, _) = edit(&mut root, collection(None, 1, vec![temperature(&[Some(1.0)])])).unwrap();
+		let off = Trigger {
+			sensor: None,
+			enabled: false,
+			..trigger(0)
+		};
+		assert_eq!(world.trigger, Some(off));
 	}
 
 	#[test]

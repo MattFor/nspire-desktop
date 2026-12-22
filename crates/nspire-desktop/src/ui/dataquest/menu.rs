@@ -2,7 +2,7 @@
 
 use gtk::gio;
 use gtk::prelude::*;
-use nspire_doc::apps::HelperKind;
+use nspire_doc::apps::{EVENTS_WITH_ENTRY, HelperKind, SELECTED_EVENTS, TIME_BASED};
 
 use super::graph::Tool;
 use super::{DataQuestView, analysis};
@@ -12,8 +12,8 @@ use crate::model::calcmenu::key;
 /// The action the items run, with the command as its target.
 const ACTION: &str = "win.dataquest-menu";
 
-/// TI's menu. An empty submenu is filled from the page ([`listed`]). An `Off` item needs a sensor or a collection
-/// that is not supported.
+/// TI's menu. An empty submenu is filled from the page ([`listed`]). An `Off` item needs a digital sensor on a Lab
+/// Cradle, which this app does not read.
 pub const MENU: &[Item] = &[
 	Sub(
 		"Experiment",
@@ -37,8 +37,8 @@ pub const MENU: &[Item] = &[
 				"Collection Mode",
 				&[
 					Insert("Time Based", "mode-time"),
-					Off("Events With Entry"),
-					Off("Selected Events"),
+					Insert("Events With Entry", "mode-entry"),
+					Insert("Selected Events", "mode-selected"),
 					Off("Photogate Timing"),
 					Off("Drop Counting"),
 				],
@@ -48,11 +48,18 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Advanced Setup",
 				&[
-					Sub("Triggering", &[Off("Set Up..."), Off("Enabled"), Off("Disabled")]),
-					Off("Configure Sensor"),
+					Sub(
+						"Triggering",
+						&[
+							Insert("Set Up...", "trigger-setup"),
+							Insert("Enabled", "trigger-on"),
+							Insert("Disabled", "trigger-off"),
+						],
+					),
+					Sub("Configure Sensor", &[]),
 				],
 			),
-			Off("Calibrate"),
+			Sub("Calibrate", &[]),
 		],
 	),
 	Sub(
@@ -198,6 +205,10 @@ fn listed(v: &DataQuestView, label: &str) -> Vec<Listed> {
 			out.push(("More...".into(), "run-more".into(), false));
 			out
 		}
+		"Configure Sensor" => super::sensors::ready(|all| {
+			let item = |p: &&mut super::sensors::Probe| (p.name(), format!("configure:{}", p.id), false);
+			all.iter().map(item).collect()
+		}),
 		"Curve Fit" => {
 			let item = |c: &analysis::Curve| (c.name.to_owned(), c.command.to_owned(), false);
 			analysis::CURVES.iter().map(item).collect()
@@ -252,7 +263,7 @@ pub fn enabled(v: &DataQuestView, command: &str) -> bool {
 		"replay-pause" => v.is_playing(),
 		"replay-step" => v.is_paused(),
 		"replay-rate" | "replay-advanced" => v.can_play(),
-		"collection-setup" => v.world().mode.unwrap_or(1) == 1,
+		"collection-setup" => v.world().mode.unwrap_or(TIME_BASED) <= SELECTED_EVENTS,
 		"send-lists" => !v.world().runs.is_empty(),
 		"send-datastats" | "send-graphs" => v.has_data(),
 		"prediction-clear" => drawn.is_some_and(|g| !g.prediction.is_empty()),
@@ -275,7 +286,14 @@ fn label(v: &DataQuestView, item: &'static str, command: &str) -> String {
 		"replay-pause" if v.is_playing() => {
 			return if v.is_paused() { "Resume" } else { "Pause" }.into();
 		}
-		"mode-time" => v.world().mode == Some(1),
+		"mode-time" => v.world().mode == Some(TIME_BASED),
+		"mode-entry" => v.world().mode == Some(EVENTS_WITH_ENTRY),
+		"mode-selected" => v.world().mode == Some(SELECTED_EVENTS),
+		"trigger-on" | "trigger-off" => {
+			let world = v.world();
+			let on = world.trigger.as_ref().map(|t| t.enabled);
+			v.trigger_sensor().is_some() && on == Some(command == "trigger-on")
+		}
 		"print-current" => page.print & 1 != 0,
 		"print-all" => page.print == 14,
 		"print-more" => !matches!(page.print, 1 | 14),
@@ -312,6 +330,31 @@ fn build(v: Option<&DataQuestView>, items: &[Item]) -> gio::Menu {
 	};
 	for i in items {
 		match i {
+			Sub(name @ "Calibrate", []) => {
+				let sub = gio::Menu::new();
+				for (at, (sensor, ways)) in v
+					.map(DataQuestView::calibrations)
+					.unwrap_or_default()
+					.iter()
+					.enumerate()
+				{
+					let of = gio::Menu::new();
+					for (at, (way, command)) in ways.iter().enumerate() {
+						let item = run(way, command, v.is_some_and(|v| enabled(v, command)));
+						item.set_attribute_value("key", Some(&key(at).to_string().to_variant()));
+						of.append_item(&item);
+					}
+					let item = gio::MenuItem::new_submenu(Some(sensor), &of);
+					item.set_attribute_value("key", Some(&key(at).to_string().to_variant()));
+					sub.append_item(&item);
+				}
+				let item = if sub.n_items() == 0 {
+					run(name, "", false)
+				} else {
+					gio::MenuItem::new_submenu(Some(name), &sub)
+				};
+				add(&section, item);
+			}
 			Separator => {
 				menu.append_section(None, &section);
 				section = gio::Menu::new();

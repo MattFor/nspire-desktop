@@ -30,6 +30,8 @@ pub struct Probe {
 	pub unit: usize,
 	/// The voltage that counts as zero.
 	pub zero: Option<f64>,
+	/// The coefficients of a calibration made since it is connected, for the unit of its first page.
+	pub calibration: Option<[f64; 3]>,
 	/// The readings are turned over.
 	pub reversed: bool,
 	/// The run of readings that counts.
@@ -75,12 +77,21 @@ impl Probe {
 		(self.port.kind.fastest() * 1000.0).round() / 1000.0
 	}
 
-	/// Its value at a voltage, as the meter shows it.
-	pub fn value(&self, volts: f64) -> Option<f64> {
+	/// Its value at a voltage, as the meter shows it, with the coefficients `k` or its own.
+	pub fn value(&self, volts: f64, k: Option<[f64; 3]>) -> Option<f64> {
 		let about = self.about.as_ref()?;
-		let zero = self.zero.map_or(0.0, |z| about.value(self.unit, z));
-		let v = about.value(self.unit, volts) - zero;
+		let at = |volts| match k {
+			Some(k) => about.calibrated(k, self.unit, volts),
+			None => about.value(self.unit, volts),
+		};
+		let v = at(volts) - self.zero.map_or(0.0, at);
 		Some(if self.reversed { -v } else { v }).filter(|v| v.is_finite())
+	}
+
+	/// Whether TI takes it as a trigger **[TI]**.
+	pub fn can_trigger(&self) -> bool {
+		let about = self.about.as_ref();
+		about.is_some_and(|a| matches!(a.equation, Equation::Linear | Equation::ModifiedPower))
 	}
 
 	/// Whether Zero suits it.
@@ -112,10 +123,10 @@ impl Probe {
 		})
 	}
 
-	/// Its part in a collection, without readings.
-	pub fn recorded(&self) -> Option<Recorded> {
+	/// Its part in a collection, without readings; it reads with the coefficients `own`, if any.
+	pub fn recorded(&self, own: Option<[f64; 3]>) -> Option<Recorded> {
 		let about = self.about.as_ref()?;
-		let shown = |volts: f64| self.value(volts);
+		let shown = |volts: f64| self.value(volts, own);
 		// The range is told in the unit of the active page.
 		let [a, b, _] = about.pages[about.active].k;
 		let range = match (about.equation, b != 0.0) {
@@ -125,8 +136,11 @@ impl Probe {
 			}
 			_ => about.range,
 		};
-		let mut k = about.pages[0].k;
-		k[0] -= self.zero.map_or(0.0, |z| about.value(0, z));
+		let mut k = own.unwrap_or(about.pages[0].k);
+		// The first coefficient of the others is a factor.
+		if matches!(about.equation, Equation::Linear | Equation::Quadratic) {
+			k[0] -= self.zero.map_or(0.0, |z| about.calibrated(k, 0, z));
+		}
 		Some(Recorded {
 			// TI's names of the two that need no interface; any other is a custom sensor **[TI]**.
 			id: match self.port.kind {
@@ -141,7 +155,7 @@ impl Probe {
 			k,
 			reversed: self.reversed,
 			range: (range.0.min(range.1), range.0.max(range.1)),
-			values: Vec::new(),
+			..Recorded::default()
 		})
 	}
 }
@@ -181,6 +195,17 @@ pub fn simulate_sensors(list: &str) -> Result<(), String> {
 /// The sensors that are open, in the order they were plugged in.
 pub fn ready<R>(f: impl FnOnce(Vec<&mut Probe>) -> R) -> R {
 	with(|s| f(s.probes.iter_mut().filter(|p| p.about.is_some()).collect()))
+}
+
+/// The names of the columns of `all`, by which a document knows its sensors.
+pub fn names(all: &[&mut Probe]) -> Vec<String> {
+	let name = |p: &&mut Probe| p.spec().map_or_else(String::new, |s| s.name);
+	all.iter().map(name).collect()
+}
+
+/// The numbers of the sensors that are open.
+pub fn numbers() -> Vec<u64> {
+	ready(|all| all.iter().map(|p| p.id).collect())
 }
 
 /// What to say about the ports without a reading yet: the device, and what is wrong with it if anything is.
@@ -298,6 +323,7 @@ fn open(s: &mut Sensors, port: Port) {
 		about: None,
 		unit: 0,
 		zero: None,
+		calibration: None,
 		reversed: false,
 		run: 0,
 		last: None,
@@ -327,18 +353,16 @@ fn heard(id: u64, event: Event) {
 			tell();
 		}
 		Event::Reading(run, r) => {
-			let (value, first) = with(|s| {
+			let first = with(|s| {
 				let i = probe(s);
 				let p = i.map(|i| &mut s.probes[i]).filter(|p| p.run == run);
-				let Some(p) = p else { return (None, false) };
-				let first = p.last.replace(r.volts).is_none();
-				(p.value(r.volts), first)
+				p.map(|p| p.last.replace(r.volts).is_none())
 			});
-			if first {
+			if first == Some(true) {
 				tell();
 			}
-			for v in value.map(|_| views()).unwrap_or_default() {
-				v.reading(id, r.index, value);
+			for v in first.map(|_| views()).unwrap_or_default() {
+				v.reading(id, r.index, r.volts);
 			}
 		}
 		Event::Gone(why) => {

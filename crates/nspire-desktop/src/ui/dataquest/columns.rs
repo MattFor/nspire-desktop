@@ -32,6 +32,18 @@ fn fault(f: FormulaFault) -> String {
 	.to_owned()
 }
 
+/// What is wrong with the name of a column, when the others have the names `taken`.
+pub(super) fn name_fault<'a>(name: &str, mut taken: impl Iterator<Item = &'a str>) -> Option<String> {
+	if name.trim().is_empty() || name.chars().count() > MAX_COLUMN_NAME || name.contains(',') {
+		return Some(format!(
+			"Column names cannot be empty, must be {MAX_COLUMN_NAME} characters or less, and cannot contain any commas."
+		));
+	}
+	let own = name.trim().to_lowercase();
+	let used = taken.any(|n| n.trim().to_lowercase() == own);
+	used.then(|| format!("'{name}' is already used, please type another name."))
+}
+
 /// The rows Generate Values makes from its start, end and increment.
 fn generated(texts: &[String]) -> Result<Vec<Option<f64>>, String> {
 	let n: Option<Vec<f64>> = texts.iter().map(|t| number(t)).collect();
@@ -142,21 +154,11 @@ impl DataQuestView {
 				rows.push(check("Apply changes to all Data Sets", false));
 			}
 			let place = column.and_then(|own| run.columns.iter().position(|c| c.id == own.id));
-			let taken: Vec<String> = others.iter().map(|n| n.to_lowercase()).collect();
+			let taken: Vec<String> = others.iter().map(|n| (*n).to_owned()).collect();
 			let (checked, angle) = (run.clone(), v.angle());
 			let checks = move |t: &[String]| {
-				let name = &t[0];
-				if name.trim().is_empty() || name.chars().count() > MAX_COLUMN_NAME || name.contains(',') {
-					return Err((
-						TITLE,
-						format!(
-							"Column names cannot be empty, must be {MAX_COLUMN_NAME} characters or less, and cannot \
-							 contain any commas."
-						),
-					));
-				}
-				if taken.contains(&name.to_lowercase()) {
-					return Err((TITLE, format!("'{name}' is already used, please type another name.")));
+				if let Some(fault) = name_fault(&t[0], taken.iter().map(String::as_str)) {
+					return Err((TITLE, fault));
 				}
 				if calculated {
 					check_formula(&checked, place, &t[fixed], angle).map_err(|f| (TITLE, fault(f)))?;

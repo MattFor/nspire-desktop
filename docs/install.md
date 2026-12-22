@@ -145,6 +145,8 @@ is tested with a simulated sensor only, not yet with a real one. If you own one 
 The udev rule above covers the sensors too, from the version of nspire-driver that names Vernier in it. Without it,
 the page says that you may not open the sensor. After you install the rule, plug the sensor in again.
 
+The collection modes Photogate Timing and Drop Counting need a digital sensor on a Lab Cradle, so they stay grey.
+
 To try live collection without a sensor, close the app and start it with simulated ones:
 
 ```sh

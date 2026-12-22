@@ -4,15 +4,18 @@
 //! other sensors are shown insensitive with TI's wording.
 
 mod analysis;
+mod calibrate;
 mod collect;
 mod columns;
 mod dialogs;
+mod events;
 mod graph;
 mod menu;
 mod replay;
 mod send;
 mod sensors;
 mod table;
+mod trigger;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -20,7 +23,8 @@ use std::rc::Rc;
 use gtk::gdk;
 use gtk::prelude::*;
 use nspire_doc::apps::{
-	App, DataWorld, GRAPH, GraphHelper, HelperKind, METER, NewApp, Run, TABLE, Vernier, VernierEdit, data_world,
+	App, DataWorld, EVENTS_WITH_ENTRY, GRAPH, GraphHelper, HelperKind, METER, NewApp, Run, SELECTED_EVENTS, TABLE,
+	TIME_BASED, Vernier, VernierEdit, data_world,
 };
 use nspire_doc::{Document, Edit, PaneId};
 use nspire_math::format::AngleMode;
@@ -54,6 +58,8 @@ pub struct Inner {
 	side: gtk::Box,
 	/// Start Collection, and Stop Collection while one goes on.
 	pub start: gtk::Button,
+	/// Keep Current Reading, in the modes that take events.
+	pub keep: gtk::Button,
 	live: collect::Live,
 	/// Pause, Stop and Advance One in its place while a run plays back.
 	pub player: [gtk::Button; 3],
@@ -146,6 +152,10 @@ impl DataQuestView {
 		start.set_margin_start(6);
 		start.set_margin_end(6);
 		side.append(&start);
+		let keep = gtk::Button::with_label("Keep Current Reading");
+		keep.set_margin_start(6);
+		keep.set_margin_end(6);
+		side.append(&keep);
 		let player = ["Pause", "Stop", "Advance One"].map(gtk::Button::with_label);
 		for b in &player {
 			b.set_margin_start(6);
@@ -201,6 +211,7 @@ impl DataQuestView {
 			buttons,
 			side,
 			start,
+			keep,
 			live: collect::Live::default(),
 			player,
 			details,
@@ -236,8 +247,8 @@ impl DataQuestView {
 				}
 			});
 		}
-		let commands = ["replay-pause", "replay-start", "replay-step", "collect"];
-		for (b, command) in v.player.iter().chain([&v.start]).zip(commands) {
+		let commands = ["replay-pause", "replay-start", "replay-step", "collect", "keep"];
+		for (b, command) in v.player.iter().chain([&v.start, &v.keep]).zip(commands) {
 			let weak = Rc::downgrade(&v.0);
 			b.connect_clicked(move |_| {
 				if let Some(v) = weak.upgrade().map(DataQuestView) {
@@ -428,6 +439,20 @@ impl DataQuestView {
 				Some(5) => "Drop Counting",
 				_ => "",
 			};
+			if self.events().is_some() {
+				let averaged = if world.average { "Average over 10 s" } else { "" };
+				let name = self.event_column().name;
+				for (text, class) in [
+					("Mode", "dataquest-detail-head"),
+					(mode, ""),
+					("Event Name", "dataquest-detail-head"),
+					(&name, ""),
+					(averaged, ""),
+				] {
+					add(text, class);
+				}
+				return;
+			}
 			let (interval, duration) = self.timing();
 			let rate = interval
 				.filter(|i| *i > 0.0)
@@ -436,6 +461,14 @@ impl DataQuestView {
 			for (head, value) in [("Mode", Some(mode.into())), ("Rate", rate), ("Duration", duration)] {
 				add(head, "dataquest-detail-head");
 				add(&value.unwrap_or_default(), "");
+			}
+			for (i, line) in self.trigger_lines().iter().enumerate() {
+				if i == 0 {
+					add("Triggering", "dataquest-detail-head");
+				}
+				let l = label(line, "");
+				l.set_wrap(true);
+				self.details.append(&l);
 			}
 			return;
 		}
@@ -760,14 +793,24 @@ impl DataQuestView {
 				| "store"
 				| "new-experiment"
 				| "mode-time"
+				| "mode-entry"
+				| "mode-selected"
 				| "collection-setup"
 				| "collect"
 				| "keep"
 				| "extend"
 				| "sensors"
-		) && !["column:", "replay-", "send-", "print-"]
-			.iter()
-			.any(|p| command.starts_with(p));
+		) && ![
+			"column:",
+			"replay-",
+			"send-",
+			"print-",
+			"trigger-",
+			"calibrate-",
+			"configure:",
+		]
+		.iter()
+		.any(|p| command.starts_with(p));
 		// Every other command is about all of the data.
 		if !matches!(command, "meter" | "graph" | "table" | "details") && !command.starts_with("replay-") {
 			self.stop_playback();
@@ -794,14 +837,25 @@ impl DataQuestView {
 			"replay-step" => self.advance(),
 			"replay-rate" => self.ask_rate(),
 			"replay-advanced" => self.ask_replay(),
-			"mode-time" => {
-				self.edit(VernierEdit::Data(vec![("dataCollection/mode".into(), "1".into())]));
-			}
+			"mode-time" => self.ask_mode(TIME_BASED),
+			"mode-entry" => self.ask_mode(EVENTS_WITH_ENTRY),
+			"mode-selected" => self.ask_mode(SELECTED_EVENTS),
 			"collect" => self.collect(),
 			"keep" => self.keep(),
 			"extend" => self.extend(),
-			"sensors" => self.ask_sensors(),
-			"collection-setup" => self.ask_collection(),
+			"sensors" => self.ask_sensors(None),
+			"trigger-setup" => self.ask_trigger(),
+			"trigger-on" | "trigger-off" => {
+				let on = if command == "trigger-on" { "1" } else { "0" };
+				self.edit(VernierEdit::Data(vec![(
+					"dataCollection/triggerenable".into(),
+					on.into(),
+				)]));
+			}
+			"collection-setup" => match self.events() {
+				Some(mode) => self.ask_mode(mode),
+				None => self.ask_collection(),
+			},
 			"print-current" => self.set_print(PRINT_SHOWN),
 			"print-all" => self.set_print(PRINT_ALL),
 			"print-more" => self.ask_print(),
@@ -897,6 +951,12 @@ impl DataQuestView {
 			"column" => {
 				if let Ok(id) = name.parse() {
 					self.ask_column(Target::Column(id));
+				}
+			}
+			"configure" => self.ask_sensors(name.parse().ok()),
+			way if way.starts_with("calibrate-") => {
+				if let Ok(probe) = name.parse() {
+					self.calibrate(way, probe);
 				}
 			}
 			"y" => self.trace(&[name.to_owned()], &runs),

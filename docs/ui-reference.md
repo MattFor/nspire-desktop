@@ -3478,15 +3478,33 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
   duration once more; during a collection it adds that time.
 - Set Up Sensors (experimental), or a click on a meter, sets the unit, Zero and Reverse of each sensor. Zero is not
   offered for temperature, pH and concentrations.
+- Collection Mode ▸ Events With Entry and Selected Events ask for `Name:`, `Units:` and `Average over 10 s` **[TI]**.
+  The name and the unit are those of the first column. After Start Collection, the button Keep Current Reading adds a
+  row and the graph shows the present reading in its middle. Events With Entry asks `Enter Value:` and shows the
+  `Previous Value:`. Selected Events numbers the rows. With the average, a box counts down ten seconds and the row
+  holds the mean **[TI]**.
+- Another mode needs an empty problem: with readings in it, `Unsaved Data` asks to Discard them or to Cancel **[TI]**.
+  Undo brings them back.
+- Advanced Setup ▸ Triggering ▸ Set Up... opens `Configure Trigger`: a sensor, increasing or decreasing through a
+  threshold, and the percentage of points to keep before the event **[TI]**. A time based collection then shows
+  `Waiting for Trigger Event...`. The event is at time 0, and the points before it have times below 0 **[TI]**. The
+  trigger stays until Disabled or New Experiment.
+- Calibrate ▸ sensor ▸ Manual Entry, Two Point or Single Point sets the coefficients of `K0+K1*V` or `K0*K1^V`. Heart
+  rate, EKG, motion and the stainless steel thermometer have no calibration **[TI]**. It holds until the sensor is
+  unplugged, or stays in the document with `Save Calibration with Document`.
+- Advanced Setup ▸ Configure Sensor lists the sensors connected and opens Set Up Sensors for one of them.
+- Photogate Timing and Drop Counting stay grey: they need a digital sensor on a Lab Cradle, which this app does not
+  read.
 - A reading that was lost is an empty cell. When a sensor is unplugged, the run keeps what was read.
 - Two sensors fill two columns and a graph each. A page that is left ends its collection.
 - The readings are stored as TI stores them: columns `Time` and `Temperature` before `x` and `y`, their lists, the
   sensor with its calibration, and `meter.temperature`.
 
-**This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. Events With
-Entry, Selected Events, Photogate Timing, Drop Counting, Triggering, Configure Sensor and Calibrate stay grey. In a replay by a base column, its values count as seconds; by row numbers,
-one row comes each second. The playback boxes have no Start button. Zoom In and Zoom Out halve
-and double the ranges exactly, where TI rounds them. Send To gives a sheet the columns of every run, Data & Statistics
+**This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. Configure
+Sensor is grey without a sensor and has no Add Offline Sensor. TI's software loses the name and the unit of the events
+when no sensor is connected; this app keeps them. In a replay by a base column, its values count as seconds; by row
+numbers, one row comes each second. The playback boxes have no Start button. Zoom In and Zoom Out halve and double the
+ranges exactly, where TI rounds them. Send To gives a sheet the columns of every run, Data & Statistics
 a scatter plot of Graph 1's first trace, and Graphs a scatter plot of each trace of Graph 1. Print puts each view that
 Print All Settings names on its own sheet. Undo covers every change, one step each; a playback changes nothing in the
 document.

@@ -156,9 +156,44 @@ impl Memory {
 		}
 	}
 
+	/// How a value in the unit of the first page becomes one in the unit of `page`: a factor, and what is added then.
+	pub fn unit(&self, page: usize) -> (f64, f64) {
+		// The pages of some thermometers are not quite the same line in both units.
+		match (
+			self.pages[0].unit.as_str(),
+			self.pages.get(page).map(|p| p.unit.as_str()),
+		) {
+			("°C", Some("°F")) => return (1.8, 32.0),
+			("°C", Some("K")) => return (1.0, 273.15),
+			_ => {}
+		}
+		let ends = |p: usize| (self.value(p, 1.0), self.value(p, 2.0));
+		let ((a, b), (c, d)) = (ends(0), ends(page));
+		let factor = (d - c) / (b - a);
+		let zero = c - factor * a;
+		if page == 0 || !(factor.is_normal() && zero.is_finite()) {
+			return (1.0, 0.0);
+		}
+		(factor, zero)
+	}
+
+	/// The value of `x` volts in the unit of `page`, with the coefficients `k` for the unit of the first page.
+	pub fn calibrated(&self, k: [f64; 3], page: usize, x: f64) -> f64 {
+		let (factor, zero) = self.unit(page);
+		let first = Page {
+			k,
+			unit: self.pages[0].unit.clone(),
+		};
+		factor * self.of_page(&first, x) + zero
+	}
+
 	/// The value of `x` volts (metres of a Go!Motion) with calibration `page`.
 	pub fn value(&self, page: usize, x: f64) -> f64 {
-		let Page { k: [a, b, c], unit } = &self.pages[page.min(self.pages.len() - 1)];
+		self.of_page(&self.pages[page.min(self.pages.len() - 1)], x)
+	}
+
+	fn of_page(&self, page: &Page, x: f64) -> f64 {
+		let Page { k: [a, b, c], unit } = page;
 		match self.equation {
 			Equation::Linear => a + b * x,
 			Equation::Quadratic => a + b * x + c * x * x,
@@ -256,3 +291,22 @@ const RESISTORS: &[Row] = &[
 	row(18, "Oxygen Gas", "O2", (1.0, 1.0), 2, (15.0, 25.0),
 		&[([0.0, 6.769, 0.0], "%"), ([0.0, 67.69, 0.0], "ppt")]),
 ];
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A calibration counts in the unit of the first page; the other units follow it.
+	#[test]
+	fn a_calibration_shows_in_every_unit() {
+		let sensor = |number| Memory::of_resistor(number).unwrap();
+		let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+		let hot = |page| sensor(1).calibrated([0.0, 100.0, 0.0], page, 1.0);
+		near(hot(0), 100.0);
+		near(hot(1), 212.0);
+		near(hot(2), 373.15);
+		// ppm and ppt
+		near(sensor(17).calibrated([100.0, 1000.0, 0.0], 1, 2.0), 2.1);
+		assert_eq!(sensor(2).unit(0), (1.0, 0.0));
+	}
+}

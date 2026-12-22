@@ -10,7 +10,7 @@ use crate::ui::dialogs::ask;
 use crate::ui::wizards::{Input, choice, entry, form};
 
 /// What a box says about a field that is no number.
-const NOT_A_NUMBER: &str = "A non-numeric value is not allowed.  Please re-type.";
+pub(super) const NOT_A_NUMBER: &str = "A non-numeric value is not allowed.  Please re-type.";
 
 /// A typed number: TI's minus and exponent signs or the keyboard's.
 pub(super) fn number(text: &str) -> Option<f64> {

@@ -7,7 +7,7 @@ mod collect;
 mod columns;
 mod edit;
 
-pub use collect::{Collection, Recorded};
+pub use collect::{Collection, Recorded, same_sensor};
 pub use columns::{ColumnSpec, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, check_formula, column_style};
 pub(crate) use edit::apply;
 pub use edit::{VernierEdit, autoscale};
@@ -154,6 +154,13 @@ const HIDDEN: u32 = 8;
 
 const CONTROLLER: &str = "urn:vstController";
 
+/// `vst:dataCollection/vst:mode` **[TI]**: a reading at every interval.
+pub const TIME_BASED: u32 = 1;
+/// See [`TIME_BASED`]: a reading for each value that is typed.
+pub const EVENTS_WITH_ENTRY: u32 = 2;
+/// See [`TIME_BASED`]: readings that are kept one by one and numbered.
+pub const SELECTED_EVENTS: u32 = 3;
+
 /// The problem's recorded data.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DataWorld {
@@ -161,12 +168,16 @@ pub struct DataWorld {
 	pub runs: Vec<Run>,
 	/// The sensors set up (`vst:snsw/vst:snsr`): what the meter shows.
 	pub sensors: Vec<Sensor>,
-	/// `vst:dataCollection/vst:mode`: 1 is Time Based **[TI]**.
+	/// `vst:dataCollection/vst:mode`, as [`TIME_BASED`].
 	pub mode: Option<u32>,
 	/// `vst:tbi`: seconds between samples.
 	pub interval: Option<f64>,
 	/// `vst:tbd`: the duration in seconds.
 	pub duration: Option<f64>,
+	/// Advanced Setup ▸ Triggering, once it is set up.
+	pub trigger: Option<Trigger>,
+	/// Average over 10 s of an events mode (`vst:ewea`, `vst:sea`).
+	pub average: bool,
 	/// Nobody chose the interval and the duration yet: a sensor brings its own.
 	pub untouched: bool,
 	/// `vst:slopeoffset`: the points a slope is taken over.
@@ -202,7 +213,31 @@ pub struct Sensor {
 	pub unit: String,
 	/// `vst:col`: the column it records into.
 	pub column: Option<u32>,
+	/// `vst:auto`: Vernier's number of the sensor type.
+	pub number: u32,
+	/// `vst:k0` to `vst:k2`: its calibration.
+	pub k: [f64; 3],
+	/// `vst:savecal`: the calibration belongs to the document.
+	pub saved: bool,
 }
+
+/// Advanced Setup ▸ Triggering: a time based collection waits until a sensor crosses a value **[TI]**.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Trigger {
+	/// Which of [`DataWorld::sensors`]; none when it is gone.
+	pub sensor: Option<usize>,
+	/// Increasing through the threshold, else decreasing.
+	pub rising: bool,
+	/// In the unit of the sensor's calibration.
+	pub threshold: f64,
+	/// The percentage of the points that come before the event.
+	pub prestore: f64,
+	/// Whether collections wait for it.
+	pub enabled: bool,
+}
+
+/// `vst:trigtype` of [`Trigger::rising`], then of the other one **[TI]**.
+const TRIGGER_TYPES: [u32; 2] = [3, 4];
 
 /// One run (data set).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -527,23 +562,45 @@ pub fn data_world(problem: &Element) -> DataWorld {
 	else {
 		return DataWorld::default();
 	};
-	let sensors = ns
-		.children(controller, "snsw")
-		.flat_map(|s| ns.children(s, "snsr"))
-		.take(MAX_COLUMNS)
+	let set_up = || {
+		let all = ns.children(controller, "snsw").flat_map(|s| ns.children(s, "snsr"));
+		all.take(MAX_COLUMNS)
+	};
+	let sensors = set_up()
 		.map(|s| Sensor {
 			name: ns.text(s, "sensorcolnamelng").unwrap_or_default(),
 			short: ns.text(s, "sensorcolnameshrt").unwrap_or_default(),
 			unit: ns.text(s, "sensordispunit").unwrap_or_default(),
 			column: ns.text(s, "col").and_then(|c| c.trim().parse().ok()),
+			number: whole(s, &ns, "auto").unwrap_or(0),
+			k: ["k0", "k1", "k2"].map(|k| number(s, &ns, k).unwrap_or(0.0)),
+			saved: whole(s, &ns, "savecal") == Some(1),
 		})
 		.collect();
 	let dc = ns.child(controller, "dataCollection");
+	let trigger = dc.and_then(|d| {
+		let kind = whole(d, &ns, "trigtype").filter(|t| TRIGGER_TYPES.contains(t))?;
+		let id = whole(d, &ns, "trigsen")?;
+		Some(Trigger {
+			sensor: set_up().position(|s| stamp(s, &ns) == Some(id)),
+			rising: kind == TRIGGER_TYPES[0],
+			threshold: number(d, &ns, "trigthresh")?,
+			prestore: number(d, &ns, "trigpre").unwrap_or(0.0).clamp(0.0, 100.0),
+			enabled: whole(d, &ns, "triggerenable") == Some(1),
+		})
+	});
 	let interval = dc.and_then(|d| number(d, &ns, "tbi"));
 	let duration = dc.and_then(|d| number(d, &ns, "tbd"));
+	let mode = dc.and_then(|d| ns.text(d, "mode")?.trim().parse().ok());
+	let average = match mode {
+		Some(EVENTS_WITH_ENTRY) => "ewea",
+		_ => "sea",
+	};
 	let mut out = DataWorld {
 		sensors,
-		mode: dc.and_then(|d| ns.text(d, "mode")?.trim().parse().ok()),
+		trigger,
+		mode,
+		average: dc.is_some_and(|d| whole(d, &ns, average) == Some(1)),
 		// `usetyp` stays 1 in TI's documents after a choice, so the values of a new experiment count too **[TI]**.
 		untouched: (interval, duration) == (Some(0.2), Some(40.0))
 			&& dc.is_some_and(|d| whole(d, &ns, "usetyp") == Some(1)),

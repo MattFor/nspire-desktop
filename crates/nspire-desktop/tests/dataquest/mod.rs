@@ -1,6 +1,8 @@
 //! GUI cases for the menus of a DataQuest page.
 
+pub mod events;
 pub mod sensors;
+pub mod setup;
 
 use gtk::prelude::*;
 use nspire_desktop::ui::dataquest::DataQuestView;

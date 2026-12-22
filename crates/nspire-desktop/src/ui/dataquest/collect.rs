@@ -9,11 +9,13 @@ use gtk::glib;
 use gtk::prelude::*;
 use nspire_doc::PaneId;
 use nspire_doc::apps::{
-	Collection, ColumnSpec, DataColumn, DataWorld, GRAPH, MAX_DATA_ROWS, METER, Recorded, Run, Vernier, VernierEdit,
-	autoscale,
+	Collection, ColumnSpec, DataColumn, DataWorld, GRAPH, MAX_DATA_ROWS, METER, Recorded, Run, SELECTED_EVENTS,
+	TIME_BASED, Vernier, VernierAxis, VernierEdit, autoscale, same_sensor,
 };
 
 use super::dialogs::{check, collection_fault, pick, timing_texts};
+use super::events::decimals;
+use super::trigger::Wait;
 use super::{DataQuestView, label, sensors, stored_view};
 use crate::ui::HOME_URL;
 use crate::ui::dialogs::ask;
@@ -27,6 +29,12 @@ pub const NEEDS_SENSOR: &str = "Connect a Go!Temp, Go!Link or Go!Motion to a USB
 pub const EXPERIMENTAL: &str = "Sensors are experimental: tested with a simulated sensor only, not yet with a real \
 	one.\nIf you own a Go!Temp, Go!Link or Go!Motion, please report how it works.";
 
+/// What a box about the sensors says when a collection started meanwhile.
+pub(super) const BUSY: &str = "The sensors stay as they are while a collection goes on.";
+
+/// The least span of the axis and the range of a run of events.
+const EVENTS_SPAN: f64 = 10.0;
+
 /// How often the views follow a collection.
 const REFRESH: Duration = Duration::from_millis(100);
 
@@ -39,23 +47,34 @@ pub struct Live {
 }
 
 /// One sensor of a collection.
-struct Track {
+pub(super) struct Track {
 	/// The sensor and its run of readings.
-	probe: u64,
-	sensor: Recorded,
+	pub(super) probe: u64,
+	pub(super) sensor: Recorded,
 }
 
 /// A collection going on.
-struct Collecting {
+pub(super) struct Collecting {
 	/// The stamp of its run.
-	run: u32,
-	interval: f64,
-	/// The times of the rows an extended run held.
-	before: Vec<Option<f64>>,
+	pub(super) run: u32,
+	/// The seconds between two rows; none while the user keeps each row by hand.
+	interval: Option<f64>,
+	/// The times of the rows an extended run held, or the events kept.
+	pub(super) before: Vec<Option<f64>>,
 	/// The rows it ends with.
-	rows: usize,
-	base: ColumnSpec,
-	tracks: Vec<Track>,
+	pub(super) rows: usize,
+	pub(super) base: ColumnSpec,
+	pub(super) tracks: Vec<Track>,
+	/// What the sensors gave since an average of them started.
+	pub(super) averaged: Option<Vec<(u64, f64)>>,
+	/// What it waits for before its rows count.
+	wait: Option<Wait>,
+	/// The first reading that counts, by the number the sensor gives it.
+	first: u64,
+	/// The row of time 0: those before it are the prestore of a trigger.
+	zero: usize,
+	/// Its run and the axis of the times as the start left them.
+	start: (Option<Run>, Option<VernierAxis>),
 	/// The rows the document holds.
 	stored: usize,
 	/// Makes the views follow; none while no view shows the collection.
@@ -66,12 +85,12 @@ struct Collecting {
 }
 
 /// A column that a collection fills.
-fn is_recorded(c: &DataColumn) -> bool {
+pub(super) fn is_recorded(c: &DataColumn) -> bool {
 	!c.manual && c.formula.is_none()
 }
 
 /// Whether a run holds readings.
-fn holds_readings(r: &Run) -> bool {
+pub(super) fn holds_readings(r: &Run) -> bool {
 	r.columns.iter().any(|c| is_recorded(c) && !c.values.is_empty())
 }
 
@@ -94,38 +113,68 @@ thread_local! {
 }
 
 /// The column of the times.
-fn time(interval: f64) -> ColumnSpec {
-	let whole = |p: &usize| {
-		let ticks = interval * 10_f64.powi(*p as i32);
-		(ticks - ticks.round()).abs() < 1e-6
-	};
+pub(super) fn time(interval: f64) -> ColumnSpec {
 	ColumnSpec {
 		name: "Time".into(),
 		short: "Time".into(),
 		unit: "s".into(),
-		precision: (0..4).find(whole).unwrap_or(4),
+		precision: decimals(interval),
 		..ColumnSpec::default()
 	}
 }
 
 impl Collecting {
+	/// Whether the document is where this collection left it, not before it: Undo ends a collection.
+	fn is_held(&self, world: &DataWorld, page: &Vernier) -> bool {
+		if self.stored > 0 {
+			return stored_rows(world, self.run).is_some_and(|rows| rows >= self.stored);
+		}
+		let run = world.runs.iter().find(|r| r.id == Some(self.run));
+		run.is_some() && run == self.start.0.as_ref() && page.x_axis == self.start.1
+	}
+
 	/// When row `i` is read.
 	fn at(&self, i: usize) -> f64 {
-		let n = self.before.len();
+		let (n, interval) = (self.before.len(), self.interval.unwrap_or(1.0));
 		match self.before.iter().rev().flatten().next() {
 			_ if i < n => self.before[i].unwrap_or(0.0),
-			Some(last) => last + (i + 1 - n) as f64 * self.interval,
-			None => i as f64 * self.interval,
+			Some(last) => last + (i + 1 - n) as f64 * interval,
+			None => (i as f64 - self.zero as f64) * interval,
 		}
 	}
 
 	/// The rows every sensor has given, or any of them.
 	fn read(&self, all: bool) -> usize {
+		if self.wait.is_some() {
+			return 0;
+		}
 		let lengths = self.tracks.iter().map(|t| t.sensor.values.len());
 		if all { lengths.min() } else { lengths.max() }.unwrap_or(0)
 	}
 
 	fn add(&mut self, probe: u64, index: u64, value: Option<f64>) {
+		if self.interval.is_none() {
+			if let Some((all, v)) = self.averaged.as_mut().zip(value) {
+				all.push((probe, v));
+			}
+			return;
+		}
+		if let Some(w) = self.wait.as_mut().filter(|w| w.probe == probe) {
+			// The rows before this one that the prestore does not need go.
+			let next = index.saturating_sub(self.zero as u64).max(self.first);
+			let gone = usize::try_from(next - self.first).unwrap_or(usize::MAX);
+			self.first = next;
+			for t in &mut self.tracks {
+				let n = gone.min(t.sensor.values.len());
+				t.sensor.values.drain(..n);
+			}
+			if w.is_over(value) && index >= self.zero as u64 {
+				self.wait = None;
+			}
+		}
+		let Some(index) = index.checked_sub(self.first) else {
+			return;
+		};
 		let row = usize::try_from(index).map_or(usize::MAX, |i| i.saturating_add(self.before.len()));
 		let Some(t) = self.tracks.iter_mut().find(|t| t.probe == probe) else {
 			return;
@@ -146,12 +195,17 @@ impl Collecting {
 			values: t.sensor.values.iter().copied().take(rows).collect(),
 			..t.sensor.clone()
 		};
+		let at: Vec<Option<f64>> = (0..rows).map(|i| Some(self.at(i))).collect();
+		let span = match self.interval {
+			Some(_) => (self.at(0), self.at(self.rows - 1)),
+			None => (0.0, at.iter().flatten().fold(EVENTS_SPAN, |a, b| a.max(*b))),
+		};
 		Collection {
 			run: Some(self.run),
 			base: self.base.clone(),
-			at: (0..rows).map(|i| Some(self.at(i))).collect(),
+			at,
 			sensors: self.tracks.iter().map(cut).collect(),
-			duration: self.at(self.rows - 1),
+			span,
 		}
 	}
 
@@ -170,7 +224,10 @@ impl Collecting {
 				let sensor = columns.iter().position(|c| c.is_some() && *c == column.id);
 				let values = match sensor.and_then(|i| c.sensors.get(i)) {
 					Some(s) => &s.values,
-					None if column.base => &c.at,
+					None if column.base => {
+						column.precision = c.base.precision;
+						&c.at
+					}
 					None => continue,
 				};
 				column.values.clone_from(values);
@@ -185,8 +242,10 @@ impl Collecting {
 				(new != old).then(|| autoscale(new))
 			};
 			if let Some(axis) = &mut page.x_axis
-				&& let Some((range, ticks)) = grown(axis.range, &mut std::iter::once(c.duration))
-			{
+				&& let Some((range, ticks)) = grown(
+					axis.range,
+					&mut c.at.iter().copied().flatten().chain([c.span.0, c.span.1]),
+				) {
 				(axis.range, axis.ticks) = (Some(range), ticks);
 			}
 			for graph in &mut page.graphs {
@@ -221,10 +280,16 @@ impl DataQuestView {
 		c.as_ref()?.shown.as_ref().map(|s| s.1.clone())
 	}
 
-	/// Whether a sensor is ready for a time based collection.
+	/// Runs `f` on the collection that goes on.
+	pub(super) fn with_collection<R>(&self, f: impl FnOnce(&mut Collecting) -> R) -> Option<R> {
+		self.live.collecting.borrow_mut().as_mut().map(f)
+	}
+
+	/// Whether a sensor is ready for a collection.
 	fn is_ready(&self) -> bool {
 		let connected = sensors::ready(|p| !p.is_empty());
-		connected && self.recorded().mode.unwrap_or(1) == 1 && !self.is_playing() && !sensors::are_busy()
+		let mode = self.recorded().mode.unwrap_or(TIME_BASED);
+		connected && mode <= SELECTED_EVENTS && !self.is_playing() && !sensors::are_busy()
 	}
 
 	/// Whether the menu offers `command`; `None` for one that is not about sensors.
@@ -232,13 +297,28 @@ impl DataQuestView {
 		let collecting = self.is_collecting();
 		match command {
 			"collect" => Some(collecting || self.is_ready()),
-			"keep" => Some(self.is_ready() && sensors::ready(|p| p.iter().all(|p| p.last.is_some()))),
+			"keep" => {
+				let now = if self.events().is_some() {
+					collecting
+				} else {
+					self.is_ready()
+				};
+				Some(now && sensors::ready(|p| p.iter().all(|p| p.last.is_some())))
+			}
 			"extend" if collecting => {
 				let c = self.live.collecting.borrow();
 				Some(c.as_ref().is_some_and(|c| c.rows < MAX_DATA_ROWS))
 			}
-			"extend" => Some(self.is_ready() && self.extended().is_some()),
+			"extend" => Some(self.events().is_none() && self.is_ready() && self.extended().is_some()),
 			"sensors" => Some(!sensors::are_busy()),
+			"trigger-setup" => {
+				let some = sensors::ready(|p| p.iter().any(|p| p.can_trigger()));
+				Some(some && self.events().is_none() && self.is_ready())
+			}
+			"trigger-on" | "trigger-off" => {
+				Some(self.events().is_none() && self.is_ready() && self.trigger_sensor().is_some())
+			}
+			c if c.starts_with("calibrate-") || c.starts_with("configure:") => Some(!sensors::are_busy()),
 			// Everything else would change what is being filled.
 			"meter" | "graph" | "table" | "details" => None,
 			_ => collecting.then_some(false),
@@ -282,18 +362,68 @@ impl DataQuestView {
 		let writable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		let on = writable && self.allows("collect");
 		self.start.set_sensitive(on);
+		self.keep.set_visible(self.events().is_some() && !self.is_playing());
+		self.keep.set_sensitive(writable && self.allows("keep"));
 		let connected = sensors::ready(|p| !p.is_empty());
 		self.start.set_tooltip_text((!connected).then_some(NEEDS_SENSOR));
 	}
 
+	/// The calibration that the document holds for the connected sensor number `at`.
+	pub(super) fn saved_calibration(&self, all: &[&mut sensors::Probe], at: usize) -> Option<[f64; 3]> {
+		let world = self.recorded();
+		if !world.sensors.iter().any(|s| s.saved) {
+			return None;
+		}
+		let connected = sensors::names(all);
+		let connected: Vec<&str> = connected.iter().map(String::as_str).collect();
+		let stored: Vec<&str> = world.sensors.iter().map(|s| s.name.as_str()).collect();
+		let s = &world.sensors[same_sensor(&stored, &connected, at)?];
+		let number = all[at].about.as_ref()?.number;
+		(s.saved && s.number == u32::from(number)).then_some(s.k)
+	}
+
+	/// The coefficients of the connected sensor number `at` on this page, if not its own: those saved with the document,
+	/// or those of a calibration since it was connected.
+	pub(super) fn calibration(&self, all: &[&mut sensors::Probe], at: usize) -> Option<[f64; 3]> {
+		self.saved_calibration(all, at).or(all[at].calibration)
+	}
+
+	/// What a sensor reads at a voltage, or at the last one.
+	pub(super) fn value(&self, probe: u64, volts: Option<f64>) -> Option<f64> {
+		sensors::ready(|all| {
+			let at = all.iter().position(|p| p.id == probe)?;
+			all[at].value(volts.or(all[at].last)?, self.calibration(&all, at))
+		})
+	}
+
+	/// The sensors connected, each with the readings `read` gives it.
+	pub(super) fn recorded_sensors(&self, read: impl Fn(u64) -> Vec<Option<f64>>) -> Vec<Recorded> {
+		sensors::ready(|all| {
+			let one = |at: usize| {
+				let mut r = all[at].recorded(self.calibration(&all, at))?;
+				if let Some(k) = self.saved_calibration(&all, at) {
+					// As it was saved: Zero is no part of it.
+					(r.saved, r.k) = (true, k);
+				}
+				r.values = read(all[at].id);
+				Some(r)
+			};
+			(0..all.len()).filter_map(one).collect()
+		})
+	}
+
 	/// A reading of a sensor.
-	pub(super) fn reading(&self, probe: u64, index: u64, value: Option<f64>) {
+	pub(super) fn reading(&self, probe: u64, index: u64, volts: f64) {
+		let value = self.value(probe, Some(volts));
 		if let Some(c) = self.live.collecting.borrow_mut().as_mut() {
 			c.add(probe, index, value);
 		}
 		let meters = self.live.meters.borrow();
 		if let Some((_, l)) = meters.iter().find(|m| m.0 == probe) {
-			l.set_text(&shown_reading(probe));
+			l.set_text(&self.shown_reading(probe));
+		}
+		if self.is_collecting() && self.events().is_some() {
+			self.area.queue_draw();
 		}
 	}
 
@@ -330,7 +460,7 @@ impl DataQuestView {
 		});
 		let mut meters = Vec::new();
 		for (id, column, sensor) in probes.iter().filter(|p| !hidden(&p.1)) {
-			let reading = label(&shown_reading(*id), "dataquest-meter-unit");
+			let reading = label(&self.shown_reading(*id), "dataquest-meter-unit");
 			let name = label(column, "");
 			let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
 			for l in [&reading, &name] {
@@ -377,6 +507,12 @@ impl DataQuestView {
 					None => return,
 				}
 			}
+			if v.events().is_some() {
+				if v.allows("collect") && !v.is_collecting() && !v.detached.get() {
+					v.start_collection(run, None);
+				}
+				return;
+			}
 			let (Some(mut interval), Some(duration)) = v.timing() else {
 				return;
 			};
@@ -393,24 +529,30 @@ impl DataQuestView {
 			}
 			// The sensor or the page may have gone while a box was open.
 			if v.allows("collect") && !v.is_collecting() && !v.detached.get() {
-				v.start_collection(run, interval, duration);
+				v.start_collection(run, Some((interval, duration)));
 			}
 		});
 	}
 
-	fn start_collection(&self, run: Option<u32>, interval: f64, duration: f64) {
-		let sensors: Vec<Recorded> = sensors::ready(|p| p.iter().filter_map(|p| p.recorded()).collect());
+	/// Starts a collection into `run`, or a new one: a reading at each interval for the duration, or events.
+	fn start_collection(&self, run: Option<u32>, timing: Option<(f64, f64)>) {
+		let sensors = self.recorded_sensors(|_| Vec::new());
 		let mut edits = Vec::new();
 		let world = self.recorded();
-		if (world.interval, world.duration) != (Some(interval), Some(duration)) {
+		if let Some((interval, duration)) = timing.filter(|t| world.interval.zip(world.duration) != Some(*t)) {
 			edits.push(VernierEdit::Data(timing_texts(interval, duration)));
 		}
+		let base = timing.map_or_else(|| self.event_column(), |t| time(t.0));
+		let total = timing.map_or(MAX_DATA_ROWS, |t| rows(t.0, t.1));
+		let trigger = timing.and_then(|_| self.wait_for(total));
+		let zero = trigger.as_ref().map_or(0, |t| t.1);
+		let before = timing.map_or(0.0, |t| zero as f64 * t.0);
 		edits.push(VernierEdit::Collect(Collection {
 			run,
-			base: time(interval),
+			base: base.clone(),
 			at: Vec::new(),
 			sensors: sensors.clone(),
-			duration,
+			span: (-before, timing.map_or(EVENTS_SPAN, |t| t.1) - before),
 		}));
 		if stored_view(&self.page()) != GRAPH {
 			edits.push(VernierEdit::SetView(GRAPH));
@@ -422,20 +564,36 @@ impl DataQuestView {
 		let world = v.recorded();
 		let run = run.filter(|_| world.runs.iter().any(|r| r.id == run));
 		if let Some(run) = run.or(world.runs.last().and_then(|r| r.id)) {
-			v.run_collection(run, interval, Vec::new(), rows(interval, duration), sensors);
+			v.run_collection(run, (timing.map(|t| t.0), base), Vec::new(), total, sensors, trigger);
 		}
 	}
 
-	fn run_collection(&self, run: u32, interval: f64, before: Vec<Option<f64>>, rows: usize, sensors: Vec<Recorded>) {
-		let tracks = sensors::restart(Some(interval)).into_iter().zip(sensors);
+	fn run_collection(
+		&self,
+		run: u32,
+		(interval, base): (Option<f64>, ColumnSpec),
+		before: Vec<Option<f64>>,
+		rows: usize,
+		sensors: Vec<Recorded>,
+		trigger: Option<(Wait, usize)>,
+	) {
+		let (wait, zero) = trigger.map_or((None, 0), |(w, zero)| (Some(w), zero));
+		let tracks = sensors::restart(interval).into_iter().zip(sensors);
+		let held = self.recorded().runs.iter().find(|r| r.id == Some(run)).cloned();
+		let start = (held, self.page.borrow().x_axis.clone());
 		self.live.collecting.replace(Some(Collecting {
 			run,
 			interval,
 			stored: before.len(),
 			before,
 			rows,
-			base: time(interval),
+			base,
 			tracks: tracks.map(|(probe, sensor)| Track { probe, sensor }).collect(),
+			averaged: None,
+			wait,
+			first: 0,
+			zero,
+			start,
 			timer: Some(self.follow()),
 			shown: None,
 			shown_rows: 0,
@@ -475,10 +633,9 @@ impl DataQuestView {
 
 	/// Goes on with the collection that the view before left.
 	pub(super) fn resume_collection(&self) {
-		let world = self.recorded();
+		let (world, page) = (self.recorded(), self.page.borrow().clone());
 		let fits = |(tab, pane, c): &mut (WeakTab, PaneId, Collecting)| {
-			let holds = stored_rows(&world, c.run).is_some_and(|rows| rows >= c.stored);
-			holds && tab.is(&self.tab) && *pane == self.pane
+			c.is_held(&world, &page) && tab.is(&self.tab) && *pane == self.pane
 		};
 		let Some((.., mut c)) = LEFT.with_borrow_mut(|l| l.take_if(fits)) else {
 			return;
@@ -489,7 +646,7 @@ impl DataQuestView {
 	}
 
 	/// The view of this pane now: an edit draws a page with other applications again.
-	fn current(&self) -> Option<DataQuestView> {
+	pub(super) fn current(&self) -> Option<DataQuestView> {
 		let same = |v: &DataQuestView| v.pane == self.pane && v.tab.is(&self.tab);
 		sensors::views().into_iter().find(same)
 	}
@@ -508,7 +665,7 @@ impl DataQuestView {
 		}
 	}
 
-	fn follow_collection(&self) {
+	pub(super) fn follow_collection(&self) {
 		let (new, over) = {
 			let c = self.live.collecting.borrow();
 			let Some(c) = c.as_ref() else { return };
@@ -564,9 +721,11 @@ impl DataQuestView {
 	/// The document changed under a collection. Undo stores what was read and takes it back: the collection is over
 	/// then, and Redo brings the readings again.
 	pub(super) fn collection_reloaded(&self) {
-		let going = self.live.collecting.borrow().as_ref().map(|c| (c.run, c.stored));
-		let Some((run, stored)) = going else { return };
-		if stored_rows(&self.recorded(), run).is_some_and(|rows| rows >= stored) {
+		let (world, page) = (self.recorded(), self.page.borrow().clone());
+		let Some(held) = self.with_collection(|c| c.is_held(&world, &page)) else {
+			return;
+		};
+		if held {
 			self.show_collection();
 		} else {
 			self.end_collection();
@@ -579,15 +738,17 @@ impl DataQuestView {
 		}
 	}
 
-	/// Keep Current Reading: one reading as a run of its own.
+	/// Keep Current Reading: one reading as a run of its own, or as the next event.
 	pub(super) fn keep(&self) {
-		let read = |p: &sensors::Probe| {
-			let value = p.last.and_then(|v| p.value(v));
-			let mut r = p.recorded()?;
-			r.values = vec![value];
-			Some(r)
-		};
-		let sensors: Vec<Recorded> = sensors::ready(|p| p.iter().filter_map(|p| read(p)).collect());
+		if self.events().is_some() {
+			self.keep_event();
+			return;
+		}
+		let now: Vec<(u64, Option<f64>)> = sensors::numbers()
+			.into_iter()
+			.map(|p| (p, self.value(p, None)))
+			.collect();
+		let sensors = self.recorded_sensors(|p| now.iter().filter(|n| n.0 == p).map(|n| n.1).collect());
 		let Some(v) = self.flushed() else { return };
 		let world = v.recorded();
 		let newest = world.runs.last().filter(|r| !holds_readings(r));
@@ -596,7 +757,7 @@ impl DataQuestView {
 			base: time(1.0),
 			at: vec![Some(0.0)],
 			sensors,
-			duration: 0.0,
+			span: (0.0, 0.0),
 		}));
 	}
 
@@ -607,7 +768,7 @@ impl DataQuestView {
 		let column = |id: Option<u32>| run.columns.iter().find(|c| c.id == id && id.is_some());
 		let times = &run.columns.iter().find(|c| c.base)?.values;
 		times.iter().flatten().next()?;
-		let mut sensors: Vec<Recorded> = sensors::ready(|p| p.iter().filter_map(|p| p.recorded()).collect());
+		let mut sensors = self.recorded_sensors(|_| Vec::new());
 		if times.len() >= MAX_DATA_ROWS || sensors.len() != world.sensors.len() {
 			return None;
 		}
@@ -627,7 +788,8 @@ impl DataQuestView {
 			return;
 		};
 		if let Some(c) = self.live.collecting.borrow_mut().as_mut() {
-			c.rows = (c.rows + rows(c.interval, duration) - 1).min(MAX_DATA_ROWS);
+			let interval = c.interval.unwrap_or(interval);
+			c.rows = (c.rows + rows(interval, duration) - 1).min(MAX_DATA_ROWS);
 			return;
 		}
 		let fastest = sensors::ready(|p| p.iter().map(|p| p.fastest()).fold(0.0, f64::max));
@@ -635,13 +797,36 @@ impl DataQuestView {
 		let Some(v) = self.flushed() else { return };
 		if let Some((run, before, sensors)) = v.extended() {
 			let rows = (before.len() + rows(interval, duration) - 1).min(MAX_DATA_ROWS);
-			v.run_collection(run, interval, before, rows, sensors);
+			v.run_collection(run, (Some(interval), time(interval)), before, rows, sensors, None);
 		}
 	}
 
-	/// Set Up Sensors: units, Zero and Reverse of each sensor connected.
-	pub(super) fn ask_sensors(&self) {
-		self.with_window(|_, win| async move {
+	/// What stands in the middle of graph `graph` while a collection waits for the user: the reading that would be kept.
+	pub(super) fn waiting_text(&self, graph: usize) -> Option<String> {
+		let (waits, probe) = self.with_collection(|c| {
+			let probe = c.tracks.get(graph).filter(|_| c.interval.is_none());
+			(c.wait.is_some(), probe.map(|t| t.probe))
+		})?;
+		if waits {
+			return Some("Waiting for Trigger Event...".to_owned());
+		}
+		probe.map(|p| self.shown_reading(p))
+	}
+
+	/// What the meter of a sensor shows.
+	fn shown_reading(&self, probe: u64) -> String {
+		let value = self.value(probe, None);
+		let spec = sensors::ready(|all| all.iter().find(|p| p.id == probe)?.spec());
+		match (spec, value) {
+			(Some(spec), Some(v)) => format!("{v:.*} {}", spec.precision, spec.unit),
+			(Some(_), None) => "Waiting for Data...".to_owned(),
+			(None, _) => String::new(),
+		}
+	}
+
+	/// Set Up Sensors: units, Zero and Reverse of each sensor connected, or of the sensor `only`.
+	pub(super) fn ask_sensors(&self, only: Option<u64>) {
+		self.with_window(move |_, win| async move {
 			let note = gtk::Label::builder().xalign(0.0).use_markup(true).build();
 			note.set_markup(&format!(
 				"{EXPERIMENTAL}\n<a href=\"{HOME_URL}/issues\">Report a problem or a success</a>"
@@ -649,7 +834,7 @@ impl DataQuestView {
 			let mut rows = vec![(String::new(), Input::Shown(note))];
 			let shown: Vec<(u64, bool)> = sensors::ready(|all| {
 				let mut shown = Vec::new();
-				for p in all {
+				for p in all.into_iter().filter(|p| only.is_none_or(|id| id == p.id)) {
 					let Some(about) = &p.about else { continue };
 					let units: Vec<(&str, i32)> = about.pages.iter().map(|p| p.unit.as_str()).zip(0..).collect();
 					let name = gtk::Label::builder().label(p.name()).xalign(0.0).build();
@@ -664,9 +849,12 @@ impl DataQuestView {
 				}
 				shown
 			});
-			for (sensor, state) in sensors::waiting() {
-				rows.push((format!("{sensor}: {state}"), Input::Note));
-			}
+			let others = if only.is_none() { sensors::waiting() } else { Vec::new() };
+			rows.extend(
+				others
+					.iter()
+					.map(|(sensor, state)| (format!("{sensor}: {state}"), Input::Note)),
+			);
 			if rows.len() == 1 {
 				rows.push(("No Devices Connected".to_owned(), Input::Note));
 			}
@@ -675,8 +863,7 @@ impl DataQuestView {
 			};
 			// Another window may have started one meanwhile: its column has one unit.
 			if sensors::are_busy() {
-				let text = "The sensors stay as they are while a collection goes on.";
-				ask(&win, "Set Up Sensors", text, &["OK"], 0).await;
+				ask(&win, "Set Up Sensors", BUSY, &["OK"], 0).await;
 				return;
 			}
 			let mut got = got.iter().skip(1);
@@ -697,18 +884,4 @@ impl DataQuestView {
 			sensors::views().iter().for_each(DataQuestView::sensors_changed);
 		});
 	}
-}
-
-/// What the meter of a sensor shows.
-fn shown_reading(probe: u64) -> String {
-	sensors::ready(|all| {
-		let p = all.iter().find(|p| p.id == probe)?;
-		let spec = p.spec()?;
-		let value = p.last.and_then(|v| p.value(v));
-		Some(match value {
-			Some(v) => format!("{v:.*} {}", spec.precision, spec.unit),
-			None => "Waiting for Data...".to_owned(),
-		})
-	})
-	.unwrap_or_default()
 }

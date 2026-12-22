@@ -68,7 +68,7 @@ section 13.
 | Lists & Spreadsheet                         | 1:1                                                                                  | Including statistics wizards and the function table                                                                                                                |                          |
 | Data & Statistics                           | 1:1                                                                                  | Including drag-back into lists                                                                                                                                     |                          |
 | Notes                                       | 1:1                                                                                  | Rich text, live math boxes, chem boxes, Q&A/Proof templates, images                                                                                                |                          |
-| Vernier DataQuest                           | **offline scope only**                                                               | Manual and calculated columns, data sets, all analysis, replay, Send To. No sensors (7.8)                                                                          |                          |
+| Vernier DataQuest                           | **offline scope only**                                                               | Manual and calculated columns, data sets, all analysis, replay, Send To. Go! sensors on USB: experimental (7.8)                                                    |                          |
 | Widgets                                     | 1:1 insertion; running Lua widgets needs our Lua runtime (7.9)                       |                                                                                                                                                                    |                          |
 | Program Editor + TI-Basic                   | 1:1                                                                                  | Including libraries and the CX II error messages `[guide RG p.259-260]`                                                                                            |                          |
 | Python editor + shell                       | 1:1 except TI-Innovator hardware (stubbed)                                           | Section 6                                                                                                                                                          |                          |
@@ -629,9 +629,10 @@ ones for tests (experimental).
 
 **Live collection** is the crate `nspire-sensor`: Go!Temp, Go!Link and Go!Motion through the kernel's `hidraw` nodes,
 with the protocol Vernier publishes in its GoIO SDK (BSD licence). `usbhid` holds these devices, so `nusb` would have to
-take them away from it. The app opens a node only after sysfs says that it is Vernier's.
+take them away from it. The app opens a node only after sysfs says that it is Vernier's. Events, triggers and
+calibration are done in the app, not in the device: a trigger looks at each reading as it comes.
 
-**We do not build** calibration, triggering, event modes, photogate, drop counter, the Lab Cradle or Go Direct.
+**We do not build** photogate timing and drop counting, which need a digital sensor on a Lab Cradle, nor Go Direct.
 
 **The `vst` XML is not decoded:** generate samples with the TI oracle (9.3) before building the save path.
 

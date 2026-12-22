@@ -21,7 +21,7 @@ const TITLE: &str = "Vernier DataQuest";
 const NAME: &str = "Simulated Position";
 
 /// Plugs in simulated sensors on the page of a new experiment, and unplugs them after the body.
-fn with_sensors(
+pub(super) fn with_sensors(
 	c: &Ctx,
 	name: &str,
 	list: &str,
@@ -49,7 +49,7 @@ fn with_sensors(
 	done
 }
 
-fn values<'r>(r: &'r Run, name: &str) -> &'r [Option<f64>] {
+pub(super) fn values<'r>(r: &'r Run, name: &str) -> &'r [Option<f64>] {
 	let c = r.columns.iter().find(|c| c.name == name);
 	c.map_or(&[], |c| &c.values)
 }

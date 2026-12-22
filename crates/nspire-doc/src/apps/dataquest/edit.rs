@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use nspire_math::format::AngleMode;
 
 use super::{
-	CONTROLLER, Collection, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, collect,
-	columns, data_world, new, raw_cells, stamp,
+	CONTROLLER, Collection, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, Trigger,
+	collect, columns, data_world, new, raw_cells, stamp,
 };
 use crate::sym::{FLAG_DATAQUEST, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -85,6 +85,28 @@ pub enum VernierEdit {
 	NewRun,
 	/// Readings of sensors, or none yet when a collection starts.
 	Collect(Collection),
+	/// The sensors connected, before anything is collected: their settings, and a column in every run. Readings stay.
+	SetUp(Collection),
+	/// Experiment ▸ Calibrate.
+	SetCalibration {
+		/// Its place in the list of the sensors.
+		sensor: usize,
+		/// Its coefficients.
+		k: [f64; 3],
+		/// Save Calibration with Document.
+		saved: bool,
+	},
+	/// Experiment ▸ Advanced Setup ▸ Triggering ▸ Set Up. Its sensor is a place in the list of the sensors.
+	SetTrigger(Trigger),
+	/// Experiment ▸ Collection Mode: what a run is recorded over.
+	SetMode {
+		/// `vst:mode`, as [`super::TIME_BASED`].
+		mode: u32,
+		/// The column of the times or the events; its colour and marker are its own.
+		base: ColumnSpec,
+		/// Average over 10 s.
+		average: bool,
+	},
 	/// Data ▸ New Manual Column (no formula) or New Calculated Column, in every run.
 	AddColumn {
 		/// What Column Options set.
@@ -125,6 +147,10 @@ impl VernierEdit {
 			VernierEdit::NewExperiment => "New Experiment",
 			VernierEdit::NewRun => "New Data Set",
 			VernierEdit::Collect(_) => "Collection",
+			VernierEdit::SetUp(_) => "Set Up Sensors",
+			VernierEdit::SetTrigger(_) => "Triggering",
+			VernierEdit::SetCalibration { .. } => "Calibrate",
+			VernierEdit::SetMode { .. } => "Collection Mode",
 			VernierEdit::AddColumn { spec, .. } if spec.formula.is_some() => "New Calculated Column",
 			VernierEdit::AddColumn { .. } => "New Manual Column",
 			VernierEdit::SetColumns { .. } => "Column Options",
@@ -452,6 +478,24 @@ pub(crate) fn apply(
 		VernierEdit::NewRun => columns::new_run(root)?,
 		VernierEdit::Collect(c) => {
 			collect::collect(root, path, ns, &c, angle)?;
+			columns::recalculate(root, angle)?;
+		}
+		VernierEdit::SetUp(c) => {
+			collect::set_up(root, &c)?;
+			columns::recalculate(root, angle)?;
+		}
+		VernierEdit::SetTrigger(t) => collect::set_trigger(root, &t)?,
+		VernierEdit::SetCalibration { sensor, k, saved } => {
+			let (c, ns) = controller_mut(root)?;
+			let s = nth_mut(child_mut(c, &ns, "snsw")?, &ns, "snsr", sensor);
+			let s = s.ok_or_else(|| invalid(format!("no sensor {}", sensor + 1)))?;
+			for (name, k) in ["k0", "k1", "k2"].into_iter().zip(k) {
+				set_text(s, &ns, name, &decimal(k))?;
+			}
+			set_text(s, &ns, "savecal", if saved { "1" } else { "0" })?;
+		}
+		VernierEdit::SetMode { mode, base, average } => {
+			collect::set_mode(root, mode, &base, average)?;
 			columns::recalculate(root, angle)?;
 		}
 		VernierEdit::AddColumn { spec, values } => {

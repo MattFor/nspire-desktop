@@ -319,6 +319,17 @@ pub(super) async fn form(
 	rows: Vec<(String, Input)>,
 	check: impl Fn(&[String]) -> Result<(), (&'static str, String)> + 'static,
 ) -> Option<Vec<String>> {
+	form_with(parent, title, rows, check, "OK").await
+}
+
+/// [`form`] with another label on its OK button.
+pub(super) async fn form_with(
+	parent: &gtk::Window,
+	title: &str,
+	rows: Vec<(String, Input)>,
+	check: impl Fn(&[String]) -> Result<(), (&'static str, String)> + 'static,
+	accept: &str,
+) -> Option<Vec<String>> {
 	let win = gtk::Window::builder()
 		.title(title)
 		.transient_for(parent)
@@ -376,7 +387,7 @@ pub(super) async fn form(
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 	bar.set_halign(gtk::Align::End);
 	bar.set_margin_top(12);
-	let ok = gtk::Button::with_label("OK");
+	let ok = gtk::Button::with_label(accept);
 	let cancel = gtk::Button::with_label("Cancel");
 	bar.append(&ok);
 	bar.append(&cancel);
