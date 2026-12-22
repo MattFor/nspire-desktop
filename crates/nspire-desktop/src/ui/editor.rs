@@ -2428,7 +2428,8 @@ impl DocTab {
 		} else {
 			stored.clone()
 		};
-		let head = gtk::Label::builder().label(&label).xalign(0.0).build();
+		let head = cut_label();
+		head.set_label(&label);
 		head.add_css_class("heading");
 		let entry = gtk::Entry::builder().text(&label).build();
 		entry.set_widget_name("problem-name");
@@ -2490,7 +2491,8 @@ impl DocTab {
 
 	/// The Page Sorter row of `page`: its number and applications over its picture.
 	fn page_row(&self, key: RowKey) -> SorterRow {
-		let label = gtk::Label::builder().xalign(0.0).margin_start(16).build();
+		let label = cut_label();
+		label.set_margin_start(16);
 		let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
 		b.append(&label);
 		let (picture, zoom) = self.thumbnail(&key);
@@ -2780,6 +2782,20 @@ pub struct PagePicture {
 	/// The picture is still to be put into `zoom`.
 	waits: Cell<bool>,
 	views: RefCell<Vec<View>>,
+}
+
+/// A label of the Page Sorter: cut off where the Toolbox is narrower, its tooltip then has the whole text.
+fn cut_label() -> gtk::Label {
+	let label = gtk::Label::builder()
+		.xalign(0.0)
+		.ellipsize(gtk::pango::EllipsizeMode::End)
+		.has_tooltip(true)
+		.build();
+	label.connect_query_tooltip(|l, _, _, _, tip| {
+		tip.set_text(Some(&l.label()));
+		l.layout().is_ellipsized()
+	});
+	label
 }
 
 /// Whether `w` has its place in `content`, and one in sight. `a` scrolls `content`: right after a scroll the places in

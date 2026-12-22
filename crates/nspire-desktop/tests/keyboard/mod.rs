@@ -7,6 +7,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("keyboard_python_indent", keyboard_python_indent),
 	("sorter_many_pages", sorter_many_pages),
 	("keypad_many_pages", keypad_many_pages),
+	("sorter_long_names", sorter_long_names),
 	("keyboard_graph_tools", keyboard_graph_tools),
 	("keyboard_geometry_tools", keyboard_geometry_tools),
 ];
@@ -158,6 +159,40 @@ fn keypad_many_pages(c: &Ctx) -> Result<(), String> {
 	c.wait("the new document closed", || w.document_titles().len() == open + 1)?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Four applications on a page and a long problem name do not widen the Documents Toolbox.
+fn sorter_long_names(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	let page = PageId { problem: 0, page: 0 };
+	let layout = nspire_doc::Layout::FOUR;
+	check(t.apply(Edit::SetLayout { page, layout }), || "no four panes".into())?;
+	for (pane, app) in [(1, NewApp::Lists), (2, NewApp::Calculator), (3, NewApp::Notes)] {
+		let pane = PaneId {
+			problem: 0,
+			page: 0,
+			pane,
+		};
+		check(t.apply(Edit::InsertApp { pane, app }), || "no application".into())?;
+	}
+	let name = "Linear regression of the measured temperatures".to_owned();
+	check(t.apply(Edit::RenameProblem { problem: 0, name }), || "no name".into())?;
+	w.show_toolbox("tools");
+	c.h.pump(300);
+	let width = || t.root.compute_bounds(&w.win).map_or(0.0, |b| b.x());
+	let before = width();
+	w.show_toolbox("sorter");
+	c.h.pump(300);
+	c.h.shot("sorter-long-names.png")?;
+	let after = width();
+	check(before > 0.0 && before == after, || {
+		format!("the Toolbox goes from {before} to {after} pixels")
+	})?;
+	w.show_toolbox("explorer");
+	close(c, open)
 }
 
 /// With many pages the Page Sorter makes only the pictures in sight, and the others as they come into sight.
