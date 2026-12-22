@@ -491,11 +491,18 @@ impl GiacCas {
 		if self.goes_round(n) {
 			return Err(CasError::ti(190));
 		}
-		let n = &self.opened(n)?;
+		let n = &self.opened(n, false)?;
 		if let Some(v) = self.unsolved_integral(n, s) {
 			return Ok(v);
 		}
-		let mut v = self.expression(n, s)?;
+		let mut v = match self.refilled(n, false, s) {
+			// Giac leaves a formula that a list or a function names as it was sent, with the helpers of the prelude in it.
+			Err(CasError::Unsupported(what)) if what.ends_with("__") => {
+				let every = self.opened(n, true)?;
+				self.refilled(&every, true, s)?
+			}
+			v => v?,
+		};
 		// Its answer is a table of names.
 		if mentions_call(n, "getVarInfo") {
 			return Ok(v);
@@ -571,14 +578,15 @@ impl GiacCas {
 
 	/// `n` with the stored values and functions in that the engine would change or leave out: it takes `x=−2 or x=2`
 	/// for false, gives the variable of a stored integral or of `seq` its value, does not look at the value of the x
-	/// in `x=y`, and runs the body of `g(x):=y=x^2` as an assignment.
-	fn opened(&self, n: &MathNode) -> Result<MathNode, CasError> {
+	/// in `x=y`, and runs the body of `g(x):=y=x^2` as an assignment. With `every`, all stored formulas go in.
+	fn opened(&self, n: &MathNode, every: bool) -> Result<MathNode, CasError> {
 		let mut n = n.clone();
 		// A document can hold definitions that double each other's length.
 		let mut room = Some(OPENED_NODES);
 		for _ in 0..32 {
 			let own = self.own_variables(&n);
 			let counted = counted_variables(&n);
+			let formula = |value: &MathNode| self.opens(value, every) || self.reaches(value, &counted);
 			let mut opens = std::collections::HashMap::new();
 			let mut found = false;
 			let next = replaced_names(&n, &mut |c, left| {
@@ -590,11 +598,7 @@ impl GiacCas {
 				}
 				let put = match (c, self.find(name)?) {
 					(MathNode::Symbol(_), Definition::Value(value)) => {
-						let opens = opens.entry(name_key(name)).or_insert_with(|| {
-							self.reaches(value, &counted)
-								|| logic_equation(value)
-								|| !integral_variables(value).is_empty()
-						});
+						let opens = opens.entry(name_key(name)).or_insert_with(|| formula(value));
 						(left || *opens).then(|| value.clone())?
 					}
 					(MathNode::Call { args, .. }, Definition::Function { params, body })
@@ -605,21 +609,15 @@ impl GiacCas {
 							MathNode::Symbol(v) => matches!(self.find(v), Some(Definition::Value(MathNode::Matrix(_)))),
 							a => matches!(a, MathNode::Matrix(_)),
 						};
-						let reaches = || {
-							let mut names = free_names(body);
-							names.retain(|k| !params.iter().any(|p| name_key(p) == *k));
-							names.iter().any(
-								|k| matches!(self.find(k), Some(Definition::Value(v)) if self.reaches(v, &counted)),
-							)
-						};
 						if !*opens
 							.entry(name_key(name))
-							.or_insert_with(|| self.states(body) || reaches())
+							.or_insert_with(|| self.states(params, body, &formula))
 							&& !args.iter().any(matrix)
+							|| self.calls_itself(name)
 						{
 							return None;
 						}
-						with_free_arguments(&working_body(body), params, args)?
+						with_free_arguments(&working_body(&self.filled(params, body, every)), params, args)?
 					}
 					_ => return None,
 				};
@@ -638,6 +636,88 @@ impl GiacCas {
 			n = next;
 		}
 		Ok(n)
+	}
+
+	/// Whether the engine changes the stored `value`, or, with `every`, whether it has names in it.
+	fn opens(&self, value: &MathNode, every: bool) -> bool {
+		every && !free_names(value).is_empty() || has_logic(value) || !integral_variables(value).is_empty()
+	}
+
+	fn calls_itself(&self, name: &str) -> bool {
+		let (key, mut seen, mut pending) = (name_key(name), Vec::new(), vec![name_key(name)]);
+		let mut found = false;
+		while let Some(next) = pending.pop() {
+			if let Some(Definition::Function { body, .. }) = self.find(&next) {
+				visit(body, &mut |c| {
+					if let MathNode::Call { name, .. } = c {
+						let called = name_key(name);
+						found |= called == key;
+						if !seen.contains(&called) {
+							seen.push(called.clone());
+							pending.push(called);
+						}
+					}
+				});
+			}
+		}
+		found
+	}
+
+	/// The answer of `n`. A function that calls itself has no end to open: the engine gets it with the stored
+	/// formulas in its body.
+	fn refilled(&mut self, n: &MathNode, every: bool, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let (mut seen, mut pending, mut new) = (Vec::new(), vec![n], Vec::new());
+		while let Some(n) = pending.pop() {
+			visit(n, &mut |c| {
+				if let MathNode::Call { name, .. } = c
+					&& let Some(Definition::Function { params, body }) = self.find(name)
+					&& !seen.contains(&name_key(name))
+				{
+					seen.push(name_key(name));
+					pending.push(body);
+					let filled = self.filled(params, body, every);
+					if filled != *body && self.calls_itself(name) {
+						let params = params.clone();
+						new.push((name_key(name), Definition::Function { params, body: filled }));
+					}
+				}
+			});
+		}
+		let old: Vec<_> = new.into_iter().map(|(k, d)| (self.swap(&k, Some(d), s), k)).collect();
+		let answer = self.expression(n, s);
+		for (d, k) in old {
+			self.swap(&k, d, s);
+		}
+		answer
+	}
+
+	/// A function body with the stored formulas in that the engine changes or that have a variable of the body:
+	/// `f(t):=c|x=t` with `c:=x^2`.
+	fn filled(&self, params: &[String], body: &MathNode, every: bool) -> MathNode {
+		let own = self.own_variables(body);
+		let mut n = body.clone();
+		loop {
+			let mut found = false;
+			n = replaced_names(&n, &mut |c, _| {
+				let MathNode::Symbol(name) = c else { return None };
+				let key = name_key(name);
+				if own.contains(&key) || params.iter().any(|p| name_key(p) == key) {
+					return None;
+				}
+				match self.find(name)? {
+					Definition::Value(value) if self.opens(value, every) || self.reaches(value, &own) => {
+						found = true;
+						Some(value.clone())
+					}
+					_ => None,
+				}
+			});
+			let mut nodes = 0;
+			visit(&n, &mut |_| nodes += 1);
+			if !found || nodes > OPENED_NODES {
+				return n;
+			}
+		}
 	}
 
 	/// Whether a stored formula that `n` uses has itself in it. Only a document can hold one: a store refuses it.
@@ -718,20 +798,30 @@ impl GiacCas {
 		false
 	}
 
-	/// Whether the function body `n` has an equation as an answer, or calls a function that has one.
-	fn states(&self, n: &MathNode) -> bool {
-		let (mut seen, mut pending) = (Vec::new(), vec![n]);
-		while let Some(n) = pending.pop() {
+	/// Whether a function has an equation as an answer or names a stored `formula` or one with a variable of its own
+	/// (`f(t):=c|x=t` with `c:=x^2`), or calls a function that does.
+	fn states(&self, params: &[String], body: &MathNode, formula: &dyn Fn(&MathNode) -> bool) -> bool {
+		let (mut seen, mut pending) = (Vec::new(), vec![(params, body)]);
+		while let Some((params, n)) = pending.pop() {
 			if states_equation(n) {
+				return true;
+			}
+			let mut names = free_names(n);
+			names.retain(|k| !params.iter().any(|p| name_key(p) == *k));
+			let own = self.own_variables(n);
+			if names
+				.iter()
+				.any(|k| matches!(self.find(k), Some(Definition::Value(v)) if formula(v) || self.reaches(v, &own)))
+			{
 				return true;
 			}
 			visit(n, &mut |c| {
 				if let MathNode::Call { name, .. } = c
-					&& let Some(Definition::Function { body, .. }) = self.find(name)
+					&& let Some(Definition::Function { params, body }) = self.find(name)
 					&& !seen.contains(&name_key(name))
 				{
 					seen.push(name_key(name));
-					pending.push(body);
+					pending.push((params, body));
 				}
 			});
 		}
@@ -4158,8 +4248,6 @@ fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<S
 			Some(format!("{}:=quote({})", mangle(key), t.expr(v).ok()?))
 		}
 		Definition::Value(v) => Some(format!("{}:={}", mangle(key), t.expr(v).ok()?)),
-		// GiacCas::opened puts its body in.
-		Definition::Function { body, .. } if states_equation(body) => None,
 		Definition::Function { params, body } => {
 			let params: Vec<String> = params.iter().map(|p| mangle(p)).collect();
 			// Not f(x):=…: once f was purged, Giac stores that as an entry of a table. Without the quote the body
@@ -4169,7 +4257,8 @@ fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<S
 			} else {
 				params.join(",")
 			};
-			let body = t.expr(&working_body(body)).ok()?;
+			// Not as an equation: Giac would run y=x^2 as an assignment.
+			let body = t.condition(&working_body(body)).ok()?;
 			Some(format!("{}:=quote(({params})->({body}))", mangle(key)))
 		}
 		Definition::Program { .. } => None,
@@ -5351,6 +5440,22 @@ fn logic_equation(n: &MathNode) -> bool {
 		} => logic_equation(lhs) || logic_equation(rhs),
 		_ => false,
 	}
+}
+
+/// Whether `n` is an equation or has a logical operator in it.
+fn has_logic(n: &MathNode) -> bool {
+	use BinaryOp::*;
+	let mut found = matches!(n, MathNode::Binary { op: Eq, .. });
+	visit(n, &mut |c| {
+		found |= matches!(
+			c,
+			MathNode::Binary {
+				op: And | Or | Xor | Nor | Nand | Implies | Iff,
+				..
+			} | MathNode::Prefix { op: PrefixOp::Not, .. }
+		);
+	});
+	found
 }
 
 /// A string or number where a command takes its variable (`solve(x=1,"a")`, `d(x^2,"a")`, `solve(x=1,2)`): TI's

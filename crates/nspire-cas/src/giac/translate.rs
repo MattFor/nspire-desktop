@@ -5,6 +5,7 @@
 //! every operator is parenthesised, and TI commands go through the table in [`Translator::call`], which reorders
 //! arguments and substitutes TI's definitions where Giac's differ.
 
+use crate::engine::states_equation;
 use crate::error::CasError;
 use nspire_math::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
 use nspire_math::{
@@ -305,6 +306,11 @@ impl<'a> Translator<'a> {
 			return Err(CasError::ti(450));
 		}
 		if is_relation_op(op) && is_relation(lhs) {
+			return self.condition(&MathNode::binary(op, lhs.clone(), rhs.clone()));
+		}
+		// Giac answers false for x=1 and y=2 in a list or a branch.
+		if matches!(op, And | Or) && self.solving + self.desolve == 0 && (states_equation(lhs) || states_equation(rhs))
+		{
 			return self.condition(&MathNode::binary(op, lhs.clone(), rhs.clone()));
 		}
 		if matches!(op, Xor | Nor | Nand | Implies | Iff) {
@@ -636,14 +642,18 @@ impl<'a> Translator<'a> {
 			"solve" | "csolve" | "zeros" | "czeros" | "nsolve"
 		));
 		self.solving += solving;
-		let condition = |i: usize| lower == "when" && i == 0 || lower == "piecewise" && i % 2 == 1;
+		// Giac's when() runs the y=2 of a branch as an assignment.
+		let condition = |i: usize, x: &MathNode| match lower.as_str() {
+			"when" => i == 0 || matches!(x, MathNode::Binary { op: BinaryOp::Eq, .. }),
+			_ => lower == "piecewise" && i % 2 == 1,
+		};
 		// Between 1. and 1000. the engine makes one fraction of a product, which overflows.
 		let bounds = [SUM, "σ", "sumseq", PRODUCT, "π", "prodseq"].contains(&lower.as_str());
 		let a = args
 			.iter()
 			.enumerate()
 			.map(|(i, x)| match i {
-				_ if condition(i) => self.condition(x),
+				_ if condition(i, x) => self.condition(x),
 				_ if bounds && i > 1 => self.whole(x),
 				_ => self.expr(x),
 			})
@@ -940,8 +950,8 @@ impl<'a> Translator<'a> {
 				format!("{lower}(mid({l},{first},{len}))")
 			}
 			"sum" | "product" => format!("{lower}({all})"),
-			// Giac's when() runs the y=2 of a branch as an assignment.
-			"when" if args.iter().skip(1).any(crate::engine::states_equation) => {
+			// In a solver the equations of a branch stay as they are.
+			"when" if self.solving > 0 && args.iter().skip(1).any(states_equation) => {
 				let no = if n > 2 { arg(2)? } else { "no__".into() };
 				format!("piecewise({},{},{no})", arg(0)?, arg(1)?)
 			}

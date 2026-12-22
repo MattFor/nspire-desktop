@@ -2865,3 +2865,124 @@ fn approximate_mode_is_the_value_of_the_exact_answer() {
 		],
 	);
 }
+
+#[test]
+fn a_function_or_a_list_that_names_a_formula_answers_as_the_formula() {
+	if !giac() {
+		return;
+	}
+	let (mut cas, s) = (engine(), DisplaySettings::default());
+	for formula in [
+		"x=-2 or x=2",
+		"x=-2 and y=2",
+		"x=2 xor y=2",
+		"x=2 nor y=2",
+		"x=2 nand y=2",
+		"x=2 ⇒ y=2",
+		"x=2 ⇔ y=2",
+		"not (x=2 or y=2)",
+		"x<1 or x>5",
+		"x>1 xor x<5",
+		"x>1 ⇒ y<5",
+		"{x=1 or x=5,2}",
+		"[[x,1][y=2,x>1 or y>1]]",
+		"when(x<1 or x>5,1,2)",
+		"floor(x/2)",
+		"iPart(x/2)",
+		"mod(x,3)",
+		"gcd(x,4)",
+		"log(x,2)",
+		"ln(x^2)",
+		"isPrime(x)",
+		"solve(y^2=x,y)",
+		"cSolve(y^2=x,y)",
+	] {
+		for x in ["DelVar x", "x:=3"] {
+			let mut get = |entry: &str| show(&mut cas, &s, entry);
+			get("DelVar x");
+			get(&format!("v:={formula}"));
+			for define in ["f(t):=v", "g(t):={v,t}", "h(t):=when(t>0,v,0)", "p(t):=f(t)"] {
+				assert_eq!(get(define), "Done", "{formula}");
+			}
+			get(x);
+			// A list or a matrix in a list is TI's error.
+			let (want, list) = (get("v"), get("{v,1}"));
+			let bad = |text: &str| text.contains("__") || text.contains("Unsupported");
+			assert!(
+				!bad(&want) && !want.contains("Error") && !bad(&list),
+				"{formula}: {want}, {list}"
+			);
+			get("m:=f(1)");
+			for (entry, want) in [
+				("f(1)", &want),
+				("h(1)", &want),
+				("p(1)", &want),
+				("m", &want),
+				("g(1)", &list),
+			] {
+				assert_eq!(&get(entry), want, "{entry} with v:={formula}, {x}");
+			}
+		}
+	}
+}
+
+#[test]
+fn a_function_may_name_a_formula_with_a_variable_of_its_own() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("sol:=solve(x^2=4,x)", "x=-2 or x=2"),
+			("f(t):=sol|x=t", "Done"),
+			("f(2)", "true"),
+			("f(3)", "false"),
+			("f(t):=string(sol)", "Done"),
+			("f(1)", "\"x=−2 or x=2\""),
+			// A function that calls itself.
+			("f(n):=when(n=0,sol,f(n-1))", "Done"),
+			("f(3)", "x=-2 or x=2"),
+			("f(n):=when(n=0,y=1,f(n-1))", "Done"),
+			("f(3)", "y=1"),
+			("v:=mod(x,3)", "-3*floor(x/3)+x"),
+			("f(n):=when(n<2,v,f(n-1)+f(n-2))", "Done"),
+			("f(5)", "-24*floor(x/3)+8*x"),
+			("c:=x^2", "x^2"),
+			("f(z):=c|x=z", "Done"),
+			("f(3)", "9"),
+			("f(z):=d(c,x)|x=z", "Done"),
+			("f(3)", "6"),
+			("f(z):=c+z|x=z", "Done"),
+			("f(x+1)", "x^2+3*x+2"),
+		],
+	);
+}
+
+#[test]
+fn a_condition_in_a_list_or_a_branch_stays() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("{x=1 and y=5,2}", "{x=1 and y=5,2}"),
+			("when(1>0,x=2 and y≠2 or x≠2 and y=2,0)", "x=2 and y≠2 or x≠2 and y=2"),
+			("right({x=1 or x=5,2})", "{x=1 or x=5,2}"),
+			("x:=3", "3"),
+			("{x=1 and y=5,2}", "{false,2}"),
+			("{x=3 and y=5,x=3 or y=5}", "{y=5,true}"),
+			("when(1>0,x=3 and y=2,0)", "y=2"),
+		],
+	);
+}
+
+#[test]
+fn a_list_as_a_bound_of_a_sum() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("Σ(k,k,1,{2,3})", "{3,6}"),
+			("Σ(k,k,{1,2},3)", "{6,5}"),
+			("Σ(k,k,{1,2},{3,4})", "{6,9}"),
+			("Π(k,k,{1,2},4)", "{24,24}"),
+			("b:={2,3}", "{2,3}"),
+			("Σ(k,k,1,2*b)", "{10,21}"),
+		],
+	);
+}
