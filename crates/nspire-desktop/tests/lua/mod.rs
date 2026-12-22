@@ -32,7 +32,7 @@ fn hosts() -> usize {
 }
 
 /// A document whose first page runs the first script; the others share that page.
-fn open(c: &Ctx, name: &str, scripts: &[&str]) -> Result<(), String> {
+pub(super) fn open(c: &Ctx, name: &str, scripts: &[&str]) -> Result<(), String> {
 	let app = |s: &str| NewApp::Lua { source: s.to_owned() };
 	let mut doc = Document::new(app(scripts[0]));
 	for (pane, s) in scripts.iter().enumerate().skip(1) {
@@ -196,7 +196,7 @@ fn value(c: &Ctx, name: &str) -> Option<String> {
 	Some(doc.problem(0).ok()?.variable(name)?.value)
 }
 
-fn wait_value(c: &Ctx, name: &str, want: &str) -> Result<(), String> {
+pub(super) fn wait_value(c: &Ctx, name: &str, want: &str) -> Result<(), String> {
 	c.wait(name, || value(c, name).as_deref() == Some(want))
 		.map_err(|e| format!("{e}: {:?}, not {want}; {:?}", value(c, name), errors(c)))
 }
@@ -214,7 +214,7 @@ fn set(c: &Ctx, name: &str, text: &str) -> Result<(), String> {
 }
 
 /// Closes the document without saving it.
-fn discard(c: &Ctx) -> Result<(), String> {
+pub(super) fn discard(c: &Ctx) -> Result<(), String> {
 	let n = c.w.document_titles().len();
 	c.w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

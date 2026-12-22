@@ -30,6 +30,7 @@ mod lists;
 mod lua;
 mod notes;
 mod numbers;
+mod physics;
 mod print;
 mod program;
 mod pyeditor;
@@ -4441,6 +4442,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			graphs3d::TESTS,
 			compat::TESTS,
 			graphs::TESTS,
+			physics::TESTS,
 			// The last one closes the window.
 			&[
 				("watch_stream", watch_stream),
