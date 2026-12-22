@@ -1162,6 +1162,7 @@ impl GiacCas {
 				Ok(MathNode::Constant(Constant::Undef)) => Ok(self
 					.slope_at_a_place(&n, s)?
 					.unwrap_or(MathNode::Constant(Constant::Undef))),
+				Ok(_) if self.breaks_at_the_place(&n, s) => Ok(MathNode::Constant(Constant::Undef)),
 				Ok(r) => Ok(self.with_plain_numbers(&n, r, s)),
 			},
 		}

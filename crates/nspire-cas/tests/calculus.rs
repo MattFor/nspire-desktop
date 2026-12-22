@@ -428,6 +428,26 @@ fn a_derivative_at_the_end_of_a_domain_has_its_value() {
 }
 
 #[test]
+fn a_function_with_conditions_has_no_derivative_where_its_sides_do_not_meet() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for (entry, value) in [
+		("d(when(x<0,1,x^2),x)|x=0", "undef"),
+		("d(when(x<0,0,x),x)|x=0", "undef"),
+		("d(when(x<1,x,x^2),x)|x=1", "undef"),
+		("nDerivative(when(x<1,x,x^2),x)|x=1", "undef"),
+		("d(when(x<1,x,x^2),x)|x=2", "4"),
+		("d(when(x<0,x^2,x^3),x)|x=0", "0"),
+		("d(floor(x),x)|x=1", "undef"),
+		("d(abs(x)*x,x)|x=0", "0"),
+		("d(abs(x),x)|x=−3", "−1"),
+	] {
+		assert_eq!(session.text(entry), value, "{entry}");
+	}
+}
+
+#[test]
 fn extrema_of_a_periodic_function_come_back_in_every_period() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {
 		return;

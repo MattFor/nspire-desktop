@@ -1,7 +1,7 @@
 //! Limits from both sides, where the engine only knows the one-sided ones, and derivatives of functions without a
 //! definition, which it takes for zero unless they stand as f(x).
 
-use super::calculus::{holds, is_integral};
+use super::calculus::{DEPTH, holds, is_integral};
 use super::*;
 
 /// A function without a definition, by the name under which the engine sees it: its variable and what it stands for.
@@ -275,25 +275,80 @@ impl GiacCas {
 			}
 		}
 		let Some(value) = value else { return Ok(None) };
-		let env = self.env();
-		let (Some(v), Ok(g)) = (
-			self.number(&value, s).filter(|v| v.is_finite()),
-			nspire_math::eval::compile(&f, x, &env, s.angle),
-		) else {
-			return Ok(None);
+		let v = self.number(&value, s).filter(|v| v.is_finite());
+		Ok(v.filter(|v| self.slopes_agree(&f, x, at, Some(*v), s) == Some(true))
+			.map(|_| value))
+	}
+
+	/// Whether the function of a derivative at a place has a condition or a corner in it and breaks at that place: the
+	/// engine takes the slope of one side.
+	pub(super) fn breaks_at_the_place(&self, n: &MathNode, s: &DisplaySettings) -> bool {
+		const CORNERS: [&str; 13] = [
+			"when",
+			"piecewise",
+			"abs",
+			"sign",
+			"min",
+			"max",
+			"floor",
+			"int",
+			"ceiling",
+			"ipart",
+			"fpart",
+			"round",
+			"mod",
+		];
+		let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs: whole,
+			rhs: condition,
+		} = n
+		else {
+			return false;
 		};
-		let unit = if at == 0.0 { 1e-6 } else { at.abs().max(1.0) };
-		let (mut sides, mut agree) = (0, g.eval(at).is_finite());
-		for side in [1.0, -1.0] {
-			let error = |h: f64| ((g.eval(at + side * h * unit) - g.eval(at)) / (side * h * unit) - v).abs();
-			let (far, near) = (error(1e-4), error(1e-8));
-			if far.is_nan() && near.is_nan() {
-				continue;
-			}
-			sides += 1;
-			agree &= near <= 1e-6 * (1.0 + v.abs()) || near < 0.5 * far;
+		let (Some((f, x)), MathNode::Call { args, .. }, MathNode::Binary { op, lhs, rhs }) =
+			(derivative_of(whole), whole.as_ref(), condition.as_ref())
+		else {
+			return false;
+		};
+		let here = *op == BinaryOp::Eq && matches!(lhs.as_ref(), MathNode::Symbol(v) if name_key(v) == name_key(x));
+		if !here || args.len() != 2 {
+			return false;
 		}
-		Ok((agree && sides > 0).then_some(value))
+		let f = self.with_definitions(f, DEPTH);
+		holds(
+			&f,
+			&|c| matches!(c, MathNode::Call { name, .. } if CORNERS.contains(&name.to_lowercase().as_str())),
+		) && self
+			.number(rhs, s)
+			.filter(|at| at.is_finite())
+			.is_some_and(|at| self.slopes_agree(&f, x, at, None, s) == Some(false))
+	}
+
+	/// Whether the slopes from a place to both of its sides come to `v`, or without one to each other. At the end of a
+	/// domain one side decides. `None` when there is nothing to compare.
+	fn slopes_agree(&self, f: &MathNode, x: &str, at: f64, v: Option<f64>, s: &DisplaySettings) -> Option<bool> {
+		let g = nspire_math::eval::compile(f, x, &self.env(), s.angle).ok()?;
+		let mid = g.eval(at);
+		if !mid.is_finite() {
+			return Some(false);
+		}
+		let unit = if at == 0.0 { 1e-6 } else { at.abs().max(1.0) };
+		let slope = |h: f64| (g.eval(at + h * unit) - mid) / (h * unit);
+		let sides = [1.0, -1.0].map(|side| (slope(side * 1e-4), slope(side * 1e-8)));
+		let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + b.abs());
+		let comes_to = |(far, close): (f64, f64), v: f64| near(close, v) || (close - v).abs() < 0.5 * (far - v).abs();
+		let known: Vec<_> = sides
+			.into_iter()
+			.filter(|(far, close)| !far.is_nan() || !close.is_nan())
+			.collect();
+		match (v, known.as_slice()) {
+			(_, []) | (None, [_]) => None,
+			(Some(v), known) => Some(known.iter().all(|side| comes_to(*side, v))),
+			(None, [(a, right), (b, left), ..]) => {
+				Some(near(*right, *left) || (right - left).abs() < 0.5 * (a - b).abs())
+			}
+		}
 	}
 }
 
