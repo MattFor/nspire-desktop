@@ -59,7 +59,7 @@ mod window;
 pub mod wizards;
 mod zoom;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -234,28 +234,90 @@ pub fn on_leave<T: 'static>(widget: &impl IsA<gtk::Widget>, view: Weak<T>, f: im
 /// Take a closed popover off its parent. Insensitive, it gives up the pointer first: GTK 4.14 crashes when it
 /// lays out the window while the pointer still counts as inside a popover that is off its parent but not yet gone.
 fn take_off(pop: &impl IsA<gtk::Widget>) {
+	let root = pop.root();
+	let focus = || root.as_ref().and_then(|r| r.focus());
+	let had = focus();
 	pop.set_sensitive(false);
 	pop.unparent();
+	// GTK 4.14 then takes the pointer's place in the popover for one in the window: the menu bar there takes the keys.
+	if focus().is_some_and(|f| on_menu_bar(&f))
+		&& let Some(w) = had.filter(|w| w.is_mapped() && !on_menu_bar(w))
+	{
+		give_keys(&w);
+	}
 }
 
-/// Open `menu` at `(x, y)` of `parent`, as a right click does. The keys go back to where they went before, unless the
-/// chosen item moved them.
+/// Send the keys to `w`. A text field keeps its cursor: a plain grab selects all its text.
+fn give_keys(w: &gtk::Widget) {
+	match w.downcast_ref::<gtk::Text>() {
+		Some(t) => t.grab_focus_without_selecting(),
+		None => w.grab_focus(),
+	};
+}
+
+/// The popover that holds `w`: for a submenu, the menu it belongs to.
+fn popover_of(w: &gtk::Widget) -> Option<gtk::Popover> {
+	std::iter::successors(w.parent(), WidgetExt::parent)
+		.filter_map(|p| p.downcast().ok())
+		.last()
+}
+
+/// Whether `w` is the menu bar or in one of its menus, which `menubar` handles.
+fn on_menu_bar(w: &gtk::Widget) -> bool {
+	w.is::<gtk::PopoverMenuBar>() || w.ancestor(gtk::PopoverMenuBar::static_type()).is_some()
+}
+
+/// When a popover of `win` closes and GTK leaves the keys in it, on the menu bar or nowhere, they go back to the widget
+/// that had them before. Where a chosen item sent them, they stay.
+fn return_keys(win: &gtk::Window) {
+	let before = Rc::new(glib::WeakRef::<gtk::Widget>::new());
+	let open = Rc::new(glib::WeakRef::<gtk::Popover>::new());
+	win.connect_focus_widget_notify(move |w| {
+		let Some(now) = GtkWindowExt::focus(w).filter(|f| !on_menu_bar(f)) else {
+			return;
+		};
+		let Some(pop) = popover_of(&now) else {
+			before.set(Some(&now));
+			return;
+		};
+		if open.upgrade().as_ref() == Some(&pop) {
+			return;
+		}
+		open.set(Some(&pop));
+		let handler = Rc::new(Cell::new(None));
+		let (own, before, open) = (handler.clone(), before.clone(), open.clone());
+		handler.set(Some(pop.connect_closed(move |p| {
+			if let Some(id) = own.take() {
+				p.disconnect(id);
+			}
+			open.set(None);
+			let mut call = Some((p.clone(), p.root(), before.upgrade()));
+			// Not inside the signal, which may come while the focus changes; before the next event and frame.
+			glib::idle_add_local_full(glib::Priority::HIGH, move || {
+				if let Some((p, Some(root), Some(w))) = call.take()
+					&& !p.is_visible()
+					&& w.is_mapped()
+					&& root
+						.focus()
+						.is_none_or(|f| on_menu_bar(&f) || popover_of(&f).as_ref() == Some(&p))
+				{
+					give_keys(&w);
+				}
+				glib::ControlFlow::Break
+			});
+		})));
+	});
+}
+
+/// Open `menu` at `(x, y)` of `parent`, as a right click does.
 fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 	let pop = gtk::PopoverMenu::from_model(Some(menu));
-	let before = parent.root().and_then(|r| r.focus()).map(|f| f.downgrade());
 	pop.set_parent(parent);
 	pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
 	// Unparent the menu after its action ran; until then the parent lives on, though its list may drop it (GTK warns
 	// of a widget finalized with its menu still inside).
 	let parent = parent.clone();
 	pop.connect_closed(move |p| {
-		// Now: at the next frame GTK moves the focus on to the widget after the menu.
-		let now = parent.root().and_then(|r| r.focus());
-		if now.is_none_or(|f| f.is_ancestor(p))
-			&& let Some(f) = before.as_ref().and_then(|f| f.upgrade()).filter(|f| f.is_mapped())
-		{
-			f.grab_focus();
-		}
 		let (p, parent) = (p.clone(), parent.clone());
 		glib::idle_add_local_once(move || {
 			take_off(&p);
@@ -270,6 +332,7 @@ pub fn setup_display() {
 	gtk::Window::toplevels().connect_items_changed(|list, at, _, added| {
 		for w in (at..at + added).filter_map(|i| list.item(i).and_downcast::<gtk::Window>()) {
 			hold_focus(&w);
+			return_keys(&w);
 		}
 	});
 	gio::resources_register_include!("resources.gresource").unwrap_or_else(|e| eprintln!("nspire-desktop: {e}"));

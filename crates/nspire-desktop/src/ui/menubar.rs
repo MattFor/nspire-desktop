@@ -37,11 +37,7 @@ pub fn new(model: &impl IsA<gio::MenuModel>) -> gtk::PopoverMenuBar {
 				let kept = GtkWindowExt::focus(&win).is_none_or(|f| holds(&bar, &f));
 				let Some(w) = before.borrow().upgrade() else { return };
 				if kept && w.is_mapped() && !menus(&bar).iter().any(|m| m.is_visible()) {
-					// A text field keeps its cursor: a plain grab selects all its text.
-					match w.downcast_ref::<gtk::Text>() {
-						Some(t) => t.grab_focus_without_selecting(),
-						None => w.grab_focus(),
-					};
+					super::give_keys(&w);
 				}
 			});
 		});

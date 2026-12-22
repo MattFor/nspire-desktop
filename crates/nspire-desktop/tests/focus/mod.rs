@@ -13,6 +13,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("focus_guard", focus_guard),
 	("focus_leaves_program", focus_leaves_program),
 	("focus_tool_at_once", focus_tool_at_once),
+	("focus_after_menus", focus_after_menus),
 ];
 
 /// The item `label` of Document Tools, with its group open and the others closed.
@@ -235,5 +236,123 @@ fn focus_leaves_program(c: &Ctx) -> Result<(), String> {
 		c.wait("one step back", || stored() == before)?;
 	}
 	w.show_toolbox("explorer");
+	Ok(())
+}
+
+/// The popover in `w` that is open.
+fn open_popover(w: &gtk::Widget) -> Option<gtk::Popover> {
+	let here = w.downcast_ref::<gtk::Popover>().filter(|p| p.is_visible()).cloned();
+	here.or_else(|| std::iter::successors(w.first_child(), WidgetExt::next_sibling).find_map(|c| open_popover(&c)))
+}
+
+/// Escape closes a menu, and the keys go back to the widget that had them: after the menu of a page, with a submenu
+/// open too, of a document tab and of a file, and after GTK's own menu of a text. A chosen item keeps them where it
+/// sent them.
+fn focus_after_menus(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let focus = || GtkWindowExt::focus(&w.win);
+	let menu = || open_popover(w.win.upcast_ref());
+	let escape = |what: &str, had: Option<gtk::Widget>| -> Result<(), String> {
+		c.wait(&format!("{what}: a menu"), || menu().is_some())?;
+		c.h.pump(200);
+		// One for a submenu, one for the menu.
+		for _ in 0..2 {
+			if menu().is_some() {
+				c.h.xdotool(&["key", "Escape"])?;
+				c.h.pump(300);
+			}
+		}
+		check(menu().is_none(), || format!("{what}: Escape leaves the menu open"))?;
+		let now = focus();
+		check(now == had, || {
+			format!("{what}: the keys are at {now:?}, not at {had:?}")
+		})
+	};
+	// A left click first: it may give the keys to another widget.
+	let right = |what: &str, on: &gtk::Widget| -> Result<(), String> {
+		let b = on
+			.compute_bounds(&w.win)
+			.ok_or_else(|| format!("{what}: not in the window"))?;
+		let (x, y) = (b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
+		let (x, y) = (x.round().to_string(), y.round().to_string());
+		c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+		c.h.pump(500);
+		let had = focus();
+		check(had.is_some(), || format!("{what}: nothing has the keys"))?;
+		c.h.xdotool(&["click", "3"])?;
+		escape(what, had)
+	};
+	focus_main(c)?;
+	for (what, app) in [
+		("Graphs", NewApp::Graphs),
+		("Geometry", NewApp::Geometry),
+		("Lists", NewApp::Lists),
+		("Notes", NewApp::Notes),
+	] {
+		close_documents(c, &[]);
+		let t = w.new_document();
+		t.insert_app(app);
+		c.wait(what, || t.pane_count() >= 1)?;
+		c.h.pump(500);
+		t.focus_page();
+		right(what, t.content.upcast_ref())?;
+		if what == "Graphs" {
+			let had = focus();
+			let submenu = || -> Result<(), String> {
+				// GTK 4.14 finds the widget under the pointer again only when the pointer moves.
+				c.h.xdotool(&["mousemove_relative", "3", "3", "click", "3"])?;
+				c.wait("the page's menu", || menu().is_some())?;
+				c.h.pump(200);
+				c.h.xdotool(&["key", "Down", "Right"])?;
+				c.wait("the keys are in the submenu", || {
+					focus().is_some_and(|f| texts(&f).iter().any(|t| t.contains("Zoom")))
+				})
+			};
+			submenu()?;
+			escape("submenu", had.clone())?;
+			submenu()?;
+			c.h.xdotool(&["key", "Down", "Return"])?;
+			let (dlg, _) = c.h.dialog("Window Settings", 10)?;
+			c.h.focus(&dlg)?;
+			c.h.xdotool(&["key", "Escape"])?;
+			c.wait("no dialog", || c.h.window("Window Settings").is_none())?;
+			focus_main(c)?;
+			check(focus() == had, || {
+				format!("after a dialog the keys are at {:?}, not at {had:?}", focus())
+			})?;
+		}
+	}
+	let t = tab(c)?;
+	right("tab", t.tab_label.upcast_ref())?;
+	t.insert_app(NewApp::Calculator);
+	c.wait("a Calculator", || t.calc_view().is_some())?;
+	t.focus_page();
+	c.h.pump(300);
+	let had = focus();
+	w.activate("variables");
+	escape("Variables", had)?;
+	w.show_toolbox("explorer");
+	c.h.pump(300);
+	right("files", w.computer.view.upcast_ref())?;
+
+	let p = &w.computer;
+	c.select(p, &["notes.txt"])?;
+	p.popup_menu(p.view.upcast_ref(), 20.0, 20.0);
+	c.wait("the files' menu", || menu().is_some())?;
+	c.h.pump(200);
+	let item = menu()
+		.and_then(|m| find_label(m.upcast_ref(), "Rename"))
+		.and_then(|l| l.ancestor(glib::Type::from_name("GtkModelButton")?))
+		.ok_or("no Rename")?;
+	check(item.activate(), || "Rename does not activate".into())?;
+	c.wait("rename entry", || p.rename_entry().is_some())?;
+	c.h.pump(500);
+	let entry = p.rename_entry().ok_or("the entry went")?;
+	check(focus().is_some_and(|f| f.is_ancestor(&entry)), || {
+		format!("Rename: the keys are at {:?}", focus())
+	})?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("no entry", || p.rename_entry().is_none())?;
+	close_documents(c, &[]);
 	Ok(())
 }
