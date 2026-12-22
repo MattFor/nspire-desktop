@@ -1026,6 +1026,17 @@ impl DocTab {
 		true
 	}
 
+	/// One Undo takes back every step after step `since`.
+	pub(super) fn join_since(&self, since: Option<u64>) {
+		loop {
+			let with = self.steps.borrow().before_newest().filter(|s| Some(*s) > since);
+			if with.is_none() {
+				return;
+			}
+			self.join(with);
+		}
+	}
+
 	/// Stores what ran on the engine as one undo step. The runs behind it there have read its variables.
 	pub(super) fn store_ran(&self, label: &str, edits: Vec<Edit>, origin: Option<PaneId>) -> bool {
 		let sets = self.sets.get();

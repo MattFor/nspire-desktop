@@ -138,6 +138,16 @@ pub fn editor_geometry_mathdraw(c: &Ctx) -> Result<(), String> {
 	c.wait("a circle", || count("circle_p") == 1)?;
 	c.h.shot("geometry-mathdraw.png")?;
 
+	// The circle and its centre are one step.
+	let objects = || figure(&t.doc.borrow()).map_or(0, |g| g.objects.len());
+	let drawn = objects();
+	t.undo();
+	check(objects() + 2 == drawn, || {
+		format!("{} of {drawn} after Undo", objects())
+	})?;
+	t.redo();
+	check(objects() == drawn, || format!("{} of {drawn} after Redo", objects()))?;
+
 	v.draw_page(&[(38.5, 41.0), (45.0, 41.2), (62.0, 41.6)]);
 	v.draw_page(&[(66.0, 41.0), (66.3, 48.0), (66.4, 59.0)]);
 	check(count("line_p") == 2, || format!("{} lines", count("line_p")))?;

@@ -61,8 +61,15 @@ impl GeometryView {
 		self.taken.borrow_mut().clear();
 	}
 
-	/// The end of a stroke: makes what it looks like.
+	/// The end of a stroke: makes what it looks like, in one undo step.
 	pub(super) fn draw_stroke(&self) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let before = tab.newest_step();
+		self.make_stroke();
+		tab.join_since(before);
+	}
+
+	fn make_stroke(&self) {
 		let stroke = std::mem::take(&mut *self.stroke.borrow_mut());
 		let Some(&(x, y)) = stroke.first() else { return };
 		if stroke.iter().all(|q| (q.0 - x).hypot(q.1 - y) < CLICK) {

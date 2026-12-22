@@ -148,6 +148,11 @@ impl Steps {
 		self.touched = true;
 	}
 
+	/// The step before the newest one.
+	pub fn before_newest(&self) -> Option<u64> {
+		self.undo.iter().rev().nth(1).copied()
+	}
+
 	/// The newest step was undone.
 	pub fn undid(&mut self) {
 		if let Some(s) = self.undo.pop() {
