@@ -12,7 +12,9 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{App, AppKind, MathBox, NewApp};
 use nspire_doc::deps::Dependent;
-use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip};
+use nspire_doc::{
+	AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip, ProblemMark,
+};
 
 use super::window::{WeakWindow, Window};
 use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python, slider, threed};
@@ -1105,27 +1107,37 @@ impl DocTab {
 		stored
 	}
 
+	/// Which problem stands at `problem`.
+	pub(super) fn mark(&self, problem: usize) -> Option<ProblemMark> {
+		self.doc.borrow().problem(problem).ok().map(|p| p.mark())
+	}
+
+	/// Where the problem `mark` stands now; `None` when it was deleted.
+	pub(super) fn problem_of(&self, mark: &ProblemMark) -> Option<usize> {
+		self.doc.borrow().problems().position(|p| p.mark() == *mark)
+	}
+
 	/// The changes in `problem` whose math boxes have to run, oldest first.
-	pub(super) fn waiting(&self, problem: usize) -> Vec<notes::Follow> {
+	pub(super) fn waiting(&self, problem: &ProblemMark) -> Vec<notes::Follow> {
 		let steps = self.steps.borrow();
 		let mut all = self.follows.borrow_mut();
 		// Undo takes the boxes back with these, or never brings them again.
 		all.retain(|f| f.done != Some(f.cause) && steps.knows(f.cause));
 		let waits = |f: &&notes::Follow| steps.stands(f.cause) && !f.done.is_some_and(|d| steps.stands(d));
 		all.iter()
-			.filter(|f| f.problem == problem)
+			.filter(|f| f.problem == *problem)
 			.filter(waits)
 			.cloned()
 			.collect()
 	}
 
 	/// The math boxes that waited for the steps `causes` in `problem` have run.
-	pub(super) fn followed(&self, problem: usize, causes: &[u64]) {
+	pub(super) fn followed(&self, problem: &ProblemMark, causes: &[u64]) {
 		let newest = self.newest_step();
 		let mut all = self.follows.borrow_mut();
 		for f in all
 			.iter_mut()
-			.filter(|f| f.problem == problem && causes.contains(&f.cause))
+			.filter(|f| f.problem == *problem && causes.contains(&f.cause))
 		{
 			(f.done, f.on) = (newest, None);
 		}
@@ -1422,6 +1434,11 @@ impl DocTab {
 		if variables {
 			self.sets.set(self.sets.get() + 1);
 			notes::follow(self, changes, matches!(follow, Follow::Sheets | Follow::Nothing));
+		}
+		// What ran was for the places the problems had.
+		if changes.contains(&Change::Problems) {
+			let problems = self.doc.borrow().problems().count();
+			(0..problems).for_each(|p| notes::run_followers(self, p));
 		}
 		// DataQuest views read their page and data again in place: the selected region and the examined reading stay.
 		let edits_only = changes

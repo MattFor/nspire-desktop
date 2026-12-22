@@ -22,7 +22,7 @@ use nspire_doc::apps::{
 };
 use nspire_doc::deps::symbols;
 use nspire_doc::image::Image;
-use nspire_doc::{Change, Edit, PaneId};
+use nspire_doc::{Change, Edit, PaneId, ProblemMark};
 use nspire_math::MathNode;
 use nspire_math::format::{CalculationMode, DisplaySettings};
 
@@ -159,6 +159,7 @@ fn run_opened(tab: &DocTab, problem: usize, boxes: &[MathBox]) {
 		.filter_map(|m| Some((m.expr()?.clone(), settings_of(document, m))))
 		.collect();
 	let (cas, weak, sets) = (tab.cas(problem), tab.downgrade(), tab.sets.get());
+	let Some(mark) = tab.mark(problem) else { return };
 	let mut io = cas.box_io(Arc::default(), Cause::Change);
 	glib::spawn_future_local(async move {
 		let ran = cas
@@ -173,6 +174,8 @@ fn run_opened(tab: &DocTab, problem: usize, boxes: &[MathBox]) {
 		let (Some((before, after)), Some(tab)) = (ran, weak.upgrade()) else {
 			return;
 		};
+		// Another problem may stand before it now.
+		let Some(problem) = tab.problem_of(&mark) else { return };
 		if tab.is_current(problem, &cas, sets) {
 			let edits = variables_stored(&tab, problem, &before, &after);
 			return tab.settle(edits);
@@ -192,7 +195,7 @@ fn run_opened(tab: &DocTab, problem: usize, boxes: &[MathBox]) {
 #[derive(Clone)]
 pub struct Follow {
 	/// Its problem.
-	pub problem: usize,
+	pub problem: ProblemMark,
 	names: Vec<String>,
 	/// The boxes whose run made the change.
 	own: Vec<MathBox>,
@@ -216,9 +219,9 @@ pub fn follow(tab: &DocTab, changes: &[Change], again: bool) {
 	}
 	let own = if again { Vec::new() } else { tab.own_boxes.take() };
 	for (problem, names) in changed {
-		if let Some(cause) = tab.newest_step().filter(|_| !again) {
+		if let Some((cause, mark)) = tab.newest_step().filter(|_| !again).zip(tab.mark(problem)) {
 			tab.follows.borrow_mut().push(Follow {
-				problem,
+				problem: mark,
 				names,
 				own: own.clone(),
 				cause,
@@ -231,8 +234,9 @@ pub fn follow(tab: &DocTab, changes: &[Change], again: bool) {
 }
 
 /// Runs the boxes that wait in `problem`, on an engine that no older run of them has changed.
-fn run_followers(tab: &DocTab, problem: usize) {
-	let mut waiting = tab.waiting(problem);
+pub(super) fn run_followers(tab: &DocTab, problem: usize) {
+	let Some(mark) = tab.mark(problem) else { return };
+	let mut waiting = tab.waiting(&mark);
 	let running = |f: &Follow| f.on.as_ref().is_some_and(|c| tab.is_engine(problem, c));
 	if waiting.iter().all(running) {
 		return;
@@ -273,7 +277,7 @@ fn run_followers(tab: &DocTab, problem: usize) {
 		.find(|p| (p.problem, p.page) == (shown.problem, shown.page))
 		.or(first)
 	else {
-		return tab.followed(problem, &causes);
+		return tab.followed(&mark, &causes);
 	};
 	let runs: Vec<MathBox> = boxes.into_iter().map(|(_, m)| m).collect();
 	let jobs: Vec<_> = runs
@@ -286,7 +290,7 @@ fn run_followers(tab: &DocTab, problem: usize) {
 		.collect();
 	let (cas, weak) = (tab.cas(problem), tab.downgrade());
 	for f in tab.follows.borrow_mut().iter_mut() {
-		if f.problem == problem && causes.contains(&f.cause) {
+		if f.problem == mark && causes.contains(&f.cause) {
 			f.on = Some(cas.clone());
 		}
 	}
@@ -306,6 +310,7 @@ fn run_followers(tab: &DocTab, problem: usize) {
 		let (Some((before, after, results, values)), Some(tab)) = (ran, weak.upgrade()) else {
 			return;
 		};
+		let Some(problem) = tab.problem_of(&mark) else { return };
 		// Undo or another change came meanwhile: these results are of values that are gone.
 		if !tab.is_engine(problem, &cas) {
 			return run_followers(&tab, problem);
@@ -324,7 +329,7 @@ fn run_followers(tab: &DocTab, problem: usize) {
 		if let Ok(p) = tab.doc.borrow().problem(problem) {
 			edits.extend(mathbox::swap(&p, &swaps));
 		}
-		tab.followed(problem, &causes);
+		tab.followed(&mark, &causes);
 		if edits.is_empty() {
 			return;
 		}

@@ -41,10 +41,21 @@ const NEW_DOCUMENT: &str = "<doc ver=\"1.0\"><settings><assessmentMode>0</assess
 	<imgsize>0</imgsize></doc>";
 
 /// One problem's DOM and the entry it was loaded from.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ProblemData {
 	pub dom: XmlDoc,
 	pub origin: Option<usize>,
+	pub mark: ProblemMark,
+}
+
+/// Which problem it is, wherever the edits of the pages, Undo and Redo put it. Not in the file.
+#[derive(Debug, Clone, Default)]
+pub struct ProblemMark(Arc<()>);
+
+impl PartialEq for ProblemMark {
+	fn eq(&self, other: &ProblemMark) -> bool {
+		Arc::ptr_eq(&self.0, &other.0)
+	}
 }
 
 /// An entry that is not XML: a Python source (`.py`), working copy (`.pyt`), compiled module (`.mpy`), an image.
@@ -408,7 +419,8 @@ impl Document {
 			} else if let Some(n) = problem_number(&raw.name) {
 				let mut dom = parse_entry(&raw.name, &content, "prob", &mut room)?;
 				apps::mend_links(&mut dom.root);
-				problems.push((n, ProblemData { dom, origin: Some(i) }));
+				let (origin, mark) = (Some(i), ProblemMark::default());
+				problems.push((n, ProblemData { dom, origin, mark }));
 			} else {
 				files.push(File {
 					name: raw.name.clone(),
@@ -466,6 +478,7 @@ impl Document {
 			problems: vec![ProblemData {
 				dom: new_problem(),
 				origin: None,
+				mark: ProblemMark::default(),
 			}],
 			files: Vec::new(),
 			sources: Vec::new(),
@@ -1189,7 +1202,11 @@ impl Document {
 	pub(crate) fn insert_problem(&mut self, index: usize, dom: XmlDoc) -> Result<(), Error> {
 		self.exec(Op::InsertProblem {
 			index,
-			problem: Box::new(ProblemData { dom, origin: None }),
+			problem: Box::new(ProblemData {
+				dom,
+				origin: None,
+				mark: ProblemMark::default(),
+			}),
 		})
 	}
 
@@ -1354,6 +1371,11 @@ impl<'a> ProblemRef<'a> {
 	/// The problem's index.
 	pub fn index(&self) -> usize {
 		self.index
+	}
+
+	/// Which problem it is after others came before it or it moved.
+	pub fn mark(&self) -> ProblemMark {
+		self.doc.problems[self.index].mark.clone()
 	}
 
 	/// The problem name (`pbname`, usually empty).

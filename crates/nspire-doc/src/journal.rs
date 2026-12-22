@@ -25,7 +25,7 @@ pub(crate) enum DomOp {
 }
 
 /// One primitive, invertible operation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum Op {
 	Dom {
 		target: Target,

@@ -644,10 +644,10 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 			format!("{what}: {:?}, saved {all:?}, want {v}", have())
 		})
 	};
-	let set = |value: &str, by_engine: bool| {
+	let set = |problem: usize, value: &str, by_engine: bool| {
 		// A slider tells the engine first.
 		if by_engine {
-			let (cas, node) = (t.cas(0), nspire_math::parse(value).map_err(|e| e.message)?);
+			let (cas, node) = (t.cas(problem), nspire_math::parse(value).map_err(|e| e.message)?);
 			let settings = t.doc.borrow().display_settings();
 			glib::spawn_future_local(async move {
 				cas.call(move |c| c.define("a", Definition::Value(node), &settings).is_ok())
@@ -655,7 +655,8 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 			});
 		}
 		let variable = nspire_doc::sym::Variable::new("a", nspire_doc::sym::VarKind::Number, value);
-		let edit = nspire_doc::Edit::SetVariable { problem: 0, variable };
+		let edit = nspire_doc::Edit::SetVariable { problem, variable };
+		let sheet = PaneId { problem, ..sheet };
 		check(t.transaction("Set", vec![edit], Some(sheet), by_engine), || {
 			"not stored".into()
 		})
@@ -678,10 +679,10 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 
 	// Another value from outside the engine (a spreadsheet), then from beside it (a slider that moves on).
 	for (by_engine, last) in [(false, "3"), (true, "4")] {
-		set(&(slow + 1).to_string(), by_engine)?;
+		set(0, &(slow + 1).to_string(), by_engine)?;
 		c.h.pump(300);
 		for v in [&(slow + 2).to_string(), &(slow + 3).to_string(), last] {
-			set(v, by_engine)?;
+			set(0, v, by_engine)?;
 			c.h.pump(50);
 		}
 		is("the last value", last)?;
@@ -708,14 +709,14 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 		m.grab_focus();
 		c.h.xdotool(&["key", "Return"])?;
 		c.h.pump(300);
-		set(last, last == "5")?;
+		set(0, last, last == "5")?;
 		is("Enter, then another value", last)?;
 		stays("Enter, then another value", last)?;
 		check(v.results() == [last], || format!("on the page: {:?}", v.results()))?;
 	}
 	// Text typed while the box runs: Undo takes it back alone, and Redo brings it again.
 	let last = (slow + 5).to_string();
-	set(&last, false)?;
+	set(0, &last, false)?;
 	c.h.pump(300);
 	let b = v.buffer();
 	b.insert(&mut b.end_iter(), "typed");
@@ -731,7 +732,32 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 	t.redo();
 	check(text().contains("typed"), || format!("Redo: {:?}", text()))?;
 	stays("Redo of the text", &last)?;
-	drop((m, b, v, t));
+
+	// A problem put before this one while the box runs, then taken away.
+	drop((m, b, v));
+	let moved = |at: usize| {
+		let doc = t.doc.borrow();
+		let vars = doc.problem(at).map(|p| p.variables()).unwrap_or_default();
+		let own = |n: &str| vars.iter().find(|x| x.name == n).map(|x| x.value.clone());
+		(own("a"), own("b"))
+	};
+	let steps = [(slow + 6, 1), (slow + 7, 0)];
+	for (value, at) in steps {
+		set(1 - at, &value.to_string(), false)?;
+		c.h.pump(300);
+		check(moved(1 - at).0 != moved(1 - at).1, || "the box is too quick".into())?;
+		if at == 1 {
+			t.apply(nspire_doc::Edit::AddProblem { at: 0, app: None });
+		} else {
+			t.apply(nspire_doc::Edit::DeleteProblem { problem: 0 });
+		}
+		let want = Some(value.to_string());
+		c.h.wait("the box of the problem that moved", 40, || {
+			moved(at) == (want.clone(), want.clone())
+		})
+		.map_err(|e| format!("{e}: {:?}, want {value}", moved(at)))?;
+	}
+	drop(t);
 	focus::close(c)
 }
 
