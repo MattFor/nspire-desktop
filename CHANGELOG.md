@@ -8,7 +8,10 @@
   page, in graph units. A point can sit on a graph, crossings show their coordinates, and Tangent works on a graph.
 - Graphs: sequences, differential equations with their slope field, the equation templates of lines and conics, Analyze
   Conics, Zoom - User, texts, and pictures behind the page.
+- Graphs: View ▸ 3D Graphing draws functions `z1(x,y)` and parametric surfaces. They turn, and have ranges, colours,
+  conditions and z Trace.
 - Graphs: View ▸ Graphing and Plane Geometry switch the page between the two views.
+- Graphs and Geometry: the arrow keys and Enter work the tools without a mouse.
 - Sliders on Graphs, Geometry, Notes and Data & Statistics pages, with TI's settings and animation. A graph with
   undefined names offers to create them.
 - Graphs: a click picks one graph to hide, delete or colour. Domains such as `x^2|x>0` and relations such as
@@ -71,11 +74,13 @@
 - The Notes format bar stands above the page and shows all its buttons.
 - Notes: the arrow keys enter and leave a math box, and Enter in the last box opens the next one. Math boxes run again
   when a document opens, so they never show an old result.
+- The Python editor keeps the indent on a new line and adds to it after a colon.
 - Python drawings have the pen widths and dashes of the handheld.
 - The points and numbers of Analyze Graph follow their graph when its function changes.
 - Programs call themselves up to 255 deep and nest blocks to any depth. Errors have TI's codes and texts.
 - Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
-- The Page Sorter draws graph and data pages and follows the current page.
+- The Page Sorter draws graph and data pages and follows the current page. It makes only the pictures in sight, so a
+  long document shows sooner.
 - Help ▸ About names the author and links to the project page and to Ko-fi.
 - The header of a Geometry page shows the Geometry Angle.
 - Results come closer to TI's: `solve` works factor by factor and keeps the conditions of a parameter, `deSolve` gives
