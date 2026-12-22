@@ -82,8 +82,8 @@ pub struct Inner {
 	timer: RefCell<Option<glib::SourceId>>,
 	/// Move is on: the arrow keys move the slider itself, until Enter, Escape or a click elsewhere.
 	carried: Cell<bool>,
-	/// The field open over the name (`true`) or the value.
-	typing: RefCell<Option<(gtk::Text, bool)>>,
+	/// The field open over a part of the slider, and the text it opened with.
+	typing: RefCell<Option<(gtk::Text, Field, String)>>,
 	/// How many values the engine was given.
 	computed: Cell<u32>,
 	/// How a page that is not a layer stores the slider (Notes).
@@ -147,6 +147,21 @@ fn small() -> pango::AttrList {
 	attrs.insert(pango::AttrFloat::new_scale(0.8));
 	attrs
 }
+
+/// A typed limit or step as the document keeps it. TI's software stores the value of an expression, and reads a
+/// stored `2π` as 2.
+fn plain(text: &str) -> String {
+	let t = text.trim();
+	let text = match (nspire_doc::apps::slider_number(t), number(t)) {
+		// All digits: a step of 1/3 must reach the end of 0 to 1.
+		(None, Some(v)) if v == 0.0 || (1e-6..1e15).contains(&v.abs()) => (v + 0.0).to_string(),
+		(None, Some(v)) => format!("{v:e}").replace('e', "\u{F000}"),
+		_ => return t.to_owned(),
+	};
+	text.replace('-', "\u{2212}")
+}
+
+const BAD_RANGE: &str = "Error: Invalid value(s).  Minimums must be smaller than maximums";
 
 /// A stored or typed number; an expression such as `2π` counts too.
 fn value_of(text: &str) -> Option<f64> {
@@ -339,11 +354,11 @@ impl Control {
 		format!("{} = {v}", s.name)
 	}
 
-	/// The texts at the track's ends.
-	fn ends(&self) -> [String; 2] {
+	/// The limits as the slider shows them: at the track's ends with the document's digits (0), as in TI's software.
+	fn ends(&self, digits: u8) -> [String; 2] {
 		let s = self.slider.borrow();
 		[&s.min, &s.max].map(|t| match (self.tab.upgrade(), value_of(t)) {
-			(Some(tab), Some(v)) => shown(&tab, s.digits, v),
+			(Some(tab), Some(v)) => shown(&tab, digits, v),
 			_ => t.clone(),
 		})
 	}
@@ -362,7 +377,8 @@ impl Control {
 			(f64::from(w), f64::from(h))
 		};
 		// The label keeps the width of its longest value, so the control does not jump while it moves.
-		let widest = |ends: &[String; 2]| {
+		let widest = || {
+			let ends = self.ends(s.digits);
 			let v = ends
 				.iter()
 				.max_by_key(|t| t.chars().count())
@@ -372,9 +388,8 @@ impl Control {
 			let b = extent(&self.label(), false);
 			(a.0.max(b.0), a.1.max(b.1))
 		};
-		let ends = self.ends();
 		if s.minimized {
-			let (w, h) = widest(&ends);
+			let (w, h) = widest();
 			let (aw, ah) = if s.vertical {
 				(ARROW, ARROW * 2.0)
 			} else {
@@ -388,9 +403,9 @@ impl Control {
 				ends: None,
 			};
 		}
-		let (lw, lh) = if s.show_variable { widest(&ends) } else { (0.0, 0.0) };
+		let (lw, lh) = if s.show_variable { widest() } else { (0.0, 0.0) };
 		let scale = if s.show_scale {
-			ends.map(|e| extent(&e, true))
+			self.ends(0).map(|e| extent(&e, true))
 		} else {
 			[(0.0, 0.0); 2]
 		};
@@ -398,16 +413,18 @@ impl Control {
 		let (half, across) = THUMB;
 		if s.vertical {
 			let top = PAD + lh + scale[1].1 / 2.0 + half;
+			// The numbers stand left of the track, as in TI's software.
 			let sw = scale[0].0.max(scale[1].0);
-			let w = lw.max(across + PAD + sw) + PAD * 2.0;
-			let x = PAD + across / 2.0;
+			let gap = if s.show_scale { PAD } else { 0.0 };
+			let w = lw.max(sw + gap + across) + PAD * 2.0;
+			let x = PAD + sw + gap + across / 2.0;
 			return Shape {
 				size: (w, top + len + half + scale[0].1 / 2.0 + PAD),
 				label: (PAD, PAD),
 				track: Some([(x, top + len), (x, top)]),
 				ends: s.show_scale.then_some([
-					(x + across / 2.0 + PAD, top + len - scale[0].1 / 2.0),
-					(x + across / 2.0 + PAD, top - scale[1].1 / 2.0),
+					(PAD + sw - scale[0].0, top + len - scale[0].1 / 2.0),
+					(PAD + sw - scale[1].0, top - scale[1].1 / 2.0),
 				]),
 			};
 		}
@@ -435,7 +452,7 @@ impl Control {
 		let [name, low, high] = &self.texts;
 		name.set_visible(s.show_variable || s.minimized);
 		self.root.move_(name, shape.label.0, shape.label.1);
-		for (i, (l, text)) in [low, high].into_iter().zip(self.ends()).enumerate() {
+		for (i, (l, text)) in [low, high].into_iter().zip(self.ends(0)).enumerate() {
 			l.set_visible(shape.ends.is_some());
 			l.set_label(&text);
 			if let Some(at) = shape.ends {
@@ -551,7 +568,7 @@ impl Control {
 			];
 			for (along, out) in marker {
 				if s.vertical {
-					cr.line_to(x + out, y + along);
+					cr.line_to(x - out, y + along);
 				} else {
 					cr.line_to(x + along, y + out);
 				}
@@ -1336,7 +1353,7 @@ impl Fields {
 	fn read(&self, tab: &DocTab, problem: usize, old: &Slider) -> Result<Slider, String> {
 		let name = self.name.text().trim().to_owned();
 		let var = numeric_or_new(tab, problem, &name)?;
-		let text = |e: &gtk::Entry| e.text().trim().to_owned();
+		let text = |e: &gtk::Entry| plain(&e.text());
 		let own_step = self.step.selected() == 1;
 		let mut s = Slider {
 			name,
@@ -1354,7 +1371,7 @@ impl Fields {
 			return Err("Enter a valid step size value.".into());
 		}
 		if scale_of(&s).is_none() {
-			return Err("Error: Invalid value(s).  Minimums must be smaller than maximums".into());
+			return Err(BAD_RANGE.into());
 		}
 		let v = value_of(&self.value.text()).ok_or("Error: Invalid value(s)")?;
 		if value_of(&s.value) != Some(v) {
@@ -1449,6 +1466,15 @@ impl Control {
 
 // ----- typing on the slider -----
 
+/// The parts of a slider that open a field on a click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+	Variable,
+	Value,
+	Minimum,
+	Maximum,
+}
+
 impl Control {
 	/// Where the value starts in `a = 1.`, from the control's left edge.
 	fn value_left(&self) -> f64 {
@@ -1456,11 +1482,17 @@ impl Control {
 		self.shape().label.0 + f64::from(self.root.create_pango_layout(Some(&before)).pixel_size().0)
 	}
 
-	/// A click at `(x, y)`: on the name or the value it opens a field there.
+	/// A click at `(x, y)`: on the name, the value or an end of the scale it opens a field there.
 	fn click(&self, x: f64, y: f64) {
-		if self.texts[0].is_visible() && self.over(&self.texts[0], x, y) {
-			self.type_over(x < self.value_left());
-		}
+		let on = |t: &gtk::Label| t.is_visible() && self.over(t, x, y);
+		let field = match self.texts.iter().position(on) {
+			Some(0) if x < self.value_left() => Field::Variable,
+			Some(0) => Field::Value,
+			Some(1) => Field::Minimum,
+			Some(_) => Field::Maximum,
+			None => return,
+		};
+		self.type_over(field);
 	}
 
 	/// Whether the point `(x, y)` of the control is on `part`.
@@ -1471,31 +1503,33 @@ impl Control {
 		at.is_some_and(|p| part.contains(p.x().into(), p.y().into()))
 	}
 
-	/// A field over the name or the value. Enter stores what is typed, Escape does not.
-	fn type_over(&self, name: bool) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) || !(name || self.can_move()) {
+	/// A field over a part of the slider. Enter stores what is typed, Escape does not.
+	fn type_over(&self, what: Field) {
+		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) || (what == Field::Value && !self.can_move()) {
 			return;
 		}
 		self.flush();
-		let (left, old) = if name {
-			(self.shape().label.0, self.slider.borrow().name.clone())
-		} else {
-			(self.value_left(), self.value.get().map(text_of).unwrap_or_default())
+		let (shape, s) = (self.shape(), self.slider.borrow().clone());
+		let [low, high] = shape.ends.unwrap_or([shape.label; 2]);
+		let ((left, top), old) = match what {
+			Field::Variable => (shape.label, s.name),
+			Field::Value => (
+				(self.value_left(), shape.label.1),
+				self.value.get().map(text_of).unwrap_or_default(),
+			),
+			Field::Minimum => (low, s.min),
+			Field::Maximum => (high, s.max),
 		};
 		let field = gtk::Text::builder().text(&old).css_classes(["view"]).build();
 		field.set_widget_name("slider-field");
-		field.update_property(&[gtk::accessible::Property::Label(if name {
-			"Variable"
-		} else {
-			"Value"
-		})]);
+		field.update_property(&[gtk::accessible::Property::Label(&format!("{what:?}"))]);
 		let fit = |t: &gtk::Text| t.set_width_chars(i32::from(t.text_length()).max(3) + 1);
 		fit(&field);
 		field.connect_changed(fit);
 		let weak = Rc::downgrade(&self.0);
 		field.connect_activate(move |t| {
 			let Some(c) = weak.upgrade().map(Control) else { return };
-			match c.take_text(name, &t.text()) {
+			match c.take_text(what, &t.text()) {
 				Ok(()) => c.close_field(false),
 				// The field stays open for a correction.
 				Err(msg) => {
@@ -1523,28 +1557,28 @@ impl Control {
 			// The window's focus widget changes after this signal. Under a dialog it is still the field, which stays.
 			glib::idle_add_local_once(move || {
 				let Some(c) = weak.upgrade().map(Control) else { return };
-				if !t.is_focus() && c.typing.borrow().as_ref().is_some_and(|(f, _)| *f == t) {
+				if !t.is_focus() && c.typing.borrow().as_ref().is_some_and(|(f, ..)| *f == t) {
 					c.close_field(true);
 				}
 			});
 		});
-		self.root.put(&field, left, self.shape().label.1);
-		*self.typing.borrow_mut() = Some((field.clone(), name));
+		self.root.put(&field, left, top);
+		*self.typing.borrow_mut() = Some((field.clone(), what, old));
 		field.grab_focus();
 	}
 
 	/// Whether `(x, y)` is in the open field.
 	fn in_field(&self, x: f64, y: f64) -> bool {
-		self.typing.borrow().as_ref().is_some_and(|(f, _)| self.over(f, x, y))
+		self.typing.borrow().as_ref().is_some_and(|(f, ..)| self.over(f, x, y))
 	}
 
-	/// Close the field; with `store` the document gets what is typed in it, when it is right.
+	/// Close the field; with `store` the document gets what was typed in it, when it is right.
 	fn close_field(&self, store: bool) {
-		let Some((field, name)) = self.typing.take() else {
+		let Some((field, what, old)) = self.typing.take() else {
 			return;
 		};
-		if store {
-			let _ = self.take_text(name, &field.text());
+		if store && field.text() != old {
+			let _ = self.take_text(what, &field.text());
 		}
 		if field.has_focus() {
 			self.root.grab_focus();
@@ -1552,18 +1586,30 @@ impl Control {
 		self.root.remove(&field);
 	}
 
-	/// Store a typed name or value, or say in TI's words what is wrong with it.
-	fn take_text(&self, name: bool, text: &str) -> Result<(), String> {
+	/// Store what was typed, or say in TI's words what is wrong with it.
+	fn take_text(&self, what: Field, text: &str) -> Result<(), String> {
 		let Some(tab) = self.tab.upgrade() else { return Ok(()) };
 		let text = text.trim();
 		let mut s = self.slider.borrow().clone();
-		let value = if name {
-			s.name = text.to_owned();
-			let old = numeric_or_new(&tab, self.pane.problem, text)?;
-			old.and_then(|v| value_of(&v.value)).or(self.value.get())
-		} else {
-			let number = "Error: Input argument must be numeric\nOnly inputs containing numeric values are allowed.";
-			Some(value_of(text).ok_or(number)?)
+		let number = "Error: Input argument must be numeric\nOnly inputs containing numeric values are allowed.";
+		let value = match what {
+			Field::Variable => {
+				s.name = text.to_owned();
+				let old = numeric_or_new(&tab, self.pane.problem, text)?;
+				old.and_then(|v| value_of(&v.value)).or(self.value.get())
+			}
+			Field::Value => Some(value_of(text).ok_or(number)?),
+			Field::Minimum | Field::Maximum => {
+				value_of(text).ok_or(number)?;
+				let end = if what == Field::Minimum { &mut s.min } else { &mut s.max };
+				*end = plain(text);
+				scale_of(&s).ok_or(BAD_RANGE)?;
+				// The variable stays as it is, also when something else gave it its value.
+				if s != *self.slider.borrow() && self.put(&tab, "Slider Settings", s.clone(), None) {
+					self.show(s);
+				}
+				return Ok(());
+			}
 		};
 		if let Some(v) = value.filter(|&v| value_of(&s.value) != Some(v)) {
 			s.value = text_of(v);

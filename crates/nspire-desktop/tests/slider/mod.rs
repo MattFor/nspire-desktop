@@ -174,6 +174,76 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 	check(s.label() == "a = 1.5" && stored(&t, "b").is_none(), || s.label())?;
 	w.activate("undo");
 	c.wait("typing is one step", || stored(&t, "a").as_deref() == Some("5."))?;
+
+	// A click on an end of the scale opens a field there; an expression is stored as its value, as in TI's software.
+	let slider = || t.graphs_view().and_then(|v| v.sliders.controls().into_iter().next());
+	let ends = || slider().map(|s| [s.state().1.min, s.state().1.max]);
+	let are = |low: &str, high: &str| ends().is_some_and(|e| e == [low, high]);
+	let open = || slider().is_some_and(|s| find_named(s.root.upcast_ref(), "slider-field").is_some());
+	let label = |i: usize| -> Option<gtk::Label> {
+		let children = slider()?.root.observe_children();
+		let labels = children
+			.into_iter()
+			.flatten()
+			.filter_map(|w| w.downcast::<gtk::Label>().ok());
+		labels.collect::<Vec<_>>().into_iter().nth(i)
+	};
+	// 1 is the minimum, 2 the maximum.
+	let click = |i: usize| -> Result<(), String> {
+		let s = slider().ok_or("no slider")?;
+		let at = label(i)
+			.ok_or("no label")?
+			.compute_point(&s.root, &gtk::graphene::Point::new(4.0, 6.0))
+			.ok_or("no place")?;
+		let (x, y) = on_screen(c, &s, (at.x().into(), at.y().into()))?;
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+		c.wait(&format!("a field on end {i} of {:?}", ends()), open)
+	};
+	let type_end = |i: usize, text: &str| -> Result<(), String> {
+		click(i)?;
+		c.h.xdotool(&["key", "ctrl+a"])?;
+		c.h.xdotool(&["type", "--", text])?;
+		c.h.xdotool(&["key", "Return"]).map(drop)
+	};
+	type_end(2, "-9")?;
+	c.h.answer("Error", "OK")?;
+	check(are("-5", "5"), || format!("{:?}", ends()))?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("closed", || !open())?;
+	type_end(1, "-6")?;
+	c.wait("the minimum", || are("-6", "5"))?;
+	w.activate("undo");
+	c.wait("the old minimum", || are("-5", "5"))?;
+	// Another page gave the variable a value: an end of the scale leaves it alone.
+	let seven = Variable::new("a", VarKind::Number, "7");
+	let set = nspire_doc::Edit::SetVariable {
+		problem: 0,
+		variable: seven,
+	};
+	check(t.apply(set), || "a is not 7".into())?;
+	c.h.pump(200);
+	let step = || t.doc.borrow().undo_label().map(str::to_owned);
+	let before = step();
+	click(2)?;
+	slider().ok_or("no slider")?.root.grab_focus();
+	c.wait("closed without a word typed", || !open())?;
+	check(step() == before && are("-5", "5"), || {
+		format!("nothing typed: {:?} {:?}", step(), ends())
+	})?;
+	type_end(2, "2pi")?;
+	c.wait("the maximum", || are("-5", "6.283185307179586"))?;
+	check(stored(&t, "a").as_deref() == Some("7"), || {
+		format!("the value went with the maximum: {:?}", stored(&t, "a"))
+	})?;
+	let shown = label(2).map(|l| l.label());
+	check(shown.as_deref() == Some("6.28319"), || {
+		format!("maximum shown as {shown:?}")
+	})?;
+	w.activate("undo");
+	c.wait("the old maximum", || are("-5", "5"))?;
+	w.activate("undo");
+	c.wait("the old value", || stored(&t, "a").as_deref() == Some("5."))?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	let s = v.sliders.controls().remove(0);
 
@@ -198,7 +268,7 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	c.wait("the settings", || s.state().1.vertical && at(2.0) == Some(1.0))?;
 	check(
-		s.state().1.max == "2\u{3c0}" && stored(&t, "a").as_deref() == Some("0.5"),
+		s.state().1.max == "6.283185307179586" && stored(&t, "a").as_deref() == Some("0.5"),
 		|| format!("{:?} {:?}", s.state(), stored(&t, "a")),
 	)?;
 	c.h.pump(200);

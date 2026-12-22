@@ -3579,11 +3579,13 @@ frame is around it until a click elsewhere.
 **Look [TI].** The slider has no paper and no border: the page shows through. The marker on the track points at the
 scale. It takes the accent colour with the keyboard focus. A minimized slider shows two arrows before `v1 = 1.`, side
 by side, or one above the other when it is vertical. An arrow is grey at its end of the range. A minimized slider has
-a thin frame while it has the focus.
+a thin frame while it has the focus. A vertical slider has its scale at the left of the track, and the marker points
+to it. The ends of the scale have the digits of the document (`6.28319`); `Display Digits:` is for the value.
 
 **Values [TI].** The automatic step is a tenth of the range. The grid of values stands on the current value, not on
 the minimum. The thumb takes the nearest value of the grid, and a tie goes up. A value that the slider set is a
-decimal (`3.`); a value typed in the settings stays as typed.
+decimal (`3.`); a number typed in the settings stays as typed. An expression becomes its value: the maximum `2π` is
+stored as `6.28318530718`.
 
 **Keys [TI].** Left and Down go one step down, Right and Up one step up. Home and End go to the ends. Page Up and
 Page Down go to the next of three points: the minimum plus a quarter of the range, the minimum plus half of it, and
@@ -3591,8 +3593,8 @@ three quarters of the range without the minimum. So on −5 to 5, Page Down goes
 delete the slider; its variable stays. While the slider is moved, the arrows shift it by 2 pixels. Each key is one
 undo step, and so is a whole drag.
 
-**Typing on the slider [TI].** A click on the name or the value opens a field there. Enter stores the text. A value
-that is no number gives `Error: Input argument must be numeric`.
+**Typing on the slider [TI].** A click on the name, the value or an end of the scale opens a field there. Enter stores
+the text. A value that is no number gives `Error: Input argument must be numeric`.
 
 **Animation [TI].** An animated slider goes one step every 500 ms and starts again at the minimum after the maximum.
 A document saved with an animated slider opens with it moving.
@@ -3626,7 +3628,9 @@ one.
 A name typed on the slider is checked as in the settings; TI's answer to a wrong one was not observed. While a slider
 moves, the page computes the newest value only, at most once a frame. The value goes into the document when the slider
 rests; spreadsheet formulas follow then. The values of an animation are no undo steps and are not saved; `Stop Animate`
-stores the one shown. A page shows its first 50 sliders and keeps the others.
+stores the one shown. A page shows its first 50 sliders and keeps the others. An expression typed for a limit or the
+step is stored with 16 digits, not 12, so three steps of `1/3` end at 1. A limit typed on the slider that leaves the
+value outside gives no warning; TI's answer was not observed.
 
 ### 12.30 3D Graphing
 
