@@ -255,6 +255,9 @@ pub(super) fn looks_of(objs: &Element, ns: &Ns) -> Vec<(u32, Look)> {
 		.collect()
 }
 
+/// A label takes no more values once it has this many bytes: a file can name a huge number thousands of times.
+const LONGEST_LABEL: usize = 4000;
+
 /// `linear` with the values of the number variables `vars` in place of their names; `own` stays.
 pub fn with_values(linear: &str, vars: &[Variable], own: &str) -> String {
 	let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
@@ -265,6 +268,7 @@ pub fn with_values(linear: &str, vars: &[Variable], own: &str) -> String {
 		let (name, after) = rest.split_at(end);
 		let value = vars.iter().find(|v| {
 			v.kind == VarKind::Number
+				&& out.len() + v.value.len() <= LONGEST_LABEL
 				&& sym::same_name(&v.name, name)
 				&& !sym::same_name(own, name)
 				&& !after.starts_with('(')
@@ -372,5 +376,7 @@ mod tests {
 		];
 		assert_eq!(with_values("a*x+B^2-sin(a)", &vars, "x"), "2*x+(\u{2212}1.5)^2-sin(2)");
 		assert_eq!(with_values("a(x)+l+ab+2a", &vars, "x"), "a(x)+l+ab+2a");
+		let huge = [Variable::new("h", VarKind::Number, &"9".repeat(3000))];
+		assert!(with_values(&"h+".repeat(1000), &huge, "x").len() < 2 * LONGEST_LABEL);
 	}
 }
