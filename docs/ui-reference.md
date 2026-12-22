@@ -3827,6 +3827,8 @@ The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts ar
 | `toolpalette`                        | the menu shows in Document Tools                                                                                                                        |
 | `D2Editor`                           | text fields over the page, with math boxes in 2D; the script reads and writes TI's `\0el {…}`                                                           |
 | `class`, `locale`, `require 'color'` | all of it; the locale is `en`                                                                                                                           |
+| `require 'ble'`, `'bleCentral'`      | they load, but a script reaches no device: its state listener gets `UNSUPPORTED`, a scan finds nothing. `ble.pack` and `ble.unpack` are left out        |
+| `require 'asi'` (serial ports)       | the same; the baud rates and the time limit are named, their values are a guess                                                                         |
 | `require 'physics'`                  | left out: Chipmunk is C code that needs unsafe bindings, which this workspace forbids. The script gets TI's error for an API level without this library |
 
 **Drawing `[live]`.** A pen is 1, 3 or 5 pixels of the page wide (thin, medium, thick). Of a dotted line one pen width

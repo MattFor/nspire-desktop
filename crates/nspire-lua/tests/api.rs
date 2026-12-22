@@ -438,6 +438,16 @@ fn the_standard_libraries_can_be_required() {
 }
 
 #[test]
+fn a_script_without_a_device_hears_so() {
+	let out = run("require 'ble' require 'bleCentral' local asi = require 'asi'\n\
+		 ble.addStateListener(function(s) print(s == ble.UNSUPPORTED, s == ble.ON) end)\n\
+		 asi.addStateListener(function(s) print(s == asi.UNSUPPORTED) end)\n\
+		 bleCentral.startScanning(function() end) print(bleCentral.isScanning(), asi.isScanning())\n\
+		 platform.window:setScrollHeight(100) print(platform.window:getScrollHeight())");
+	assert_eq!(out, "true\tfalse\ntrue\nfalse\tfalse\n100");
+}
+
+#[test]
 fn text_editor_positions_as_ti_counts_them() {
 	let mut s = Script::new(
 		"local e = D2Editor.newRichText()\n\

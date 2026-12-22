@@ -108,6 +108,32 @@ function modules.color()
     navy = 0x000080, orange = 0xFFA500, red = 0xFF0000, winblue = 0x3399FF, white = 0xFFFFFF, yellow = 0xFFFF00,
   }
 end
+-- Bluetooth and serial ports: a script reaches no device here, and hears so as on a computer without them.
+local function no_device(more)
+  more.UNSUPPORTED, more.ON = 'unsupported', 'on'
+  function more.addStateListener(f) want(f, 'function', 1, 'addStateListener')(more.UNSUPPORTED) end
+  more.removeStateListener = none
+  return more
+end
+local function no_scan(more)
+  more.startScanning, more.stopScanning, more.isScanning = none, none, function() return false end
+  return more
+end
+function modules.ble()
+  ble = no_device { OFF = 'off', RESETTING = 'resetting' }
+  return ble
+end
+function modules.bleCentral()
+  bleCentral = no_scan {}
+  return bleCentral
+end
+function modules.asi()
+  asi = no_scan(no_device {
+    STARTING = 'starting', BAUD_RATE_9600 = 9600, BAUD_RATE_115200 = 115200, BAUD_RATE_DEFAULT = 115200,
+    READ_TIMEOUT_DEFAULT = 1000,
+  })
+  return asi
+end
 -- From here on, a read of a global nobody set is an error.
 function modules.strict()
   setmetatable(_G, {
@@ -339,6 +365,12 @@ function window:setBackgroundColor(c)
     'value must be a RGB hex integer encoded as 0xRRGGBB'))
 end
 window.displayInvalidatedRectangles = none
+-- The height that a touch keyboard leaves to scroll in: there is no such keyboard.
+local scroll_height
+function window:getScrollHeight() return scroll_height or height end
+function window:setScrollHeight(h)
+  scroll_height = between(h, 0, 32767, 1, 'setScrollHeight', 'value must be 0 to 32767')
+end
 
 -- timer, cursor, clipboard, document, locale, touch
 function timer.start(period)
