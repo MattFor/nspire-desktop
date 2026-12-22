@@ -1373,3 +1373,42 @@ fn squares_and_roots_under_a_bound_with_zero_in_it() {
 		("x=2|x>2", "false"),
 	]);
 }
+
+#[test]
+fn decimals_that_differ_in_the_last_digit() {
+	auto(&[
+		("ln(8.)=3*ln(2.)", "true"),
+		("1/3.*3=1", "true"),
+		("ln(8.)<3*ln(2.)", "false"),
+		("ln(8.)≠3*ln(2.)", "false"),
+		("when(ln(8.)=3*ln(2.),1,2)", "1"),
+		("{ln(8.),1}={3*ln(2.),2}", "{true,false}"),
+		("1.0000000000001=1", "false"),
+		("ln(8.)+0.0000000001=3*ln(2.)", "false"),
+	]);
+	let approximate = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	session(
+		&approximate,
+		&[
+			("ln(8)=3*ln(2)", "true"),
+			("1/3*3=1", "true"),
+			("tan(π/8)=√(2)-1", "true"),
+			("1.0000000000001=1", "false"),
+			("√(2)=1.4142135623731", "true"),
+		],
+	);
+}
+
+#[test]
+fn gcd_and_lcm_of_decimals() {
+	auto(&[
+		("gcd(2.5,5)", "2.5"),
+		("lcm(2.5,5)", "5."),
+		("gcd({0.1,2.5},{0.3,1/2})", "{0.1,0.5}"),
+		("lcm(0.2,0.3)", "0.6"),
+		("gcd(1/3.,2)", "1."),
+	]);
+}

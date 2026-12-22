@@ -432,14 +432,11 @@ impl GiacCas {
 	// ---- entries ----
 
 	fn entry(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
-		// Exact mode reads typed decimals as fractions, but a function keeps the text of its body.
+		// A function keeps the text of its body.
 		let own_text = |t: &MathNode| matches!(t, MathNode::Call { .. });
-		let exact = match n {
-			_ if s.calculation != CalculationMode::Exact || !contains_float(n) => None,
-			MathNode::Statements(_) => None,
-			MathNode::Define { target, body, .. } if own_text(target) || matches!(**body, MathNode::Block { .. }) => {
-				None
-			}
+		let text = match n {
+			MathNode::Statements(_) => true,
+			MathNode::Define { target, body, .. } => own_text(target) || matches!(**body, MathNode::Block { .. }),
 			MathNode::Binary {
 				op: BinaryOp::Store,
 				rhs: target,
@@ -449,10 +446,20 @@ impl GiacCas {
 				op: BinaryOp::Assign,
 				lhs: target,
 				..
-			} if own_text(target) => None,
-			_ => fractions(n),
+			} => own_text(target),
+			_ => false,
 		};
-		let n = exact.as_ref().unwrap_or(n);
+		let read = if text {
+			None
+		} else if s.calculation != CalculationMode::Exact {
+			self.equal_decimals(n, s)
+		} else if contains_float(n) {
+			// Exact mode reads typed decimals as fractions.
+			fractions(n)
+		} else {
+			None
+		};
+		let n = read.as_ref().unwrap_or(n);
 		self.points = self.point_variables(n);
 		match n {
 			MathNode::Statements(list) => {
@@ -485,6 +492,59 @@ impl GiacCas {
 			}
 			_ => self.with_engine(|me| me.current(n, s)),
 		}
+	}
+
+	/// `n` with `true` or `false` for each relation whose sides are equal but for the last digits of their decimals:
+	/// ln(8.)=3*ln(2.). `None`: there is no such relation.
+	fn equal_decimals(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let mut found = false;
+		visit(n, &mut |c| found |= compares_decimals(c, s));
+		found
+			.then(|| {
+				let mut changed = false;
+				let n = self.with_equal_decimals(n, s, &mut changed);
+				changed.then_some(n)
+			})
+			.flatten()
+	}
+
+	fn with_equal_decimals(&mut self, n: &MathNode, s: &DisplaySettings, changed: &mut bool) -> MathNode {
+		if compares_decimals(n, s)
+			&& let MathNode::Binary { op, lhs, rhs } = n
+		{
+			if let (MathNode::List(a), MathNode::List(b)) = (lhs.as_ref(), rhs.as_ref())
+				&& a.len() == b.len()
+			{
+				let pairs = a
+					.iter()
+					.zip(b)
+					.map(|(a, b)| MathNode::binary(*op, a.clone(), b.clone()));
+				let pairs: Vec<_> = pairs.map(|p| self.with_equal_decimals(&p, s, changed)).collect();
+				return MathNode::List(pairs);
+			}
+			if self.same_number(lhs, rhs, s) {
+				*changed = true;
+				let holds = matches!(op, BinaryOp::Eq | BinaryOp::Le | BinaryOp::Ge);
+				return MathNode::Constant(if holds { Constant::True } else { Constant::False });
+			}
+		}
+		map_children(n, |c| Ok(self.with_equal_decimals(c, s, changed))).unwrap_or_else(|_| n.clone())
+	}
+
+	/// Whether two numbers are equal but for the last digits, and equal when typed decimals count as fractions.
+	fn same_number(&mut self, a: &MathNode, b: &MathNode, s: &DisplaySettings) -> bool {
+		let (Some(x), Some(y)) = (self.number(a, s), self.number(b, s)) else {
+			return false;
+		};
+		if (x - y).abs() > 1e-12 * x.abs().max(y.abs()) {
+			return false;
+		}
+		let auto = DisplaySettings {
+			calculation: CalculationMode::Auto,
+			..*s
+		};
+		fractions(&MathNode::binary(BinaryOp::Eq, a.clone(), b.clone()))
+			.is_some_and(|same| matches!(self.expression(&same, &auto), Ok(MathNode::Constant(Constant::True))))
 	}
 
 	/// An expression with today's values: after a:=b+1 and b:=4, `a` is 5, where the engine shows the stored b+1.
@@ -5747,6 +5807,21 @@ fn given(n: &MathNode, condition: &MathNode) -> Option<MathNode> {
 	}
 }
 
+/// A comparison of numbers without names, with a decimal in it or in Approximate mode.
+fn compares_decimals(n: &MathNode, s: &DisplaySettings) -> bool {
+	let MathNode::Binary { op, .. } = n else { return false };
+	let mut random = false;
+	(is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
+		&& (s.calculation == CalculationMode::Approximate || contains_float(n))
+		&& free_names(n).is_empty()
+		&& {
+			visit(n, &mut |c| {
+				random |= matches!(c, MathNode::Call { name, .. } if is_random(name))
+			});
+			!random
+		}
+}
+
 /// `rand`, `randInt` and the like, which the fast path answers.
 fn is_random(name: &str) -> bool {
 	[
@@ -5769,16 +5844,8 @@ fn needs_engine(n: &MathNode) -> bool {
 					"sum" | "product" | "mean" | "median" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop"
 				);
 			found |= name.eq_ignore_ascii_case("cumulativeSum");
-			// …max/min of a matrix (one value per column), gcd/lcm of fractions.
+			// …max/min of a matrix (one value per column).
 			found |= matches!(lower.as_str(), "max" | "min") && matches!(args.as_slice(), [MathNode::Matrix(_)]);
-			found |= matches!(lower.as_str(), "gcd" | "lcm")
-				&& args.iter().any(|a| {
-					let mut div = false;
-					visit(a, &mut |c| {
-						div |= matches!(c, MathNode::Binary { op: BinaryOp::Div, .. })
-					});
-					div
-				});
 		}
 		// b^M of a square matrix is a matrix function, not element by element.
 		if let MathNode::Binary {

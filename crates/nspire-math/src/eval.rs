@@ -1182,12 +1182,15 @@ impl Evaluator<'_> {
 			"gcd" | "lcm" => {
 				let [a, b] = v else { return Err(ARGUMENT) };
 				map2(a.clone(), b.clone(), &|a, b| {
-					if let (Num::Exact(x), Num::Exact(y)) = (a.as_num()?, b.as_num()?) {
-						// Of fractions too: gcd(1/2,1/3) is 1/6.
+					// Of fractions too: gcd(1/2,1/3) is 1/6.
+					let of = |x: &BigRational, y: &BigRational| {
 						let scale = BigRational::from_integer(x.denom() * y.denom());
 						let (p, q) = ((x * &scale).to_integer(), (y * &scale).to_integer());
 						let r = if lower == "gcd" { p.gcd(&q) } else { p.lcm(&q) };
-						return Ok(exact(BigRational::from_integer(r) / scale));
+						BigRational::from_integer(r) / scale
+					};
+					if let (Num::Exact(x), Num::Exact(y)) = (a.as_num()?, b.as_num()?) {
+						return Ok(exact(of(x, y)));
 					}
 					match (int_of(&a), int_of(&b)) {
 						(Ok(x), Ok(y)) => Ok(exact(BigRational::from_integer(if lower == "gcd" {
@@ -1195,9 +1198,12 @@ impl Evaluator<'_> {
 						} else {
 							x.lcm(&y)
 						}))),
-						// TI: decimals that are not whole have the gcd 1.
-						_ if lower == "gcd" => self.real(1.0),
-						_ => self.real((a.as_num()?.to_f64() * b.as_num()?.to_f64()).abs()),
+						_ => match (short_decimal(a.as_num()?), short_decimal(b.as_num()?)) {
+							(Some(x), Some(y)) => self.real(Num::Exact(of(&x, &y)).to_f64()),
+							// As TI: a long decimal, such as that of 1/3 or √(2), has the gcd 1 with every number.
+							_ if lower == "gcd" => self.real(1.0),
+							_ => self.real((a.as_num()?.to_f64() * b.as_num()?.to_f64()).abs()),
+						},
 					}
 				})
 			}
@@ -1759,6 +1765,19 @@ fn logic(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
 			Err(BOOLEAN)
 		}
 		_ => Err(DATA_TYPE),
+	}
+}
+
+/// The fraction of a decimal with at most 9 places, or of an exact number.
+fn short_decimal(n: &Num) -> Option<BigRational> {
+	const PLACES: f64 = 1e9;
+	match n {
+		Num::Approx(x) => {
+			let scaled = (x * PLACES).round();
+			(scaled.abs() < 9e15 && round14(scaled / PLACES) == round14(*x))
+				.then(|| BigRational::new(BigInt::from(scaled as i64), BigInt::from(PLACES as i64)))
+		}
+		n => n.rational(),
 	}
 }
 
