@@ -2,7 +2,7 @@
 //! guide text). Tests that need Giac print a message and pass when `giac` is not installed.
 
 use nspire_cas::{Cas, CasError, Definition, GiacCas, locate_giac};
-use nspire_math::format::{AngleMode, Base, CalculationMode, ComplexFormat, DisplaySettings};
+use nspire_math::format::{AngleMode, Base, CalculationMode, ComplexFormat, DisplaySettings, UnitSystem};
 use nspire_math::{MathNode, Notation, PrintOptions, parse, to_linear_with};
 use std::time::{Duration, Instant};
 
@@ -891,9 +891,50 @@ fn send_without_a_hub() {
 	session_step(&mut cas, &s, "iostr.SendAns", "\"SET SOUND 200\"");
 }
 
+/// Functions that call themselves twice, beside a variable with a unit and with units of their own; one that doubles
+/// at each level ends at the time limit and at Break.
 #[test]
-fn units_relations_and_systems() {
-	// Units need no engine: the value in the SI unit of its dimension, else in base units.
+fn functions_with_units_come_to_an_end() {
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::with_program(None);
+	cas.set_timeout(Duration::from_secs(300));
+	let start = Instant::now();
+	for (entry, want) in [
+		("v1:=5*_m", "5.*_m"),
+		("fib(n):=when(n<2,n,fib(n-1)+fib(n-2))", "Done"),
+		("fib(10)", "55"),
+		("g(n):=when(n<2,n*_m,g(n-1)+g(n-2))", "Done"),
+		("g(10)", "55.*_m"),
+		("p(n):=piecewise(v1,n≤0,p(n-1)+v1)", "Done"),
+		("p(20)", "105.*_m"),
+		("f1(x):=x*_m", "Done"),
+	] {
+		session_step(&mut cas, &s, entry, want);
+	}
+	// No end is in sight while `z` has no value.
+	assert_eq!(show(&mut cas, &s, "g(z)"), "Error: Low Memory");
+	assert!(start.elapsed() < Duration::from_secs(20));
+	for k in 2..=30 {
+		session_step(&mut cas, &s, &format!("f{k}(x):=f{0}(x)+f{0}(x)", k - 1), "Done");
+	}
+	let slow = parse("f30(1)").expect("parses");
+	cas.set_timeout(Duration::from_millis(300));
+	let start = Instant::now();
+	assert_eq!(cas.evaluate(&slow, &s), Err(CasError::Timeout));
+	cas.set_timeout(Duration::from_secs(300));
+	let brk = cas.break_handle();
+	let t = std::thread::spawn(move || {
+		std::thread::sleep(Duration::from_millis(300));
+		brk.trigger();
+	});
+	assert_eq!(cas.evaluate(&slow, &s).map_err(|e| e.code()), Err(180));
+	let _ = t.join();
+	assert!(start.elapsed() < Duration::from_secs(10));
+	session_step(&mut cas, &s, "f4(1)", "8.*_m");
+}
+
+#[test]
+fn units_as_in_ti() {
 	session(
 		&DisplaySettings::default(),
 		&[
@@ -901,8 +942,176 @@ fn units_relations_and_systems() {
 			("4*_N*3*_m", "12.*_J"),
 			("3*_m/(2*_s)", "1.5*(_m/_s)"),
 			("(1*_m+50*_cm)▶_cm", "150.*_cm"),
+			// A product of units after ▶, typed in a line or as a fraction.
+			("36*_km/_hr▶_m/_s", "10.*(_m/_s)"),
+			("36*_km/_hr▶(_m/_s)", "10.*(_m/_s)"),
+			("9.8*_m/_s^2▶_ft/_s^2", "32.1522*(_ft/_s^2)"),
+			("2*_m^2▶_cm^2", "20000.*_cm^2"),
+			("1*_atm▶_N/_m^2", "101325.*(_N/_m^2)"),
+			("5*_m▶_m*_s", "Error: Inconsistent units"),
+			("5*_m▶2", "Error: Inconsistent units"),
+			// The unit of the result, in TI's order.
+			("5*_kg*3*_m/_s^2", "15.*_N"),
+			("100*_m/(5*_s)*2*_kg", "40.*(_kg*_m/_s)"),
+			("1/_m", "1.*(1/_m)"),
+			("5/_s", "5.*_Hz"),
+			("12*_V/(480*_ohm)", "0.025*_A"),
+			("5*_m-5*_m", "0."),
+			// Names have no case, and an unknown one is a unit of its own.
+			("1*_KM", "1000.*_m"),
+			("5*_foo*_m", "5.*_foo*_m"),
+			("1*_foo▶_m", "Error: Inconsistent units"),
+			("5*_m+3*_s", "Error: Inconsistent units"),
+			("5*_m+3", "Error: Inconsistent units"),
+			("5*_m=500*_cm", "true"),
+			// Temperatures have zero points, and each scale is its own dimension.
+			("100*_°C▶_°F", "212.*_°F"),
+			("{0,100}*_°C▶_°F", "{32.*_°F,212.*_°F}"),
+			("tmpCnv(x*_°C,_°F)", "(1.8*x+32.)*_°F"),
+			("ΔtmpCnv({5,10}*_°C,_°F)", "{9.*_°F,18.*_°F}"),
+			("tmpCnv(100,_°F)", "Error: Inconsistent units"),
+			("20*_°C+5*_°C", "25.*_°C"),
+			("20*_°C+5*_°F", "Error: Inconsistent units"),
+			// Lists, matrices and functions.
+			("{1*_m,2*_ft}▶_cm", "{100.*_cm,60.96*_cm}"),
+			("{1,2}*{3*_m,4*_s}", "{3.*_m,8.*_s}"),
+			("sum({1,2,3}*_km)", "6000.*_m"),
+			("varSamp({1,2,3}*_m)", "1.*_m^2"),
+			("[1,2]*_m", "[1.*_m,2.*_m]"),
+			("dotP([1,2]*_m,[3,4]*_N)", "11.*_J"),
+			("√(9*_m^2)", "3.*_m"),
+			("sin(30*_°C)", "Error: Invalid use of units"),
+			("string(36*_km/_hr)", "\"10.*(_m/_s)\""),
+			// Variables and functions that hold units.
+			("v:=20*_m/_s", "20.*(_m/_s)"),
+			("t:=3*_s", "3.*_s"),
+			("v*t", "60.*_m"),
+			("v*t+1/2*_g*t^2▶_ft", "341.634*_ft"),
+			("f(a):=a*_kg", "Done"),
+			("0.5*f(70)*v^2", "14000.*_J"),
+			("w(m,a):=m*a", "Done"),
+			("w(5*_kg,_g)", "49.0333*_N"),
+			("x*_m|x=3", "3.*_m"),
+			("DelVar t", "Done"),
+			("solve(v=x/(3*_s),x)", "x=60.*_m"),
+			("solve(x^2=9*_m^2,x)", "x=−3.*_m or x=3.*_m"),
+			("solve(1/2*_g*t^2=20*_m,t)", "t=−2.01962*_s or t=2.01962*_s"),
+			// A letter can be 0 or negative, a unit and a constant cannot.
+			("solve(a*q=5*_m,q)", "q=5./a*_m"),
+			("solve(a*x*_m=0,x)", "x=0. or a=0."),
+			("solve(x*_m=0,x)", "x=0."),
+			("solve(a*(x-2*_m)=0,x)", "a=0. or x=2.*_m"),
+			("solve((x-a)*(x-2*_m)=0,x)", "x=a or x=2.*_m"),
+			(
+				"solve(x^2=a*_m^2,x)",
+				"x=−√(a)*_m and a*_m^2≥0. or x=√(a)*_m and a*_m^2≥0.",
+			),
+			("solve(abs(x)=a*_m,x)", "x=−a*_m and a*_m≥0. or x=a*_m and a*_m≥0."),
+			("solve(abs(x-1*_m)=3*_m,x)", "x=−2.*_m or x=4.*_m"),
+			("solve(ℯ^(x/(2*_s))=a,x)", "x=2.*ln(a)*_s and a>0."),
+			("solve(a*x=_c,x)", "x=2.99792ᴇ8/a*(_m/_s)"),
+			("zeros(x^2-9*_m^2,x)", "{−3.*_m,3.*_m}"),
+			("zeros(x^2-4*_m^2,x)", "{−2.*_m,2.*_m}"),
+			(
+				"deSolve(y'=_g and y(0)=2*_m/_s,t,y)",
+				"y=9.80665*t*(_m/_s^2)+2.*(_m/_s)",
+			),
+			("x+2*y|x=y and y=3*_m", "9.*_m"),
+			("speed(t):=len/t", "Done"),
+			("speed(2*_s)|len=6*_m", "3.*(_m/_s)"),
+			("DelVar speed", "Done"),
+			// A condition counts before the stored value, in stored expressions and functions too.
+			("qq:=5*zz", "5*zz"),
+			("fz(t):=t*zz", "Done"),
+			("zz:=2*_m", "2.*_m"),
+			("qq|zz=3*_m", "15.*_m"),
+			("qq|zz=3", "15"),
+			("fz(2)|zz=3*_m", "6.*_m"),
+			("zz:=2", "2"),
+			("qq|zz=3*_m", "15.*_m"),
+			("DelVar qq,zz,fz", "Done"),
+			("tmpCnv(32*_°F,_°C)", "0.*_°C"),
+			("solve(x>3*_m,x)", "x>3.*_m"),
+			("solve(2*_m*x>3*_m,x)", "x>1.5"),
+			("zeros(x*_m,x)", "{0.}"),
+			("zeros(a*x-5*_m,x)", "{5./a*_m}"),
+			("cSolve(x^2=−4*_m^2,x)", "x=−2.*@i*_m or x=2.*@i*_m"),
+			("cSolve(a*x=5*_m,x)", "x=5./a*_m"),
+			("cZeros(a*x-5*_m,x)", "{5./a*_m}"),
+			("linSolve({x+y=3*_m,x-y=1*_m},{x,y})", "{2.*_m,1.*_m}"),
+			("linSolve({x*_m=6*_m},{x})", "{6.}"),
+			("solve(x+y=3*_m and x-y=1*_m,{x,y})", "x=2.*_m and y=1.*_m"),
+			("deSolve(y'=k*y and y(0)=5*_m,q,y)", "y=5.*ℯ^(k*q)*_m"),
+			("when(x=3*_m,1,2)", "piecewise(1,x=3.*_m,2,x≠3.*_m)"),
+			("when(q=3,1*_m,2*_m)", "piecewise(1.*_m,q=3,2.*_m,q≠3)"),
+			("when(q>3,1*_m,2*_m)", "piecewise(1.*_m,q>3,2.*_m,q≤3)"),
+			("when(q=3,a*_m,b*_m)", "piecewise(a*_m,q=3,b*_m,q≠3)"),
+			("when(q>3,a*_m,b*_m)", "piecewise(a,q>3,b,q≤3)*_m"),
+			("2*@i*_m", "2.*@i*_m"),
+			("∫(3*_m/_s,x,0*_s,5*_s)", "15.*_m"),
+			// The Greek letter and the ohm sign: TI writes the sign, but the letter where it stands after ▶.
+			("1*_k\u{3a9}▶_\u{3a9}", "1000.*_\u{3a9}"),
+			("1*_k\u{3a9}▶_\u{2126}", "1000.*_\u{2126}"),
+			("5*_\u{3a9}", "5.*_\u{2126}"),
+			("1*_\u{3a9}/_s▶_\u{3a9}/_min", "60.*(_\u{3a9}/_min)"),
+			// Two values in one condition.
+			("a/b|a=10*_m and b=2*_s", "5.*(_m/_s)"),
+			("a*b|a=2 and b=3*_m", "6.*_m"),
+			("a*b|a=2*_m and b=3", "6.*_m"),
+			("a+b|a=2*_m and b=3*_m", "5.*_m"),
+			("a*b*c|a=2*_m and b=3*_m and c=4", "24.*_m^2"),
+			("1/2*m*u^2|m=2*_kg and u=3*_m/_s", "9.*_J"),
+			("g(x):=k*x", "Done"),
+			("g(b)|k=3*_m/_s and b=2*_s", "6.*_m"),
+			(
+				"solve(e=1/2*m*u^2,u)|m=2*_kg and e=16*_J",
+				"u=−4.*(_m/_s) or u=4.*(_m/_s)",
+			),
+			("solve(p=3*_kg*a,a)|p=6*_N", "a=2.*(_m/_s^2)"),
+			("solve(a*q=6*_m,q)|a=2*_m/_s", "q=3.*_s"),
+			("solve(_c=l*p,p)|l=500*_nm", "p=5.99585ᴇ14*_Hz"),
+			// Own units.
+			("_fur:=201.168*_m", "201.168*_m"),
+			("8*_fur▶_mi", "1.*_mi"),
+			("1*_km▶_fur", "4.97097*_fur"),
+			("getType(_fur)", "\"EXPR\""),
+			("DelVar _fur", "Done"),
+			("8*_fur", "8.*_fur"),
+			("Define _yard=3*_ft", "Done"),
+			("2*_yard", "1.8288*_m"),
+			("_m:=5", "Error: Reserved name or system variable"),
 		],
 	);
+	let us = DisplaySettings {
+		unit_system: UnitSystem::EngUs,
+		..DisplaySettings::default()
+	};
+	session(
+		&us,
+		&[
+			("1*_m", "3.28084*_ft"),
+			("5*_kg*3*_m/_s^2", "3.37213*_lbf"),
+			("70*_kg", "154.324*_lb"),
+			("36*_km/_hr▶_m/_s", "10.*(_m/_s)"),
+		],
+	);
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	session(
+		&exact,
+		&[
+			("9.8*_m/_s^2▶_ft/_s^2", "12250/381*(_ft/_s^2)"),
+			("5*_km/_hr", "1.38889*(_m/_s)"),
+			("√(8*_m^2)", "2.*√(2)*_m"),
+			("tmpCnv(72*_°F,_°C)", "22.2222*_°C"),
+		],
+	);
+}
+
+#[test]
+fn units_relations_and_systems() {
 	if !giac() {
 		return;
 	}

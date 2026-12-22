@@ -30,7 +30,7 @@ use nspire_math::{BinaryOp, Constant, MathNode, PRODUCT, PostfixOp, PrefixOp, SU
 use std::cell::{Cell, RefCell};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod calculus;
 mod inequalities;
@@ -42,6 +42,7 @@ mod periodic;
 mod solve;
 mod sums;
 mod systems;
+mod units;
 mod unresolved;
 pub(crate) use sums::HELD;
 
@@ -76,6 +77,8 @@ pub struct GiacCas {
 	access: std::collections::HashMap<String, nspire_math::LibraryAccess>,
 	brk: BreakHandle,
 	timeout: Duration,
+	/// When the entry that runs now came in.
+	started: Instant,
 	/// Nesting of user functions run here rather than in Giac (bounds a recursive one), and how many ran in this
 	/// entry (bounds a doubly recursive one, which never reaches the engine's time limit).
 	inlining: u32,
@@ -90,6 +93,10 @@ pub struct GiacCas {
 	/// The warnings of the entry that runs, and whether the caller shows them.
 	warnings: RefCell<Vec<u16>>,
 	tells: bool,
+	/// The variables and functions with a unit in their definition.
+	with_units: Vec<String>,
+	/// The values of `|x=3*_m` while units() puts in the variables and functions of the entry.
+	given_units: Vec<(String, MathNode)>,
 }
 
 impl Default for GiacCas {
@@ -120,6 +127,7 @@ impl GiacCas {
 			constants: (0, 0),
 			brk: BreakHandle::default(),
 			timeout: DEFAULT_TIMEOUT,
+			started: Instant::now(),
 			inlining: 0,
 			inlined: 0,
 			text_depth: 0,
@@ -128,6 +136,8 @@ impl GiacCas {
 			random: Random::default(),
 			warnings: RefCell::default(),
 			tells: false,
+			with_units: Vec::new(),
+			given_units: Vec::new(),
 		}
 	}
 
@@ -550,6 +560,7 @@ impl GiacCas {
 				self.define(name, Definition::Value(v.clone()), s)?;
 				Ok(v)
 			}
+			MathNode::Unit(name) => self.define_unit(name, value, s),
 			MathNode::Index { base, indices } => {
 				// l[i] := v, m[i,j] := v
 				let MathNode::Symbol(name) = base.as_ref() else {
@@ -589,6 +600,7 @@ impl GiacCas {
 	/// `Define f(x)=…`, `Define a=…`, `f(x):=…`.
 	fn define_target(&mut self, target: &MathNode, body: &MathNode, s: &DisplaySettings) -> Result<(), CasError> {
 		match target {
+			MathNode::Unit(name) => self.define_unit(name, body, s).map(|_| ()),
 			MathNode::Symbol(name) => {
 				check_name(name)?;
 				let def = match body {
@@ -628,6 +640,9 @@ impl GiacCas {
 	}
 
 	fn command(&mut self, name: &str, args: &[MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
+		// DelVar, Lock, … of an own unit (`_fur`).
+		let args: Vec<MathNode> = args.iter().map(units::as_name).collect();
+		let args = args.as_slice();
 		match name.to_lowercase().as_str() {
 			"randseed" => {
 				let [seed] = args else { return Err(CasError::ti(930)) };
@@ -747,7 +762,8 @@ impl GiacCas {
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let mut n = rewrite_constraint(self.resolve(n)?);
-		if has_conditions(&n) {
+		// units() takes the conditions of an entry with units itself.
+		if has_conditions(&n) && !self.reaches_units(&n) {
 			if let MathNode::Binary {
 				op: BinaryOp::With,
 				lhs,
@@ -762,6 +778,10 @@ impl GiacCas {
 		if string_for_variable(&n) {
 			return Err(CasError::ti(140));
 		}
+		let n = match self.units(n, s)? {
+			ControlFlow::Break(answer) => return Ok(answer),
+			ControlFlow::Continue(n) => n,
+		};
 		// TI evaluates first, then substitutes; Giac's subst reads the equations under `and`/`or` as false
 		// (x=a or x=b|a=1). Each relation of the evaluated left side gets the values.
 		if let MathNode::Binary {
@@ -828,9 +848,6 @@ impl GiacCas {
 				.reduce(|a, b| MathNode::binary(*op, a, b))
 				.unwrap_or(MathNode::Constant(if and { Constant::True } else { Constant::False }));
 			return Ok(ascending_conditions(merge_bounds(joined)));
-		}
-		if let Some(v) = commands::convert::unit_arithmetic(&n) {
-			return Ok(v);
 		}
 		// TI shows a system as the list of its equations.
 		if let MathNode::Call { name, args } = &n
@@ -3283,6 +3300,7 @@ impl Cas for GiacCas {
 			settings
 		};
 		self.brk.clear();
+		self.started = Instant::now();
 		self.inlined = 0;
 		self.texts = 0;
 		self.warnings.take();
@@ -3323,6 +3341,12 @@ impl Cas for GiacCas {
 			return Err(CasError::ti(980));
 		}
 		self.unsent.retain(|(k, _)| *k != key);
+		self.with_units.retain(|k| *k != key);
+		if let Definition::Value(v) | Definition::Function { body: v, .. } = &definition
+			&& units::has_unit(v)
+		{
+			self.with_units.push(key.clone());
+		}
 		if let Some(code) = giac_definition(&key, &definition, settings)
 			&& self.program.is_some()
 			&& settings.cas != CasMode::Off
@@ -3364,6 +3388,7 @@ impl Cas for GiacCas {
 		}
 		let before = self.vars.len();
 		self.vars.retain(|(k, _)| *k != key);
+		self.with_units.retain(|k| *k != key);
 		self.unsent.retain(|(k, _)| *k != key);
 		self.spelling.remove(&key);
 		self.access.remove(&key);
@@ -3387,6 +3412,7 @@ impl Cas for GiacCas {
 
 	fn reset(&mut self) {
 		self.vars.clear();
+		self.with_units.clear();
 		self.locked.clear();
 		self.spelling.clear();
 		self.constants = (0, 0);

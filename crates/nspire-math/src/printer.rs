@@ -464,10 +464,24 @@ pub(crate) fn operand_brackets(op: BinaryOp, lhs: &MathNode, rhs: &MathNode, o: 
 				wrap_r |= !bare_denominator(rhs);
 			}
 		}
+		BinaryOp::Convert if product_of_units(rhs) => wrap_r = false,
 		BinaryOp::Store | BinaryOp::Convert => wrap_r = rhs.precedence() < prec::POSTFIX,
 		_ => {}
 	}
 	(wrap_l, wrap_r)
+}
+
+/// Whether the parser reads all of `n` as the target after `▶`: a product that starts with a unit (`_m/_s^2`).
+pub(crate) fn product_of_units(mut n: &MathNode) -> bool {
+	while let MathNode::Binary {
+		op: BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow,
+		lhs,
+		..
+	} = n
+	{
+		n = lhs;
+	}
+	matches!(n, MathNode::Unit(_))
 }
 
 fn op_text(op: BinaryOp) -> &'static str {
@@ -652,6 +666,7 @@ mod tests {
 		ti("4∠π/3", "4∠π/3");
 		ti("[2,∠π/4,3]", "[[2,∠π/4,3]]");
 		ti("3*_m▶_ft", "3*_m▶_ft");
+		ti("36*_km/_hr▶_m/_s^2", "36*_km/_hr▶_m/_s^2");
 		ti("(1.5°)▶DD", "1.5°▶DD");
 		ti("30°15'10\"", "30°15'10''");
 		ti("30°15'10''", "30°15'10''");

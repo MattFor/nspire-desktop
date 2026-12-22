@@ -137,6 +137,22 @@ fn target() -> impl Strategy<Value = MathNode> {
 	prop_oneof![
 		prop::sample::select(NAMES).prop_map(MathNode::sym),
 		prop::sample::select(UNITS).prop_map(|u| MathNode::Unit(u.to_owned())),
+		// A compound unit: `_m*_s^2/_kg`.
+		(
+			prop::sample::select(UNITS),
+			prop::collection::vec((any::<bool>(), prop::sample::select(UNITS), 1u64..4), 1..3)
+		)
+			.prop_map(|(first, rest)| {
+				let unit = |u: &str| MathNode::Unit(u.to_owned());
+				rest.into_iter().fold(unit(first), |n, (times, u, e)| {
+					let op = if times { BinaryOp::Mul } else { BinaryOp::Div };
+					let power = match e {
+						1 => unit(u),
+						e => MathNode::binary(BinaryOp::Pow, unit(u), MathNode::int(e)),
+					};
+					MathNode::binary(op, n, power)
+				})
+			}),
 		(prop::sample::select(&["f", "approxFraction"][..]), 0u64..9)
 			.prop_map(|(f, n)| MathNode::call(f, vec![MathNode::int(n)])),
 	]

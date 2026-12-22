@@ -107,7 +107,8 @@ impl<'a> Translator<'a> {
 			// Giac's lexer ends a string at \" even after \\, so a backslash cannot be sent safely.
 			MathNode::Str(s) if s.contains('\\') => return Err(unsupported("\\ in a string")),
 			MathNode::Str(s) => format!("\"{}\"", s.replace('"', "\"\"")),
-			MathNode::Unit(u) => unit_name(u).ok_or_else(|| unsupported(&format!("_{u}")))?,
+			// The engine never sees a unit: a base unit is a name there.
+			MathNode::Unit(u) => return Err(unsupported(&format!("_{u}"))),
 			MathNode::Void => return Err(unsupported("void element")),
 			MathNode::Missing => return Err(CasError::ti(930)),
 			MathNode::List(items) => format!("{{{}}}", self.list(items)?),
@@ -1141,33 +1142,6 @@ fn giac_case(lower: &str) -> String {
 		other => other,
 	}
 	.to_owned()
-}
-
-/// TI units whose names are not Giac identifiers, and the Giac spelling used for them.
-const UNIT_NAMES: &[(&str, &str)] = &[
-	("°C", "degC"),
-	("°F", "degF"),
-	("°K", "K"),
-	("°R", "Rankine"),
-	("Å", "Angstrom"),
-	("μm", "um"),
-	("μs", "us"),
-];
-
-/// Giac's name for a TI unit (TI's names mostly coincide).
-fn unit_name(u: &str) -> Option<String> {
-	if let Some((_, g)) = UNIT_NAMES.iter().find(|(t, _)| *t == u) {
-		return Some(format!("_{g}"));
-	}
-	u.chars().all(|c| c.is_ascii_alphanumeric()).then(|| format!("_{u}"))
-}
-
-/// TI's name for a Giac unit (without the underscore).
-pub(crate) fn ti_unit(g: &str) -> String {
-	UNIT_NAMES
-		.iter()
-		.find(|(_, x)| *x == g)
-		.map_or_else(|| g.to_owned(), |(t, _)| (*t).to_owned())
 }
 
 /// A decimal as Giac float text, always with a point: `1.5`, `2.0`, `1.5e-30`.

@@ -254,10 +254,11 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		}
 		"gettype" => {
 			let [a] = args else { return Err(arity(args, 1)) };
-			let MathNode::Symbol(name) = a else {
-				return Err(CasError::ti(140));
-			};
-			Ok(Some(MathNode::Str(host.type_of(name).into())))
+			match a {
+				MathNode::Symbol(name) => Ok(Some(MathNode::Str(host.type_of(name).into()))),
+				MathNode::Unit(name) => Ok(Some(MathNode::Str(host.type_of(&format!("_{name}")).into()))),
+				_ => Err(CasError::ti(140)),
+			}
 		}
 		"getmode" => {
 			let [a] = args else { return Err(arity(args, 1)) };
@@ -462,7 +463,10 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 					.collect(),
 			)))
 		}
-		"tmpcnv" | "δtmpcnv" | "r▶pr" | "r▶pθ" | "p▶rx" | "p▶ry" => convert::function(host, lower, args),
+		// With a unit it never comes here.
+		"tmpcnv" | "δtmpcnv" if args.len() == 2 => Err(CasError::ti(345)),
+		"tmpcnv" | "δtmpcnv" => Err(arity(args, 2)),
+		"r▶pr" | "r▶pθ" | "p▶rx" | "p▶ry" => convert::function(host, lower, args),
 		"shift" | "rotate" | "count" | "countif" | "sumif" | "frequency" | "freqtable▶list" | "delvoid" | "isvoid"
 		| "iffn" => lists::function(host, lower, args),
 		_ if lower.starts_with("tvm")
@@ -870,7 +874,7 @@ fn eigvc2(m: &[f64]) -> Option<[[f64; 2]; 2]> {
 	Some([[cs, v0 / n], [sn, v1 / n]])
 }
 
-fn arity(args: &[MathNode], want: usize) -> CasError {
+pub(crate) fn arity(args: &[MathNode], want: usize) -> CasError {
 	CasError::ti(if args.len() < want { 930 } else { 940 })
 }
 

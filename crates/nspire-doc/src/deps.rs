@@ -93,10 +93,15 @@ fn collect(n: &MathNode, out: &mut BTreeSet<String>) {
 				}
 			}
 		}
+		// A unit that TI does not have is a variable (`_fur:=201.168*_m`).
+		MathNode::Unit(u) => {
+			if nspire_math::units::quantity(u).is_none() {
+				out.insert(name_key(&format!("_{u}")));
+			}
+		}
 		MathNode::Number(_)
 		| MathNode::Constant(_)
 		| MathNode::Str(_)
-		| MathNode::Unit(_)
 		| MathNode::Void
 		| MathNode::Missing
 		| MathNode::Dms { .. } => {}
@@ -256,6 +261,7 @@ mod tests {
 		assert_eq!(reads("Define f(x)=a*x"), "a");
 		assert_eq!(reads("l[i]:=x"), "i l x");
 		assert!(text_symbols("='x^2").contains("x"));
+		assert_eq!(text_symbols("3*_Fur+2*_m"), BTreeSet::from(["_fur".to_owned()]));
 		assert!(text_symbols("=1/'x").contains("x"));
 		assert!(text_symbols("((").is_empty());
 	}

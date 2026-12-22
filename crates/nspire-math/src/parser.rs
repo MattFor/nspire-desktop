@@ -298,7 +298,7 @@ impl<'a> Parser<'a> {
 			self.pos += 1;
 		}
 		let target = self.expr(prec::POSTFIX)?;
-		if !matches!(target, MathNode::Symbol(_) | MathNode::Call { .. }) {
+		if !matches!(target, MathNode::Symbol(_) | MathNode::Call { .. } | MathNode::Unit(_)) {
 			return self.error("Define: invalid name");
 		}
 		self.expect(&Tok::Op(Op::Eq), "Define: missing =")?;
@@ -385,6 +385,16 @@ impl<'a> Parser<'a> {
 					self.pos += 1;
 					self.tall = 0;
 					let rhs = match op {
+						// A unit to convert to may be a product (`36*_km/_hr▶_m/_s`), typed as a fraction too.
+						BinaryOp::Convert
+							if match self.peek() {
+								Some(Tok::Unit(_) | Tok::Num(_) | Tok::LParen) => true,
+								Some(Tok::Node(n)) => crate::printer::product_of_units(n),
+								_ => false,
+							} =>
+						{
+							self.expr(prec::MUL)?
+						}
 						BinaryOp::Store | BinaryOp::Convert => self.expr(prec::POSTFIX)?,
 						_ if op.is_right_associative() => self.expr(p)?,
 						_ => self.expr(p + 1)?,

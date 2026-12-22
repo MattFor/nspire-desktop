@@ -483,6 +483,10 @@ impl Formatter<'_> {
 				(Some(a), Some(b)) if !b.is_zero() => self.float(ratio(&a, &b)),
 				_ => self.binary(BinaryOp::Div, lhs, rhs),
 			},
+			// The power of a unit is part of its name: `_m^2` in Approximate too.
+			MathNode::Binary {
+				op: BinaryOp::Pow, lhs, ..
+			} if matches!(lhs.as_ref(), MathNode::Unit(_)) => n.clone(),
 			MathNode::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs),
 			MathNode::Prefix { op, arg } => MathNode::prefix(*op, self.node(arg)),
 			MathNode::Postfix { op, arg } => MathNode::postfix(*op, self.node(arg)),
@@ -787,13 +791,22 @@ fn numeric_complex(n: &MathNode) -> Option<(f64, f64)> {
 	}
 }
 
-/// TI's factor order in a product: numbers first, `𝒊` last, the rest as given.
+/// TI's factor order in a product: numbers first, `𝒊` last before the units, the rest as given.
 fn order_product(n: MathNode) -> MathNode {
+	fn is_unit(f: &MathNode) -> bool {
+		match f {
+			MathNode::Unit(_) => true,
+			MathNode::Binary { lhs, .. } => is_unit(lhs),
+			MathNode::Call { args, .. } => args.first().is_some_and(is_unit),
+			_ => false,
+		}
+	}
 	let mut factors = Vec::new();
 	flatten_product(n, &mut factors);
 	let rank = |f: &MathNode| match f {
 		MathNode::Number(_) => 0,
 		MathNode::Constant(Constant::I) => 2,
+		f if is_unit(f) => 3,
 		_ => 1,
 	};
 	// A prime factorization (factor(12) is 2^2*3) keeps its order.

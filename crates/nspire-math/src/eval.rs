@@ -15,7 +15,6 @@ use crate::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
 use crate::name_key;
 use crate::node::{BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PostfixOp, PrefixOp, SQRT};
 use crate::random::Random;
-use crate::units::{self, Dimension};
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_rational::BigRational;
@@ -1775,38 +1774,6 @@ fn is_prime(n: &BigInt) -> Option<bool> {
 	(n.bits() <= 81).then_some(true)
 }
 
-/// The SI value and dimension of an expression built from numbers, units and constants with `*`, `/`, `^`,
-/// negation, and `+`/`-` of equal dimensions (`9.80665*_m/_s^2`, `5*_m+30*_cm`); `None` for anything else or an
-/// unknown unit.
-pub fn unit_value(node: &MathNode) -> Option<(f64, Dimension)> {
-	match node {
-		MathNode::Number(n) => Some((
-			match n {
-				Number::Float(d) => d.to_f64(),
-				Number::Integer(v) | Number::Based { value: v, .. } => v.to_f64()?,
-			},
-			Dimension::NONE,
-		)),
-		MathNode::Unit(name) => units::quantity(name),
-		MathNode::Prefix { op: PrefixOp::Neg, arg } => unit_value(arg).map(|(v, d)| (-v, d)),
-		MathNode::Binary { op, lhs, rhs } => {
-			let (a, da) = unit_value(lhs)?;
-			let (b, db) = unit_value(rhs)?;
-			match op {
-				BinaryOp::Add if da == db => Some((a + b, da)),
-				BinaryOp::Sub if da == db => Some((a - b, da)),
-				BinaryOp::Mul => Some((a * b, da * db)),
-				BinaryOp::Div => Some((a / b, da / db)),
-				BinaryOp::Pow if db == Dimension::NONE && b.fract() == 0.0 && b.abs() <= 16.0 => {
-					Some((a.powf(b), da.powi(b as i8)))
-				}
-				_ => None,
-			}
-		}
-		_ => None,
-	}
-}
-
 /// A function of one variable compiled for fast sampling.
 pub struct CompiledFunction(F);
 
@@ -3258,18 +3225,6 @@ mod tests {
 		assert!((number("sin(1)", &deg) - 1f64.to_radians().sin()).abs() < 1e-13);
 		assert!(matches!(value("{1/2,√(3),π}", &rad), Ok(Value::List(l)) if l.len() == 3));
 		assert_eq!(value("x+1", &rad), Err(EvalError::NeedsCas));
-	}
-
-	#[test]
-	fn unit_values() {
-		let (v, d) = unit_value(&parse("3*_km/_hr").expect("valid")).expect("known units");
-		assert!((v - 3000.0 / 3600.0).abs() < 1e-12);
-		assert_eq!(d, Dimension([1, 0, -1, 0, 0, 0, 0]));
-		assert!(unit_value(&parse("x*_m").expect("valid")).is_none());
-		let (v, d) = unit_value(&parse("2*_m-50*_cm").expect("valid")).expect("same dimension");
-		assert!((v - 1.5).abs() < 1e-12);
-		assert_eq!(d, Dimension([1, 0, 0, 0, 0, 0, 0]));
-		assert!(unit_value(&parse("_m+_s").expect("valid")).is_none());
 	}
 
 	#[test]

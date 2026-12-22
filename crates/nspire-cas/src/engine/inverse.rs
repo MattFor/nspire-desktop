@@ -2,6 +2,7 @@
 //! and each step keeps its condition, as TI does (`x=1-a and a≥0 or x=a+1 and a≥0` for |x−1|=a). The engine alone
 //! finds no solution there, or gives one without its condition.
 
+use super::units::letters;
 use super::*;
 
 /// A value of the unknown, and the expressions that must be positive (`true`) or not negative (`false`) for it.
@@ -117,7 +118,7 @@ impl GiacCas {
 		let free = factors.into_iter().filter_map(|(below, f)| {
 			let names = free_names(&f);
 			let polynomial = names.iter().all(|k| is_polynomial(&f, k));
-			(!below && !names.is_empty() && !mentions(&f, x) && polynomial)
+			(!below && !letters(&f).is_empty() && !mentions(&f, x) && polynomial)
 				.then(|| MathNode::binary(BinaryOp::Eq, f, MathNode::int(0)))
 		});
 		let all = std::iter::once(solution).filter(|r| *r != MathNode::Constant(Constant::False));
@@ -133,7 +134,7 @@ fn mentions(n: &MathNode, x: &str) -> bool {
 }
 
 fn has_parameter(eq: &MathNode, x: &str) -> bool {
-	free_names(eq).iter().any(|k| *k != name_key(x))
+	letters(eq).iter().any(|k| *k != name_key(x))
 }
 
 /// `g≥0` (`g>0` when strict) without a number in front: `t≥0` for 3t/2, `a≤0` for −a.

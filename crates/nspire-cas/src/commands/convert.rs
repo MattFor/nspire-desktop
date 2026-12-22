@@ -1,11 +1,11 @@
-//! `▶` conversions, bases and bitwise operations on TI's 64-bit integers, `tmpCnv`, polar/rectangular functions and
+//! `▶` conversions, bases and bitwise operations on TI's 64-bit integers, polar/rectangular functions and
 //! `format`.
 
-use super::{Host, exact_integer, float, num_arg};
+use super::{Host, exact_integer, num_arg};
 use crate::error::CasError;
-use nspire_math::eval::{Value, unit_value};
+use nspire_math::eval::Value;
 use nspire_math::format::{AngleMode, Base, format_float, format_integer};
-use nspire_math::{BinaryOp, Constant, MathNode, Number, PostfixOp, PrefixOp, SQRT, units};
+use nspire_math::{BinaryOp, Constant, MathNode, Number, PostfixOp, PrefixOp, SQRT};
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 
@@ -47,7 +47,6 @@ pub(crate) fn convert(host: &mut dyn Host, value: &MathNode, target: &MathNode) 
 	let name = match target {
 		MathNode::Symbol(s) => s.to_lowercase(),
 		MathNode::Call { name, .. } => name.to_lowercase(),
-		MathNode::Unit(to) => return unit_conversion(host, value, to).map(Some),
 		_ => return Err(CasError::ti(40)),
 	};
 	let angle = host.settings().angle;
@@ -112,70 +111,6 @@ pub(crate) fn convert(host: &mut dyn Host, value: &MathNode, target: &MathNode) 
 		_ => return Ok(None),
 	};
 	Ok(Some(out))
-}
-
-/// `value▶_unit` for a number times units (`3*_m▶_ft` is `9.84252*_ft`).
-fn unit_conversion(host: &mut dyn Host, value: &MathNode, to: &str) -> Result<MathNode, CasError> {
-	let target = MathNode::Unit(to.to_owned());
-	let (Some((v, dim)), Some((scale, tdim))) = (unit_value(value), unit_value(&target)) else {
-		let _ = host;
-		return Err(CasError::ti(605));
-	};
-	if dim != tdim {
-		return Err(CasError::ti(345));
-	}
-	Ok(MathNode::binary(BinaryOp::Mul, float(v / scale), target))
-}
-
-/// An entry of numbers, units and constants joined by `+ - * / ^` (`5*_m+30*_cm`, `3*_N*2*_m`, `_c`) as TI shows
-/// it: the value in the SI unit of its dimension (`5.3*_m`, `6.*_J`), else in base units (`2.99792E8*(_m/_s)`).
-/// `None` without units, with a temperature unit (those have zero points), or when dimensions do not add up.
-pub(crate) fn unit_arithmetic(n: &MathNode) -> Option<MathNode> {
-	let mut has_unit = false;
-	let mut offset = false;
-	crate::engine::visit(n, &mut |c| {
-		if let MathNode::Unit(u) = c {
-			has_unit = true;
-			offset |= units::unit(u).is_some_and(|u| u.offset != 0.0);
-		}
-	});
-	// shortcut: literal numbers and units only; units in a variable, a list or times a symbol still go to Giac.
-	if !has_unit || offset {
-		return None;
-	}
-	let (value, dim) = unit_value(n)?;
-	if dim == units::Dimension::NONE {
-		return Some(float(value));
-	}
-	if let Some(u) = units::si_unit(dim) {
-		return Some(MathNode::binary(
-			BinaryOp::Mul,
-			float(value),
-			MathNode::Unit(u.name.into()),
-		));
-	}
-	let power = |k: usize, e: i8| {
-		let u = MathNode::Unit(units::BASE_UNITS[k].into());
-		if e == 1 {
-			u
-		} else {
-			MathNode::binary(BinaryOp::Pow, u, MathNode::int(u64::from(e.unsigned_abs())))
-		}
-	};
-	let product = |positive: bool| {
-		(0..7)
-			.filter(|&k| (dim.0[k] > 0) == positive && dim.0[k] != 0)
-			.map(|k| power(k, dim.0[k].abs()))
-			.reduce(|a, b| MathNode::binary(BinaryOp::Mul, a, b))
-	};
-	Some(match (product(true), product(false)) {
-		(Some(num), Some(den)) => {
-			MathNode::binary(BinaryOp::Mul, float(value), MathNode::binary(BinaryOp::Div, num, den))
-		}
-		(Some(num), None) => MathNode::binary(BinaryOp::Mul, float(value), num),
-		(None, Some(den)) => MathNode::binary(BinaryOp::Div, float(value), den),
-		(None, None) => float(value),
-	})
 }
 
 /// The value converted to degrees, evaluated (exact where possible).
@@ -429,37 +364,11 @@ fn vector_form(host: &mut dyn Host, value: &MathNode, sphere: bool) -> Result<Ma
 	Ok(MathNode::Matrix(vec![out]))
 }
 
-/// `tmpCnv`, `ΔtmpCnv`, `R▶Pr`, `R▶Pθ`, `P▶Rx`, `P▶Ry`.
+/// `R▶Pr`, `R▶Pθ`, `P▶Rx`, `P▶Ry`.
 pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
 	let [a, b] = args else {
 		return Err(super::arity(args, 2));
 	};
-	if lower.ends_with("tmpcnv") {
-		let (value, from) = match a {
-			MathNode::Binary {
-				op: BinaryOp::Mul,
-				lhs,
-				rhs,
-			} => match rhs.as_ref() {
-				MathNode::Unit(u) => (num_arg(host, lhs)?, u.clone()),
-				_ => return Err(CasError::ti(605)),
-			},
-			MathNode::Unit(u) => (1.0, u.clone()),
-			_ => return Err(CasError::ti(605)),
-		};
-		let MathNode::Unit(to) = b else {
-			return Err(CasError::ti(605));
-		};
-		let v = units::convert_temperature(value, &from, to, lower.starts_with('δ')).map_err(|e| match e {
-			units::UnitError::Unknown(_) => CasError::ti(605),
-			units::UnitError::Incompatible => CasError::ti(345),
-		})?;
-		return Ok(Some(MathNode::binary(
-			BinaryOp::Mul,
-			float(v),
-			MathNode::Unit(to.clone()),
-		)));
-	}
 	// Element-wise over lists and vectors.
 	let (ea, eb) = (elements(a), elements(b));
 	let build = |host: &mut dyn Host, x: &MathNode, y: &MathNode| -> Result<MathNode, CasError> {

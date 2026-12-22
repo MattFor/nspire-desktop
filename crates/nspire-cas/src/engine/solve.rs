@@ -219,7 +219,7 @@ impl GiacCas {
 		let factored = self.symbolic(&MathNode::call("factor", vec![f]), s)?;
 		let mut factors = Vec::new();
 		quotient_factors(&factored, false, &mut factors);
-		factors.retain(|(below, f)| !below && !free_names(f).is_empty());
+		factors.retain(|(below, f)| !below && !units::letters(f).is_empty());
 		let single = factors.len() == 1;
 		let zero = |f: MathNode| MathNode::binary(BinaryOp::Eq, f, MathNode::int(0));
 		let (mut found, mut free) = (Vec::new(), Vec::new());

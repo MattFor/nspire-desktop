@@ -1,13 +1,7 @@
 //! TI's built-in units and physical constants (`_m`, `_km`, `_°C`, `_c`, …).
 //!
-//! Names are case-sensitive (`_mm` is millimetres, `_Mm` the muon mass) and written here without the
-//! underscore. The constants and their values are TI's table (reference guide p. 262, NIST 2018); its PDF text
-//! lost the Greek letters of `_ε0`, `_μ0`, `_μb`, `_σ` and `_φ0`, restored here. Of the units, the guide itself
-//! confirms `_m`, `_ft`, `_km`, `_hr`, `_s`, `_kg`, `_mol`, `_J`, `_N`, `_A`, `_F`, `_W`, `_Wb`, `_coul`, `_bar`
-//! and the four temperatures; the rest of the catalogue follows TI's unit names from the TI-89 family, which
-//! TI-Nspire inherited **\[inferred\]**: check it against the Unit Conversions list of TI's software.
-
-use std::fmt;
+//! The names and sizes are those of TI's software 6.3 (Catalog, Units), written here without the underscore. TI
+//! compares them without case (`_KM` is `_km`), and reads both micro signs (U+00B5, U+03BC) and both ohms alike.
 
 /// Exponents of the SI base dimensions: metre, kilogram, second, ampere, kelvin, mole, candela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,6 +55,8 @@ pub struct Unit {
 	pub description: &'static str,
 	/// Size in SI base units: 1 of this unit = `factor` SI units.
 	pub factor: f64,
+	/// The size as an exact expression, where `factor` is not a short decimal (Exact mode); else empty.
+	pub exact: &'static str,
 	/// Zero point in kelvin for the temperature scales (`tmpCnv`); 0 for every other unit.
 	pub offset: f64,
 	/// Physical dimension.
@@ -102,6 +98,7 @@ const CAPACITANCE: Dimension = dim(-2, -1, 4, 2, 0, 0, 0);
 const FLUX_DENSITY: Dimension = dim(0, 1, -2, -1, 0, 0, 0);
 const FLUX: Dimension = dim(2, 1, -2, -1, 0, 0, 0);
 const INDUCTANCE: Dimension = dim(2, 1, -2, -2, 0, 0, 0);
+const CONDUCTANCE: Dimension = dim(-2, -1, 3, 2, 0, 0, 0);
 
 const fn u(
 	name: &'static str,
@@ -115,9 +112,15 @@ const fn u(
 		category,
 		description,
 		factor,
+		exact: "",
 		offset: 0.0,
 		dimension,
 	}
+}
+
+/// A unit whose size is `exact`.
+const fn x(unit: Unit, exact: &'static str) -> Unit {
+	Unit { exact, ..unit }
 }
 
 /// TI's units, grouped by category in the order of the Unit Conversions list.
@@ -128,8 +131,10 @@ pub const UNITS: &[Unit] = &[
 	u("km", "Length", "kilometre", 1000.0, LENGTH),
 	u("µm", "Length", "micrometre", 1e-6, LENGTH),
 	u("nm", "Length", "nanometre", 1e-9, LENGTH),
+	u("dm", "Length", "decimetre", 0.1, LENGTH),
 	u("Å", "Length", "ångström", 1e-10, LENGTH),
-	u("fermi", "Length", "fermi", 1e-15, LENGTH),
+	u("Ang", "Length", "ångström", 1e-10, LENGTH),
+	u("fm", "Length", "fermi", 1e-15, LENGTH),
 	u("in", "Length", "inch", 0.0254, LENGTH),
 	u("ft", "Length", "foot", 0.3048, LENGTH),
 	u("yd", "Length", "yard", 0.9144, LENGTH),
@@ -139,7 +144,7 @@ pub const UNITS: &[Unit] = &[
 	u("fath", "Length", "fathom", 1.8288, LENGTH),
 	u("Nmi", "Length", "nautical mile", 1852.0, LENGTH),
 	u("ltyr", "Length", "light year", 9.460_730_472_580_8e15, LENGTH),
-	u("pc", "Length", "parsec", 3.085_677_581_491_367e16, LENGTH),
+	u("pc", "Length", "parsec", 3.085_678e16, LENGTH),
 	u("au", "Length", "astronomical unit", 1.495_978_707e11, LENGTH),
 	u("acre", "Area", "acre", 4_046.856_422_4, AREA),
 	u("ha", "Area", "hectare", 1e4, AREA),
@@ -153,6 +158,7 @@ pub const UNITS: &[Unit] = &[
 	u("tbsp", "Volume", "tablespoon", 1.478_676_478_125e-5, VOLUME),
 	u("tsp", "Volume", "teaspoon", 4.928_921_593_75e-6, VOLUME),
 	u("galUK", "Volume", "imperial gallon", 4.546_09e-3, VOLUME),
+	u("flozUK", "Volume", "imperial fluid ounce", 2.841_306_25e-5, VOLUME),
 	u("s", "Time", "second", 1.0, TIME),
 	u("ms", "Time", "millisecond", 1e-3, TIME),
 	u("µs", "Time", "microsecond", 1e-6, TIME),
@@ -160,16 +166,20 @@ pub const UNITS: &[Unit] = &[
 	u("min", "Time", "minute", 60.0, TIME),
 	u("hr", "Time", "hour", 3600.0, TIME),
 	u("day", "Time", "day", 86400.0, TIME),
-	u("wk", "Time", "week", 604_800.0, TIME),
+	u("week", "Time", "week", 604_800.0, TIME),
 	u("yr", "Time", "year", 31_556_925.974_7, TIME),
-	u("knot", "Velocity", "knot", 1852.0 / 3600.0, VELOCITY),
-	u("kph", "Velocity", "kilometre per hour", 1000.0 / 3600.0, VELOCITY),
-	u("mph", "Velocity", "mile per hour", 1609.344 / 3600.0, VELOCITY),
+	x(u("knot", "Velocity", "knot", 1852.0 / 3600.0, VELOCITY), "463/900"),
+	x(
+		u("kph", "Velocity", "kilometre per hour", 1000.0 / 3600.0, VELOCITY),
+		"5/18",
+	),
+	u("mph", "Velocity", "mile per hour", 0.44704, VELOCITY),
 	Unit {
 		name: "°C",
 		category: "Temperature",
 		description: "degree Celsius",
 		factor: 1.0,
+		exact: "",
 		offset: 273.15,
 		dimension: TEMPERATURE,
 	},
@@ -178,11 +188,12 @@ pub const UNITS: &[Unit] = &[
 		category: "Temperature",
 		description: "degree Fahrenheit",
 		factor: 5.0 / 9.0,
+		exact: "5/9",
 		offset: 459.67 * 5.0 / 9.0,
 		dimension: TEMPERATURE,
 	},
 	u("°K", "Temperature", "kelvin", 1.0, TEMPERATURE),
-	u("°R", "Temperature", "degree Rankine", 5.0 / 9.0, TEMPERATURE),
+	x(u("°R", "Temperature", "degree Rankine", 5.0 / 9.0, TEMPERATURE), "5/9"),
 	u("cd", "Luminous intensity", "candela", 1.0, dim(0, 0, 0, 0, 0, 0, 1)),
 	u("mol", "Amount of substance", "mole", 1.0, dim(0, 0, 0, 0, 0, 1, 0)),
 	u("kg", "Mass", "kilogram", 1.0, MASS),
@@ -192,7 +203,13 @@ pub const UNITS: &[Unit] = &[
 	u("oz", "Mass", "ounce", 0.028_349_523_125, MASS),
 	u("ton", "Mass", "short ton", 907.184_74, MASS),
 	u("mton", "Mass", "metric ton", 1000.0, MASS),
-	u("slug", "Mass", "slug", 14.593_902_937_206, MASS),
+	u("tonne", "Mass", "metric ton", 1000.0, MASS),
+	u("tonUK", "Mass", "long ton", 1016.047, MASS),
+	u("amu", "Mass", "atomic mass unit", 1.660_539_066_6e-27, MASS),
+	x(
+		u("slug", "Mass", "slug", 4.448_221_615_260_5 / 0.3048, MASS),
+		"4.4482216152605/0.3048",
+	),
 	u("N", "Force", "newton", 1.0, FORCE),
 	u("dyne", "Force", "dyne", 1e-5, FORCE),
 	u("kgf", "Force", "kilogram-force", 9.806_65, FORCE),
@@ -200,30 +217,52 @@ pub const UNITS: &[Unit] = &[
 	u("tonf", "Force", "ton-force", 8_896.443_230_521, FORCE),
 	u("J", "Energy", "joule", 1.0, ENERGY),
 	u("erg", "Energy", "erg", 1e-7, ENERGY),
-	u("cal", "Energy", "calorie", 4.184, ENERGY),
-	u("kcal", "Energy", "kilocalorie", 4184.0, ENERGY),
+	u("kJ", "Energy", "kilojoule", 1000.0, ENERGY),
+	u("cal", "Energy", "calorie", 4.1868, ENERGY),
+	u("kcal", "Energy", "kilocalorie", 4186.8, ENERGY),
+	u("latm", "Energy", "litre-atmosphere", 101.325, ENERGY),
 	u("Btu", "Energy", "British thermal unit", 1_055.055_852_62, ENERGY),
 	u("eV", "Energy", "electronvolt", 1.602_176_634e-19, ENERGY),
-	u("ftlb", "Energy", "foot-pound", 1.355_817_948_331_4, ENERGY),
+	x(
+		u("ftlb", "Energy", "foot-pound", 1.355_817_948_331_400_4, ENERGY),
+		"0.3048*4.4482216152605",
+	),
 	u("kWh", "Energy", "kilowatt-hour", 3.6e6, ENERGY),
 	u("W", "Power", "watt", 1.0, POWER),
 	u("kW", "Power", "kilowatt", 1000.0, POWER),
-	u("hp", "Power", "horsepower", 745.699_871_582_27, POWER),
+	x(
+		u("hp", "Power", "horsepower", 745.699_871_582_270_2, POWER),
+		"550*0.3048*4.4482216152605",
+	),
+	u("PS", "Power", "metric horsepower", 735.498_75, POWER),
 	u("Pa", "Pressure", "pascal", 1.0, PRESSURE),
 	u("kPa", "Pressure", "kilopascal", 1000.0, PRESSURE),
 	u("bar", "Pressure", "bar", 1e5, PRESSURE),
 	u("atm", "Pressure", "standard atmosphere", 101_325.0, PRESSURE),
-	u("torr", "Pressure", "torr", 101_325.0 / 760.0, PRESSURE),
-	u("mmHg", "Pressure", "millimetre of mercury", 133.322_387_415, PRESSURE),
-	u("inHg", "Pressure", "inch of mercury", 3_386.388_640_341, PRESSURE),
+	u("mbar", "Pressure", "millibar", 100.0, PRESSURE),
+	x(u("torr", "Pressure", "torr", 101_325.0 / 760.0, PRESSURE), "20265/152"),
+	u("mmHg", "Pressure", "millimetre of mercury", 133.322_36, PRESSURE),
+	x(
+		u(
+			"inHg",
+			"Pressure",
+			"inch of mercury",
+			101_325.0 * 25.4 / 760.0,
+			PRESSURE,
+		),
+		"514731/152",
+	),
 	u("mmH2O", "Pressure", "millimetre of water", 9.806_65, PRESSURE),
 	u("inH2O", "Pressure", "inch of water", 249.088_91, PRESSURE),
-	u(
-		"psi",
-		"Pressure",
-		"pound per square inch",
-		6_894.757_293_168_4,
-		PRESSURE,
+	x(
+		u(
+			"psi",
+			"Pressure",
+			"pound per square inch",
+			4.448_221_615_260_5 / 0.000_645_16,
+			PRESSURE,
+		),
+		"4.4482216152605/0.00064516",
 	),
 	u("St", "Kinematic viscosity", "stokes", 1e-4, dim(2, 0, -1, 0, 0, 0, 0)),
 	u("P", "Dynamic viscosity", "poise", 0.1, dim(-1, 1, -1, 0, 0, 0, 0)),
@@ -232,30 +271,44 @@ pub const UNITS: &[Unit] = &[
 	u("MHz", "Frequency", "megahertz", 1e6, FREQUENCY),
 	u("GHz", "Frequency", "gigahertz", 1e9, FREQUENCY),
 	u("A", "Electric current", "ampere", 1.0, CURRENT),
+	u("kA", "Electric current", "kiloampere", 1e3, CURRENT),
 	u("mA", "Electric current", "milliampere", 1e-3, CURRENT),
 	u("µA", "Electric current", "microampere", 1e-6, CURRENT),
 	u("coul", "Charge", "coulomb", 1.0, CHARGE),
 	u("V", "Potential", "volt", 1.0, POTENTIAL),
+	u("volt", "Potential", "volt", 1.0, POTENTIAL),
 	u("mV", "Potential", "millivolt", 1e-3, POTENTIAL),
 	u("kV", "Potential", "kilovolt", 1e3, POTENTIAL),
-	u("Ω", "Resistance", "ohm", 1.0, RESISTANCE),
-	u("kΩ", "Resistance", "kilo-ohm", 1e3, RESISTANCE),
-	u("MΩ", "Resistance", "megaohm", 1e6, RESISTANCE),
+	// U+2126, as TI writes it.
+	u("\u{2126}", "Resistance", "ohm", 1.0, RESISTANCE),
+	u("ohm", "Resistance", "ohm", 1.0, RESISTANCE),
+	u("k\u{2126}", "Resistance", "kilo-ohm", 1e3, RESISTANCE),
+	u("M\u{2126}", "Resistance", "megaohm", 1e6, RESISTANCE),
+	u("siemens", "Conductance", "siemens", 1.0, CONDUCTANCE),
+	u("mho", "Conductance", "mho", 1.0, CONDUCTANCE),
+	u("mmho", "Conductance", "millimho", 1e-3, CONDUCTANCE),
+	u("µmho", "Conductance", "micromho", 1e-6, CONDUCTANCE),
 	u("F", "Capacitance", "farad", 1.0, CAPACITANCE),
 	u("pF", "Capacitance", "picofarad", 1e-12, CAPACITANCE),
 	u("nF", "Capacitance", "nanofarad", 1e-9, CAPACITANCE),
 	u("µF", "Capacitance", "microfarad", 1e-6, CAPACITANCE),
-	u(
-		"Oe",
-		"Magnetic field strength",
-		"oersted",
-		1000.0 / (4.0 * std::f64::consts::PI),
-		dim(-1, 0, 0, 1, 0, 0, 0),
+	x(
+		u(
+			"Oe",
+			"Magnetic field strength",
+			"oersted",
+			1000.0 / (4.0 * std::f64::consts::PI),
+			dim(-1, 0, 0, 1, 0, 0, 0),
+		),
+		"250/π",
 	),
 	u("T", "Magnetic flux density", "tesla", 1.0, FLUX_DENSITY),
 	u("Gs", "Magnetic flux density", "gauss", 1e-4, FLUX_DENSITY),
 	u("Wb", "Magnetic flux", "weber", 1.0, FLUX),
 	u("henry", "Inductance", "henry", 1.0, INDUCTANCE),
+	u("mH", "Inductance", "millihenry", 1e-3, INDUCTANCE),
+	u("µH", "Inductance", "microhenry", 1e-6, INDUCTANCE),
+	u("nH", "Inductance", "nanohenry", 1e-9, INDUCTANCE),
 ];
 
 const fn c(
@@ -274,21 +327,22 @@ const fn c(
 	}
 }
 
-/// TI's physical constants (reference guide p. 262).
+/// TI's physical constants: the values of its software, which differ from the reference guide (p. 262) in the last
+/// digits. `_R` is in the guide only.
 pub const CONSTANTS: &[PhysicalConstant] = &[
 	c("c", "Speed of light", "299792458*_m/_s", 299_792_458.0, VELOCITY),
 	c(
 		"Cc",
 		"Coulomb constant",
-		"8987551792.261*_m/_F",
-		8_987_551_792.261,
+		"8987551787.3682*_m/_F",
+		8_987_551_787.368_2,
 		dim(3, 1, -4, -2, 0, 0, 0),
 	),
 	c(
 		"Fc",
 		"Faraday constant",
-		"96485.33212*_coul/_mol",
-		96_485.332_12,
+		"96485.33212331*_coul/_mol",
+		96_485.332_123_31,
 		dim(0, 0, 1, 1, 0, -1, 0),
 	),
 	c(
@@ -322,37 +376,37 @@ pub const CONSTANTS: &[PhysicalConstant] = &[
 	c(
 		"μ0",
 		"Permeability of a vacuum",
-		"1.25663706127E-6*_N/_A^2",
-		1.256_637_061_27e-6,
+		"1.25663706212E-6*_N/_A^2",
+		1.256_637_062_12e-6,
 		dim(1, 1, -2, -2, 0, 0, 0),
 	),
 	c(
 		"μb",
 		"Bohr magneton",
-		"9.274009994E-24*_J*_m^2/_Wb",
-		9.274_009_994e-24,
+		"9.2740100783E-24*_A*_m^2",
+		9.274_010_078_3e-24,
 		dim(2, 0, 0, 1, 0, 0, 0),
 	),
 	c(
 		"Me",
 		"Electron rest mass",
-		"9.10938371390E-31*_kg",
-		9.109_383_713_9e-31,
+		"9.1093837015E-31*_kg",
+		9.109_383_701_5e-31,
 		MASS,
 	),
-	c("Mm", "Muon mass", "1.883531627E-28*_kg", 1.883_531_627e-28, MASS),
+	c("Mμ", "Muon mass", "1.883531627E-28*_kg", 1.883_531_627e-28, MASS),
 	c(
 		"Mn",
 		"Neutron rest mass",
-		"1.67492750058E-27*_kg",
-		1.674_927_500_58e-27,
+		"1.67492749804E-27*_kg",
+		1.674_927_498_04e-27,
 		MASS,
 	),
 	c(
 		"Mp",
 		"Proton rest mass",
-		"1.67262192595E-27*_kg",
-		1.672_621_925_95e-27,
+		"1.67262192369E-27*_kg",
+		1.672_621_923_69e-27,
 		MASS,
 	),
 	c(
@@ -386,8 +440,8 @@ pub const CONSTANTS: &[PhysicalConstant] = &[
 	c(
 		"Rc",
 		"Molar gas constant",
-		"8.314462618*_J/_mol/_°K",
-		8.314_462_618,
+		"8.3144626181532*_J/_mol/_°K",
+		8.314_462_618_153_2,
 		dim(2, 1, -2, 0, -1, -1, 0),
 	),
 	c(
@@ -404,33 +458,33 @@ pub const CONSTANTS: &[PhysicalConstant] = &[
 		2.817_940_326_2e-15,
 		LENGTH,
 	),
-	c("u", "Atomic mass", "1.66053906893E-27*_kg", 1.660_539_068_93e-27, MASS),
+	c("u", "Atomic mass", "1.6605390666E-27*_kg", 1.660_539_066_6e-27, MASS),
 	c(
 		"Vm",
 		"Molar volume",
-		"2.241396954E-2*_m^3/_mol",
-		2.241_396_954e-2,
+		"2.2413969545014E-2*_m^3/_mol",
+		2.241_396_954_501_4e-2,
 		dim(3, 0, 0, 0, 0, -1, 0),
 	),
 	c(
 		"ε0",
 		"Permittivity of a vacuum",
-		"8.8541878188E-12*_F/_m",
-		8.854_187_818_8e-12,
+		"8.8541878128E-12*_F/_m",
+		8.854_187_812_8e-12,
 		dim(-3, -1, 4, 2, 0, 0, 0),
 	),
 	c(
 		"σ",
 		"Stefan-Boltzmann constant",
-		"5.670367E-8*_W/_m^2/_°K^4",
-		5.670_367e-8,
+		"5.6703744191844E-8*_W/_m^2/_°K^4",
+		5.670_374_419_184_4e-8,
 		dim(0, 1, -3, 0, -4, 0, 0),
 	),
 	c(
 		"φ0",
 		"Magnetic flux quantum",
-		"2.067833831E-15*_Wb",
-		2.067_833_831e-15,
+		"2.0678338484619E-15*_Wb",
+		2.067_833_848_461_9e-15,
 		FLUX,
 	),
 ];
@@ -439,16 +493,21 @@ fn bare(name: &str) -> &str {
 	name.strip_prefix('_').unwrap_or(name)
 }
 
-/// The unit with this name (`"km"` or `"_km"`, case-sensitive).
-pub fn unit(name: &str) -> Option<&'static Unit> {
-	let n = bare(name);
-	UNITS.iter().find(|u| u.name == n)
+/// The form of a unit's name to compare: small letters, and the Greek letter for the micro sign.
+pub fn unit_key(name: &str) -> String {
+	bare(name).to_lowercase().replace('µ', "μ")
 }
 
-/// The physical constant with this name (`"c"` or `"_c"`, case-sensitive).
+/// The unit with this name (`"km"` or `"_km"`), without case.
+pub fn unit(name: &str) -> Option<&'static Unit> {
+	let n = unit_key(name);
+	UNITS.iter().find(|u| unit_key(u.name) == n)
+}
+
+/// The physical constant with this name (`"c"` or `"_c"`), without case.
 pub fn constant(name: &str) -> Option<&'static PhysicalConstant> {
-	let n = bare(name);
-	CONSTANTS.iter().find(|c| c.name == n)
+	let n = unit_key(name);
+	CONSTANTS.iter().find(|c| unit_key(c.name) == n)
 }
 
 /// The SI size and dimension of a unit or constant name, as an evaluator needs it.
@@ -461,122 +520,65 @@ pub fn quantity(name: &str) -> Option<(f64, Dimension)> {
 /// Names of the SI base units, in the order of [`Dimension`]'s exponents.
 pub const BASE_UNITS: [&str; 7] = ["m", "kg", "s", "A", "°K", "mol", "cd"];
 
-/// The unit a result of this dimension shows in (SI unit system): the first unit of the dimension with size 1 and
-/// no zero offset (`_m`, `_J`, `_°K`); `None` when there is none and the result is written in [`BASE_UNITS`].
-pub fn si_unit(d: Dimension) -> Option<&'static Unit> {
-	UNITS
-		.iter()
-		.find(|u| u.dimension == d && u.factor == 1.0 && u.offset == 0.0)
-}
-
-/// Why a conversion failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UnitError {
-	/// No unit has this name.
-	Unknown(String),
-	/// The units measure different things (TI: "Inconsistent units").
-	Incompatible,
-}
-
-impl fmt::Display for UnitError {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			UnitError::Unknown(n) => write!(f, "unknown unit _{}", bare(n)),
-			UnitError::Incompatible => f.write_str("Inconsistent units"),
-		}
-	}
-}
-
-impl std::error::Error for UnitError {}
-
-fn lookup(name: &str) -> Result<&'static Unit, UnitError> {
-	unit(name).ok_or_else(|| UnitError::Unknown(name.to_owned()))
-}
-
-/// `value_from▶_to` for single units: temperatures convert as differences, as TI's `▶` does (use
-/// [`convert_temperature`] for `tmpCnv`).
-pub fn convert(value: f64, from: &str, to: &str) -> Result<f64, UnitError> {
-	let (a, b) = (lookup(from)?, lookup(to)?);
-	if a.dimension != b.dimension {
-		return Err(UnitError::Incompatible);
-	}
-	Ok(value * a.factor / b.factor)
-}
-
-/// `tmpCnv` (`delta` false: a temperature reading, zero points apply) and `ΔtmpCnv` (`delta` true: a
-/// temperature difference).
-pub fn convert_temperature(value: f64, from: &str, to: &str, delta: bool) -> Result<f64, UnitError> {
-	let (a, b) = (lookup(from)?, lookup(to)?);
-	if a.dimension != TEMPERATURE || b.dimension != TEMPERATURE {
-		return Err(UnitError::Incompatible);
-	}
-	if delta {
-		return Ok(value * a.factor / b.factor);
-	}
-	let kelvin = value * a.factor + a.offset;
-	Ok((kelvin - b.offset) / b.factor)
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	fn close(a: f64, b: f64) -> bool {
-		(a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
-	}
+	use crate::{BinaryOp, MathNode, Number};
 
 	#[test]
-	fn names_are_unique_and_case_sensitive() {
-		for (i, a) in UNITS.iter().enumerate() {
-			assert!(
-				UNITS[i + 1..].iter().all(|b| b.name != a.name),
-				"duplicate unit {}",
-				a.name
-			);
+	fn names_are_unique_and_without_case() {
+		let units = UNITS.iter().map(|u| u.name);
+		let names: Vec<String> = units.chain(CONSTANTS.iter().map(|c| c.name)).map(unit_key).collect();
+		for (i, a) in names.iter().enumerate() {
+			assert!(!names[i + 1..].contains(a), "two are named {a}");
 		}
-		for (i, a) in CONSTANTS.iter().enumerate() {
-			assert!(
-				CONSTANTS[i + 1..].iter().all(|b| b.name != a.name),
-				"duplicate constant {}",
-				a.name
-			);
+		for (name, same) in [
+			("_Mm", "mm"),
+			("KM", "km"),
+			("\u{3bc}m", "\u{b5}m"),
+			("\u{3a9}", "\u{2126}"),
+			("\u{212b}", "Å"),
+		] {
+			assert_eq!(unit(name).map(|u| u.name), Some(same), "{name}");
 		}
-		assert_eq!(unit("_mm").map(|u| u.description), Some("millimetre"));
-		assert_eq!(constant("Mm").map(|c| c.description), Some("Muon mass"));
-		assert!(unit("MM").is_none());
+		assert_eq!(constant("Mμ").map(|c| c.description), Some("Muon mass"));
+		assert!(unit("furlong").is_none());
 	}
 
+	/// The exact sizes agree with the rounded ones, in the 14 digits of a result.
 	#[test]
-	fn conversions_match_ti() {
-		// 3*_m▶_ft = 9.84252*_ft (reference guide).
-		assert!(close(
-			convert(3.0, "_m", "_ft").expect("same dimension"),
-			9.842_519_685_039_37
-		));
-		// convert(12_m,_ft) = 39.3700787402_ft.
-		assert!(close(
-			convert(12.0, "m", "ft").expect("same dimension"),
-			39.370_078_740_157_48
-		));
-		assert!(close(convert(1.0, "km", "m").expect("same dimension"), 1000.0));
-		assert_eq!(convert(1.0, "m", "s"), Err(UnitError::Incompatible));
-		assert!(matches!(convert(1.0, "m", "furlong"), Err(UnitError::Unknown(_))));
+	fn exact_sizes() {
+		let approximate = crate::format::DisplaySettings {
+			calculation: crate::format::CalculationMode::Approximate,
+			..Default::default()
+		};
+		for u in UNITS.iter().filter(|u| !u.exact.is_empty()) {
+			let node = crate::parse(u.exact).expect("valid");
+			let v = crate::eval::evaluate(&node, &crate::eval::NoEnvironment, &approximate).expect("a number");
+			let crate::eval::Value::Number(v) = v else {
+				panic!("{}", u.name)
+			};
+			assert!((v.to_f64() / u.factor - 1.0).abs() < 1e-13, "{}", u.name);
+		}
 	}
 
-	#[test]
-	fn temperatures_match_ti() {
-		// tmpCnv and ΔtmpCnv examples of the reference guide.
-		let t = |v, a, b, d| convert_temperature(v, a, b, d).expect("temperatures");
-		assert!(close(t(100.0, "°C", "°F", false), 212.0));
-		assert!(close(t(32.0, "°F", "°C", false), 0.0));
-		assert!(close(t(0.0, "°C", "°K", false), 273.15));
-		assert!(close(t(0.0, "°F", "°R", false), 459.67));
-		assert!(close(t(100.0, "°C", "°F", true), 180.0));
-		assert!(close(t(180.0, "°F", "°C", true), 100.0));
-		assert!(close(t(100.0, "°C", "°K", true), 100.0));
-		assert!(close(t(100.0, "°F", "°R", true), 100.0));
-		assert!(close(t(1.0, "°C", "°F", true), 1.8));
-		assert_eq!(convert_temperature(1.0, "m", "°C", false), Err(UnitError::Incompatible));
+	/// The SI value and dimension of a constant's text (`9.80665*_m/_s^2`).
+	fn unit_value(node: &MathNode) -> Option<(f64, Dimension)> {
+		match node {
+			MathNode::Number(Number::Float(d)) => Some((d.to_f64(), Dimension::NONE)),
+			MathNode::Number(Number::Integer(v)) => Some((v.to_string().parse().ok()?, Dimension::NONE)),
+			MathNode::Unit(name) => quantity(name),
+			MathNode::Binary { op, lhs, rhs } => {
+				let ((a, da), (b, db)) = (unit_value(lhs)?, unit_value(rhs)?);
+				match op {
+					BinaryOp::Mul => Some((a * b, da * db)),
+					BinaryOp::Div => Some((a / b, da / db)),
+					BinaryOp::Pow => Some((a.powf(b), da.powi(b as i8))),
+					_ => None,
+				}
+			}
+			_ => None,
+		}
 	}
 
 	#[test]
@@ -584,7 +586,7 @@ mod tests {
 		// Every constant's text parses, and its units multiply out to the stated dimension and SI value.
 		for k in CONSTANTS {
 			let node = crate::parse(k.value).unwrap_or_else(|e| panic!("{}: {e}", k.name));
-			let (value, d) = crate::eval::unit_value(&node).unwrap_or_else(|| panic!("{} has unknown units", k.name));
+			let (value, d) = unit_value(&node).unwrap_or_else(|| panic!("{} has unknown units", k.name));
 			assert_eq!(d, k.dimension, "{}", k.name);
 			let tolerance = if k.name == "R" { 1e-3 } else { 1e-9 };
 			assert!(
@@ -596,18 +598,6 @@ mod tests {
 		}
 		assert_eq!(quantity("c").map(|q| q.1), Some(VELOCITY));
 		assert_eq!(quantity("ft").map(|q| q.0), Some(0.3048));
-	}
-
-	#[test]
-	fn results_show_in_si_units() {
-		let name = |d| si_unit(d).map(|u| u.name);
-		assert_eq!(name(LENGTH), Some("m"));
-		assert_eq!(name(ENERGY), Some("J"));
-		assert_eq!(name(TEMPERATURE), Some("°K"));
-		assert_eq!(name(FREQUENCY), Some("Hz"));
-		assert_eq!(name(VELOCITY), None);
-		assert_eq!(name(VOLUME), None);
-		assert!(BASE_UNITS.iter().all(|b| unit(b).is_some_and(|u| u.factor == 1.0)));
 	}
 
 	#[test]

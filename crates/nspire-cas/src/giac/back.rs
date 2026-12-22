@@ -185,7 +185,6 @@ impl Back<'_> {
 			"true" => MathNode::Constant(Constant::True),
 			"false" => MathNode::Constant(Constant::False),
 			"e" => MathNode::Constant(Constant::E),
-			_ if name.starts_with('_') => MathNode::Unit(super::translate::ti_unit(&name[1..])),
 			_ => {
 				// Giac's arbitrary constants: n_1 (integer), c_1 (real) → TI's 𝑛1, c1.
 				if let Some(k) = name
