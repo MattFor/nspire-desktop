@@ -893,6 +893,49 @@ mod tests {
 	}
 
 	#[test]
+	fn a_looping_program_ends_with_the_app() {
+		const APP: &str = "NSPIRE_TEST_APP";
+		if std::env::var_os(APP).is_some() {
+			let interpreter = concat!(env!("CARGO_MANIFEST_DIR"), "/micropython/out/nspire-micropython");
+			let (session, _events) = Session::start(Config {
+				interpreter: Some(interpreter.into()),
+				..Config::default()
+			})
+			.unwrap();
+			session.run("loop.py", "while True:\n  pass\n").unwrap();
+			eprintln!("pid {}", session.shared.pid.as_raw_nonzero());
+			std::thread::sleep(Duration::from_secs(60));
+			return;
+		}
+		let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+			.args([
+				"--exact",
+				"session::tests::a_looping_program_ends_with_the_app",
+				"--nocapture",
+			])
+			.env(APP, "1")
+			.stdout(std::process::Stdio::null())
+			.stderr(std::process::Stdio::piped())
+			.spawn()
+			.unwrap();
+		let lines = std::io::BufRead::lines(std::io::BufReader::new(app.stderr.take().unwrap()));
+		let pid = lines
+			.map_while(Result::ok)
+			.find_map(|l| Some(l.split_once("pid ")?.1.trim().to_owned()))
+			.unwrap();
+		let interpreter = PathBuf::from(format!("/proc/{pid}/stat"));
+		std::thread::sleep(Duration::from_secs(2));
+		assert!(interpreter.exists(), "it loops while the app is there");
+		app.kill().unwrap();
+		app.wait().unwrap();
+		let end = std::time::Instant::now() + Duration::from_secs(20);
+		while interpreter.exists() {
+			assert!(std::time::Instant::now() < end, "{pid} goes on without the app");
+			std::thread::sleep(Duration::from_millis(100));
+		}
+	}
+
+	#[test]
 	fn interpreter_process_is_confined() {
 		// An inheritable descriptor in the parent must not reach the interpreter.
 		let leak = std::fs::File::open("/dev/null").unwrap();

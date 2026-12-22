@@ -28,6 +28,10 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// space, of which every thread reserves 72 MB: an inverse of a matrix takes 2.3 GB of that on 32 cores.
 #[cfg(target_os = "linux")]
 const MAX_DATA: u64 = 2 << 30;
+/// Seconds of processor time that the child may still use, renewed every second while a request runs. A child whose
+/// app was killed gets no more and ends.
+#[cfg(target_os = "linux")]
+const CPU_LEASE: u64 = if cfg!(test) { 3 } else { 60 };
 /// Poll interval for Break while waiting for a reply.
 const POLL: Duration = Duration::from_millis(10);
 
@@ -179,6 +183,7 @@ impl GiacProcess {
 		// The reply is long and comes on stderr.
 		let mut long = false;
 		let deadline = Instant::now() + timeout;
+		let mut renew = Instant::now();
 		loop {
 			if brk.load(Ordering::Relaxed) {
 				self.kill();
@@ -188,6 +193,11 @@ impl GiacProcess {
 			if now >= deadline {
 				self.kill();
 				return Err(Failure::Timeout);
+			}
+			if now >= renew {
+				#[cfg(target_os = "linux")]
+				self.renew_lease();
+				renew = now + Duration::from_secs(1);
 			}
 			match self.lines.recv_timeout(POLL.min(deadline - now)) {
 				Ok(bytes) => {
@@ -214,6 +224,25 @@ impl GiacProcess {
 					return Err(Failure::Died);
 				}
 			}
+		}
+	}
+
+	/// Moves the limit of processor time to `CPU_LEASE` from now.
+	#[cfg(target_os = "linux")]
+	fn renew_lease(&self) {
+		let pid = self.child.id();
+		// Fields 14 and 15 of stat, in ticks of 1/100 s; the name before them can hold spaces.
+		let used = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+			.ok()
+			.and_then(|stat| {
+				let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+				let mut ticks = || fields.next()?.parse::<u64>().ok();
+				Some((ticks()? + ticks()?) / 100)
+			});
+		if let (Some(used), Ok(pid)) = (used, i32::try_from(pid)) {
+			let limit = (used + CPU_LEASE, rlimit::INFINITY);
+			// Without the limit the engine still works.
+			let _ = rlimit::prlimit(pid, rlimit::Resource::CPU, Some(limit), None);
 		}
 	}
 
@@ -346,6 +375,27 @@ mod tests {
 		let limits = std::fs::read_to_string(format!("/proc/{}/limits", g.child.id())).unwrap();
 		let line = limits.lines().find(|l| l.starts_with("Max data size")).unwrap();
 		assert!(line.contains(&MAX_DATA.to_string()), "{line}");
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn a_calculation_ends_without_the_app() {
+		let Some(mut g) = giac() else { return };
+		let no = AtomicBool::new(false);
+		// Longer than the lease, so it was renewed.
+		let long = "nextprime(10^3000)";
+		let answer = g.request(long, Duration::from_secs(2 * CPU_LEASE), &no);
+		assert_eq!(answer, Err(Failure::Timeout));
+
+		let mut g = giac().unwrap();
+		g.request("1", Duration::from_secs(10), &no).unwrap();
+		// Nobody waits for the reply, as after the end of the app.
+		g.write_raw(&format!("{long}\n")).unwrap();
+		let end = Instant::now() + Duration::from_secs(10 * CPU_LEASE);
+		while g.child.try_wait().unwrap().is_none() {
+			assert!(Instant::now() < end, "the engine goes on without the app");
+			std::thread::sleep(POLL);
+		}
 	}
 
 	#[test]

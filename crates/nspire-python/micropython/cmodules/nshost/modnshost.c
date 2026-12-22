@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 
 #include "py/runtime.h"
 #include "py/objmodule.h"
@@ -31,6 +32,27 @@ __attribute__((constructor)) static void nshost_close_inherited_fds(void) {
 	long max = (getrlimit(RLIMIT_NOFILE, &lim) == 0 && lim.rlim_cur != RLIM_INFINITY) ? (long)lim.rlim_cur : 65536;
 	for (long fd = 3; fd < max && fd < 65536; fd++) {
 		close((int)fd);
+	}
+}
+
+// A program that loops never reads stdin again, so it would outlive an app that was killed: once in each second of
+// processor time, see whether the app is still there.
+static pid_t nshost_app;
+
+static void nshost_check_app(int sig) {
+	(void)sig;
+	if (getppid() != nshost_app) {
+		_exit(0);
+	}
+}
+
+__attribute__((constructor)) static void nshost_watch_app(void) {
+	nshost_app = getppid();
+	struct sigaction action = {.sa_handler = nshost_check_app, .sa_flags = SA_RESTART};
+	sigemptyset(&action.sa_mask);
+	struct itimerval second = {.it_interval = {.tv_sec = 1}, .it_value = {.tv_sec = 1}};
+	if (sigaction(SIGPROF, &action, NULL) == 0) {
+		setitimer(ITIMER_PROF, &second, NULL);
 	}
 }
 
