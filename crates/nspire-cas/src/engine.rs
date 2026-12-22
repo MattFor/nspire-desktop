@@ -1243,7 +1243,10 @@ impl GiacCas {
 				Ok(v) => return Ok(v.to_node()),
 				Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
 				// rand(x): a name is no number.
-				Err(EvalError::NeedsCas) if own => return Err(CasError::ti(260)),
+				Err(EvalError::NeedsCas) if own => {
+					let matrix = matches!(&n, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("randMat"));
+					return Err(CasError::ti(if matrix { 210 } else { 260 }));
+				}
 				// rand()*z takes the first number, not one more.
 				Err(EvalError::NeedsCas) => self.random.back(place),
 			}

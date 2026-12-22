@@ -21,6 +21,12 @@ impl GiacCas {
 		{
 			return Err(CasError::ti(890));
 		}
+		// A size that is not a number: `identity(x)`, `newMat({1},2)`.
+		if error.code() != 180
+			&& matches!(n, MathNode::Call { name, .. } if ["identity", "newmat"].contains(&name.to_lowercase().as_str()))
+		{
+			return Err(CasError::ti(210));
+		}
 		if error.code() == 180
 			|| !holds(
 				n,

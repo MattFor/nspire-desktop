@@ -140,6 +140,20 @@ fn a_singular_matrix_with_decimals() {
 	session(&approximate, &[("[[1,1/3][3,1]]^(−1)", "Error 890")]);
 }
 
+/// The size of a matrix is a number, or the error is Invalid Data type; a number that is no size is Domain error.
+#[test]
+fn sizes_of_matrices() {
+	auto(&[
+		("identity(true)", "Error 210"),
+		("identity(x)", "Error 210"),
+		("identity({1,2})", "Error 210"),
+		("newMat(x,2)", "Error 210"),
+		("randMat(2,x)", "Error 210"),
+		("identity(2.5)", "Error 260"),
+		("identity(n)|n=2", "[[1,0][0,1]]"),
+	]);
+}
+
 /// Functions of numbers wait for the value of a name.
 #[test]
 fn functions_wait_for_their_numbers() {

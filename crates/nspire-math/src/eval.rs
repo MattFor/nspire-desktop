@@ -1135,6 +1135,7 @@ impl Evaluator<'_> {
 				}
 				Ok(Value::List(vec![Value::int(0); n]))
 			}
+			"newmat" | "identity" if v.iter().any(|n| !matches!(n, Value::Number(_))) => Err(DATA_TYPE),
 			"newmat" | "identity" => {
 				let (r, c) = match v {
 					[r, c] => (int_of(r)?, int_of(c)?),
