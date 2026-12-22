@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use gtk::{gdk, glib, graphene};
 use nspire_doc::Edit;
-use nspire_doc::apps::{GraphsEdit, palette_colour};
+use nspire_doc::apps::{GraphsEdit, graph_pinned, palette_colour};
 use std::rc::Rc;
 
 use super::{EntryKind, GraphsView, HANDHELD, Tool};
@@ -198,6 +198,17 @@ impl GraphsView {
 		}
 	}
 
+	/// Whether the graph `name` is pinned, or without a name the page.
+	pub fn pinned(&self, name: Option<&str>) -> bool {
+		let tab = self.tab.upgrade();
+		tab.is_some_and(|t| t.doc.borrow().pane(self.pane).is_ok_and(|p| graph_pinned(&p, name)))
+	}
+
+	pub(super) fn toggle_pin(&self, name: Option<String>) {
+		let on = !self.pinned(name.as_deref());
+		self.edit_picked(GraphsEdit::Pin { name, on });
+	}
+
 	/// Edit Relation: the entry line with the picked graph.
 	pub(super) fn picked_edit(&self) {
 		let Some(name) = self.picked_graph() else { return };
@@ -241,8 +252,12 @@ impl GraphsView {
 			Some(Picked::Result(_)) => graphsmenu::RESULT_CONTEXT,
 			Some(Picked::Grid) | None => graphsmenu::PAGE_CONTEXT,
 		};
+		let mut items = items.to_vec();
+		if self.pinned(self.picked_graph().as_deref()) {
+			crate::model::geometrymenu::unpin(&mut items);
+		}
 		let traced = self.figure().is_some_and(|f| f.has_trace());
-		let menu = crate::ui::graphmenu::context(items, graphsmenu::MENU, &|c| match c {
+		let menu = crate::ui::graphmenu::context(&items, graphsmenu::MENU, &|c| match c {
 			"erase-trace" if !traced => "unavailable".into(),
 			_ => graphsmenu::action(c),
 		});

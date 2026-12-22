@@ -16,6 +16,7 @@ mod elsewhere;
 mod equation;
 mod image;
 mod label;
+pub(crate) mod pin;
 mod relation;
 mod remove;
 mod scale;
@@ -33,6 +34,7 @@ pub(crate) use elsewhere::redefine;
 pub use equation::relation_label;
 pub use image::PageImage;
 pub(crate) use image::set_place as set_picture_place;
+pub use pin::graph_pinned;
 pub use relation::relation_body;
 pub use scale::{Scale, shown as scale_text};
 pub use sequence::{SEQUENCE_RANGE, Sequence};
@@ -447,6 +449,13 @@ pub enum GraphsEdit {
 	SetGrid(u8),
 	/// Edit ▸ Color ▸ Line Color of the grid (`grid/acol`): `0xRRGGBB`.
 	SetGridColour(u32),
+	/// Pin or Unpin of the graph `name`, or without a name of the graphs' window: a drag then leaves it where it is.
+	Pin {
+		/// The graph.
+		name: Option<String>,
+		/// Pinned from now on.
+		on: bool,
+	},
 	/// Actions ▸ Delete all: every object a new page does not have, and the problem's variables of the graphs.
 	DeleteAll,
 	/// Ties the page to the split-screen table beside it: the graph takes the table's `variant`, as TI writes the
@@ -1889,6 +1898,10 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 		GraphsEdit::SetGridColour(rgb) => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			colour::set_grid_colour(objs_mut(w, ns)?, ns, rgb)
+		}
+		GraphsEdit::Pin { name, on } => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			pin::pin(w, ns, name.as_deref(), on)
 		}
 		GraphsEdit::DeleteAll => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;

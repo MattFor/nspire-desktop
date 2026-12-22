@@ -1,7 +1,6 @@
 //! The menu of a right click or the Menu key: on an object what can be done with it, elsewhere the page's own tools.
 
 use super::*;
-use crate::model::calcmenu::Item;
 use crate::model::geometrymenu::{self, NUMBER_CONTEXT, OBJECT_CONTEXT, PAGE_CONTEXT, TEXT_CONTEXT};
 use crate::ui::graphmenu;
 
@@ -97,11 +96,7 @@ impl GeometryView {
 		}
 		let mut items = items.to_vec();
 		if object.map_or(page.pinned, |o| o.pinned) {
-			for i in &mut items {
-				if let Item::Insert(label @ "Pin", _) = i {
-					*label = "Unpin";
-				}
-			}
+			geometrymenu::unpin(&mut items);
 		}
 		let action = |command: &str| {
 			let on = match (object, command.strip_prefix("picked-")) {

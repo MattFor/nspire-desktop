@@ -302,6 +302,15 @@ pub const PAGE_CONTEXT: &[Item] = &[
 	Insert("Pin", "pin"),
 ];
 
+/// Pin reads Unpin on what is pinned.
+pub fn unpin(items: &mut [Item]) {
+	for i in items {
+		if let Insert(label @ "Pin", _) = i {
+			*label = "Unpin";
+		}
+	}
+}
+
 /// The action that runs `command`: Select ▸ Image and Grid have those of a Graphs page, grey without one.
 pub fn action(command: &str) -> String {
 	match command {

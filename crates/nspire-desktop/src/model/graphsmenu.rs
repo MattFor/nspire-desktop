@@ -106,7 +106,7 @@ const SELECT: Item = Sub(
 	],
 );
 
-/// The menu of one graph (a right click on it).
+/// The menu of one graph (a right click on it). TI greys Label: a graph has one.
 pub const GRAPH_CONTEXT: &[Item] = &[
 	Off("Label"),
 	Insert("Attributes", "picked-attributes"),
@@ -116,7 +116,7 @@ pub const GRAPH_CONTEXT: &[Item] = &[
 	TRACE,
 	ANALYZE,
 	TABLE,
-	Off("Pin"),
+	Insert("Pin", "picked-pin"),
 	super::geometrymenu::COLOR,
 	Insert("Conditions...", "picked-conditions"),
 ];
@@ -132,7 +132,7 @@ pub const PAGE_CONTEXT: &[Item] = &[
 	Insert("Text", "text"),
 	Insert("Delete all", "delete-all"),
 	Insert("Erase Geometry Trace", "erase-trace"),
-	Off("Pin"),
+	Insert("Pin", "pin"),
 ];
 
 /// TI's Graphs menu.

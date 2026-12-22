@@ -3220,6 +3220,9 @@ impl GraphsView {
 				return;
 			}
 			if v.tool.get() == Tool::Pointer {
+				if v.pinned(None) {
+					return;
+				}
 				let vp = v.viewport();
 				let w = s.get();
 				v.window
@@ -3242,6 +3245,7 @@ impl GraphsView {
 			}
 			match v.tool.get() {
 				Tool::Pointer if v.label_up(dx, dy) => {}
+				Tool::Pointer if moved && v.pinned(None) => {}
 				Tool::Pointer if moved => v.set_window(v.window.get()),
 				Tool::Pointer => v.pick((x, y)),
 				Tool::Image => v.picture_up(),
@@ -4320,6 +4324,12 @@ impl GraphsView {
 			"picked-delete" => self.delete_picked(),
 			"picked-conditions" => self.picked_conditions(),
 			"picked-edit" => self.picked_edit(),
+			"picked-pin" => {
+				if let Some(name) = self.picked_graph() {
+					self.toggle_pin(Some(name));
+				}
+			}
+			"pin" => self.toggle_pin(None),
 			"split-table" if self.table_pane().is_none() => self.toggle_table(),
 			"remove-table" if self.table_pane().is_some() => self.toggle_table(),
 			"parametric" => self.start_curve(EntryKind::Parametric),

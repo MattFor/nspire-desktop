@@ -3190,6 +3190,20 @@ fn pin_holds_an_object_and_the_page() {
 	edit(&mut doc, GeometryEdit::Pin { id: Some(a), on: true });
 	edit(&mut doc, GeometryEdit::Pin { id: None, on: true });
 	assert_eq!(held(&doc), (true, vec![a]));
+	let views = |doc: &Document, of: &str| {
+		let xml = doc.pane(PANE).expect("pane").element().to_xml();
+		assert!(xml.contains(&format!("<gg:bkgp>{of}</gg:bkgp>")), "{xml}");
+	};
+	views(&doc, "2");
+	// TI keeps the pin of the graphs' window beside it: 1, and 3 for both.
+	let window = |doc: &mut Document, on| {
+		let edit = GraphsEdit::Pin { name: None, on };
+		doc.apply(Edit::Graphs { pane: PANE, edit }).expect("a pin");
+	};
+	window(&mut doc, true);
+	views(&doc, "3");
+	window(&mut doc, false);
+	assert_eq!(held(&doc), (true, vec![a]));
 	edit(&mut doc, GeometryEdit::Pin { id: Some(a), on: false });
 	edit(&mut doc, GeometryEdit::Pin { id: None, on: false });
 	assert_eq!(held(&doc), (false, vec![]));

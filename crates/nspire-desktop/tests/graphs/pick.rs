@@ -163,6 +163,39 @@ pub fn editor_graphs_delete(c: &Ctx) -> Result<(), String> {
 		.map_err(|e| format!("{e}: {} functions, {} foci", names(), foci()))?;
 	w.activate("undo");
 	c.wait("f1 back", || names() == 2 && foci() == 1)?;
+	// Pin holds the graph in the file, and the page against a drag.
+	view()?.show_entry(false, true);
+	c.h.pump(200);
+	click(-5.0, 3.25)?;
+	c.wait("f1 picked to pin it", picked)?;
+	w.activate_with("graphs-menu", "picked-pin");
+	c.wait("f1 pinned", || view().is_ok_and(|v| v.pinned(Some("f1"))))?;
+	click(-8.0, 2.0)?;
+	w.activate_with("graphs-menu", "pin");
+	c.wait("the page pinned", || view().is_ok_and(|v| v.pinned(None)))?;
+	let drag = || -> Result<(), String> {
+		let [x, y] = place(-8.0, -2.0)?;
+		c.h.xdotool(&["mousemove", &x, &y])?;
+		c.h.pump(80);
+		c.h.xdotool(&["mousedown", "1"])?;
+		for i in 1..=5 {
+			let [x, y] = place(-8.0 + f64::from(i), -2.0)?;
+			c.h.xdotool(&["mousemove", &x, &y])?;
+			c.h.pump(40);
+		}
+		c.h.xdotool(&["mouseup", "1"])?;
+		c.h.pump(100);
+		Ok(())
+	};
+	let before = window().map_err(|e| e.to_string())?;
+	drag()?;
+	check(window().is_ok_and(|w| w == before), || {
+		"a drag moved a pinned page".into()
+	})?;
+	w.activate_with("graphs-menu", "pin");
+	c.wait("the page let go", || view().is_ok_and(|v| !v.pinned(None)))?;
+	drag()?;
+	c.wait("the drag pans", || window().is_ok_and(|w| w != before))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

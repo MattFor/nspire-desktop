@@ -29,7 +29,7 @@ mod numbers;
 
 use std::collections::{HashMap, HashSet};
 
-use super::graphs::{Page, child_mut, set_window};
+use super::graphs::{Page, child_mut, pin, set_window};
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
@@ -318,7 +318,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		},
 		view: f("vpx").zip(f("vpy")).map(|(x, y)| [x, y]),
 		scale_bar,
-		pinned: f("bkgp").is_some_and(|b| b != 0.0),
+		pinned: fig.is_some_and(|f| pin::page_pinned(f, ns, pin::PLANE)),
 		analytic: f("mode") == Some(0.0),
 		objects,
 		digits: FLOAT_4,
@@ -3274,19 +3274,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			write_positions(objs, ns, &after, &fig, &ti);
 			Ok(())
 		}
-		GeometryEdit::Pin { id: Some(id), on } => {
-			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
-			if ns.find(e, "pin").is_none() {
-				return Err(invalid(format!("object {id} cannot be pinned")));
-			}
-			set_text(e, ns, "pin", if on { "1" } else { "0" });
-			Ok(())
-		}
-		GeometryEdit::Pin { id: None, on } => {
-			let fig = child_mut(w, ns, "fig").ok_or_else(|| invalid("no figure"))?;
-			set_text(fig, ns, "bkgp", if on { "2" } else { "0" });
-			Ok(())
-		}
+		GeometryEdit::Pin { id: Some(id), on } => pin::pin_object(w, ns, id, on),
+		GeometryEdit::Pin { id: None, on } => pin::pin_page(w, ns, pin::PLANE, on),
 		GeometryEdit::Colour { of, name, fill } => {
 			let colour = if fill && name == "None" {
 				NO_FILL

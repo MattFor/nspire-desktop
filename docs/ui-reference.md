@@ -3358,8 +3358,8 @@ Path (off) and Show Point Coordinates (on). At most 4 graphs plot at once.
 - `Measurement` holds `Length` and `Area`. Both are grey on a point, `Area` on a segment. A choice measures at once and
   puts the text beside the pointer.
 - `Color` holds `Line Color`, `Fill Color` and `Text Color`; what the object lacks is grey.
-- `Pin` holds the object where it is (`pin` 1); on the empty page it holds the page (`bkgp` 2). The item then reads
-  `Unpin`.
+- `Pin` holds the object where it is (`pin` 1); on the empty page it holds the page: `bkgp` 1 for the Graphing view, 2
+  for Plane Geometry. The item then reads `Unpin`.
 - On a measurement: `Attributes`, `Hide`, `Delete`, `Store` (grey), `Variables ▸`, `Pin`, `Attach`, `Detach` (grey),
   `Conditions...`. On a free text: `Hide`, `Delete`, `Calculate`, `Convert to geometric`, `Pin`, `Attach`, `Detach`
   (grey), `Conditions...`.
@@ -3371,7 +3371,7 @@ This app differs:
 
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
-  and not in TI: Label of anything but a point, a circle's equation, `Pin` of a graph, `Convert to geometric`, `Attach`,
+  and not in TI: Label of anything but a point, a circle's equation, `Convert to geometric`, `Attach`,
   `Variables`, a measurement's `Attributes`, and `Window / Zoom` on a page without graphs, where it has nothing to show.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
   the pointer rests on it.
