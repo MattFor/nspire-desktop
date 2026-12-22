@@ -1326,6 +1326,77 @@ fn copied_pages_bring_only_their_own_attachments() {
 	assert_eq!(reopen(&doc).file("data.py").unwrap().data, b"# data\n");
 }
 
+#[test]
+fn a_copied_python_page_gets_a_program_of_its_own() {
+	let page = |page| PageId { problem: 0, page };
+	let mut doc = Document::new(NewApp::PythonEditor {
+		name: "aa".into(),
+		source: "x=1\n".into(),
+	});
+	let clip = doc.copy_page(page(0)).unwrap();
+	for at in [1, 2] {
+		doc.apply(Edit::PastePage {
+			at: page(at),
+			page: clip.clone(),
+		})
+		.unwrap();
+	}
+	let editor = |doc: &Document, at: usize| match doc
+		.pane(PaneId {
+			problem: 0,
+			page: at,
+			pane: 0,
+		})
+		.unwrap()
+		.app()
+	{
+		Ok(App::PythonEditor(e)) => (e.name, e.source),
+		other => panic!("{other:?}"),
+	};
+	let names = |doc: &Document| [0, 1, 2].map(|at| editor(doc, at).0);
+	assert_eq!(names(&doc), ["aa.py", "aa_1.py", "aa_2.py"]);
+	// The copy is not the original: an edit changes one of them.
+	let pane = PaneId {
+		problem: 0,
+		page: 1,
+		pane: 0,
+	};
+	doc.apply(Edit::Python {
+		pane,
+		edit: PythonEdit::SetSource("x=2\n".into()),
+	})
+	.unwrap();
+	let back = reopen(&doc);
+	assert_eq!(names(&back), ["aa.py", "aa_1.py", "aa_2.py"]);
+	assert_eq!(
+		[0, 1, 2].map(|at| editor(&back, at).1.unwrap()),
+		["x=1\n", "x=2\n", "x=1\n"]
+	);
+	// One step back takes a copy and its file.
+	doc.undo().unwrap();
+	doc.undo().unwrap();
+	assert!(doc.file("aa_2.py").is_none() && doc.file("aa_1.py").is_some());
+	// A page that only names the program in its text brings none.
+	let mut notes = Document::new(NewApp::Notes);
+	notes
+		.apply(Edit::Notes {
+			pane: PaneId {
+				problem: 0,
+				page: 0,
+				pane: 0,
+			},
+			edit: NotesEdit::SetText("see aa.py".into()),
+		})
+		.unwrap();
+	let text = notes.copy_page(page(0)).unwrap();
+	doc.apply(Edit::PastePage {
+		at: page(1),
+		page: text,
+	})
+	.unwrap();
+	assert_eq!(doc.file("aa.py").unwrap().data, b"x=1\n");
+}
+
 /// F Pdf and F Cdf with Draw as version 1.0.1 saved them (places 49 and 50 of TI's menu): TI's software ends on such a
 /// document, so it is corrected at open and stays so when saved. Another command with place 49 keeps it.
 #[test]
@@ -1471,9 +1542,11 @@ fn copied_problems_paste_with_pages_variables_and_attachments() {
 	assert_eq!(back.file("prog.py").unwrap().data, b"1\n");
 	other.undo().unwrap();
 	assert_eq!(other.save().unwrap(), empty);
-	// Into the same document: the program's file name is taken, so the paste is refused and changes nothing.
+	// Into the same document: the program's file name is taken, so the copy gets one of its own.
 	let before = doc.save().unwrap();
-	assert!(doc.apply(Edit::PasteProblem { at: 1, problem: clip }).is_err());
+	doc.apply(Edit::PasteProblem { at: 1, problem: clip }).unwrap();
+	assert_eq!(reopen(&doc).file("prog_1.py").unwrap().data, b"1\n");
+	doc.undo().unwrap();
 	assert_eq!(doc.save().unwrap(), before);
 	// Without a program: the copy's application gets a fresh GUID.
 	doc.apply(Edit::DeletePage { page: page(1) }).unwrap();
@@ -1547,16 +1620,6 @@ fn copy_paste_group_and_page_size() {
 		panic!()
 	};
 	assert_eq!(n.plain_text(), "first");
-	let before = doc.save().unwrap();
-	assert!(
-		doc.apply(Edit::PastePage {
-			at: page(0),
-			page: python.clone(),
-		})
-		.is_err()
-	);
-	assert_eq!(doc.save().unwrap(), before);
-	reopen(&doc);
 	doc.undo().unwrap();
 	doc.undo().unwrap();
 	assert_eq!(doc.save().unwrap(), original);
@@ -2180,11 +2243,10 @@ fn copy_and_paste_one_application() {
 		panic!()
 	};
 	assert_eq!(n.plain_text(), "first");
-	// A second program under the same file name and a position past the last are refused.
+	// A position past the last is refused.
 	let before = doc.save().unwrap();
-	for (at, clip) in [(pane(2, 2), python.clone()), (pane(2, 3), notes.clone())] {
-		assert!(doc.apply(Edit::PasteApp { pane: at, app: clip }).is_err());
-	}
+	let (at, clip) = (pane(2, 3), notes.clone());
+	assert!(doc.apply(Edit::PasteApp { pane: at, app: clip }).is_err());
 	assert_eq!(doc.save().unwrap(), before);
 	doc.undo().unwrap();
 	doc.undo().unwrap();

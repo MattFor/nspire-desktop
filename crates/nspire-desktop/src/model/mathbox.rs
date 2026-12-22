@@ -376,7 +376,7 @@ pub fn fields() -> Vec<Field> {
 			.map(|(t, v)| ((*t).to_owned(), (*v).to_owned()))
 			.collect::<Vec<_>>()
 	};
-	let digits = std::iter::once("Use Document Settings".to_owned())
+	let digits = std::iter::once("Auto".to_owned())
 		.chain(std::iter::once("Float".to_owned()))
 		.chain((1..=12).map(|n| format!("Float {n}")))
 		.chain((0..=12).map(|n| format!("Fix {n}")))
@@ -845,7 +845,7 @@ mod tests {
 		assert_eq!(value("symbol", "\u{2248}"), Some("4"));
 		assert_eq!((value("symbol", "None"), symbol(Some("0"))), (Some("0"), ""));
 		// The values seen in TI's files: 0, 1, 2, 14, 16.
-		assert_eq!(value("digits", "Use Document Settings"), Some("0"));
+		assert_eq!(value("digits", "Auto"), Some("0"));
 		assert_eq!(value("digits", "Float"), Some("1"));
 		assert_eq!(value("digits", "Float 1"), Some("2"));
 		assert_eq!(value("digits", "Float 12"), Some("13"));

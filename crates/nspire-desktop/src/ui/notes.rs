@@ -719,7 +719,11 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 		r.remove(&c);
 	}
 	if let Some(w) = w {
-		r.append(&gtk::Label::new(Some(symbol)));
+		let symbol = gtk::Label::new(Some(symbol));
+		// Beside the first line of a result that wraps.
+		symbol.set_valign(gtk::Align::Baseline);
+		w.set_valign(gtk::Align::Baseline);
+		r.append(&symbol);
 		r.append(&w);
 	}
 	if let Some(b) = r.parent().and_downcast::<gtk::Box>() {

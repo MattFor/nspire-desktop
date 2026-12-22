@@ -78,7 +78,7 @@ pub(crate) use lists::{apply as apply_lists, mend_links};
 pub(crate) use lua::{apply as apply_lua, letters};
 pub(crate) use notes::apply as apply_notes;
 pub(crate) use program::apply as apply_program;
-pub(crate) use python::{file_name as python_file_name, normalise_source, set_dirf};
+pub(crate) use python::{file_name as python_file_name, normalise_source, program_names, rename_program, set_dirf};
 pub(crate) use question::apply as apply_question;
 pub(crate) use slider::{apply as apply_slider, read_all as read_sliders};
 pub(crate) use threed::apply as apply_3d;

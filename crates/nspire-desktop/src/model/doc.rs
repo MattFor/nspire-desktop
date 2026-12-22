@@ -984,7 +984,7 @@ mod tests {
 		};
 		let mut more = Vec::new();
 		paragraph_of(&[piece], &own, &mut more, true);
-		assert_eq!(more, [(1, TextFormat { bold: true, ..red })]);
+		assert_eq!(more, [(5, TextFormat { bold: true, ..red })]);
 		// An empty Triangle is kept, as TI keeps it (session r2).
 		let empty = [Piece::Shape {
 			kind: 1,

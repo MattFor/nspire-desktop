@@ -49,7 +49,9 @@ pub(super) fn editor_notes_wrap(c: &Ctx) -> Result<(), String> {
 	let below = m
 		.next_sibling()
 		.and_then(|r| r.compute_point(&m, &gtk::graphene::Point::new(0.0, 0.0)));
-	check(below.is_some_and(|p| p.y() >= m.height() as f32), || format!("{below:?}"))?;
+	check(below.is_some_and(|p| p.y() >= m.height() as f32), || {
+		format!("{below:?}")
+	})?;
 	// A short text is on one line again, and a page of another width wraps anew.
 	let tall = sizes()[0].1;
 	m.set_text("1+2");

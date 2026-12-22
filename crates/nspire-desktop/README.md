@@ -314,13 +314,9 @@ is copied in as the scratch home's `gtk.css`.
     evaluated again for display;
     Calculations is disabled with the caret in text, and a postfix item (`▶Decimal`) inserts no `Ans` into a
     math box;
-  - Math Box Attributes: where TI's resources and ui-reference 12.13 disagree the resources were followed:
-    `Insert Symbol:` lists `⇒ ▸ = ≠ ≅ ≈` (12.13: `▸ = ≠ ≈ ≅ ⇒`), the first `Display Digits:` choice is
-    `Use Document Settings` (12.13: `Auto`). `None` and `≡` of
-    Insert Symbol are left out (their saved values are not recorded). Display Digits values other than 0, 1, 2,
+  - Math Box Attributes: Display Digits values other than 0, 1, 2,
     14 and 16 follow the list position (not seen in files). The dialog is a window over the document (TI draws
-    it in the page). How Hide Input lets the input be edited again is not known, and Wrap expressions is stored
-    only;
+    it in the page). How Hide Input lets the input be edited again is not known;
   - Chem boxes: a digit after a letter, a bracket or another subscript digit becomes a subscript, a leading
     coefficient stays as typed, and a charge is not formatted (only `H2O+O2` is recorded); a
     new box's text has no format run of its own (TI's has one); the box is a plain text field: what TI's chem
@@ -351,8 +347,6 @@ is copied in as the scratch home's `gtk.css`.
     defined, and keeps its text. Editing a box's text, or changing its Display Digits or Angle
     or choosing No Calculation, resets it to TI's never-evaluated form (`comp="1"`, no result). An evaluation
     error is not stored (tns-format 7.1 records results only).
-  - Check Syntax & Save on a program that compiles shows nothing; TI's header reads `<name>.py saved successfully`
-    (ui-reference 12.14). The Shell's Ctrl+R does not rerun the last program; its menu item does.
   - A copied Python page does not paste into the document that holds its program: the file name is taken, and
     TI's renaming rule is not known.
   - Notes formats are bold, italic, underline, strikethrough, subscript and superscript (`formatEntry` `fst` 1

@@ -111,6 +111,38 @@ pub(crate) fn set_dirf(w: &mut Element, ns: &Ns, dirf: i64, name: Option<&str>) 
 	Ok(())
 }
 
+/// The programs that the Python editors in `e` show.
+pub(crate) fn program_names(e: &Element, out: &mut Vec<String>) {
+	if e.local_name() == "wdgt" && super::AppKind::of(e) == super::AppKind::PythonEditor {
+		let name = super::AppKind::PythonEditor
+			.ns(e)
+			.ok()
+			.and_then(|ns| ns.text(ns.child(e, "data")?, "name"));
+		out.extend(name);
+	}
+	for c in e.elements() {
+		program_names(c, out);
+	}
+}
+
+/// Every Python editor in `e` that shows the program `old` shows `new`.
+pub(crate) fn rename_program(e: &mut Element, old: &str, new: &str) -> Result<(), Error> {
+	if e.local_name() == "wdgt" && super::AppKind::of(e) == super::AppKind::PythonEditor {
+		let ns = super::AppKind::PythonEditor.ns(e)?;
+		let data = ns.child(e, "data");
+		if data.and_then(|d| ns.text(d, "name")).as_deref() == Some(old) {
+			let dirf = data
+				.and_then(|d| ns.text(d, "dirf"))
+				.and_then(|v| v.trim().parse().ok());
+			set_dirf(e, &ns, dirf.unwrap_or(0), Some(new))?;
+		}
+	}
+	for c in e.children.iter_mut().filter_map(crate::xml::Node::as_element_mut) {
+		rename_program(c, old, new)?;
+	}
+	Ok(())
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

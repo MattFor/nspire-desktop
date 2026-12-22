@@ -1180,17 +1180,40 @@ impl Document {
 	}
 
 	/// Take in a copied problem, card or `wdgt` and its attachments: a same-named attachment is shared when
-	/// identical, except Python sources; GUIDs the document already has get fresh ones; Python raises the format
-	/// version.
-	fn adopt(&mut self, card: Element, files: &[(String, Vec<u8>)]) -> Result<Element, Error> {
-		for (name, data) in files {
-			match self.file(name) {
-				Some(f) if f.data == *data && !(name.ends_with(".py") || name.ends_with(".pyt")) => {}
-				Some(_) => return Err(invalid(format!("the document already holds {name}"))),
-				None => self.set_file(name, Some(data.clone()))?,
+	/// identical; a Python program whose name is taken gets another one; GUIDs the document already has get fresh
+	/// ones; Python raises the format version.
+	fn adopt(&mut self, mut card: Element, files: &[(String, Vec<u8>)]) -> Result<Element, Error> {
+		let mut programs = Vec::new();
+		apps::program_names(&card, &mut programs);
+		let taken = |d: &Document, n: &str| d.file(n).is_some() || d.file(&format!("{n}t")).is_some();
+		let mut renamed: Vec<(String, String)> = Vec::new();
+		for name in programs {
+			if taken(self, &name) && !renamed.iter().any(|(old, _)| *old == name) {
+				let stem = name.strip_suffix(".py").unwrap_or(&name);
+				let free = (1..)
+					.map(|n| format!("{stem}_{n}.py"))
+					.find(|n| !taken(self, n) && !renamed.iter().any(|(_, new)| new == n));
+				renamed.extend(free.map(|new| (name, new)));
 			}
 		}
-		let mut card = card;
+		for (old, new) in &renamed {
+			apps::rename_program(&mut card, old, new)?;
+		}
+		for (name, data) in files {
+			let new = renamed
+				.iter()
+				.find_map(|(old, new)| match name.strip_prefix(old.as_str()) {
+					Some("") => Some(new.clone()),
+					Some("t") => Some(format!("{new}t")),
+					_ => None,
+				});
+			match self.file(new.as_deref().unwrap_or(name)) {
+				// A text that only names a program leaves the document's own as it is.
+				Some(f) if f.data == *data || name.ends_with(".py") || name.ends_with(".pyt") => {}
+				Some(_) => return Err(invalid(format!("the document already holds {name}"))),
+				None => self.set_file(new.as_deref().unwrap_or(name), Some(data.clone()))?,
+			}
+		}
 		let widgets: Vec<&Element> = if is_widget(&card) {
 			vec![&card]
 		} else {

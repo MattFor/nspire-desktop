@@ -761,3 +761,39 @@ pub(super) fn editor_notes_box_follows_python(c: &Ctx) -> Result<(), String> {
 	drop((shell, t));
 	focus::close(c)
 }
+
+/// A math box in the answer of a Q&A page defines a variable for the question's boxes and the rest of the problem.
+pub(super) fn editor_notes_answer_defines(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if !giac("editor_notes_answer_defines") {
+		return Ok(());
+	}
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	w.activate("notes-template-qa");
+	c.wait("Q&A page", || t.notes_view().and_then(|v| v.answer()).is_some())?;
+	focus_main(c)?;
+	let v = t.notes_view().ok_or("question")?;
+	let a = v.answer().ok_or("answer")?;
+	let enter = |v: &NotesView, text: &str| -> Result<(), String> {
+		let m = v.insert_math_box().ok_or("no math box")?;
+		m.set_text(text);
+		text_behind(v);
+		m.grab_focus();
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("result", || !v.results().is_empty())
+			.map_err(|e| format!("{text}: {e}"))
+	};
+	enter(&v, "a+1")?;
+	enter(&a, "a:=5")?;
+	c.wait("the question's box follows", || v.results() == ["6"])
+		.map_err(|e| format!("{e}: {:?}, answer {:?}", v.results(), a.results()))?;
+	check(value_of(&t, "a").as_deref() == Some("5"), || {
+		format!("{:?}", value_of(&t, "a"))
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

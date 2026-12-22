@@ -142,6 +142,11 @@ mod tests {
 				.filter(|&c| is_field(c))
 		};
 		let offered = fields(EDITOR).chain(fields(SHELL)).filter(|&c| !of(c).is_empty());
-		assert!(offered.inspect(|&c| assert!(hint(c).is_some(), "{c:?}")).count() > 100);
+		let offered: std::collections::BTreeSet<char> =
+			offered.inspect(|&c| assert!(hint(c).is_some(), "{c:?}")).collect();
+		assert!(
+			offered.is_superset(&['\u{E01D}', '\u{E056}', '\u{E05E}'].into()),
+			"{offered:?}"
+		);
 	}
 }

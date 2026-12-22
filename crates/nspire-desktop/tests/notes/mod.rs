@@ -35,6 +35,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 		"editor_notes_box_follows_python",
 		defines::editor_notes_box_follows_python,
 	),
+	("editor_notes_answer_defines", defines::editor_notes_answer_defines),
 	(
 		"editor_notes_box_with_keyboard_goes",
 		focus::editor_notes_box_with_keyboard_goes,
