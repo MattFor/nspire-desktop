@@ -640,8 +640,8 @@ fn cell_ref(s: &str) -> Option<(usize, u32, usize)> {
 		i += 1;
 	}
 	let row: u32 = s.get(start..i)?.parse().ok()?;
-	// `a1x` is a name, not a reference.
-	if row == 0 || row > MAX_ROWS || b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+	// `a1x` is a name, not a reference, and `f1(a[])` a call.
+	if row == 0 || row > MAX_ROWS || b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || b"_(".contains(c)) {
 		return None;
 	}
 	Some((usize::from(col), row, i))
@@ -1451,6 +1451,14 @@ fn mentions(formula: &str, name: &str) -> bool {
 		.any(|w| w.eq_ignore_ascii_case(name))
 }
 
+/// What a statement of a statistics column copies to: `f1` of `CopyVar Stat.RegEqn,'f1`, `stat1.` of
+/// `CopyVar Stat., Stat1.`.
+fn copied_to(statement: &str) -> Option<String> {
+	let (from, to) = statement.split_once(',')?;
+	let copy = from.split_whitespace().next()?.eq_ignore_ascii_case("copyvar");
+	copy.then(|| name_key(to.trim().trim_start_matches('\'')))
+}
+
 /// A page's formula cells and what each reads, as nodes of one binary tree over the rows of each column (a
 /// segment tree): a cell is a leaf, a range a few nodes a column, a whole column or its list name the root. A cell's
 /// ancestors are the nodes that hold it, so finding and ordering the formulas that read changed cells costs the size
@@ -1483,8 +1491,16 @@ impl<'a> Formulas<'a> {
 			.enumerate()
 			.map(|(k, n)| (name_key(n), outside_column(sheet, k)))
 			.collect();
-		let columns = sheet.columns.iter().enumerate();
-		names.extend(columns.filter_map(|(c, col)| Some((name_key(col.name.as_deref()?), c))));
+		let columns = || sheet.columns.iter().enumerate();
+		names.extend(columns().filter_map(|(c, col)| Some((name_key(col.name.as_deref()?), c))));
+		// The statistics column that stores a variable, or a group of them (`stat1.`).
+		let mut makers: HashMap<String, usize> = HashMap::new();
+		for (c, col) in columns() {
+			for to in col.formula.iter().flat_map(|f| f.split(':')).filter_map(copied_to) {
+				makers.insert("stat.".into(), c);
+				makers.insert(to, c);
+			}
+		}
 		for (c, col) in sheet.columns.iter().enumerate() {
 			let column = col.formula.as_deref().filter(|f| !is_capture(f)).map(|f| (0, f));
 			// A formula column's cells hold its values, `=3.` with `3.`: there is nothing to compute.
@@ -1493,10 +1509,16 @@ impl<'a> Formulas<'a> {
 			for (row, formula) in column.into_iter().chain(cells.map(|x| (x.row, x.formula.as_str()))) {
 				let refs = substitute(formula, |_| String::new()).1;
 				let mut nodes = Vec::new();
-				let words = formula.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'));
-				for w in words.filter(|w| !w.is_empty() && !names.is_empty()) {
+				let read = formula.split(':').filter(|s| copied_to(s).is_none());
+				let words = read.flat_map(|s| s.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')));
+				for w in words.filter(|w| !w.is_empty() && !(names.is_empty() && makers.is_empty())) {
+					let w = name_key(w);
 					// `=seq(n^2,n,1,5)` in a column named n reads no list.
-					if let Some(&k) = names.get(&name_key(w)).filter(|&&k| row > 0 || k != c) {
+					if let Some(&k) = names.get(&w).filter(|&&k| row > 0 || k != c) {
+						nodes.push((k, 1));
+					}
+					let group = w.split_inclusive('.').next().unwrap_or_default();
+					if let Some(&k) = makers.get(&w).or(makers.get(group)).filter(|&&k| row > 0 || k != c) {
 						nodes.push((k, 1));
 					}
 				}
@@ -1834,15 +1856,6 @@ pub fn stat_output(
 		.filter(|(_, c)| c.name.as_deref().is_some_and(|n| mentions(&formula, n)));
 	let left = refs.iter().all(|x| (r..COLUMNS).all(|k| !x.reads_column(k))) && named.into_iter().all(|(c, _)| c < r);
 	(r + 1 < COLUMNS && left).then_some((r, formula))
-}
-
-/// A variable a statistics command or its copy stores: `stat.n`, `stat1.n`.
-pub fn stat_variable(name: &str) -> bool {
-	let n = name.to_lowercase();
-	n.split_once('.').is_some_and(|(g, _)| {
-		g.strip_prefix("stat")
-			.is_some_and(|k| k.chars().all(|c| c.is_ascii_digit()))
-	})
 }
 
 /// The engine's form of TI's statistics column formula: `OneVar(xs,1): CopyVar Stat., Stat1.` runs as
@@ -2559,7 +2572,6 @@ mod tests {
 			other => panic!("{n}: {other:?}"),
 		});
 		assert_eq!(sums, ["15.", "1.4142135623731"]);
-		assert!(stat_variable("stat1.n") && stat_variable("Stat.RegEqn") && !stat_variable("status.n"));
 		// A copy group that is not a name goes to the engine as written, and fails there.
 		let odd = "=OneVar(xs,1): CopyVar Stat., Stat(1).";
 		let bad = compute(&mut cas, &names, vec![Job::Results(2, odd.into())], values.clone(), &s);
@@ -2942,6 +2954,35 @@ mod tests {
 		assert_eq!(moved_formulas(&sheet, 1..=1, 1, 1), [set(0, 2, "=b2+1")]);
 	}
 
+	/// What a statistics column copies to, `f1` and the `stat1.` group, is ready before the formulas that use it; the
+	/// column itself does not follow a new `f1` from elsewhere.
+	#[test]
+	fn formulas_wait_for_the_regression_they_use() {
+		let cell = |row: u32, f: &str| Cell {
+			row,
+			formula: f.into(),
+			data: String::new(),
+		};
+		let column = |f: &str| Column {
+			formula: Some(f.into()),
+			..col(Vec::new())
+		};
+		let sheet = Spreadsheet {
+			columns: vec![
+				col(vec![cell(1, "1"), cell(2, "2")]),
+				column("=a[]-f1(a[])"),
+				col(vec![cell(1, "=stat1.n"), cell(2, "=Stat.r"), cell(3, "=status.n")]),
+				column("=LinRegMx(a[],a[],1 ): CopyVar Stat.RegEqn,'f1: CopyVar Stat., Stat1."),
+			],
+			..Default::default()
+		};
+		let mut jobs = at(dependents(&sheet, &[(0, 1)]));
+		assert_eq!(jobs.remove(0), (3, 0));
+		jobs.sort_unstable();
+		assert_eq!(jobs, [(1, 0), (2, 1), (2, 2)]);
+		assert_eq!(at(followers(&sheet, &["f1".into()])), [(1, 0)]);
+	}
+
 	/// Cells and column formulas compute in one order, pasted formulas that read each other too; a value that ends in
 	/// an error does not stop the others.
 	#[test]
@@ -3220,6 +3261,7 @@ mod tests {
 			]
 		);
 		assert_eq!(substitute("x2501+a0", |_| "?".into()).0, "x2501+a0");
+		assert_eq!(substitute("=f1(f1)*f1", |_| "?".into()).0, "f1(?)*?");
 		// TI's element form, and a matrix's.
 		assert_eq!(
 			substitute("=A[1]+b[n+1]+m[1,2]", |r| match r {

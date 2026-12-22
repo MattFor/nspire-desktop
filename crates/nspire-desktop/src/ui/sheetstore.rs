@@ -22,7 +22,7 @@ const WAIT: Duration = Duration::from_secs(5);
 /// The undo step of the values a moving slider records.
 const LIVE: &str = "Data Capture";
 
-/// What the engine answers: the edits, the statistics variables before and after, and a drawn test's values.
+/// What the engine answers: the edits, the problem's variables before and after, and a drawn test's values.
 struct Answer {
 	result: Result<Vec<ListsEdit>, String>,
 	before: Vec<(String, Definition)>,
@@ -82,12 +82,15 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		stored: None,
 	};
 	let answer = tab.cas(pane.problem).start(move |c| {
-		// A statistics column stores stat. and its StatN. copy in the problem, as TI does.
-		let stats = |c: &mut _| -> Vec<_> {
+		// A statistics column stores stat., its StatN. copy and the function of Save RegEqn to in the problem, as TI
+		// does. The lists of the page go into the document with its cells.
+		let own: Vec<String> = names.iter().map(|n| n.1.clone()).collect();
+		let stored = |c: &mut _| -> Vec<_> {
 			let all: Vec<(String, Definition)> = nspire_cas::Cas::definitions(c);
-			all.into_iter().filter(|(n, _)| model::stat_variable(n)).collect()
+			let list = |n: &str| own.iter().any(|o| nspire_doc::sym::same_name(o, n));
+			all.into_iter().filter(|(n, _)| !list(n)).collect()
 		};
-		let before = stats(c);
+		let before = stored(c);
 		let test = test.map(|t| {
 			let held = model::argument_values(c, &t.args, &values, &settings);
 			(t, held)
@@ -96,7 +99,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		Answer {
 			result,
 			before,
-			after: stats(c),
+			after: stored(c),
 			test,
 		}
 	});

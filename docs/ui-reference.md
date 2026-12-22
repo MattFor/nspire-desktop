@@ -2615,8 +2615,7 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
   stored as `=2.` with the value `2.`. Undo moves the slider back and leaves the captured rows; the value that comes back
   is recorded too (TI run 12). In this app the rows of one move are one undo step, which the next Undo takes back.
 - Manual records nothing on Enter. Ctrl+. records the value into the next row of each Manual column of the problem,
-  the same value too; it does not record into Automatic columns (TI run 6). In this app Ctrl+. is tested on the
-  Lists page only, not from a Calculator page.
+  the same value too; it does not record into Automatic columns (TI run 6).
 - TI opened a page this app saved, with `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f1: CopyVar Stat., Stat1.` in D,
   and computed the same two columns. The last digit of `b` differs (`1.6571428571428`, the engine gives
   `…429`).
@@ -2687,6 +2686,11 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 - **Order of computing.** Cells and column formulas compute in one order, each after the ones it reads. An error in a
   cell reads as `undef` in the formulas that use it, and `undef` shows as `#UNDEF`. A column formula that fails after a
   change of another cell shows its error in row 1 **[inferred]**.
+- **Save RegEqn to.** The column's function (`f2`) goes into the problem with `stat.` and `Stat2.`, and changes with the
+  cells **[TI]**. A new `f2` from the Calculator stays until a cell of the lists changes **[inferred]**.
+- **`=f1(a[])`** calls the function `f1`, in a column and in a cell; without the parenthesis `f1` is a cell **[TI]**.
+  Formulas that use `f1` or `stat1.` compute again after the regression. TI leaves the old values there until the
+  formula is entered again.
 - **A formula that reads itself** does not go in: `Syntax Error` with "Circular definition", then the editor with the
   text again. A circle that closes in another way (a paste, a click elsewhere, Save) shows `Error: Circular definition`
   in its cells **[inferred]**.
@@ -2696,7 +2700,7 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   `Math Templates...` and `Color ▸` are not in it. TI greys `Variables` while no cell is edited; here it types the name
   into the selected cell.
 
-#### 12.16.6 Function table, TI runs 9 and 11
+#### 12.16.6 Function table, TI runs 9, 11 and 14
 
 - Ctrl+T on a Lists page, also beside a Graphs page, shows its function table. A problem without functions first gets
   the box `Table` with "There are no functions available to display. Please define a function in Graphs & Geometry or
@@ -2714,6 +2718,10 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 - **Choose...** and the `▼` list every function of the problem. The one picked replaces the function of the column, or
   fills the empty column.
 - **Edit Expression** edits the body in place. Enter defines the function everywhere: graph, other tables, problem.
+- **A sequence** has a column like a function: the head `u1(n)` over the body, `n` over the first column, and the terms.
+  The cursor starts on n = 1. The file stores `u1(n):=0.5*u1(n-1)+3`. Choose... lists `u1` too. A row before the first
+  term shows `undef`, and terms go on past nmax **[inferred]**. Edit Expression keeps the first terms and the range
+  **[inferred]**.
 - **Edit Table Settings**: `Table Start:`, `Table Step:`, `Independent:` and `Dependent:` (`Auto`, `Ask`). With
   `Independent: Ask` the x cells are empty and take typed text (`1/2`, `a`); the values are approximate. With
   `Dependent: Ask` Enter shows the value of a cell and a second Enter hides it.
@@ -2727,6 +2735,7 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   that list, and its window ends at 1.15 times the highest bar.
 - An x list of strings gives a bar chart of the sums **[inferred]**. A sum below zero hangs from the zero line
   **[inferred]**.
+- `Histogram Scale` is grey: TI's right-click menu on such a plot has no scale.
 - The file holds `AddFreqAttr` and `FreqAttr` with the name of the summary list.
 
 ### 12.17 Calculator dialogs

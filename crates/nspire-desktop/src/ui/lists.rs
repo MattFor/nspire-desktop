@@ -2042,7 +2042,7 @@ pub(super) fn commit(
 	variables: Vec<Edit>,
 	after: Vec<Edit>,
 ) -> bool {
-	if tab.is_read_only() || (edits.is_empty() && after.is_empty()) {
+	if tab.is_read_only() || (edits.is_empty() && variables.is_empty() && after.is_empty()) {
 		return false;
 	}
 	// One change of the page: each edit alone would copy the whole problem (65 ms on a full page).
