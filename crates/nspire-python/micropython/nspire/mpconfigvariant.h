@@ -45,15 +45,21 @@
 #define MICROPY_EMIT_INLINE_THUMB (0)
 #define MICROPY_PERSISTENT_CODE_LOAD_NATIVE (0)
 
-// Built-in modules beyond TI's math/cmath/random/time: only harmless language helpers stay.
+// TI's own small modules that only compute: re, heapq, binascii, errno and hashlib with sha256. Not TI's ctypes: it
+// reads and writes any address.
+#define MICROPY_PY_RE (1)
+#define MICROPY_PY_BINASCII (1)
+#define MICROPY_PY_HASHLIB (1)
+#define MICROPY_PY_HASHLIB_MD5 (0)
+#define MICROPY_PY_HASHLIB_SHA1 (0)
+#define MICROPY_PY_HASHLIB_SHA256 (1)
+#define MICROPY_PY_HEAPQ (1)
+#define MICROPY_PY_ERRNO (1)
+
+// Built-in modules that TI does not have.
 #define MICROPY_PY_JSON (0)
-#define MICROPY_PY_RE (0)
-#define MICROPY_PY_BINASCII (0)
-#define MICROPY_PY_HASHLIB (0)
-#define MICROPY_PY_HEAPQ (0)
 #define MICROPY_PY_STRUCT (0)
 #define MICROPY_PY_SELECT (0)
-#define MICROPY_PY_ERRNO (0)
 #define MICROPY_PY_UCTYPES (0)
 #define MICROPY_PY_DEFLATE (0)
 #define MICROPY_PY_FRAMEBUF (0)

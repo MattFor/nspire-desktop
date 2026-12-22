@@ -308,3 +308,20 @@ fn programs_import_document_modules() {
 	config.modules.insert("math".into(), "pi = 3".into());
 	assert_eq!(Host::with(config).run("import math\nprint(math.pi > 3)").ok(), "True\n");
 }
+
+/// TI's small modules that compute only.
+#[test]
+fn tis_helper_modules_are_there() {
+	let out = output(
+		"import re, heapq, binascii, errno, hashlib\n\
+		 m = re.match('([a-z]+)=([0-9]+)', 'x=12')\nprint(m.group(1), m.group(2), re.search('[0-9]', 'ab'))\n\
+		 h = [5, 1, 4]\nheapq.heapify(h)\nheapq.heappush(h, 0)\nprint(heapq.heappop(h), heapq.heappop(h))\n\
+		 print(binascii.hexlify(hashlib.sha256(b'abc').digest())[:8], binascii.a2b_base64('VEk='))\n\
+		 print(errno.errorcode[errno.ENOENT])\n\
+		 try:\n    re.match('(a*)*b', 'a' * 100000)\nexcept RuntimeError as e:\n    print(e)",
+	);
+	assert_eq!(
+		out,
+		"x 12 None\n0 1\nb'ba7816bf' b'TI'\nENOENT\nmaximum recursion depth exceeded\n"
+	);
+}

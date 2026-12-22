@@ -84,10 +84,15 @@ TI adapted. We build a current MicroPython for its fixes and set it back to that
 | `input`, `print` | Python functions in the boot code that talk to the host; `print(..., file=obj)` works | The Shell owns the screen                                                                             |
 
 **Modules.** Built in: `math`, `cmath`, `random`, `time` (wrapped, see below), `sys`, `gc`, `array`,
-`collections`, `micropython` and `builtins`. Bundled (Python, in `python/`): the `ti_*` modules and `time`. Removed:
-`os`, `io`, `open`, `execfile`, `vfs`, `json`, `re`, `struct`, `binascii`, `hashlib`, `heapq`, `select`, `socket`,
-`ssl`, `ffi`, `termios`, `_thread`, `machine`, `uctypes`, `marshal`, `errno`, `platform`, `deflate`, `framebuf`,
-`asyncio`, `btree`, `websocket`, `cryptolib`, `help()`, and the native emitters (`@micropython.native`, `viper`).
+`collections`, `re`, `heapq`, `binascii`, `errno`, `hashlib` (`sha256`), `micropython` and `builtins`. Bundled (Python,
+in `python/`): the `ti_*` modules and `time`. Removed: `os`, `io`, `open`, `execfile`, `vfs`, `json`, `struct`,
+`select`, `socket`, `ssl`, `ffi`, `termios`, `_thread`, `machine`, `uctypes` (TI has it as `ctypes`), `marshal`,
+`platform`, `deflate`, `framebuf`, `asyncio`, `btree`, `websocket`, `cryptolib`, `help()`, and the native emitters
+(`@micropython.native`, `viper`).
+
+- `re`, `heapq`, `binascii`, `errno` and `hashlib` have the functions that TI 6.3 lists, and `re.sub`. They compute
+  only: they open nothing and reach no memory outside the heap.
+- `ctypes` stays out: it reads and writes any address of the process.
 
 - `sys` keeps `argv`, `byteorder`, `exc_info`, `exit`, `implementation`, `maxsize`, `modules`, `path` (always
   `['']`), `platform`, `print_exception`, `version` and `version_info`. It has no std streams, `executable` or
