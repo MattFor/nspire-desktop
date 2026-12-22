@@ -2316,6 +2316,24 @@ fn stored_numbers_answer_as_typed_ones() {
 	);
 }
 
+/// An element of a list without a value keeps its index.
+#[test]
+fn elements_of_unknown_lists() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("a[1]+1", "a[1]+1"),
+			("a[k]", "a[k]"),
+			("a[2*k+1]", "a[2*k+1]"),
+			("m[1,2]+m[2,1]", "m[2,1]+m[1,2]"),
+			("solve(a[1]*x=2,x)", "x=2/(a[1])"),
+			("when(a[1]=2,1,0)", "piecewise(1,a[1]=2,0,a[1]≠2)"),
+			("a:={5,7}", "{5,7}"),
+			("a[1]+1", "6"),
+		],
+	);
+}
+
 /// solve and zeros give real solutions in every complex format; cSolve gives the others.
 #[test]
 fn solve_is_real_in_every_complex_format() {

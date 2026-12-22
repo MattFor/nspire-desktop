@@ -378,14 +378,16 @@ impl Back<'_> {
 				_ => return Err(odd(name)),
 			},
 			"at" => {
-				let (base, index) = two()?;
+				let [base, index] = args else {
+					return Err(odd(name));
+				};
 				let indices = match index {
-					MathNode::List(items) => items,
-					other => vec![other],
+					Tree::Vec(_, items) => items.as_slice(),
+					one => std::slice::from_ref(one),
 				};
 				MathNode::Index {
-					base: Box::new(base),
-					indices,
+					base: Box::new(conv(base)?),
+					indices: indices.iter().map(|i| conv(&one_more(i))).collect::<Result<_, _>>()?,
 				}
 			}
 			"sin" | "cos" | "tan" | "sec" | "csc" | "sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "ln" => {
@@ -1158,6 +1160,27 @@ fn leading_sum(n: &MathNode) -> bool {
 			..
 		}
 	)
+}
+
+/// Giac counts elements from 0, TI from 1.
+fn one_more(index: &Tree) -> Tree {
+	let mut terms = match index {
+		Tree::Op(o, terms) if o == "+" => terms.clone(),
+		t => vec![t.clone()],
+	};
+	let number = terms.iter().position(|t| matches!(t, Tree::Int(_)));
+	let more: BigInt = match number.map(|i| terms.remove(i)) {
+		Some(Tree::Int(v)) => v + 1,
+		_ => 1.into(),
+	};
+	if !more.is_zero() || terms.is_empty() {
+		terms.push(Tree::Int(more));
+	}
+	if terms.len() == 1 {
+		terms.remove(0)
+	} else {
+		Tree::Op("+".into(), terms)
+	}
 }
 
 /// The form of a result that TI factors: a sum that leads with a minus is negated as a whole (`-(x-y)`), and
