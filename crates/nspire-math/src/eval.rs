@@ -1129,7 +1129,10 @@ impl Evaluator<'_> {
 				))
 			}
 			"isprime" => map1(one()?, &|x| {
-				let n = int_of(&x)?;
+				let Ok(n) = int_of(&x) else {
+					x.as_num()?;
+					return Ok(Value::Bool(false));
+				};
 				Ok(Value::Bool(if n.is_positive() {
 					is_prime(&n).ok_or(CAS)?
 				} else {
@@ -2720,6 +2723,8 @@ mod tests {
 		ok("5>3 xor 3>5", "true");
 		ok("13%", "13/100");
 		ok("isPrime(5)", "true");
+		ok("isPrime(2.5)", "false");
+		ok("isPrime(1/3)", "false");
 		// A prime next to 2^64, a strong pseudoprime to the first nine primes, a product of two primes.
 		ok("dim(seq(k,k,1,10000))", "10000");
 		ok("dim(newList(3000))", "3000");

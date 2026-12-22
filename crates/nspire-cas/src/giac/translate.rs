@@ -721,18 +721,8 @@ impl<'a> Translator<'a> {
 			"expand" if n == 1 => format!("ifte(rq__({0}),ea__({0}),expand({0}))", a[0]),
 			// A matrix gives the maximum (minimum) of each column.
 			"max" | "min" if n == 1 => format!("mx__({},{})", a[0], u8::from(lower == "min")),
-			// Two lists pair up element by element.
-			"gcd" | "lcm" if matches!(args, [MathNode::List(x), MathNode::List(y)] if x.len() == y.len()) => {
-				let (MathNode::List(x), MathNode::List(y)) = (&args[0], &args[1]) else {
-					return Err(CasError::ti(40));
-				};
-				let parts = x
-					.iter()
-					.zip(y)
-					.map(|(p, q)| Ok(format!("abs({lower}({},{}))", self.expr(p)?, self.expr(q)?)))
-					.collect::<Result<Vec<_>, CasError>>()?;
-				format!("{{{}}}", parts.join(","))
-			}
+			// TI takes numbers only: gcd(x,2) stays. Two lists pair up element by element.
+			"gcd" | "lcm" if n == 2 => format!("gc__({},{all})", u8::from(lower == "lcm")),
 			"mean" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop" if n == 2 => {
 				let kind = match lower.as_str() {
 					"mean" => 0,
@@ -814,7 +804,7 @@ impl<'a> Translator<'a> {
 			"ceiling" => one("ce__")?,
 			"ipart" => one("ip__")?,
 			"fpart" => format!("fPart(nw__({}))", one("")?),
-			"isprime" => format!("isprime(nw__({}))", one("")?),
+			"isprime" => one("pm__")?,
 			"intdiv" => format!("ip__(({})/({}))", arg(0)?, arg(1)?),
 			"mod" => {
 				let (x, y) = (arg(0)?, arg(1)?);
@@ -926,6 +916,23 @@ impl<'a> Translator<'a> {
 			},
 			"mat\u{25B6}list" => format!("flatten({all})"),
 			"exp\u{25B6}list" => format!("exp2list({all})"),
+			// Giac wants whole steps between whole bounds: seq(k,k,√(2),4) counts its steps.
+			"seq"
+				if (4..=5).contains(&n)
+					&& args[2..].iter().any(|b| small_int(b).is_none())
+					&& !args[2..].iter().any(has_symbol)
+					&& matches!(args[1], MathNode::Symbol(_)) =>
+			{
+				let MathNode::Symbol(k) = &args[1] else {
+					return Err(CasError::ti(140));
+				};
+				let step = args.get(4).cloned().unwrap_or(MathNode::int(1));
+				let steps = MathNode::binary(BinaryOp::Mul, args[1].clone(), step.clone());
+				let at = MathNode::binary(BinaryOp::Add, args[2].clone(), steps);
+				let body = self.expr(&crate::engine::substitute(&args[0], k, &at))?;
+				let step = self.expr(&step)?;
+				format!("seq({body},{},0,fl__((({})-({}))/({step})))", a[1], a[3], a[2])
+			}
 			"seq" => format!("seq({all})"),
 			"sum" | "product" if n == 3 || n == 2 => {
 				let l = arg(0)?;

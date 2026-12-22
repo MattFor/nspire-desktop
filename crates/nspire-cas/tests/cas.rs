@@ -2350,6 +2350,55 @@ fn exact_numbers_that_are_equal() {
 	);
 }
 
+/// Commands with roots, logarithms and powers of ℯ.
+#[test]
+fn commands_with_irrational_numbers() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("ln(4)", "2*ln(2)"),
+			("ln(4/9)", "2*ln(2/3)"),
+			("solve(@e^x=4,x)", "x=2*ln(2)"),
+			("@e^(2*ln(3))", "9"),
+			("@e^(ln(2)/2)", "√(2)"),
+			("@e^(x*ln(2))", "2^x"),
+			("@e^(ln(2)/3+x)", "2^(1/3)*@e^x"),
+			("@e^(2*ln(x))", "x^2"),
+			("log(12,2)", "log(12,2)"),
+			("log(√(2),2)", "1/2"),
+			("gcd(√(2),2)", "gcd(√(2),2)"),
+			("gcd(x,2)", "gcd(x,2)"),
+			("gcd(√(2)*√(18),4)", "2"),
+			("gcd({6,8},{4,12})", "{2,4}"),
+			("gcd({x,8},{4})", "Error: Dimension mismatch"),
+			("lcm(1/2,1/3)", "1"),
+			("isPrime(2.5)", "false"),
+			("isPrime(√(2))", "Error: Domain error"),
+			("isPrime(x)", "isPrime(x)"),
+			("sign(√(2)-1)", "1"),
+			("sign({√(2),−2,1.5})", "{1,−1,1.}"),
+			("seq(k,k,1,√(10))", "{1,2,3}"),
+			("seq(k,k,√(2),4)", "{√(2),√(2)+1,√(2)+2}"),
+			("seq(k,k,1/2,3)", "{1/2,3/2,5/2}"),
+			("Σ(√(2)^k,k,0,∞)", "∞"),
+			("Σ(1/k,k,1,∞)", "Σ(1/k,k,1,∞)"),
+			("Σ((1/2)^k,k,0,∞)", "2"),
+			("nSolve(t^2=4,t)", "2."),
+			("nSolve(t^2=4,t)|t<0", "−2."),
+			("nSolve(cos(t)=0,t)", "1.5708"),
+			("nSolve(t^4-5*t^2+4=0,t)", "1."),
+			("nSolve(t^3-t=0,t)", "0."),
+			("nSolve(1/(t-1)=2,t)", "1.5"),
+			("nSolve(t^2-t-6=0,t)", "−2."),
+			("sortA({3,1,2})", "Error: Argument must be a variable name."),
+			("randSeed(5)", "Done"),
+			("b:={3,1,2}", "{3,1,2}"),
+			("sortA(b)", "Done"),
+			("b", "{1,2,3}"),
+		],
+	);
+}
+
 /// A name with a number in it gives the answer of the number typed in.
 #[test]
 fn stored_numbers_answer_as_typed_ones() {

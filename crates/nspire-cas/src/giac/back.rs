@@ -369,6 +369,7 @@ impl Back<'_> {
 				[Tree::Ident(f), rest] => {
 					let f = demangle(f).ok_or_else(|| odd(f))?;
 					let f = f.trim_end_matches(crate::engine::HELD);
+					let f = if f == "isprime" { "isPrime" } else { f };
 					let args = match rest {
 						Tree::Vec(1, items) => items.iter().map(conv).collect::<Result<_, _>>()?,
 						other => vec![conv(other)?],

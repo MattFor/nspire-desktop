@@ -231,17 +231,31 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		"sign" => {
 			// TI's sign(0) is ±1; everything else is Giac's.
 			let [a] = args else { return Ok(None) };
-			let Ok(v) = host.concrete(a) else { return Ok(None) };
+			// √(2)-1 is exact, though its value here is a decimal. Worked out once: rand() gives a new number each time.
+			let Ok(written) = host.evaluate(a) else { return Ok(None) };
+			let Ok(v) = host.concrete(&written) else {
+				return Ok(None);
+			};
+			if let MathNode::List(items) = &written
+				&& crate::engine::contains_float(&written)
+				&& items.len() > 1
+			{
+				let each = items.iter().map(|i| {
+					let sign = function(host, lower, std::slice::from_ref(i))?;
+					Ok(sign.unwrap_or_else(|| MathNode::call("sign", vec![i.clone()])))
+				});
+				return Ok(Some(MathNode::List(each.collect::<Result<_, CasError>>()?)));
+			}
+			let decimal = crate::engine::contains_float(&written);
 			Ok(map_values(&v, &mut |x| match x {
 				Value::Number(Num::Exact(r)) if r.is_zero() => {
 					Some(MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1)))
 				}
 				Value::Number(n) => {
 					let f = n.to_f64();
-					let approx = matches!(n, Num::Approx(_));
 					Some(if f == 0.0 {
 						MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1))
-					} else if approx {
+					} else if decimal {
 						float(f.signum())
 					} else if f > 0.0 {
 						MathNode::int(1)

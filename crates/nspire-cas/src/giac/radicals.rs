@@ -637,7 +637,70 @@ fn sum(args: &[Tree], group: bool) -> Tree {
 	}
 }
 
-/// TI writes ln(8) as 3*ln(2), ln(4/9) as 2*ln(2/3).
+/// Logarithms and powers of ℯ as TI writes them: ln(8) is 3*ln(2), ℯ^(ln(2)/3+x) is 2^(1/3)*ℯ^x.
+pub(crate) fn logarithms(t: &Tree) -> Tree {
+	match t {
+		Tree::Complex(a, b) => Tree::Complex(Box::new(logarithms(a)), Box::new(logarithms(b))),
+		Tree::Vec(k, items) => Tree::Vec(*k, items.iter().map(logarithms).collect()),
+		Tree::Op(o, args) => {
+			let args: Vec<Tree> = args.iter().map(logarithms).collect();
+			let new = match (o.as_str(), args.as_slice()) {
+				("ln", _) => logarithm(&args),
+				("exp", [exponent]) => exponential(exponent),
+				_ => None,
+			};
+			new.unwrap_or_else(|| op(o, args))
+		}
+		t => t.clone(),
+	}
+}
+
+/// `ℯ^(c*ln(q))` is `q^c`: for a rational `c` in each term of a sum, for any `c` when there is one term.
+fn exponential(exponent: &Tree) -> Option<Tree> {
+	let terms = match exponent {
+		Tree::Op(o, terms) if o == "+" && terms.len() > 1 => terms.as_slice(),
+		t => std::slice::from_ref(t),
+	};
+	let (mut factors, mut rest) = (Vec::new(), Vec::new());
+	for t in terms {
+		let mut p = Product::new();
+		p.factor(t, 1);
+		let base = p
+			.rest
+			.iter()
+			.position(|t| matches!(t, Tree::Op(o, q) if o == "ln" && q.len() == 1));
+		let Some(Tree::Op(_, mut q)) = base.map(|i| p.rest.remove(i)) else {
+			rest.push(t.clone());
+			continue;
+		};
+		let q = q.remove(0);
+		let number = matches!(&q, Tree::Int(_) | Tree::Rat(..));
+		let rational = p.rest.is_empty() && p.sums.is_empty() && p.number.0.is_empty();
+		let whole = Some(p.number.1.to_integer()).filter(|c| rational && p.number.1 == BigRational::from(c.clone()));
+		if let Some(value) = whole.as_ref().and_then(|c| power_of(&self::number(&q)?, c.to_i128()?)) {
+			factors.push(written(&value));
+		} else if whole.is_some() || number && (rational || terms.len() == 1) {
+			factors.push(op("^", vec![q, p.tree()]));
+		} else {
+			rest.push(t.clone());
+		}
+	}
+	if factors.is_empty() {
+		return None;
+	}
+	match rest.len() {
+		0 => {}
+		1 => factors.push(op("exp", rest)),
+		_ => factors.push(op("exp", vec![op("+", rest)])),
+	}
+	Some(if factors.len() == 1 {
+		factors.remove(0)
+	} else {
+		op("*", factors)
+	})
+}
+
+/// `ln(8)` is `3*ln(2)`, `ln(4/9)` is `2*ln(2/3)`.
 fn logarithm(args: &[Tree]) -> Option<Tree> {
 	let one = BigInt::from(1);
 	let (n, d) = match args {
@@ -684,7 +747,6 @@ pub(crate) fn simplified(t: &Tree, group: bool) -> Tree {
 			let t = op(o, args);
 			let Tree::Op(o, args) = &t else { return t };
 			match o.as_str() {
-				"ln" => logarithm(args).unwrap_or(t),
 				// `+infinity` is one argument.
 				"+" if args.len() > 1 => sum(args, group),
 				"*" | "/" | "inv" | "-" | "^" | "sqrt" | "NTHROOT" => {

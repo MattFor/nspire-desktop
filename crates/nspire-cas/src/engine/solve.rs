@@ -4,6 +4,61 @@
 use super::*;
 
 impl GiacCas {
+	/// The root of `eq` next to 0, the positive one of two, up to the root that the engine found: its search starts by
+	/// chance, TI's nSolve at 0.
+	pub(super) fn root_next_to_zero(&self, eq: &MathNode, x: &str, found: f64, s: &DisplaySettings) -> Option<f64> {
+		const STEPS: u32 = 200;
+		let f = match eq {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} => MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
+			f => f.clone(),
+		};
+		let mut approx = *s;
+		approx.calculation = CalculationMode::Approximate;
+		let at = |t: f64| match evaluate(&substitute(&f, x, &commands::float(t)), &self.env(), &approx) {
+			Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
+			_ => None,
+		};
+		let start = std::time::Instant::now();
+		let middle = at(0.0)?;
+		if middle == 0.0 {
+			return Some(0.0);
+		}
+		// A little further than the root, for the one on the other side.
+		let width = found.abs() * 1.001 / f64::from(STEPS);
+		let mut before = [Some(middle); 2];
+		for i in 1..=STEPS {
+			for (side, before) in [width, -width].into_iter().zip(&mut before) {
+				let (mut low, mut high) = (side * f64::from(i - 1), side * f64::from(i));
+				let now = at(high);
+				if now == Some(0.0) {
+					return Some(high);
+				}
+				if let (Some(a), Some(b)) = (*before, now)
+					&& a != 0.0
+					&& (a < 0.0) != (b < 0.0)
+				{
+					for _ in 0..60 {
+						let m = f64::midpoint(low, high);
+						if (at(m)? < 0.0) == (a < 0.0) { low = m } else { high = m }
+					}
+					// Not a pole.
+					if at(high)?.abs() <= 1e-6 * (a.abs() + b.abs()) {
+						return Some(high);
+					}
+				}
+				*before = now;
+			}
+			if start.elapsed() > Duration::from_millis(300) {
+				return None;
+			}
+		}
+		None
+	}
+
 	/// An equation with a decimal, or any equation in Approximate mode: solved with each decimal as a fraction, then
 	/// the values become decimals; the commands for polynomials work the same way. The engine's own approximate
 	/// search loses roots and keeps values outside the domain, and it drops a coefficient that is small beside the

@@ -18,7 +18,7 @@ use crate::error::CasError;
 use crate::giac::back::{Back, common_root, factored, has_imaginary};
 use crate::giac::conditions::{negated, undecided, without_point};
 use crate::giac::process::{BreakHandle, Failure, GiacProcess, Reply, locate_giac};
-use crate::giac::radicals::{signs_out, simplified, split_roots};
+use crate::giac::radicals::{logarithms, signs_out, simplified, split_roots};
 use crate::giac::translate::{Translator, mangle};
 use crate::giac::tree::{Tree, parse_tree};
 use crate::{Cas, Definition, Outcome};
@@ -29,6 +29,7 @@ use nspire_math::format::{
 use nspire_math::random::Random;
 use nspire_math::{BinaryOp, Constant, MathNode, PRODUCT, PostfixOp, PrefixOp, SUM};
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -345,6 +346,9 @@ impl GiacCas {
 				rhs,
 			} => self.assign(lhs, rhs, s),
 			MathNode::Command { name, args } => self.command(name, args, s),
+			MathNode::Call { name, args } if ["randseed", "sorta", "sortd"].contains(&name.to_lowercase().as_str()) => {
+				self.command(name, args, s)
+			}
 			_ => self.current(n, s),
 		}
 	}
@@ -1679,6 +1683,7 @@ impl GiacCas {
 		// expand(u) and propFrac keep like terms apart; expand(u,x) collects the powers of x.
 		let apart = matches!((top.as_deref(), n), (Some("expand"), MathNode::Call { args, .. }) if args.len() == 1);
 		let tree = if self.points.is_some() { undecided(tree) } else { tree };
+		let tree = if log_base.is_none() { logarithms(&tree) } else { tree };
 		let mut tree = simplified(&tree, !apart && top.as_deref() != Some("propfrac"));
 		if top.as_deref() == Some("expand") {
 			tree = split_roots(&tree);
@@ -1963,20 +1968,47 @@ impl GiacCas {
 				};
 				if let Some(keys) = rows.iter().map(key).collect::<Option<Vec<_>>>() {
 					let mut keyed: Vec<_> = keys.into_iter().zip(rows).collect();
-					keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+					keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
 					rows = keyed.into_iter().map(|(_, r)| r).collect();
 				}
 				rows.reverse();
 			}
 			result = MathNode::Matrix(rows);
 		}
-		// nSolve gives one number, or TI's message when the search finds none.
+		// nSolve gives one number, the one next to 0, or TI's message when the search finds none.
 		if top.as_deref() == Some("nsolve") {
 			result = match result {
-				MathNode::List(items) if !items.is_empty() => items[0].clone(),
+				MathNode::List(items) if !items.is_empty() => {
+					let size = |i: &MathNode| value_of(i, s).map_or((f64::INFINITY, false), |v| (v.abs(), v < 0.0));
+					let first = items
+						.iter()
+						.min_by(|a, b| size(a).partial_cmp(&size(b)).unwrap_or(Ordering::Equal));
+					first.unwrap_or(&items[0]).clone()
+				}
 				MathNode::List(_) | MathNode::Constant(Constant::Undef) => MathNode::Str("No solution found".into()),
 				other => other,
 			};
+			if let MathNode::Call { args, .. } = n
+				&& let [eq, MathNode::Symbol(x)] = args.as_slice()
+				&& let Some(found) = value_of(&result, s)
+				&& let Some(root) = self.root_next_to_zero(eq, x, found, s)
+			{
+				result = commands::float(root);
+			}
+		}
+		// Σ(2^k,k,0,∞) is ∞: the engine says undef for every sum that does not converge.
+		if result == MathNode::Constant(Constant::Undef)
+			&& let MathNode::Call { name, args } = n
+			&& [nspire_math::SUM, "σ", "sumseq"].contains(&name.to_lowercase().as_str())
+			&& let [f, k, _, high @ MathNode::Constant(Constant::Infinity)] = args.as_slice()
+		{
+			let limit = self.symbolic(&MathNode::call("limit", vec![f.clone(), k.clone(), high.clone()]), s);
+			let below = MathNode::negate(high.clone());
+			return Ok(match limit {
+				Ok(l) if l == *high || value_of(&l, s).is_some_and(|v| v > 0.0) => high.clone(),
+				Ok(l) if l == below || value_of(&l, s).is_some_and(|v| v < 0.0) => below,
+				_ => n.clone(),
+			});
 		}
 		// TI leaves taylor() unevaluated when the expansion is not a polynomial (√x, 1/x terms).
 		if top.as_deref() == Some("taylor")
@@ -5392,6 +5424,8 @@ fn giac_error(message: &str) -> CasError {
 		});
 	} else if m.contains("recursion") {
 		860
+	} else if m.contains("domain__") {
+		260
 	} else {
 		40
 	};
