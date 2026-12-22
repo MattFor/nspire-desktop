@@ -632,8 +632,14 @@ fn regressions_over_years_keep_their_digits() {
 			("{stat.b,stat.c,stat.RegEqn(10)}", "{0.036751,394.679,308.956}"),
 			("Logistic xs,ys", "Done"),
 			("{stat.b,stat.c,stat.RegEqn(2010)}", "{0.036751,394.679,308.956}"),
-			// a is ℯ^802, 0 for the falling one.
-			("Logistic xs,approx(100/(1+@e^(−0.4*(xs-2005))))", "Error: Overflow"),
+			// a is ℯ^802, 0 for the falling one: the curve has its values all the same.
+			("Logistic xs,approx(100/(1+@e^(−0.4*(xs-2005))))", "Done"),
+			("{stat.b,stat.c,stat.RegEqn(2005)}", "{0.4,100.,50.}"),
+			("stat.results[3]", "[\"a\",\"2.01453\u{F000}348\"]"),
+			("sum(abs(stat.resid))<10^(−9)", "true"),
+			("stat.a", "Error: Overflow"),
+			("Logistic xs-4000,approx(100/(1+@e^(−0.4*(xs-2005))))", "Done"),
+			("stat.RegEqn(−1995)", "50."),
 			("ExpReg xs,approx(@e^(0.4*(xs-2005)))", "Error: Overflow"),
 		],
 	);

@@ -446,12 +446,16 @@ pub fn sin_fit(points: &[Point], period: Option<f64>) -> Option<[f64; 4]> {
 /// `y = c/(1+a·ℯ^(−b·x))` (Logistic), with `+d` when `with_d` (LogisticD): a start from the linearized fit
 /// `ln(c/y−1) = ln(a)−b·x` over a scan of `c`, refined by Levenberg-Marquardt; LogisticD starts from Logistic's fit.
 pub fn logistic_fit(points: &[Point], with_d: bool) -> Option<Vec<f64>> {
-	// The search runs from the first x: with years, a is near ℯ^(2000*b) and no step moves it.
-	let first = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-	let moved: Vec<Point> = points.iter().map(|p| Point { x: p.x - first, ..*p }).collect();
-	let mut fit = logistic_search(&moved, with_d)?;
+	let (first, mut fit) = logistic_from_first(points, with_d)?;
 	fit[0] *= (fit[1] * first).exp();
 	Some(fit)
+}
+
+/// The first x and the fit for the distance from it: with years, a is near ℯ^(2000*b) and no step moves it.
+fn logistic_from_first(points: &[Point], with_d: bool) -> Option<(f64, Vec<f64>)> {
+	let first = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+	let moved: Vec<Point> = points.iter().map(|p| Point { x: p.x - first, ..*p }).collect();
+	logistic_search(&moved, with_d).map(|fit| (first, fit))
 }
 
 fn logistic_search(points: &[Point], with_d: bool) -> Option<Vec<f64>> {
@@ -995,14 +999,23 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 		}
 		"logistic" | "logisticd" => {
 			let with_d = lower == "logisticd";
-			let p = logistic_fit(&pts, with_d).ok_or_else(fail)?;
-			let (a, b, c, d) = (held(p[0])?, p[1], p[2], p.get(3).copied().unwrap_or(0.0));
-			let decay = MathNode::binary(
-				BinaryOp::Pow,
-				MathNode::Constant(Constant::E),
-				MathNode::negate(mul(var(b), x.clone())),
-			);
-			let curve = MathNode::binary(BinaryOp::Div, var(c), add(MathNode::int(1), mul(var(a), decay)));
+			let (first, p) = logistic_from_first(&pts, with_d).ok_or_else(fail)?;
+			let (near, b, c, d) = (p[0], p[1], p[2], p.get(3).copied().unwrap_or(0.0));
+			let e_to = |n| MathNode::binary(BinaryOp::Pow, MathNode::Constant(Constant::E), n);
+			let bx = mul(var(b), x.clone());
+			let (a, ln_a) = (near * (b * first).exp(), near.abs().ln() + b * first);
+			// A steep curve over years has a=ℯ^802, past the range of a double: ℯ^(802-b*x) has a value at each year.
+			let past = !a.is_normal();
+			if past && !ln_a.is_finite() {
+				return Err(CasError::ti(830));
+			}
+			let signed = |n| if near < 0.0 { MathNode::negate(n) } else { n };
+			let decay = if past {
+				signed(e_to(MathNode::binary(BinaryOp::Sub, var(ln_a), bx)))
+			} else {
+				mul(var(a), e_to(MathNode::negate(bx)))
+			};
+			let curve = MathNode::binary(BinaryOp::Div, var(c), add(MathNode::int(1), decay));
 			let e = nspire_math::chars::EULER;
 			if with_d {
 				r = Report::new("Logistic Regression (d\u{2260}0)");
@@ -1011,13 +1024,24 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 				r = Report::new("Logistic Regression (d=0)");
 				r.equation(curve, &format!("c/(1+a*{e}^(-b*x))"));
 			}
-			for (name, v) in [("a", a), ("b", b), ("c", c), ("d", d)]
+			if past {
+				// shortcut: `stat.a` is ℯ^802.4 and its value is Overflow, `stat.results` has it as a text; a number of
+				// TI's range needs an own type.
+				r.hidden("a", signed(e_to(var(ln_a))));
+				let power = (ln_a / std::f64::consts::LN_10).floor();
+				let digits = near.signum() * (ln_a - power * std::f64::consts::LN_10).exp();
+				let text = format!("{digits:.5}{}{power}", nspire_math::chars::EE).replace('-', "\u{2212}");
+				r.rows.push((Some("a".into()), None, MathNode::Str(text)));
+			} else {
+				r.num("a", "a", a);
+			}
+			for (name, v) in [("b", b), ("c", c), ("d", d)]
 				.into_iter()
-				.take(if with_d { 4 } else { 3 })
+				.take(if with_d { 3 } else { 2 })
 			{
 				r.num(name, name, v);
 			}
-			predict = Box::new(move |t| c / (1.0 + a * (-b * t).exp()) + d);
+			predict = Box::new(move |t| c / (1.0 + near * (-b * (t - first)).exp()) + d);
 		}
 		_ => return Err(CasError::ti(410)),
 	}
