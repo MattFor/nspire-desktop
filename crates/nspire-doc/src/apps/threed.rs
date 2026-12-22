@@ -5,7 +5,7 @@ use super::graphs::{
 	COLOURS, by_id, child_mut, free_ids, id_of, object_mut, objs, objs_mut, parents, parse_number, set_sym_colour,
 	set_text, stored_bodies, ti_number,
 };
-use super::{AppKind, PALETTE, geometry, set_child_text};
+use super::{AppKind, PALETTE, geometry, redefine_function, set_child_text};
 use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
@@ -708,6 +708,70 @@ fn set_ranges(at: &mut Element, ns: &Ns, ranges: &[[f64; 2]; 2]) {
 	}
 }
 
+/// The text of a graph's label after TI's six format numbers: `z1(x,y)=x+y`, or a system of three functions.
+fn label_chrs(names: &[String], params: &str, bodies: &[(MathNode, String)]) -> String {
+	let rows = names.iter().zip(bodies);
+	let rows: Vec<_> = rows
+		.map(|(n, (body, _))| format!("{n}({params})={}", nspire_math::to_linear(body)))
+		.collect();
+	let text = match rows.as_slice() {
+		[one] => one.clone(),
+		rows => format!("system({})", rows.join(",")),
+	};
+	format!("1 1 3 0 0 0 {text}\n")
+}
+
+/// Gives the graph `id` of the construction `objs` other functions.
+fn set_bodies(objs: &mut Element, ns: &Ns, id: u32, bodies: &[(MathNode, String)], chrs: &str) {
+	let mut parts = object_mut(objs, ns, id).map(|g| parents(g, ns)).unwrap_or_default();
+	if let (3, [system]) = (bodies.len(), parts.as_slice()) {
+		parts = object_mut(objs, ns, *system)
+			.map(|s| parents(s, ns))
+			.unwrap_or_default();
+	}
+	for (part, (_, stored)) in parts.iter().zip(bodies) {
+		if let Some(e) = object_mut(objs, ns, *part) {
+			set_text(e, ns, "expr", stored);
+			set_text(e, ns, "relv", stored);
+		}
+	}
+	let label = objs
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.find(|l| ns.is(l, "label") && parents(l, ns) == [id]);
+	if let Some(l) = label {
+		set_text(l, ns, "chrs", chrs);
+	}
+}
+
+/// Gives the 3D graph of the page `w` that draws the function `var` its new expression. A function with other
+/// parameters stays as it is on the page.
+pub(crate) fn redefine(w: &mut Element, ns: &Ns, var: &Variable) -> Result<(), Error> {
+	let params = var.params.as_deref().unwrap_or_default();
+	if var.kind != VarKind::Function || !["x,y", "t,u"].contains(&params) {
+		return Ok(());
+	}
+	for g in view_3d(w).map(|v| v.graphs).unwrap_or_default() {
+		let (of, mut exprs) = match g.body {
+			Body3d::Function(expr) => ("x,y", vec![expr]),
+			Body3d::Parametric { exprs, .. } => ("t,u", exprs.to_vec()),
+		};
+		let names = names_of(&g.name).unwrap_or_default();
+		let at = names.iter().position(|n| sym::same_name(n, &var.name));
+		let Some(expr) = at.filter(|_| of == params).and_then(|k| exprs.get_mut(k)) else {
+			continue;
+		};
+		expr.clone_from(&var.value);
+		let nodes: Result<Vec<_>, _> = exprs.iter().map(|e| nspire_math::parse(e)).collect();
+		if let Some(bodies) = nodes.ok().and_then(|n| stored_bodies(n).ok()) {
+			let chrs = label_chrs(&names, params, &bodies);
+			set_bodies(objs_mut(w, ns)?, ns, g.id, &bodies, &chrs);
+		}
+	}
+	Ok(())
+}
+
 /// Writes the graph `name`, new or in place, and its variables; `ranges` for a parametric one.
 fn set_graph(
 	root: &mut Element,
@@ -726,40 +790,15 @@ fn set_graph(
 	}
 	let params = if ranges.is_some() { "t,u" } else { "x,y" };
 	let bodies = stored_bodies(exprs)?;
-	let linear: Vec<String> = bodies.iter().map(|b| nspire_math::to_linear(&b.0)).collect();
-	let rows = names.iter().zip(&linear).map(|(n, b)| format!("{n}({params})={b}"));
-	let text = match rows.collect::<Vec<_>>().as_slice() {
-		[one] => one.clone(),
-		rows => format!("system({})", rows.join(",")),
-	};
-	let chrs = format!("1 1 3 0 0 0 {text}\n");
+	let chrs = label_chrs(&names, params, &bodies);
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let view = view_3d(w).ok_or_else(|| structure("the page has no 3D view"))?;
 	let objs = objs_mut(w, ns)?;
 	let wire = if let Some(g) = view.graphs.iter().find(|g| sym::same_name(&g.name, name)) {
-		let mut parts = object_mut(objs, ns, g.id).map(|g| parents(g, ns)).unwrap_or_default();
-		if let (Some(_), [system]) = (ranges, parts.as_slice()) {
-			parts = object_mut(objs, ns, *system)
-				.map(|s| parents(s, ns))
-				.unwrap_or_default();
-		}
-		for (id, (_, stored)) in parts.iter().zip(&bodies) {
-			if let Some(e) = object_mut(objs, ns, *id) {
-				set_text(e, ns, "expr", stored);
-				set_text(e, ns, "relv", stored);
-			}
-		}
+		set_bodies(objs, ns, g.id, &bodies, &chrs);
 		let at = object_mut(objs, ns, g.id).and_then(|g| child_mut(g, ns, "graph3dp_e"));
 		if let (Some(at), Some(ranges)) = (at, &ranges) {
 			set_ranges(at, ns, ranges);
-		}
-		let label = objs
-			.children
-			.iter_mut()
-			.filter_map(Node::as_element_mut)
-			.find(|l| ns.is(l, "label") && parents(l, ns) == [g.id]);
-		if let Some(l) = label {
-			set_text(l, ns, "chrs", &chrs);
 		}
 		g.look.wire
 	} else {
@@ -863,11 +902,12 @@ fn set_graph(
 		}
 		Look3d::NEW.wire
 	};
-	for (name, body) in names.iter().zip(&linear) {
-		let mut v = Variable::new(name, VarKind::Function, body);
+	for (name, (body, _)) in names.iter().zip(&bodies) {
+		let mut v = Variable::new(name, VarKind::Function, &nspire_math::to_linear(body));
 		v.params = Some(params.into());
 		sym::set(root, &v)?;
 		set_sym_colour(root, name, wire);
+		redefine_function(root, &v)?;
 	}
 	Ok(())
 }

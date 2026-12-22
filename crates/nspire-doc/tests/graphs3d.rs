@@ -317,6 +317,72 @@ fn every_palette_colour_reads_back() {
 }
 
 #[test]
+fn a_changed_function_changes_on_every_page() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let at = PageId { problem: 0, page: 1 };
+	doc.apply(Edit::AddPage {
+		at,
+		app: Some(NewApp::Graphs),
+	})
+	.expect("adds");
+	let math = |e: &str| nspire_math::parse(e).expect("parses");
+	let parametric = |exprs: [&str; 3]| Edit3d::SetParametric {
+		name: "xp1".into(),
+		exprs: Box::new(exprs.map(math)),
+		ranges: [[0.0, 1.0]; 2],
+	};
+	let there = PaneId { page: 1, ..PANE };
+	for pane in [PANE, there] {
+		let edit = Edit3d::SetFunction {
+			name: "z1".into(),
+			expr: math("x"),
+		};
+		doc.apply(Edit::Graphs3d { pane, edit }).expect("defines");
+		let edit = parametric(["t", "u", "1"]);
+		doc.apply(Edit::Graphs3d { pane, edit }).expect("defines");
+	}
+	let start = xml(&doc);
+	let bodies = |doc: &Document| -> Vec<Body3d> {
+		let pane = doc.pane(there).expect("pane");
+		let view = view_3d(pane.element()).expect("a 3D view");
+		view.graphs.into_iter().map(|g| g.body).collect()
+	};
+	let drawn = |z: &str, exprs: [&str; 3]| {
+		vec![
+			Body3d::Function(z.into()),
+			Body3d::Parametric {
+				exprs: exprs.map(Into::into),
+				ranges: [[0.0, 1.0]; 2],
+			},
+		]
+	};
+	// On the first page, then as a variable; other parameters are another function.
+	edit(
+		&mut doc,
+		Edit3d::SetFunction {
+			name: "z1".into(),
+			expr: math("x+y"),
+		},
+	);
+	edit(&mut doc, parametric(["t", "u", "2"]));
+	assert_eq!(bodies(&doc), drawn("x+y", ["t", "u", "2"]));
+	assert!(xml(&doc).matches("z1(x,y)=x+y\n").count() == 2, "both labels");
+	let mut store = |name: &str, params: &str, value: &str| {
+		let mut variable = Variable::new(name, VarKind::Function, value);
+		variable.params = Some(params.into());
+		doc.apply(Edit::SetVariable { problem: 0, variable }).expect("stores");
+	};
+	store("z1", "x,y", "x*y");
+	store("yp1", "t,u", "t*u");
+	store("zp1", "a,b", "a");
+	assert_eq!(bodies(&doc), drawn("x*y", ["t", "t*u", "2"]));
+	for _ in 0..5 {
+		doc.undo().expect("undoes");
+	}
+	assert!(xml(&doc) == start);
+}
+
+#[test]
 fn a_page_reads_as_many_graphs_as_there_are_names() {
 	let mut doc = Document::new(NewApp::Graphs);
 	define(&mut doc, "z1", "x+y");

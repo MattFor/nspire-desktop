@@ -146,6 +146,18 @@ fn editor_graphs_3d(c: &Ctx) -> Result<(), String> {
 	};
 	check(v.camera() == Camera::STANDARD, || format!("{:?}", v.camera()))?;
 	c.wait("both drawn", || drawn(2))?;
+	// A function that changes elsewhere changes in the view: 100 is above the box.
+	let mut variable = Variable::new("z1", VarKind::Function, "100");
+	variable.params = Some("x,y".into());
+	t.apply(Edit::SetVariable { problem: 0, variable });
+	c.wait("z1 out of the box", || {
+		// The page is drawn anew.
+		let faces = t.space_view().map(|v| v.faces()).unwrap_or_default();
+		faces.iter().any(|f| f.0 == "z1" && f.1 == 0) && faces.iter().any(|f| f.1 > 100)
+	})?;
+	w.activate("undo");
+	let v = t.space_view().ok_or("no 3D view")?;
+	c.wait("z1 back in the box", || v.faces().iter().all(|f| f.1 > 100))?;
 
 	// Rotate turns 0.05 a press; Escape ends it and stores the turn once.
 	v.area.grab_focus();
