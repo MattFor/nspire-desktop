@@ -13,8 +13,80 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_long_entry", calculator_long_entry),
 	("calculator_left_entry", calculator_left_entry),
 	("calculator_undo_entry", calculator_undo_entry),
+	("calculator_library", calculator_library),
 	("keypad_screens", keypad_screens),
 ];
+
+/// `Define LibPub` and `Define LibPriv` on a Calculator page make a library that other documents can use; opened again,
+/// the document still knows them, and a plain `Define` makes an own function of one.
+fn calculator_library(c: &Ctx) -> Result<(), String> {
+	use nspire_math::LibraryAccess::{Private, Public};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let calculator = |t: &DocTab| {
+		t.insert_app(NewApp::Calculator);
+		c.wait("Calculator", || t.calc_view().is_some())
+	};
+	let access = |t: &DocTab| -> Result<Vec<_>, String> {
+		let doc = t.doc.borrow();
+		let vars = doc.problem(0).map_err(|e| e.to_string())?.variables();
+		Ok(vars.iter().map(|v| (v.name.clone(), v.access())).collect())
+	};
+	let is = |t: &DocTab, want: &[(&str, _)]| {
+		let have = access(t)?;
+		let want: Vec<_> = want.iter().map(|(n, a)| ((*n).to_owned(), *a)).collect();
+		check(have == want, || format!("{have:?}, not {want:?}"))
+	};
+	let dir = nspire_desktop::libraries::folder();
+	// Only inside the harness's scratch home, never a real MyLib folder.
+	check(
+		dir.starts_with(&c.h.home) && std::env::var_os("NSPIRE_GUI_CHILD").is_some(),
+		|| format!("{} is outside the scratch home", dir.display()),
+	)?;
+	let file = dir.join("zzcalclib.tns");
+	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+	let t = w.new_document();
+	calculator(&t)?;
+	calc_type(c, "Define tri(x)=3*x", false)?;
+	is(&t, &[("tri", None)])?;
+	// The same function again, now for the library.
+	calc_type(c, "Define LibPub tri(x)=3*x", false)?;
+	calc_type(c, "Define LibPriv two(x)=2*x", false)?;
+	is(&t, &[("tri", Some(Public)), ("two", Some(Private))])?;
+	calc_type(c, "1+1", false)?;
+	is(&t, &[("tri", Some(Public)), ("two", Some(Private))])?;
+	let bytes = t.doc.borrow().save().map_err(|e| e.to_string())?;
+	std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+
+	let t = w.new_document();
+	calculator(&t)?;
+	w.activate("refresh-libraries");
+	let (_, r) = calc_type(c, "zzcalclib\\tri(21)+zzcalclib\\two(1)", false)?;
+	check(r == "65", || r.clone())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+
+	w.open_computer_document(file.clone());
+	c.wait("the library opens", || w.document_titles().len() == open + 1)?;
+	let t = w.current_tab().ok_or("no document")?;
+	c.wait("its Calculator", || t.calc_view().is_some())?;
+	let (_, r) = calc_type(c, "getVarInfo()", false)?;
+	check(r.contains("LibPub") && r.contains("LibPriv"), || r.clone())?;
+	is(&t, &[("tri", Some(Public)), ("two", Some(Private))])?;
+	calc_type(c, "Define tri(x)=4*x", false)?;
+	is(&t, &[("tri", None), ("two", Some(Private))])?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+	w.activate("refresh-libraries");
+	Ok(())
+}
 
 /// A place in `w` in screen pixels, `x` px from its left edge at half its height (the window sits at 0, 0).
 fn place(c: &Ctx, w: &gtk::Widget, x: f32) -> Result<(String, String), String> {

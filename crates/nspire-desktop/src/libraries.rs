@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use nspire_cas::Definition;
 use nspire_doc::sym::{LibraryIndex, LibraryObject};
 
 static OBJECTS: Mutex<Option<Vec<LibraryObject>>> = Mutex::new(None);
@@ -28,11 +27,12 @@ pub fn objects() -> Vec<LibraryObject> {
 }
 
 /// The library objects as engine definitions.
-pub fn definitions() -> Vec<(String, Definition)> {
+pub fn definitions() -> Vec<nspire_cas::Variable> {
 	objects()
 		.iter()
 		.filter_map(|o| {
-			crate::model::doc::definition_of(&o.variable).map(|d| (nspire_math::name_key(&o.qualified_name()), d))
+			let name = nspire_math::name_key(&o.qualified_name());
+			crate::model::doc::definition_of(&o.variable).map(|d| (name, d, o.variable.access()))
 		})
 		.collect()
 }

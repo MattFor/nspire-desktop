@@ -3029,7 +3029,8 @@ is its `"esc"`. `getKey()` gets TI's desktop names from the reference guide: `"e
 `"enter"`, and a character as itself; other keys give nothing.
 
 **Libraries [TI strings].** A library object is a `LibPub` or `LibPriv` definition in problem 1 of a document in
-the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check Syntax & Store. After
+the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check Syntax & Store, or with
+`Define LibPub` or `Define LibPriv` on a Calculator page. A plain `Define` of the same name takes the access away. After
 `Tools ▸ Refresh Libraries` any document calls it as `library\name()`; only the Calculator runs programs. The app
 reads the folder on first use and again on Refresh Libraries. Objects of one library call each other unqualified:
 `numtheory\divisors(12)` is `{1,2,3,4,6,12}` (it calls `check_type_arg` and `factorsmatrix`).

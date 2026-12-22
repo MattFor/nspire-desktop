@@ -14,7 +14,6 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gdk, gio, glib};
-use nspire_cas::Cas;
 use nspire_doc::apps::{App, Calculator, CalculatorEdit, HistoryEntry};
 use nspire_doc::{Edit, PageSize, PaneId};
 use nspire_math::edit::Editor;
@@ -1230,7 +1229,7 @@ impl CalcView {
 			let result = cas
 				.call(move |c| {
 					c.set_ans(ans);
-					let before = c.definitions();
+					let before = c.variables();
 					// Break while it waited.
 					if stopped.load(Ordering::Relaxed) {
 						let r = Err(model::error_text(&nspire_cas::CasError::ti(180)));
@@ -1243,7 +1242,7 @@ impl CalcView {
 					c.set_timeout(limit);
 					let at = r.as_ref().err().and_then(|e| e.program.clone().zip(e.line));
 					let r = r.map_err(|e| model::error_text(&e.error));
-					(r, at, before, c.definitions(), io.lines)
+					(r, at, before, c.variables(), io.lines)
 				})
 				.await;
 			if let Some(s) = screen {
@@ -1307,8 +1306,8 @@ impl CalcView {
 		pane: PaneId,
 		ran: &str,
 		entry: HistoryEntry,
-		before: &[(String, nspire_cas::Definition)],
-		after: &[(String, nspire_cas::Definition)],
+		before: &[nspire_cas::Variable],
+		after: &[nspire_cas::Variable],
 	) {
 		// Focus stays where somebody went while a long entry ran.
 		let away = self.running.is_visible() && self.root.focus_child().is_none();

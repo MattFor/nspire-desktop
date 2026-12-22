@@ -596,12 +596,12 @@ async fn evaluate(
 	let call = cas.call(move |c| {
 		runs.store(true, Ordering::SeqCst);
 		let out = (!gone.load(Ordering::SeqCst)).then(|| {
-			let before = c.definitions();
+			let before = c.variables();
 			// TI: Syntax
 			let r = nspire_math::parse(&text)
 				.map_err(|_| 910)
 				.and_then(|n| nspire_basic::run_entry(c, &n, &settings, &mut io).map_err(|e| e.error.code()));
-			(r, before, c.definitions())
+			(r, before, c.variables())
 		});
 		runs.store(false, Ordering::SeqCst);
 		out

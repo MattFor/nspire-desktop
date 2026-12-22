@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, TryRecvError};
 use gtk::glib;
 use gtk::prelude::*;
-use nspire_cas::Definition;
+use nspire_cas::{GiacCas, Variable};
 use nspire_doc::PaneId;
 use nspire_doc::apps::{App, Cell, ListsEdit, Spreadsheet};
 
@@ -25,8 +25,8 @@ const LIVE: &str = "Data Capture";
 /// What the engine answers: the edits, the problem's variables before and after, and a drawn test's values.
 struct Answer {
 	result: Result<Vec<ListsEdit>, String>,
-	before: Vec<(String, Definition)>,
-	after: Vec<(String, Definition)>,
+	before: Vec<Variable>,
+	after: Vec<Variable>,
 	test: Option<(DrawnTest, Vec<String>)>,
 }
 
@@ -85,10 +85,9 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		// A statistics column stores stat., its StatN. copy and the function of Save RegEqn to in the problem, as TI
 		// does. The lists of the page go into the document with its cells.
 		let own: Vec<String> = names.iter().map(|n| n.1.clone()).collect();
-		let stored = |c: &mut _| -> Vec<_> {
-			let all: Vec<(String, Definition)> = nspire_cas::Cas::definitions(c);
+		let stored = |c: &GiacCas| -> Vec<_> {
 			let list = |n: &str| own.iter().any(|o| nspire_doc::sym::same_name(o, n));
-			all.into_iter().filter(|(n, _)| !list(n)).collect()
+			c.variables().into_iter().filter(|(n, ..)| !list(n)).collect()
 		};
 		let before = stored(c);
 		let test = test.map(|t| {

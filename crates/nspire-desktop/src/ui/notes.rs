@@ -15,7 +15,7 @@ use std::time::Duration;
 use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
-use nspire_cas::{Cas, Definition, Outcome};
+use nspire_cas::{Cas, Outcome};
 use nspire_doc::apps::{
 	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
 	Template, TextFormat, TextStyle, chem_box, chem_text, slider_of,
@@ -125,8 +125,8 @@ fn by_anchor(anchors: &[(gtk::TextChildAnchor, Anchor)]) -> HashMap<&gtk::TextCh
 fn variables_stored(
 	tab: &DocTab,
 	problem: usize,
-	before: &[(String, Definition)],
-	after: &[(String, Definition)],
+	before: &[nspire_cas::Variable],
+	after: &[nspire_cas::Variable],
 ) -> Vec<Edit> {
 	let doc = tab.doc.borrow();
 	let vars = doc.problem(problem).map(|p| p.variables()).unwrap_or_default();
@@ -163,11 +163,11 @@ fn run_opened(tab: &DocTab, problem: usize, boxes: &[MathBox]) {
 	glib::spawn_future_local(async move {
 		let ran = cas
 			.call(move |c| {
-				let before = c.definitions();
+				let before = c.variables();
 				for (node, settings) in &jobs {
 					let _ = io.run(c, node, settings);
 				}
-				(before, c.definitions())
+				(before, c.variables())
 			})
 			.await;
 		let (Some((before, after)), Some(tab)) = (ran, weak.upgrade()) else {
@@ -294,13 +294,13 @@ fn run_followers(tab: &DocTab, problem: usize) {
 	glib::spawn_future_local(async move {
 		let ran = cas
 			.call(move |c| {
-				let before = c.definitions();
+				let before = c.variables();
 				// A box that fails now keeps its variable and its result as they are.
 				let mut run_all = |jobs: &[(MathNode, DisplaySettings)]| -> Vec<_> {
 					jobs.iter().map(|(n, s)| io.run(c, n, s).ok()).collect()
 				};
 				let (results, values) = (run_all(&jobs), run_all(&names));
-				(before, c.definitions(), results, values)
+				(before, c.variables(), results, values)
 			})
 			.await;
 		let (Some((before, after, results, values)), Some(tab)) = (ran, weak.upgrade()) else {
@@ -3242,8 +3242,8 @@ impl NotesView {
 		glib::spawn_future_local(async move {
 			let ran = cas
 				.call(move |c| {
-					let before = c.definitions();
-					(io.run(c, &node, &settings), before, c.definitions())
+					let before = c.variables();
+					(io.run(c, &node, &settings), before, c.variables())
 				})
 				.await;
 			if let Some(v) = weak.upgrade() {

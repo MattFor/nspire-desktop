@@ -34,7 +34,7 @@ pub use error::{CasError, TiError};
 pub use giac::process::{BreakHandle, locate_giac};
 
 use nspire_math::format::DisplaySettings;
-use nspire_math::{BlockKind, MathNode};
+use nspire_math::{BlockKind, LibraryAccess, MathNode};
 
 /// The result of one entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +72,9 @@ pub enum Definition {
 		lines: Vec<String>,
 	},
 }
+
+/// A variable of a problem: its lowercase name, its definition and its library access (`Define LibPub`).
+pub type Variable = (String, Definition, Option<LibraryAccess>);
 
 /// A computer-algebra system with TI-Nspire semantics, holding one problem's variables.
 ///

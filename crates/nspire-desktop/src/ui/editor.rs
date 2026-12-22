@@ -2095,11 +2095,11 @@ impl DocTab {
 			.unwrap_or_default()
 			.iter()
 			.filter(|v| !v.is_hidden())
-			.filter_map(|v| model::definition_of(v).map(|d| (nspire_math::name_key(&v.name), d)))
+			.filter_map(|v| model::definition_of(v).map(|d| (nspire_math::name_key(&v.name), d, v.access())))
 			.chain(
 				(self.moving.borrow().iter())
 					.filter(|((p, _), _)| *p == problem)
-					.map(|((_, name), d)| (name.clone(), d.clone())),
+					.map(|((_, name), d)| (name.clone(), d.clone(), None)),
 			)
 			.collect();
 		let c = CasWorker::spawn(defs);

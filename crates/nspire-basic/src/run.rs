@@ -7,7 +7,7 @@ use nspire_cas::{Cas, CasError, Definition, Outcome};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{CalculationMode, DisplaySettings, format_full, format_result};
 use nspire_math::{
-	BinaryOp, BlockKind, Constant, MathNode, Number, PRODUCT, PrefixOp, SUM, name_key, parse, same_name,
+	BinaryOp, BlockKind, Constant, LibraryAccess, MathNode, Number, PRODUCT, PrefixOp, SUM, name_key, parse, same_name,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -958,7 +958,7 @@ impl<'a> Interpreter<'a> {
 			return self.store(f, target, value);
 		}
 		match n {
-			MathNode::Define { target, body, .. } => {
+			MathNode::Define { target, body, access } => {
 				if let MathNode::Symbol(name) = &**target
 					&& f.local(name).is_some()
 				{
@@ -968,7 +968,7 @@ impl<'a> Interpreter<'a> {
 				}
 				// The error is at this statement's line, not the inner body's.
 				check_define(n).map_err(|e| Halt::from(e.error))?;
-				self.define(f, target, body)?;
+				self.define(f, target, body, *access)?;
 			}
 			MathNode::Call { name, args } if self.program(&self.resolve(f, name)).is_some() => {
 				if f.func {
@@ -995,7 +995,13 @@ impl<'a> Interpreter<'a> {
 
 	/// `Define` and the other stores to `name(…)`: a function may only define one under a local name, and what has a
 	/// local name goes with its program.
-	fn define(&mut self, f: &mut Frame, target: &MathNode, body: &MathNode) -> Result<(), Halt> {
+	fn define(
+		&mut self,
+		f: &mut Frame,
+		target: &MathNode,
+		body: &MathNode,
+		access: Option<LibraryAccess>,
+	) -> Result<(), Halt> {
 		let body = self.prepare(f, body, &params_of(target), false)?;
 		let mut target = target.clone();
 		match &mut target {
@@ -1011,7 +1017,7 @@ impl<'a> Interpreter<'a> {
 			_ => {}
 		}
 		self.evaluate(&MathNode::Define {
-			access: None,
+			access,
 			target: Box::new(target),
 			body: Box::new(body),
 		})?;
@@ -1021,7 +1027,7 @@ impl<'a> Interpreter<'a> {
 	fn store(&mut self, f: &mut Frame, target: &MathNode, value: &MathNode) -> Result<(), Halt> {
 		let named = self.indirect(f, target)?;
 		match named.as_ref().unwrap_or(target) {
-			MathNode::Call { .. } => self.define(f, target, value)?,
+			MathNode::Call { .. } => self.define(f, target, value, None)?,
 			MathNode::Symbol(name) => {
 				let v = self.eval(f, value)?;
 				self.set_var(f, name, v.clone())?;

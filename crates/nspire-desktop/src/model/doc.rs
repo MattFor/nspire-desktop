@@ -276,27 +276,27 @@ pub fn definition_of(v: &Variable) -> Option<Definition> {
 	})
 }
 
-/// The `sym` edits that bring a problem's variables from `before` to `after` (CAS definitions by lowercase
-/// name), keeping the names and flags of variables the document already has.
+/// The `sym` edits that bring a problem's variables from `before` to `after` (the engine's), keeping the names of
+/// variables the document already has, and their flags but for the library access.
 pub fn variable_edits(
 	problem: usize,
 	existing: &[Variable],
-	before: &[(String, Definition)],
-	after: &[(String, Definition)],
+	before: &[nspire_cas::Variable],
+	after: &[nspire_cas::Variable],
 ) -> Vec<Edit> {
 	let find = |n: &str| existing.iter().find(|v| sym::same_name(&v.name, n));
 	let mut edits = Vec::new();
-	for (name, def) in after {
-		if before.iter().any(|(n, d)| n == name && d == def) {
+	for now in after {
+		if before.contains(now) {
 			continue;
 		}
-		edits.push(Edit::SetVariable {
-			problem,
-			variable: variable_of(name, def, find(name)),
-		});
+		let (name, def, access) = now;
+		let mut variable = variable_of(name, def, find(name));
+		variable.flags = sym::with_access(variable.flags, *access);
+		edits.push(Edit::SetVariable { problem, variable });
 	}
-	for (name, _) in before {
-		if !after.iter().any(|(n, _)| n == name)
+	for (name, ..) in before {
+		if !after.iter().any(|(n, ..)| n == name)
 			&& let Some(v) = find(name)
 		{
 			edits.push(Edit::DeleteVariable {
@@ -722,20 +722,48 @@ mod tests {
 		let list = Definition::Value(nspire_math::parse("{1,2}").unwrap());
 		assert_eq!(variable_of("l", &list, None).kind, VarKind::List);
 		let existing = vec![Variable::new("A", VarKind::Number, "1")];
-		let before = vec![("a".to_owned(), Definition::Value(nspire_math::parse("1").unwrap()))];
-		let after = vec![("f".to_owned(), f)];
+		let one = Definition::Value(nspire_math::parse("1").unwrap());
+		let before = vec![("a".to_owned(), one, None)];
+		let after = vec![("f".to_owned(), f, None)];
 		let edits = variable_edits(0, &existing, &before, &after);
 		assert!(matches!(&edits[0], Edit::SetVariable { variable, .. } if variable.name == "f"));
 		assert!(matches!(&edits[1], Edit::DeleteVariable { name, .. } if name == "A"));
+	}
+
+	#[test]
+	fn library_access_is_stored() {
+		use nspire_math::LibraryAccess::{Private, Public};
+		let f = |body: &str, access| {
+			let body = nspire_math::parse(body).unwrap();
+			let params = vec!["x".into()];
+			vec![("f".to_owned(), Definition::Function { params, body }, access)]
+		};
+		let mut stored = Variable::new("f", VarKind::Function, "x");
+		stored.flags = sym::with_access(sym::FLAG_LOCKED, Some(Public));
+		let flags =
+			|existing: &[Variable], before: &[_], after: &[_]| match &variable_edits(0, existing, before, after)[..] {
+				[] => None,
+				[Edit::SetVariable { variable, .. }] => Some(variable.flags),
+				e => panic!("{e:?}"),
+			};
+		assert_eq!(flags(&[], &[], &f("x", Some(Public))), Some(sym::FLAG_LIB_PUBLIC));
+		let stored = [stored];
+		let public = f("x", Some(Public));
+		assert_eq!(flags(&stored, &public, &public), None);
+		// The same text with another access is a change; the other flags stay.
+		let private = sym::FLAG_LOCKED | sym::FLAG_LIB_PRIVATE;
+		assert_eq!(flags(&stored, &public, &f("x", Some(Private))), Some(private));
+		// A plain Define takes the access away, as TI does.
+		assert_eq!(flags(&stored, &public, &f("x+1", None)), Some(sym::FLAG_LOCKED));
 	}
 
 	/// The document keeps apart what the engine keeps apart, and finds TI's `stat.\u{F021}` under the engine's name.
 	#[test]
 	fn statistics_results_keep_their_places() {
 		let mut doc = Document::new(NewApp::Calculator);
-		let defs = |list: &[(&str, &str)]| -> Vec<(String, Definition)> {
+		let defs = |list: &[(&str, &str)]| -> Vec<nspire_cas::Variable> {
 			let value = |v: &str| Definition::Value(nspire_math::parse(v).unwrap());
-			list.iter().map(|(n, v)| ((*n).to_owned(), value(v))).collect()
+			list.iter().map(|(n, v)| ((*n).to_owned(), value(v), None)).collect()
 		};
 		let mut run = |before: &[(&str, &str)], after: &[(&str, &str)]| {
 			let existing = doc.problem(0).unwrap().variables();

@@ -65,7 +65,7 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	};
 	enter("a:=5")?;
 	is(&t, &[("a", "5")])?;
-	for text in ["b:=a+1", "n:=1", "n:=n+a", "Define f(x)=a*x", "b*2", "f(3)"] {
+	for text in ["b:=a+1", "n:=1", "n:=n+a", "Define LibPub f(x)=a*x", "b*2", "f(3)"] {
 		enter(text)?;
 	}
 	is(&t, &[("b", "6"), ("n", "6"), ("f", "a*x")])?;
@@ -122,6 +122,11 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	c.wait("Notes page reopened", || t.notes_view().is_some())?;
 	is(&t, &[("a", "10"), ("b", "11"), ("n", "16")])?;
 	check(!t.dirty(), || "opening the page changed the document".into())?;
+	let f = t.doc.borrow().problem(0).map_err(|e| e.to_string())?.variable("f");
+	check(
+		f.and_then(|f| f.access()) == Some(nspire_math::LibraryAccess::Public),
+		|| "f lost its library access".into(),
+	)?;
 	// TI's notice for a command that a math box does not run; the variable stays unlocked.
 	let v = t.notes_view().ok_or("notes again")?;
 	let m = v.math_boxes().into_iter().next().ok_or("no box")?;

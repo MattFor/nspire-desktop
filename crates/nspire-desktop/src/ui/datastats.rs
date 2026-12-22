@@ -2398,7 +2398,13 @@ impl DataStatsView {
 					r2: f.r2,
 				},
 			}];
-			edits.extend(crate::model::doc::variable_edits(pane.problem, &vars, &before, &after));
+			let named = |v: &model::StatVars| v.iter().map(|(n, d)| (n.clone(), d.clone(), None)).collect::<Vec<_>>();
+			edits.extend(crate::model::doc::variable_edits(
+				pane.problem,
+				&vars,
+				&named(&before),
+				&named(&after),
+			));
 			if !tab.transaction(&format!("Show {}", fit.name()), edits, Some(pane), false) {
 				return undo(before).await;
 			}

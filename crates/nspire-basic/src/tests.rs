@@ -350,6 +350,21 @@ fn engine_keeps_programs() {
 	let mut c = cas();
 	define(&mut c, "Define LibPub lp(x)=Func\nReturn x^2\nEndFunc");
 	assert!(c.definition("lp").is_some());
+	// A program's own Define gives the access too.
+	define(
+		&mut c,
+		"Define mk()=Prgm\nDefine LibPriv lq(x)=x+1\nDefine lr(x)=x\nEndPrgm",
+	);
+	enter(&mut c, &mut Log::default(), "mk()");
+	let access = |c: &GiacCas, n: &str| c.variables().into_iter().find(|v| v.0 == n).map(|v| v.2);
+	assert_eq!(access(&c, "lp"), Some(Some(nspire_math::LibraryAccess::Public)));
+	assert_eq!(access(&c, "lq"), Some(Some(nspire_math::LibraryAccess::Private)));
+	assert_eq!(access(&c, "lr"), Some(None));
+	// A refused Define changes nothing.
+	enter(&mut c, &mut Log::default(), "Lock lq");
+	let refused = enter(&mut c, &mut Log::default(), "Define lq(x)=x");
+	assert!(refused.contains("locked"), "{refused}");
+	assert_eq!(access(&c, "lq"), Some(Some(nspire_math::LibraryAccess::Private)));
 }
 
 #[test]

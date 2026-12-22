@@ -146,6 +146,20 @@ impl GiacCas {
 		std::mem::replace(&mut self.timeout, timeout)
 	}
 
+	/// [`Cas::definitions`] with the library access of each.
+	pub fn variables(&self) -> Vec<crate::Variable> {
+		let access = |k: &String| self.access.get(k).copied();
+		self.vars
+			.iter()
+			.map(|(k, d)| (k.clone(), d.clone(), access(k)))
+			.collect()
+	}
+
+	/// Give a variable the library access that its document has for it.
+	pub fn set_access(&mut self, name: &str, access: nspire_math::LibraryAccess) {
+		self.access.insert(name_key(name), access);
+	}
+
 	/// Replace `Ans` before an evaluation: TI keeps one per Calculator, and several share a problem's engine.
 	pub fn set_ans(&mut self, ans: Option<MathNode>) {
 		self.ans = ans;
@@ -261,7 +275,7 @@ impl GiacCas {
 			MathNode::Define { target, body, access } => {
 				self.define_target(target, body, s)?;
 				if let (Some(a), MathNode::Call { name, .. } | MathNode::Symbol(name)) = (access, target.as_ref()) {
-					self.access.insert(name_key(name), *a);
+					self.set_access(name, *a);
 				}
 				Ok(done())
 			}
@@ -3166,7 +3180,6 @@ impl Cas for GiacCas {
 		if matches!(&definition, Definition::Value(v) if nested_list(v)) {
 			return Err(CasError::ti(INVALID_LIST));
 		}
-		self.access.remove(&name_key(name));
 		let key = name_key(name);
 		if self.locked.contains(&key) {
 			return Err(CasError::Ti(LOCKED));
@@ -3178,6 +3191,7 @@ impl Cas for GiacCas {
 		{
 			if code.len() > LONG_VALUE {
 				self.unsent.push((key.clone(), code));
+				self.access.remove(&key);
 				self.spelling.insert(key.clone(), name.to_owned());
 				match self.vars.iter_mut().find(|(k, _)| *k == key) {
 					Some(slot) => slot.1 = definition,
@@ -3195,6 +3209,8 @@ impl Cas for GiacCas {
 		} else if self.process.is_some() {
 			let _ = self.raw(&format!("purge({})", mangle(&key)));
 		}
+		// Only now: a definition that failed leaves the variable as it was.
+		self.access.remove(&key);
 		self.spelling.insert(key.clone(), name.to_owned());
 		match self.vars.iter_mut().find(|(k, _)| *k == key) {
 			Some(slot) => slot.1 = definition,

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nspire_cas::{BreakHandle, Cas, CasError, Definition, GiacCas, Outcome};
+use nspire_cas::{BreakHandle, Cas, CasError, GiacCas, Outcome, Variable};
 use nspire_math::MathNode;
 use nspire_math::format::DisplaySettings;
 
@@ -120,7 +120,7 @@ pub struct Keys {
 
 impl CasWorker {
 	/// Start an engine with the problem's variables defined.
-	pub fn spawn(definitions: Vec<(String, Definition)>) -> CasWorker {
+	pub fn spawn(variables: Vec<Variable>) -> CasWorker {
 		let (jobs, rx) = mpsc::channel::<Job>();
 		let mut cas = GiacCas::new();
 		let brk = cas.break_handle();
@@ -133,9 +133,12 @@ impl CasWorker {
 			.spawn(move || {
 				let settings = nspire_math::format::DisplaySettings::default();
 				// The MyLib objects (`library\name`) first: the problem's own variables come after them.
-				for (name, def) in crate::libraries::definitions().into_iter().chain(definitions) {
+				for (name, def, access) in crate::libraries::definitions().into_iter().chain(variables) {
 					// A value TI stored but our layer cannot define stays out of the engine.
 					let _ = cas.define(&name, def, &settings);
+					if let Some(a) = access {
+						cas.set_access(&name, a);
+					}
 				}
 				while let Ok(job) = rx.recv() {
 					if ended.load(Ordering::Relaxed) {
