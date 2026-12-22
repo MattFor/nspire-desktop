@@ -344,7 +344,7 @@ impl DataQuestView {
 			"trigger-on" | "trigger-off" => {
 				Some(self.events().is_none() && self.is_ready() && self.trigger_sensor().is_some())
 			}
-			c if c.starts_with("calibrate-") || c.starts_with("configure:") => Some(!sensors::are_busy()),
+			c if ["calibrate-", "configure:", "offline"].iter().any(|p| c.starts_with(p)) => Some(!sensors::are_busy()),
 			// Everything else would change what is being filled.
 			"meter" | "graph" | "table" | "details" => None,
 			_ => collecting.then_some(false),
@@ -799,8 +799,11 @@ impl DataQuestView {
 		let times = &run.columns.iter().find(|c| c.base)?.values;
 		times.iter().flatten().next()?;
 		let mut sensors = self.recorded_sensors(|_| Vec::new());
-		// One more in the document is there for its calibration, unless the run has readings of it.
-		let recorded = |s: &Sensor| !s.saved || column(s.column).is_some_and(|c| c.values.iter().any(Option::is_some));
+		// One more in the document is offline or there for its calibration, unless the run has readings of it.
+		let recorded = |s: &Sensor| {
+			let read = || column(s.column).is_some_and(|c| c.values.iter().any(Option::is_some));
+			s.column.is_some() && (!s.saved || read())
+		};
 		if times.len() >= MAX_DATA_ROWS
 			|| sensors.len() > world.sensors.len()
 			|| world.sensors[sensors.len()..].iter().any(recorded)

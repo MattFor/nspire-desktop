@@ -11,6 +11,7 @@ mod dialogs;
 mod events;
 mod graph;
 mod menu;
+mod offline;
 mod replay;
 mod send;
 mod sensors;
@@ -813,6 +814,7 @@ impl DataQuestView {
 			"trigger-",
 			"calibrate-",
 			"configure:",
+			"offline",
 		]
 		.iter()
 		.any(|p| command.starts_with(p));
@@ -849,6 +851,7 @@ impl DataQuestView {
 			"keep" => self.keep(),
 			"extend" => self.extend(),
 			"sensors" => self.ask_sensors(None),
+			"offline-add" => self.ask_offline(),
 			"trigger-setup" => self.ask_trigger(),
 			"trigger-on" | "trigger-off" => {
 				let on = if command == "trigger-on" { "1" } else { "0" };
@@ -959,6 +962,11 @@ impl DataQuestView {
 				}
 			}
 			"configure" => self.ask_sensors(name.parse().ok()),
+			"offline" => {
+				if let Ok(at) = name.parse() {
+					self.ask_remove_offline(at);
+				}
+			}
 			way if way.starts_with("calibrate-") => {
 				if let Ok(probe) = name.parse() {
 					self.calibrate(way, probe);
@@ -1015,8 +1023,14 @@ impl DataQuestView {
 		} else {
 			self.add_meters(&b)
 		};
-		for s in &world.sensors {
-			if s.column.is_some_and(|c| page.hidden_meters.contains(&c)) || connected.contains(&s.name) {
+		let offline = self.offline();
+		for (i, s) in world.sensors.iter().enumerate() {
+			let waits = offline.iter().any(|o| o.0 == i);
+			let shown = match s.column {
+				Some(c) => !page.hidden_meters.contains(&c) && !connected.contains(&s.name),
+				None => waits,
+			};
+			if !shown {
 				continue;
 			}
 			let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -1027,7 +1041,11 @@ impl DataQuestView {
 			name.set_xalign(1.0);
 			row.append(&unit);
 			row.append(&name);
-			b.append(&row);
+			if waits {
+				b.append(&self.offline_meter(&row, i, s));
+			} else {
+				b.append(&row);
+			}
 		}
 		if world.sensors.is_empty() && b.first_child().is_none() {
 			b.append(&label("No sensors set up.", "dim-label"));

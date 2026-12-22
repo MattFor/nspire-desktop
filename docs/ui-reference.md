@@ -3605,7 +3605,12 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
 - Calibrate ▸ sensor ▸ Manual Entry, Two Point or Single Point sets the coefficients of `K0+K1*V` or `K0*K1^V`. Heart
   rate, EKG, motion and the stainless steel thermometer have no calibration **[TI]**. It holds until the sensor is
   unplugged, or stays in the document with `Save Calibration with Document`.
-- Advanced Setup ▸ Configure Sensor lists the sensors connected and opens Set Up Sensors for one of them.
+- Advanced Setup ▸ Configure Sensor lists the sensors connected and opens Set Up Sensors for one of them. Below them
+  come the offline ones as `Offline:SENSOR` and `Add Offline Sensor` **[TI]**.
+- Add Offline Sensor opens `Select Sensor` and gives the page a meter without a reading **[TI]**. A click on the meter
+  sets the unit and Reverse. When a sensor of the same kind is connected, it takes these settings and the place of the
+  offline one. A unit that the sensor does not have is left out. `Offline:SENSOR` asks to Remove it. The document
+  stores it as a `vst:snsr` with `col` 0; how TI stores one was not seen.
 - Photogate Timing and Drop Counting stay grey: they need a digital sensor on a Lab Cradle, which this app does not
   read.
 - A reading that was lost is an empty cell. When a sensor is unplugged, the run keeps what was read.
@@ -3613,9 +3618,9 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
 - The readings are stored as TI stores them: columns `Time` and `Temperature` before `x` and `y`, their lists, the
   sensor with its calibration, and `meter.temperature`.
 
-**This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. Configure
-Sensor is grey without a sensor and has no Add Offline Sensor. TI's software loses the name and the unit of the events
-when no sensor is connected; this app keeps them. In a replay by a base column, its values count as seconds; by row
+**This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. TI's software
+also lists a sensor as offline when the document holds its readings; this app lists only one without readings. TI's
+software loses the name and the unit of the events when no sensor is connected; this app keeps them. In a replay by a base column, its values count as seconds; by row
 numbers, one row comes each second. The playback boxes have no Start button. Zoom In and Zoom Out halve and double the
 ranges exactly, where TI rounds them. Send To gives a sheet the columns of every run, Data & Statistics
 a scatter plot of Graph 1's first trace, and Graphs a scatter plot of each trace of Graph 1. Print puts each view that

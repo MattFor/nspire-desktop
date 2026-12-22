@@ -156,8 +156,41 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 	Ok(())
 }
 
+/// A sensor and, before it, its interface as the document lists them. The interface has the stamp before `stamp`.
+pub(super) fn sensor_objects(ns: &Ns, s: &Recorded, column: u32, stamp: u32) -> Result<[Element; 2], Error> {
+	let fields = vec![
+		("id", s.id.clone()),
+		("dchn", "1".into()),
+		// 11 is a Go!Temp; TI's numbers of the others are not known.
+		("dtyp", "11".into()),
+		("dstm", (stamp - 1).to_string()),
+		("col", column.to_string()),
+		("auto", s.number.to_string()),
+		("savecal", u8::from(s.saved).to_string()),
+		("reversed", u8::from(s.reversed).to_string()),
+		("roc", "1".into()),
+		("unit", unit_code(&s.spec.unit).to_string()),
+		("k0", decimal(s.k[0])),
+		("k1", decimal(s.k[1])),
+		("k2", decimal(s.k[2])),
+		("k3", "0".into()),
+		("sensorname", s.sensor.clone()),
+		("sensorcolnamelng", s.spec.name.clone()),
+		("sensorcolnameshrt", s.spec.short.clone()),
+		("sensordispunit", s.spec.unit.clone()),
+	];
+	let mut out = [
+		object(ns, "devc", "11", stamp - 1, Vec::new()),
+		object(ns, "snsr", "8", stamp, fields),
+	];
+	for e in &mut out {
+		set_text(e, ns, "mFlags", "0")?;
+	}
+	Ok(out)
+}
+
 /// Lists the sensors in the problem, each with its column, and gives their stamps. Behind them stay those that are not
-/// connected and have a calibration that was saved with the document.
+/// connected and have a calibration that was saved with the document, and the offline ones of another kind.
 fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<u32>, Error> {
 	store_base(root, ids[0])?;
 	let world = data_world(root);
@@ -166,9 +199,16 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 	let list = child_mut(controller, &ns, "snsw")?;
 	let connected: Vec<&str> = c.sensors.iter().map(|s| s.spec.name.as_str()).collect();
 	let known: Vec<&str> = world.sensors.iter().map(|s| s.name.as_str()).collect();
+	let mut free: Vec<u32> = c.sensors.iter().map(|s| s.number.into()).collect();
 	let is_away = |(i, _): &(usize, &Element)| {
+		let Some(s) = world.sensors.get(*i) else { return false };
+		if s.column.is_none() {
+			// The connected one of its kind takes its place.
+			let taken = free.iter().position(|n| *n == s.number);
+			return taken.map(|t| free.swap_remove(t)).is_none();
+		}
 		let now = same_sensor(&connected, &known, *i).map(|n| u32::from(c.sensors[n].number));
-		world.sensors.get(*i).is_some_and(|s| s.saved && now != Some(s.number))
+		s.saved && now != Some(s.number)
 	};
 	let mut away = Vec::new();
 	for (_, s) in ns.children(list, "snsr").enumerate().filter(is_away) {
@@ -190,32 +230,7 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 	for (s, id) in c.sensors.iter().zip(&ids[1..]) {
 		stamps += 2;
 		out.push(stamps);
-		let fields = vec![
-			("id", s.id.clone()),
-			("dchn", "1".into()),
-			// 11 is a Go!Temp; TI's numbers of the others are not known.
-			("dtyp", "11".into()),
-			("dstm", (stamps - 1).to_string()),
-			("col", id.to_string()),
-			("auto", s.number.to_string()),
-			("savecal", u8::from(s.saved).to_string()),
-			("reversed", u8::from(s.reversed).to_string()),
-			("roc", "1".into()),
-			("unit", unit_code(&s.spec.unit).to_string()),
-			("k0", decimal(s.k[0])),
-			("k1", decimal(s.k[1])),
-			("k2", decimal(s.k[2])),
-			("k3", "0".into()),
-			("sensorname", s.sensor.clone()),
-			("sensorcolnamelng", s.spec.name.clone()),
-			("sensorcolnameshrt", s.spec.short.clone()),
-			("sensordispunit", s.spec.unit.clone()),
-		];
-		for mut e in [
-			object(&ns, "devc", "11", stamps - 1, Vec::new()),
-			object(&ns, "snsr", "8", stamps, fields),
-		] {
-			set_text(&mut e, &ns, "mFlags", "0")?;
+		for e in sensor_objects(&ns, s, *id, stamps)? {
 			push(list, &ns, e);
 		}
 	}
@@ -349,8 +364,16 @@ pub(super) fn set_mode(root: &mut Element, mode: u32, base: &ColumnSpec, average
 }
 
 /// TI's number of a unit, as far as it is known **[TI]**. 1 is no unit.
-fn unit_code(unit: &str) -> u8 {
+pub(super) fn unit_code(unit: &str) -> u8 {
 	match unit {
+		"m/s²" => 13,
+		"µS/cm" => 25,
+		"N" => 30,
+		"lux" => 33,
+		"NTU" => 34,
+		"mT" => 35,
+		"dB" => 48,
+		"A" => 58,
 		"V" => 2,
 		"°C" => 3,
 		"°F" => 4,
@@ -533,7 +556,7 @@ fn show(
 #[cfg(test)]
 mod tests {
 	use super::super::new::new_page;
-	use super::super::{DataWorld, Vernier};
+	use super::super::{DataWorld, KnownSensor, Vernier};
 	use super::*;
 	use crate::xml;
 
@@ -650,6 +673,47 @@ mod tests {
 			assert_eq!((c.values.as_slice(), c.is_struck(0)), (values.as_slice(), struck));
 			assert!((1..5).all(|i| !c.is_struck(i)));
 		}
+	}
+
+	/// An offline sensor waits without a column. The connected one of its kind takes its place, and others stay.
+	#[test]
+	fn an_offline_sensor_waits_for_its_kind() {
+		let mut root = experiment();
+		let offline = |number| KnownSensor::of(number).unwrap().recorded();
+		for number in [60, 24, 60] {
+			edit(&mut root, VernierEdit::AddOffline(offline(number))).unwrap();
+		}
+		let set = |sensor, unit: &str| VernierEdit::SetOffline {
+			sensor,
+			unit: unit.into(),
+			reversed: true,
+		};
+		let (world, _) = edit(&mut root, set(1, "atm")).unwrap();
+		let list = |w: &DataWorld| -> Vec<(u32, Option<u32>, String)> {
+			w.sensors.iter().map(|s| (s.number, s.column, s.unit.clone())).collect()
+		};
+		let wait = |number, unit: &str| (number, None, unit.to_owned());
+		assert_eq!(list(&world), [wait(60, "°C"), wait(24, "atm"), wait(60, "°C")]);
+		assert!(world.sensors[1].reversed && !world.sensors[0].reversed);
+		assert_eq!(world.sensors[1].sensor, "Gas Pressure");
+		assert_eq!(names(&world.runs[0]), ["x", "y"]);
+
+		let connected = sensor("USB_TMP", spec("Temperature", "Temp", "°F", 1), &[]);
+		let (world, _) = edit(&mut root, collection(None, 0, vec![connected])).unwrap();
+		let column = world.sensors[0].column;
+		assert!(column.is_some());
+		let first = (60, column, "°F".to_owned());
+		assert_eq!(list(&world), [first.clone(), wait(24, "atm"), wait(60, "°C")]);
+
+		// One that has a column is no offline sensor.
+		for (sensor, fails) in [(0, true), (3, true), (1, false)] {
+			assert_eq!(edit(&mut root, set(sensor, "K")).is_err(), fails);
+			assert_eq!(edit(&mut root, VernierEdit::RemoveOffline(sensor)).is_err(), fails);
+		}
+		assert_eq!(list(&data_world(&root)), [first, wait(60, "°C")]);
+		let (controller, ns) = controller_mut(&mut root).unwrap();
+		let snsw = child_mut(controller, &ns, "snsw").unwrap();
+		assert_eq!(ns.children(snsw, "devc").count(), 2);
 	}
 
 	/// A typed column keeps its name and its cells; a second sensor of the same sort gets a number and a graph.

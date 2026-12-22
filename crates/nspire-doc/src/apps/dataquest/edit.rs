@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use nspire_math::format::AngleMode;
 
 use super::{
-	CONTROLLER, Collection, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, Trigger,
-	collect, columns, data_world, new, raw_cells, stamp,
+	CONTROLLER, Collection, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, Recorded, TABLE,
+	Trigger, collect, columns, data_world, new, offline, raw_cells, stamp,
 };
 use crate::sym::{FLAG_DATAQUEST, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -87,6 +87,19 @@ pub enum VernierEdit {
 	Collect(Collection),
 	/// The sensors connected, before anything is collected: their settings, and a column in every run. Readings stay.
 	SetUp(Collection),
+	/// Configure Sensor ▸ Add Offline Sensor: one that is set up before it is connected. Its readings are not used.
+	AddOffline(Recorded),
+	/// The unit of an offline sensor and whether its readings are turned over. A connected one of its kind takes them.
+	SetOffline {
+		/// Its place in the list of the sensors.
+		sensor: usize,
+		/// The unit.
+		unit: String,
+		/// Reverse.
+		reversed: bool,
+	},
+	/// Takes the offline sensor at this place in the list of the sensors out.
+	RemoveOffline(usize),
 	/// Experiment ▸ Calibrate.
 	SetCalibration {
 		/// Its place in the list of the sensors.
@@ -147,7 +160,9 @@ impl VernierEdit {
 			VernierEdit::NewExperiment => "New Experiment",
 			VernierEdit::NewRun => "New Data Set",
 			VernierEdit::Collect(_) => "Collection",
-			VernierEdit::SetUp(_) => "Set Up Sensors",
+			VernierEdit::SetUp(_) | VernierEdit::SetOffline { .. } => "Set Up Sensors",
+			VernierEdit::AddOffline(_) => "Add Offline Sensor",
+			VernierEdit::RemoveOffline(_) => "Remove Offline Sensor",
 			VernierEdit::SetTrigger(_) => "Triggering",
 			VernierEdit::SetCalibration { .. } => "Calibrate",
 			VernierEdit::SetMode { .. } => "Collection Mode",
@@ -484,6 +499,9 @@ pub(crate) fn apply(
 			collect::set_up(root, &c)?;
 			columns::recalculate(root, angle)?;
 		}
+		VernierEdit::AddOffline(s) => offline::add(root, &s)?,
+		VernierEdit::SetOffline { sensor, unit, reversed } => offline::set(root, sensor, &unit, reversed)?,
+		VernierEdit::RemoveOffline(sensor) => offline::remove(root, sensor)?,
 		VernierEdit::SetTrigger(t) => collect::set_trigger(root, &t)?,
 		VernierEdit::SetCalibration { sensor, k, saved } => {
 			let (c, ns) = controller_mut(root)?;

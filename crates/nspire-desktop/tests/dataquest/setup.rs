@@ -12,6 +12,7 @@ use crate::common::texts;
 pub const TESTS: &[(&str, Test)] = &[
 	("sensor_trigger", sensor_trigger),
 	("sensor_calibrate", sensor_calibrate),
+	("sensor_offline", sensor_offline),
 ];
 
 /// The first command of the menu that starts with `prefix`: one for a sensor holds its number.
@@ -29,6 +30,85 @@ fn command(menu: &gio::MenuModel, prefix: &str) -> Option<String> {
 fn for_sensor(v: &DataQuestView, prefix: &str) -> Result<String, String> {
 	let found = command(tools_menu(Some(v)).upcast_ref(), prefix);
 	found.ok_or_else(|| format!("no {prefix} in the menu"))
+}
+
+/// The meter whose tooltip starts with `tip`.
+fn meter_button(w: &gtk::Widget, tip: &str) -> Option<gtk::Button> {
+	let own = w.downcast_ref::<gtk::Button>();
+	if let Some(b) = own.filter(|b| b.tooltip_text().is_some_and(|t| t.starts_with(tip))) {
+		return Some(b.clone());
+	}
+	let mut child = w.first_child();
+	while let Some(c) = child {
+		if let Some(found) = meter_button(&c, tip) {
+			return Some(found);
+		}
+		child = c.next_sibling();
+	}
+	None
+}
+
+/// Add Offline Sensor gives the page a meter without a reading. A click on it sets the unit and Reverse, and the
+/// sensor of its kind takes both when it is connected. Remove takes an offline sensor out, and Undo brings it back.
+fn sensor_offline(c: &Ctx) -> Result<(), String> {
+	const ADD: &str = "Select Sensor";
+	with_sensors(c, "zzsensor-offline.tns", "motion", |t, v| {
+		let run = |command: &str| c.w.activate_with("dataquest-menu", command);
+		let sensors = || world(&t.doc.borrow()).sensors;
+		let meter = || texts(v.stack.upcast_ref()).join("\n");
+		simulate_sensors("")?;
+		c.wait("no sensor", || !v.start.is_sensitive())?;
+		run("offline-add");
+		c.h.dialog(ADD, 20)?;
+		c.h.shot("sensor-offline-add.png")?;
+		set_fields(c, ADD, &[("Sensor:", "Gas Pressure")])?;
+		c.wait("the first one", || sensors().len() == 1)?;
+		run("offline-add");
+		set_fields(c, ADD, &[("Sensor:", "Go!Temp")])?;
+		c.wait("the second one", || sensors().len() == 2)?;
+		c.wait("the meters", || {
+			meter().contains("kPa\nPressure") && meter().contains("°C\nTemperature")
+		})
+		.map_err(|e| format!("{e}: {}", meter()))?;
+		check(!v.start.is_sensitive(), || "a collection without a sensor".into())?;
+
+		let pressure = meter_button(v.stack.upcast_ref(), "Offline:Gas Pressure");
+		pressure.ok_or("no meter to click")?.emit_clicked();
+		c.h.dialog("Set Up Sensors", 20)?;
+		c.h.shot("sensor-offline-settings.png")?;
+		set_fields(c, "Set Up Sensors", &[("Measurement Units:", "atm"), ("Reverse", "")])?;
+		c.wait("the settings", || sensors()[0].reversed && sensors()[0].unit == "atm")?;
+		c.wait("the unit on the meter", || meter().contains("atm\nPressure"))?;
+		c.h.shot("sensor-offline-meters.png")?;
+
+		run("offline:1");
+		let text = c.h.answer(ADD, "Remove")?;
+		check(text.contains("Offline:Go!Temp"), || text.clone())?;
+		c.wait("one left", || sensors().len() == 1)?;
+		c.w.activate("undo");
+		c.wait("both again", || sensors().len() == 2)?;
+
+		simulate_sensors("pressure")?;
+		c.wait("the sensor in atm", || {
+			let m = meter();
+			// 95 to 200 kPa, turned over.
+			m.contains("\nSimulated Gas Pressure") && m.lines().any(|l| l.starts_with('-') && l.ends_with(" atm"))
+		})
+		.map_err(|e| format!("{e}: {}", meter()))?;
+		check(
+			!meter().contains("atm\nPressure") && meter().contains("°C\nTemperature"),
+			meter,
+		)?;
+		check(for_sensor(v, "offline:")? == "offline:1", || {
+			"the one that is connected".into()
+		})?;
+		run("keep");
+		c.wait("a reading", || sensors()[0].column.is_some())?;
+		let all = sensors();
+		check(all.len() == 2 && all[0].reversed && all[1].sensor == "Go!Temp", || {
+			format!("{all:?}")
+		})
+	})
 }
 
 /// A collection waits for the trigger, keeps the prestore before it and calls its time 0. Disabled turns it off for the

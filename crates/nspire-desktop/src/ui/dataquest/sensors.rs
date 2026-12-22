@@ -203,6 +203,12 @@ pub fn names(all: &[&mut Probe]) -> Vec<String> {
 	all.iter().map(name).collect()
 }
 
+/// Vernier's number of each open sensor's type.
+pub fn kinds() -> Vec<u32> {
+	let kind = |p: &&mut Probe| p.about.as_ref().map(|a| a.number.into());
+	ready(|all| all.iter().filter_map(kind).collect())
+}
+
 /// The numbers of the sensors that are open.
 pub fn numbers() -> Vec<u64> {
 	ready(|all| all.iter().map(|p| p.id).collect())
@@ -340,10 +346,14 @@ fn heard(id: u64, event: Event) {
 	let probe = |s: &mut Sensors| s.probes.iter().position(|p| p.id == id);
 	match event {
 		Event::Ready(about) => {
+			let settings = super::offline::settings(about.number);
 			with(|s| {
 				let Some(i) = probe(s) else { return };
 				let p = &mut s.probes[i];
-				p.unit = about.active;
+				let (unit, reversed) = settings.unwrap_or_default();
+				let prepared = about.pages.iter().position(|p| p.unit == unit);
+				p.unit = prepared.unwrap_or(about.active);
+				p.reversed = reversed;
 				p.about = Some(about);
 				s.count += 1;
 				p.run = s.count;

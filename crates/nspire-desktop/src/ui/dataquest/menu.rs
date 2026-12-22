@@ -2,7 +2,7 @@
 
 use gtk::gio;
 use gtk::prelude::*;
-use nspire_doc::apps::{EVENTS_WITH_ENTRY, HelperKind, SELECTED_EVENTS, TIME_BASED};
+use nspire_doc::apps::{EVENTS_WITH_ENTRY, HelperKind, SELECTED_EVENTS, Sensor, TIME_BASED};
 
 use super::graph::Tool;
 use super::{DataQuestView, analysis};
@@ -205,10 +205,14 @@ fn listed(v: &DataQuestView, label: &str) -> Vec<Listed> {
 			out.push(("More...".into(), "run-more".into(), false));
 			out
 		}
-		"Configure Sensor" => super::sensors::ready(|all| {
+		"Configure Sensor" => {
 			let item = |p: &&mut super::sensors::Probe| (p.name(), format!("configure:{}", p.id), false);
-			all.iter().map(item).collect()
-		}),
+			let mut out: Vec<Listed> = super::sensors::ready(|all| all.iter().map(item).collect());
+			let offline = |(at, s): (usize, Sensor)| (format!("Offline:{}", s.sensor), format!("offline:{at}"), false);
+			out.extend(v.offline().into_iter().map(offline));
+			out.push(("Add Offline Sensor".into(), "offline-add".into(), false));
+			out
+		}
 		"Curve Fit" => {
 			let item = |c: &analysis::Curve| (c.name.to_owned(), c.command.to_owned(), false);
 			analysis::CURVES.iter().map(item).collect()

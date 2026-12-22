@@ -6,11 +6,13 @@
 mod collect;
 mod columns;
 mod edit;
+mod offline;
 
 pub use collect::{Collection, Recorded, same_sensor};
 pub use columns::{ColumnSpec, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, check_formula, column_style};
 pub(crate) use edit::apply;
 pub use edit::{VernierEdit, autoscale};
+pub use offline::{KNOWN_SENSORS, KnownSensor};
 
 use crate::xml::{Element, Ns};
 
@@ -213,8 +215,12 @@ pub struct Sensor {
 	pub short: String,
 	/// `vst:sensordispunit`: `°F`.
 	pub unit: String,
-	/// `vst:col`: the column it records into.
+	/// `vst:sensorname`: what the user calls it.
+	pub sensor: String,
+	/// `vst:col`: the column it records into. None for an offline sensor: one that is set up and was never connected.
 	pub column: Option<u32>,
+	/// `vst:reversed`: the readings are turned over.
+	pub reversed: bool,
 	/// `vst:auto`: Vernier's number of the sensor type.
 	pub number: u32,
 	/// `vst:k0` to `vst:k2`: its calibration.
@@ -573,7 +579,9 @@ pub fn data_world(problem: &Element) -> DataWorld {
 			name: ns.text(s, "sensorcolnamelng").unwrap_or_default(),
 			short: ns.text(s, "sensorcolnameshrt").unwrap_or_default(),
 			unit: ns.text(s, "sensordispunit").unwrap_or_default(),
-			column: ns.text(s, "col").and_then(|c| c.trim().parse().ok()),
+			sensor: ns.text(s, "sensorname").unwrap_or_default(),
+			column: whole(s, &ns, "col").filter(|c| *c != 0),
+			reversed: whole(s, &ns, "reversed") == Some(1),
 			number: whole(s, &ns, "auto").unwrap_or(0),
 			k: ["k0", "k1", "k2"].map(|k| number(s, &ns, k).unwrap_or(0.0)),
 			saved: whole(s, &ns, "savecal") == Some(1),
