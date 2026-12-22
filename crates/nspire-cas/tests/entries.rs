@@ -1521,3 +1521,29 @@ fn nested_first_values_of_a_piecewise_take_no_longer_than_one() {
 	]);
 	assert!(started.elapsed().as_secs() < 60);
 }
+
+#[test]
+fn equations_that_hold_on_a_stretch() {
+	auto(&[
+		("solve(abs(x-1)+abs(x)=1,x)", "0≤x≤1"),
+		("solve(abs(x)-abs(x-1)=1,x)", "x≥1"),
+		("solve(√((x-1)^2)+√(x^2)=1,x)", "0≤x≤1"),
+		("zeros(abs(x-1)+abs(x)-1,x)", "zeros(abs(x-1)+abs(x)-1,x)"),
+		("solve(abs(x-1)+abs(x-2)+abs(x-3)=5,x)", "x=1/3 or x=11/3"),
+		("solve(abs(x^2-1)+abs(x)=1,x)", "x=−1 or x=0 or x=1"),
+		("solve(max(x,1)=1,x)", "x≤1"),
+		("solve(min(x,1)=1,x)", "x≥1"),
+		("solve(max(x^2,x)=x^2,x)", "x≤0 or x≥1"),
+		("zeros(max(x^2-1,0)-3,x)", "{−2,2}"),
+		("solve(floor(x)=1,x)", "1≤x<2"),
+		("solve(ceiling(x)=2,x)", "1<x≤2"),
+		("solve(floor(x)^2=4,x)", "−2≤x<−1 or 2≤x<3"),
+		("solve(floor(x)=1/2,x)", "false"),
+		("solve(floor(x)=c,x)", "floor(x)=c"),
+		("solve(max(sin(x),0)=0,x)", "max(sin(x),0)=0"),
+		("f(t):=abs(t-1)+abs(t)", "Done"),
+		("x:=7", "7"),
+		("solve(f(x)=1,x)", "0≤x≤1"),
+		("x", "7"),
+	]);
+}

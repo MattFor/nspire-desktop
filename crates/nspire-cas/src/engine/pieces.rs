@@ -15,7 +15,12 @@ impl GiacCas {
 		let [body, MathNode::Symbol(x), rest @ ..] = args.as_slice() else {
 			return Ok(None);
 		};
-		if self.points.is_none() {
+		let equation = match name.to_lowercase().as_str() {
+			"solve" => rest.is_empty() && matches!(body, MathNode::Binary { op: BinaryOp::Eq, .. }),
+			"zeros" => rest.is_empty(),
+			_ => false,
+		};
+		if self.points.is_none() && !equation {
 			return Ok(None);
 		}
 		if matches!(self.find(x), Some(Definition::Value(_))) {
@@ -29,13 +34,23 @@ impl GiacCas {
 				r => Ok(r),
 			};
 		}
+		if self.points.is_none() && !has_stretches(&self.with_definitions(body, calculus::DEPTH), x) {
+			return Ok(None);
+		}
 		// Here the points count.
 		let held = self.points.replace(String::new());
 		let r = match (name.to_lowercase().as_str(), rest) {
+			// The engine has only an error for these: solve(floor(x)=c,x).
+			("solve", []) if held.is_none() && has_steps(body, x) => {
+				self.solve_pieces(body, x, s).map(|r| r.or_else(|| Some(body.clone())))
+			}
 			("solve", []) => self.solve_pieces(body, x, s),
 			("zeros", []) => {
 				let eq = MathNode::binary(BinaryOp::Eq, body.clone(), MathNode::int(0));
-				self.solve_pieces(&eq, x, s).map(|r| solution_values(&r?, x))
+				// No list holds the numbers of a stretch: the entry stays as typed.
+				let typed = || held.is_none().then(|| n.clone());
+				self.solve_pieces(&eq, x, s)
+					.map(|r| solution_values(&r?, x).or_else(typed))
 			}
 			("limit" | "lim", [at, side @ ..]) if side.len() < 2 => self.limit_pieces(body, x, at, side.first(), s),
 			(_, bounds) if name == nspire_math::INTEGRAL && matches!(bounds.len(), 0 | 2) => {
@@ -138,8 +153,75 @@ impl GiacCas {
 		self.expression(&MathNode::binary(BinaryOp::Eq, a, b), s) == Ok(MathNode::Constant(Constant::True))
 	}
 
+	/// `floor(u)=k`, and other equations with `x` only inside one `floor`, `int` or `ceiling`: a stretch for each value.
+	fn solve_steps(&mut self, eq: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let step = |n: &MathNode| match n {
+			MathNode::Call { name, args } if args.len() == 1 && holds_name(n, x) => {
+				match name.to_lowercase().as_str() {
+					"floor" | "int" => Some((n.clone(), args[0].clone(), true)),
+					"ceiling" => Some((n.clone(), args[0].clone(), false)),
+					_ => None,
+				}
+			}
+			_ => None,
+		};
+		let mut found = None;
+		visit(eq, &mut |c| found = found.take().or_else(|| step(c)));
+		let Some((node, inner, down)) = found else {
+			return Ok(None);
+		};
+		// No typed name holds this character.
+		let level = "\u{1}k";
+		let open = replaced(eq, &node, &MathNode::sym(level));
+		if holds_name(&open, x) {
+			return Ok(None);
+		}
+		let levels = self.expression(&MathNode::call("solve", vec![open, MathNode::sym(level)]), s)?;
+		let mut terms = Vec::new();
+		split_or(&levels, &mut terms);
+		let mut all = MathNode::Constant(Constant::False);
+		for term in terms {
+			if term == MathNode::Constant(Constant::False) {
+				continue;
+			}
+			let Some(k) = equal_to(&term, level) else {
+				return Ok(None);
+			};
+			match solve::value_of(k, s) {
+				Some(v) if v.fract() == 0.0 => {}
+				Some(_) => continue,
+				None => return Ok(None),
+			}
+			let next = |op| MathNode::binary(op, k.clone(), MathNode::int(1));
+			let (low, high) = if down {
+				let low = MathNode::binary(BinaryOp::Ge, inner.clone(), k.clone());
+				(low, MathNode::binary(BinaryOp::Lt, inner.clone(), next(BinaryOp::Add)))
+			} else {
+				let low = MathNode::binary(BinaryOp::Gt, inner.clone(), next(BinaryOp::Sub));
+				(low, MathNode::binary(BinaryOp::Le, inner.clone(), k.clone()))
+			};
+			let stretch = MathNode::binary(BinaryOp::And, low, high);
+			let stretch = self.expression(&MathNode::call("solve", vec![stretch, MathNode::sym(x)]), s)?;
+			all = match all {
+				MathNode::Constant(Constant::False) => stretch,
+				all => MathNode::binary(BinaryOp::Or, all, stretch),
+			};
+		}
+		Ok(Some(sort_solutions(merge_bounds(all), s)))
+	}
+
 	fn solve_pieces(&mut self, eq: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
-		let eq = self.expression(eq, s)?;
+		let mut eq = self.expression(eq, s)?;
+		let mut stretches = false;
+		if first_piecewise(&eq).is_none() && matches!(eq, MathNode::Binary { op: BinaryOp::Eq, .. }) {
+			if let Some(r) = self.solve_steps(&eq, x, s)? {
+				return Ok(Some(r));
+			}
+			if !has_waves(&eq, x) {
+				eq = in_pieces(&eq, x);
+			}
+			stretches = true;
+		}
 		let Some(node) = first_piecewise(&eq) else {
 			return Ok(None);
 		};
@@ -204,6 +286,13 @@ impl GiacCas {
 			.into_iter()
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 			.unwrap_or(MathNode::Constant(Constant::False));
+		// x=1 or 0≤x<1 is 0≤x≤1.
+		let mut points = Vec::new();
+		split_or(&all, &mut points);
+		let all = match joined(&all) {
+			Some(short) if stretches && points.iter().any(|p| equal_to(p, x).is_none()) => short,
+			_ => all,
+		};
 		Ok(Some(sort_solutions(merge_bounds(all), s)))
 	}
 
@@ -402,6 +491,67 @@ fn first_piecewise(n: &MathNode) -> Option<MathNode> {
 		}
 	});
 	found
+}
+
+fn holds_name(n: &MathNode, x: &str) -> bool {
+	free_names(n).contains(&name_key(x))
+}
+
+/// Whether `n` is one of these functions of `x`.
+fn is_of(n: &MathNode, names: &[&str], x: &str) -> bool {
+	matches!(n, MathNode::Call { name, .. } if names.contains(&name.to_lowercase().as_str())) && holds_name(n, x)
+}
+
+/// Whether an equation with `n` can hold on a whole stretch of `x` where the engine finds its ends only, or nothing.
+fn has_stretches(n: &MathNode, x: &str) -> bool {
+	let mut roots = 0;
+	visit(n, &mut |c| {
+		roots += usize::from(is_of(c, &["abs", nspire_math::SQRT], x))
+	});
+	has_steps(n, x) || roots > 1 && !has_waves(n, x)
+}
+
+fn has_steps(n: &MathNode, x: &str) -> bool {
+	let mut steps = false;
+	visit(n, &mut |c| {
+		steps |= is_of(c, &["max", "min", "floor", "int", "ceiling"], x)
+	});
+	steps
+}
+
+/// Whether the pieces of `n` have no end.
+fn has_waves(n: &MathNode, x: &str) -> bool {
+	let mut waves = false;
+	visit(n, &mut |c| {
+		waves |= is_of(c, &["sin", "cos", "tan", "sec", "csc", "cot"], x)
+	});
+	waves
+}
+
+/// `eq` with `max`, `min` and, when there are two or more, `abs` of `x` as pieces: abs(x-1)+abs(x)=1 is 0≤x≤1.
+fn in_pieces(eq: &MathNode, x: &str) -> MathNode {
+	let of_x = |n: &MathNode, names: &[&str]| is_of(n, names, x);
+	let mut abs = 0;
+	visit(eq, &mut |c| abs += usize::from(of_x(c, &["abs"])));
+	fn written(n: &MathNode, taken: &dyn Fn(&MathNode) -> bool) -> MathNode {
+		let inner = map_children(n, |c| Ok(written(c, taken))).unwrap_or_else(|_| n.clone());
+		let MathNode::Call { name, args } = &inner else {
+			return inner;
+		};
+		if !taken(n) {
+			return inner;
+		}
+		let zero = MathNode::int(0);
+		let (first, second, a, b) = match (name.to_lowercase().as_str(), args.as_slice()) {
+			("abs", [u]) => (u.clone(), MathNode::negate(u.clone()), u, &zero),
+			("max", [a, b]) => (a.clone(), b.clone(), a, b),
+			("min", [a, b]) => (b.clone(), a.clone(), a, b),
+			_ => return inner,
+		};
+		let when = |op| MathNode::binary(op, a.clone(), b.clone());
+		MathNode::call("piecewise", vec![first, when(BinaryOp::Ge), second, when(BinaryOp::Lt)])
+	}
+	written(eq, &|n| of_x(n, &["max", "min"]) || abs > 1 && of_x(n, &["abs"]))
 }
 
 fn replaced(n: &MathNode, node: &MathNode, value: &MathNode) -> MathNode {

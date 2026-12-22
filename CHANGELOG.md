@@ -36,7 +36,8 @@
 - Data & Statistics: Window/Zoom, Show Residual Plot, histogram scales, bins of variable width, Show Normal PDF, Extend
   Box Plot Whiskers, Sort, Split Categories by Variable and Force Categorical.
 - Data & Statistics: Shade Under Function, texts, vertical movable lines, Select All Points, Color, Set Caption,
-  right-click menus, and Graph Trace on every plot. A darker line marks 0 on an axis of numbers.
+  right-click menus, and Graph Trace on every plot. A darker line marks 0 on an axis of numbers. A label has the colour
+  of its line.
 - Data & Statistics: Add X and Add Y Summary List draw the sums of a list, also on a page without lists. Names on the
   vertical axis give dot, bar and pie charts, and numbers there a normal probability plot.
 - Lists & Spreadsheet: Summary Plot, Data Capture from a moving slider, and Draw in the Stat Tests, which shades the P
@@ -52,8 +53,9 @@
   boxes have Show Error and Show Warning Info.
 - The Calculator's statistics dialogs and the Finance Solver also work in a Notes math box. Math Templates has Wizards On.
 - Python: Open, Close and Settings, Install as Python Module in the Shell, and the module used last as the menu's last
-  item. Programs can import `re`, `heapq`,
-  `binascii`, `errno` and `hashlib`. `ti_system` has `clock`, `wait`, `escape` and `sys_color`.
+  item. Programs can import `re`, `heapq`, `binascii`, `errno` and `hashlib`. `ti_system` has `clock`, `wait`, `escape`
+  and `sys_color`.
+- Calculator: `For`, `While`, `If` and `Try` run on the entry line, and `zeros` and `solve` take one equation in a list.
 - Lua pages run TI's whole scripting API, with TI's `physics` library. Math boxes in a script's text fields show in 2D.
   The Script Editor has a debugger, takes images, and protects a script with a password.
 - Insert ▸ Vernier DataQuest adds a page. You can type data, compute columns, strike readings, play a run back and send
@@ -146,12 +148,18 @@
   with solutions that the engine cannot find stays as typed.
 - Trigonometric equations, inequalities and systems have every solution. Strict inequalities leave out their ends, and
   `zeros` leaves out points where the function has no value.
+- An equation that holds on a whole stretch says so: `solve(abs(x-1)+abs(x)=1,x)` is `0≤x≤1`. `solve` takes `max`,
+  `min`, `floor` and `ceiling`. A system with a letter also has the solutions for special values of the letter.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined. A derivative where a function jumps is `undef`.
 - A function follows later changes of the variables that it names. `x^2|x=5` counts when `x` has a stored value.
 - Conditions on one variable are put in order: `x>1 or x<0` is `x<0 or x>1`. A sum of logarithms is one logarithm:
   `ln(5)+2*ln(10)` is `ln(500)`.
 - Regressions over years and other large x values give the right coefficients. Very small P values keep their digits,
   and so do the finance functions at a small rate.
+- Decimals that differ in the last digit only count as equal when the exact numbers are: `1/3.*3=1` is `true`.
+  `gcd(2.5,5)` is 2.5.
+- `x^2>0|x>−1` is `x^2≠0`, not `true`. `x^2|x=−2 or x=2` is 4, `∫(x=2,x,0,1)` is `1/2=2` and `(−8)^(1/3)` is
+  `1+√(3)*i` in the complex formats.
 - `20!*1.-2432902008176640000` is 0, and the sine of a very large angle is undef. `nInt`, `nfMin` and `nfMax` are right
   at narrow peaks and breaks.
 - `dbd` reads US dates in the year 2000, and `countIf` counts 3 and 3. as the same number.
@@ -173,6 +181,7 @@
 - Print and PDF hold the graphs and drawings of pages that you had not looked at.
 - Question pages show the pictures in the question's text.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
+- Lua pages: `require 'color'` sets `color` for the whole script, and a page for API level 1.0 starts with `on.create`.
 
 #### Speed and stability
 
@@ -180,6 +189,8 @@
 - Large expressions, a text that evaluates itself and `5▶sin(_m)` give an error. Before, they could close the app, and so
   could `solve(when(sin(x)>0,1,0)=1,x)`, which has its answer now.
 - A slow script, slow graphs or a long function table no longer block the window.
+- A calculation or a Python program that runs when the app is ended from outside ends too. Before, it kept a processor
+  busy.
 - Long Notes pages, long documents and long programs stay quick.
 - Closing a key's popup on the keypad no longer ends the app on GTK 4.14.
 - Delete Application keeps the keyboard on the page.
