@@ -1,5 +1,7 @@
 //! The Script Editor's Resources panel: the images that a script gets as `_R.IMG`.
 
+use std::path::Path;
+
 use gtk::gio;
 use gtk::prelude::*;
 use nspire_doc::apps::{App, LuaEdit};
@@ -8,6 +10,7 @@ use nspire_doc::{Edit, PaneId};
 
 use super::super::editor::DocTab;
 use super::super::{dialogs, notes, popup_menu};
+use super::imagelist::{self, Listed};
 use super::{Act, ScriptEditor, prompt, spawn, weakly};
 
 /// Name and attachment of each image.
@@ -15,12 +18,14 @@ type List = Vec<(String, String)>;
 
 /// TI's limits **[TI]**.
 const MAX_NAME: usize = 32;
-const MAX_PIXELS: u32 = 3_145_728;
+pub(super) const MAX_PIXELS: u32 = 3_145_728;
 /// The side of the thumbnail.
 const THUMBNAIL: i32 = 150;
 
 const BAD_FILE: &str = "Error encountered reading the image file. Please verify the file integrity and if it meets \
 	one of the supported formats.";
+
+const GONE: &str = "The page of this script is no longer in the document.";
 
 /// The panel's widgets.
 pub struct Images {
@@ -36,8 +41,37 @@ fn name_of(row: &gtk::ListBoxRow) -> Option<String> {
 	Some(row.child()?.downcast::<gtk::Label>().ok()?.label().into())
 }
 
+/// An image file and what a document stores of it.
+pub(super) fn load(path: &Path) -> Result<(Image, Vec<u8>), String> {
+	let image = notes::load_image(path).map_err(|_| BAD_FILE)?;
+	if image.width.saturating_mul(image.height) > MAX_PIXELS {
+		return Err(format!("Image size cannot exceed {MAX_PIXELS} pixels."));
+	}
+	let data = image.to_bmp().map_err(|e| e.to_string())?;
+	Ok((image, data))
+}
+
+/// The name of the script's image that is stored as `data`.
+fn same_image(tab: &DocTab, list: &[(String, String)], data: &[u8]) -> Option<String> {
+	let doc = tab.doc.borrow();
+	let same = |(_, f): &&(String, String)| doc.file(f).is_some_and(|f| f.data == data);
+	list.iter().find(same).map(|(n, _)| n.clone())
+}
+
+/// The attachment of an image, and the image if the document has yet to get it: a picture that another page shows is
+/// stored once.
+fn stored(tab: &DocTab, image: Image, data: &[u8]) -> Result<(String, Option<Image>), String> {
+	let doc = tab.doc.borrow();
+	let held = doc.files().iter().find(|f| f.name.ends_with(".BMP") && f.data == data);
+	if let Some(f) = held {
+		return Ok((f.name.clone(), None));
+	}
+	let name = doc.next_image_name(&image).map_err(|e| e.to_string())?;
+	Ok((name, Some(image)))
+}
+
 /// Why `name` cannot be the name of a new image beside `others`.
-fn name_error(name: &str, others: &[(String, String)]) -> Option<&'static str> {
+pub(super) fn name_error(name: &str, others: &[(String, String)]) -> Option<&'static str> {
 	if name.chars().count() > MAX_NAME {
 		Some("An image name must not exceed 32 characters in length.")
 	} else if name.is_empty() || !name.chars().all(in_name) {
@@ -214,8 +248,8 @@ impl ScriptEditor {
 		picture.set_alternative_text(about.as_deref());
 	}
 
-	fn set_images(&self, label: &str, tab: &DocTab, pane: PaneId, list: List, new: Option<Image>) -> bool {
-		let mut edits: Vec<Edit> = new.map(|image| Edit::AddImage { image }).into_iter().collect();
+	fn set_images(&self, label: &str, tab: &DocTab, pane: PaneId, list: List, new: Vec<Image>) -> bool {
+		let mut edits: Vec<Edit> = new.into_iter().map(|image| Edit::AddImage { image }).collect();
 		edits.push(Edit::Lua {
 			pane,
 			edit: LuaEdit::SetImages(list),
@@ -240,7 +274,7 @@ impl ScriptEditor {
 	}
 
 	async fn add_image(&self) {
-		let Some(path) = notes::choose_image(&self.win).await else {
+		let Some(path) = notes::choose_image(&self.win, &["png", "jpg", "jpeg", "bmp", "csv"]).await else {
 			return;
 		};
 		if let Err(message) = self.add_image_file(&path).await {
@@ -248,23 +282,22 @@ impl ScriptEditor {
 		}
 	}
 
-	/// Puts an image file (PNG, JPEG, BMP) among the script's images, under a name that the user gives.
+	/// Puts an image file (PNG, JPEG, BMP) among the script's images, under a name that the user gives, or the images
+	/// of a list (CSV).
 	///
 	/// # Errors
-	/// A message when the file is no image, is too large, or is there already.
-	pub async fn add_image_file(&self, path: &std::path::Path) -> Result<(), String> {
-		let image = notes::load_image(path).map_err(|_| BAD_FILE)?;
-		if image.width.saturating_mul(image.height) > MAX_PIXELS {
-			return Err(format!("Image size cannot exceed {MAX_PIXELS} pixels."));
+	/// A message when the file is no image, is too large, or is there already, or when a row of the list is wrong.
+	pub async fn add_image_file(&self, path: &Path) -> Result<(), String> {
+		if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
+			return self.add_image_list(path).await;
 		}
-		let data = image.to_bmp().map_err(|e| e.to_string())?;
-		let gone = "The page of this script is no longer in the document.";
+		let file = path.to_owned();
+		let loaded = gio::spawn_blocking(move || load(&file)).await;
+		let (image, data) = loaded.map_err(|_| BAD_FILE)??;
 		{
-			let (tab, _, list) = self.images_now().ok_or(gone)?;
-			let doc = tab.doc.borrow();
-			let same = |(_, f): &&(String, String)| doc.file(f).is_some_and(|f| f.data == data);
-			if let Some((name, _)) = list.iter().find(same) {
-				self.images.select(name);
+			let (tab, _, list) = self.images_now().ok_or(GONE)?;
+			if let Some(name) = same_image(&tab, &list, &data) {
+				self.images.select(&name);
 				return Err(format!("Image already exists as \"{name}\""));
 			}
 		}
@@ -273,21 +306,44 @@ impl ScriptEditor {
 		let Some(name) = self.image_name("Insert Image", stem).await else {
 			return Ok(());
 		};
-		let (tab, pane, mut list) = self.images_now().ok_or(gone)?;
-		// A picture that another page shows is stored once.
-		let held = (tab.doc.borrow().files().iter())
-			.find(|f| f.name.ends_with(".BMP") && f.data == data)
-			.map(|f| f.name.clone());
-		let (file, new) = match held {
-			Some(f) => (f, None),
-			None => {
-				let f = tab.doc.borrow().next_image_name(&image).map_err(|e| e.to_string())?;
-				(f, Some(image))
-			}
-		};
+		let (tab, pane, mut list) = self.images_now().ok_or(GONE)?;
+		let (file, new) = stored(&tab, image, &data)?;
 		list.push((name.clone(), file));
-		if self.set_images("Insert Image", &tab, pane, list, new) {
+		if self.set_images("Insert Image", &tab, pane, list, new.into_iter().collect()) {
 			self.images.select(&name);
+		}
+		Ok(())
+	}
+
+	/// All images of a list in one undo step. What the script has already is left out **[TI]**.
+	async fn add_image_list(&self, path: &Path) -> Result<(), String> {
+		let (.., held) = self.images_now().ok_or(GONE)?;
+		let path = path.to_owned();
+		let read = gio::spawn_blocking(move || imagelist::read(&path, &held)).await;
+		let (images, mut skipped) = read.map_err(|_| BAD_FILE)??;
+		let (tab, pane, mut list) = self.images_now().ok_or(GONE)?;
+		let (mut new, mut first) = (Vec::new(), None);
+		let mut added: Vec<(String, Vec<u8>)> = Vec::new();
+		for Listed { name, image, data } in images {
+			let twin = added.iter().find(|(_, d)| *d == data).map(|(n, _)| n.clone());
+			if let Some(twin) = twin.or_else(|| same_image(&tab, &list, &data)) {
+				skipped.push(format!("\"{name}\": Image already exists as \"{twin}\""));
+				continue;
+			}
+			let (file, image) = stored(&tab, image, &data)?;
+			new.extend(image);
+			first.get_or_insert_with(|| name.clone());
+			list.push((name.clone(), file));
+			added.push((name, data));
+		}
+		if let Some(first) = first
+			&& self.set_images("Insert Images", &tab, pane, list, new)
+		{
+			self.images.select(&first);
+		}
+		if !skipped.is_empty() {
+			let text = format!("These images were left out:\n{}", imagelist::lines(&skipped));
+			dialogs::info(&self.win, &text).await;
 		}
 		Ok(())
 	}
@@ -303,7 +359,7 @@ impl ScriptEditor {
 		for (n, _) in list.iter_mut().filter(|(n, _)| n == old) {
 			n.clone_from(&name);
 		}
-		if self.set_images("Rename Image", &tab, pane, list, None) {
+		if self.set_images("Rename Image", &tab, pane, list, Vec::new()) {
 			self.images.select(&name);
 		}
 	}
@@ -312,7 +368,7 @@ impl ScriptEditor {
 		let gone = self.images.selected();
 		if let Some((tab, pane, mut list)) = self.images_now() {
 			list.retain(|(n, _)| !gone.contains(n));
-			self.set_images("Remove Image", &tab, pane, list, None);
+			self.set_images("Remove Image", &tab, pane, list, Vec::new());
 		}
 	}
 

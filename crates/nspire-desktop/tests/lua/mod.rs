@@ -830,11 +830,13 @@ function on.paint(gc) if cat then gc:drawImage(cat, 256, 60) end end
 ";
 	open(c, "zzluaimage.tns", &[source])?;
 	let photo = c.docs.join("zz-cat 1.png");
-	let pixels: Vec<u8> = [blue[0], blue[1], blue[2], 255].repeat(60 * 40);
-	let pixels = gtk::glib::Bytes::from_owned(pixels);
-	gdk::MemoryTexture::new(60, 40, gdk::MemoryFormat::R8g8b8a8, &pixels, 240)
-		.save_to_png(&photo)
-		.map_err(|e| e.to_string())?;
+	let picture = |file: &std::path::Path, [r, g, b]: [u8; 3]| {
+		let pixels = gtk::glib::Bytes::from_owned([r, g, b, 255].repeat(60 * 40));
+		gdk::MemoryTexture::new(60, 40, gdk::MemoryFormat::R8g8b8a8, &pixels, 240)
+			.save_to_png(file)
+			.map_err(|e| e.to_string())
+	};
+	picture(&photo, blue)?;
 	let e = editor(c)?;
 	let add = || {
 		let (e, photo) = (e.clone(), photo.clone());
@@ -889,6 +891,36 @@ function on.paint(gc) if cat then gc:drawImage(cat, 256, 60) end end
 	c.wait("no image", || held().is_empty() && !kept())?;
 	tab(c)?.undo();
 	check(named("dog") && kept(), || "Undo did not bring the image back".into())?;
+
+	// A list: what the script has stays out, the rest comes in one step; a wrong row keeps all out.
+	picture(&c.docs.join("zz-red.png"), [200, 0, 0])?;
+	picture(&c.docs.join("zz-green.png"), [0, 200, 0])?;
+	let list = c.docs.join("zz-list.csv");
+	let insert = |rows: &str| -> Result<_, String> {
+		std::fs::write(&list, rows).map_err(|e| e.to_string())?;
+		let (e, list) = (e.clone(), list.clone());
+		let done = std::rc::Rc::new(std::cell::RefCell::new(None));
+		let out = done.clone();
+		gtk::glib::spawn_future_local(async move {
+			*out.borrow_mut() = Some(e.add_image_file(&list).await);
+		});
+		Ok(done)
+	};
+	let done = insert("red,zz-red.png\nred,zz-green.png\nowl,zz-none.png\n")?;
+	c.wait("the wrong rows", || {
+		(done.borrow().as_ref())
+			.is_some_and(|r| matches!(r, Err(m) if m.contains("Line 2, \"red\"") && m.contains("Line 3, \"owl\"")))
+	})?;
+	check(named("dog"), || format!("{:?}", held()))?;
+	insert("dog,zz-red.png\n\"red\",\"zz-red.png\"\nsky,zz-cat 1.png\ngreen,zz-green.png\n")?;
+	let left = c.h.answer("Information", "OK")?;
+	check(left.contains("Line 1, \"dog\"") && left.contains("\"sky\""), || {
+		left.clone()
+	})?;
+	let names = || held().into_iter().map(|(n, _)| n).collect::<Vec<_>>().join(" ");
+	check(names() == "dog red green", names)?;
+	tab(c)?.undo();
+	check(names() == "dog", names)?;
 	script_action(&e, "close")?;
 	drop(e);
 	discard(c)

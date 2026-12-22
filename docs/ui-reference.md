@@ -3747,8 +3747,10 @@ shows one line more than the editor counts. The error page does the same.
 - Resources lists the page's images, which the script gets as `_R.IMG.NAME`, and shows the selected one small. Search
   shows only the names with its text. Insert Image takes a PNG, JPEG or BMP file of up to 3 145 728 pixels and asks for
   a name: at most 32 letters, digits and underscores **[TI]**. A right click has Rename, Copy Name, Preview and Remove
-  **[TI]**. Each change is one undo step, and the script starts anew with the new images. TI also reads a CSV file with
-  a list of images; this app does not.
+  **[TI]**. Each change is one undo step, and the script starts anew with the new images.
+- Insert Image also takes a CSV file with a list of images **[TI]**: each row is a name, a comma and an image file. One
+  wrong row keeps all images out. A name or a picture that the script has already is left out, and a message says so.
+  Here a file name without a folder starts from the folder of the list, and empty lines do not count.
 - The status bar shows `Running`, `Paused`, `Debugging`, `Stepping` or `Error`, the caret, and `INS` or `OVR`.
 - View keeps the text size, Toolbar Text Labels and the panels between runs. Restore Editor to Defaults resets them.
 - Set Script starts the script anew, also when the text did not change. Save Document sets the text of an open editor

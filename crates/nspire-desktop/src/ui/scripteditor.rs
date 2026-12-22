@@ -20,6 +20,7 @@ use super::python::{colour, colour_tags};
 use super::{dialogs, textsearch};
 use crate::model::luasyntax;
 
+mod imagelist;
 mod images;
 mod permissions;
 

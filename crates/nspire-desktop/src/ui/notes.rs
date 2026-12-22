@@ -3653,11 +3653,11 @@ fn image_of(texture: &gdk::Texture) -> Option<Image> {
 	model::image_on_white(size.0, size.1, stride, &small.read_pixel_bytes())
 }
 
-/// A chooser for PNG, JPEG and BMP files.
-pub(super) async fn choose_image(parent: &gtk::Window) -> Option<PathBuf> {
+/// A chooser for images: files with one of the suffixes `kinds`.
+pub(super) async fn choose_image(parent: &gtk::Window, kinds: &[&str]) -> Option<PathBuf> {
 	let filter = gtk::FileFilter::new();
-	filter.set_name(Some("Images (*.png, *.jpg, *.jpeg, *.bmp)"));
-	for s in ["png", "jpg", "jpeg", "bmp"] {
+	filter.set_name(Some(&format!("Images (*.{})", kinds.join(", *."))));
+	for s in kinds {
 		filter.add_suffix(s);
 	}
 	let filters = gio::ListStore::new::<gtk::FileFilter>();
@@ -3674,7 +3674,7 @@ pub(super) async fn choose_image(parent: &gtk::Window) -> Option<PathBuf> {
 /// Insert ▸ Image...: the image goes into the active Notes page or behind the active Graphs page.
 pub async fn insert_image_dialog(tab: DocTab) {
 	let Some(w) = tab.window() else { return };
-	let Some(path) = choose_image(w.win.upcast_ref()).await else {
+	let Some(path) = choose_image(w.win.upcast_ref(), &["png", "jpg", "jpeg", "bmp"]).await else {
 		return;
 	};
 	let image = gio::spawn_blocking(move || load_image(&path)).await;
