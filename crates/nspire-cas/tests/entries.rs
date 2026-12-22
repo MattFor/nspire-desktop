@@ -772,6 +772,27 @@ fn complex_roots_eigenvectors_and_counts_that_were_refused() {
 }
 
 #[test]
+fn systems_where_each_equation_has_all_unknowns() {
+	auto(&[
+		("solve(x*y=a and x+y^2=1,{x,y})|a=−3", "x=−1.79458 and y=1.6717"),
+		("solve(x^3+y=−3 and x+y=1,{x,y})", "x=−1.79632 and y=2.79632"),
+		("zeros({x*y+3,x+y^2-1},{x,y})", "[[−1.79458,1.6717]]"),
+		// x^3+x^2+3*x+1 has a root: this one was false.
+		(
+			"solve(x+y+z=−3 and x*y=1 and z=x^2,{x,y,z})",
+			"x=−0.361103 and y=−2.76929 and z=0.130395",
+		),
+		(
+			"solve(x^2+y^2=1 and y=x^3+a,{x,y})|a=1",
+			"x=−1 and y=0 or x=−0.543689 and y=0.839287 or x=0 and y=1",
+		),
+		("solve(1/x+1/y=1 and x^2+y=5,{x,y})", "x=−2.0796 and y=0.675282"),
+		("solve(x^2+y^2=1 and x*y=2,{x,y})", "false"),
+		("solve(x*y=a and x+y^2=1,{x,y})", "x*y=a and x+y^2=1"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

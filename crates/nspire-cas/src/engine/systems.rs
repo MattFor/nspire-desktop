@@ -205,12 +205,111 @@ impl GiacCas {
 		let Some(equations) = equations_of(zeros, what).filter(|e| e.iter().all(is_equation)) else {
 			return Ok(None);
 		};
-		let rows = self.one_by_one(command, &equations, unknowns, s)?;
+		let rows = match self.one_by_one(command, &equations, unknowns, s)? {
+			None if command == "solve" => self.by_elimination(&equations, unknowns, s)?,
+			rows => rows,
+		};
 		Ok(rows.map(|rows| match zeros {
 			true if rows.is_empty() => MathNode::List(Vec::new()),
 			true => MathNode::Matrix(rows),
 			false => alternatives(rows, unknowns),
 		}))
+	}
+
+	/// The real solutions of a system of polynomials or fractions of them with numbers only, where each equation has
+	/// more unknowns than one: x*y=3 and x+y^2=1. A lexicographic Gröbner basis has the same solutions, and one of its
+	/// polynomials has one unknown. `None` for other systems.
+	fn by_elimination(
+		&mut self,
+		equations: &[MathNode],
+		unknowns: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<Vec<Vec<MathNode>>>, CasError> {
+		let sides: Option<Vec<MathNode>> = equations
+			.iter()
+			.map(|e| match e {
+				MathNode::Binary { lhs, rhs, .. } => {
+					let d = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
+					solve::fractions(&self.recall(&d)).filter(|d| rational_in(d, unknowns))
+				}
+				_ => None,
+			})
+			.collect();
+		let Some(sides) = sides else { return Ok(None) };
+		let mut t = Translator::new(s);
+		let codes = |t: &mut Translator, l: &[MathNode]| -> Result<String, CasError> {
+			Ok(l.iter().map(|n| t.expr(n)).collect::<Result<Vec<_>, _>>()?.join(","))
+		};
+		let (sides_code, names) = (codes(&mut t, &sides)?, codes(&mut t, unknowns)?);
+		let basis = match self.giac(
+			&format!("gbasis(map([{sides_code}],k__->numer(normal(k__))),[{names}],plex)"),
+			s,
+		) {
+			Err(e) if e.code() == 180 => return Err(e),
+			Ok(Tree::Vec(_, items)) => items.iter().map(|t| self.read_tree(t, s)).collect::<Option<Vec<_>>>(),
+			_ => None,
+		};
+		let Some(basis) = basis else { return Ok(None) };
+		let (mut open, mut rows) = (vec![vec![None; unknowns.len()]], Vec::new());
+		while let Some(row) = open.pop() {
+			let put = |n: &MathNode, row: &[Option<MathNode>]| {
+				(unknowns.iter().zip(row)).fold(n.clone(), |n, (u, at)| match (u, at) {
+					(MathNode::Symbol(v), Some(at)) => substitute(&n, v, at),
+					_ => n,
+				})
+			};
+			let Some(_) = row.iter().position(Option::is_none) else {
+				// The candidates of one polynomial need not solve the others.
+				let near = |side: &MathNode| {
+					let at = put(side, &row);
+					solve::value_of(&at, s).is_some_and(|v| v.abs() <= 1e-8 * (1.0 + size_of_terms(&at, s)))
+				};
+				if sides.iter().all(near) {
+					rows.push(row.into_iter().flatten().collect::<Vec<_>>());
+				}
+				continue;
+			};
+			let there: Vec<MathNode> = basis.iter().map(|p| put(p, &row)).collect();
+			let of = |p: &MathNode, u: &MathNode| holds(p, &|c| c == u);
+			let alone = |p: &&MathNode, k: usize| (0..unknowns.len()).all(|j| of(p, &unknowns[j]) == (j == k));
+			let Some(k) = (0..unknowns.len()).find(|k| there.iter().any(|p| alone(&p, *k))) else {
+				return Ok(None);
+			};
+			let (mut values, mut free): (Vec<(f64, MathNode)>, _) = (Vec::new(), true);
+			for p in there.iter().filter(|p| alone(p, k)) {
+				let equation = MathNode::binary(BinaryOp::Eq, p.clone(), MathNode::int(0));
+				let r = self.symbolic(&MathNode::call("solve", vec![equation, unknowns[k].clone()]), s)?;
+				// 0*x=0
+				if r == MathNode::Constant(Constant::True) {
+					continue;
+				}
+				free = false;
+				let mut alts = Vec::new();
+				split_or(&r, &mut alts);
+				for a in alts.into_iter().filter(|a| *a != MathNode::Constant(Constant::False)) {
+					let at = equal_to(a, &unknowns[k]).and_then(|at| Some((solve::value_of(&at, s)?, at)));
+					let Some((v, at)) = at else { return Ok(None) };
+					if !values.iter().any(|(old, _)| (old - v).abs() <= 1e-9 * (1.0 + v.abs())) {
+						values.push((v, at));
+					}
+				}
+			}
+			if free {
+				return Ok(None);
+			}
+			for (_, at) in values {
+				let mut row = row.clone();
+				row[k] = Some(at);
+				open.push(row);
+			}
+		}
+		let places = |row: &Vec<MathNode>| -> Vec<f64> {
+			row.iter()
+				.map(|at| solve::value_of(at, s).unwrap_or(f64::NAN))
+				.collect()
+		};
+		rows.sort_by(|a, b| places(a).partial_cmp(&places(b)).unwrap_or(std::cmp::Ordering::Equal));
+		Ok(Some(rows))
 	}
 
 	/// The values of the unknowns, one row for each solution, when an equation has one unknown and what it gives
@@ -274,6 +373,37 @@ impl GiacCas {
 			}
 		}
 		Ok(Some(rows))
+	}
+}
+
+/// Whether `n` has only the unknowns, whole numbers and arithmetic.
+fn rational_in(n: &MathNode, unknowns: &[MathNode]) -> bool {
+	use BinaryOp::{Add, Div, Mul, Pow, Sub};
+	match n {
+		MathNode::Number(nspire_math::Number::Integer(_)) => true,
+		MathNode::Symbol(_) => unknowns.contains(n),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => rational_in(arg, unknowns),
+		MathNode::Binary { op: Pow, lhs, rhs } => {
+			rational_in(lhs, unknowns) && matches!(rhs.as_ref(), MathNode::Number(nspire_math::Number::Integer(_)))
+		}
+		MathNode::Binary {
+			op: Add | Sub | Mul | Div,
+			lhs,
+			rhs,
+		} => rational_in(lhs, unknowns) && rational_in(rhs, unknowns),
+		_ => false,
+	}
+}
+
+/// The largest term of a sum of numbers.
+fn size_of_terms(n: &MathNode, s: &DisplaySettings) -> f64 {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Add | BinaryOp::Sub,
+			lhs,
+			rhs,
+		} => size_of_terms(lhs, s).max(size_of_terms(rhs, s)),
+		n => solve::value_of(n, s).map_or(0.0, f64::abs),
 	}
 }
 
