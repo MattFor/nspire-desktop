@@ -73,6 +73,8 @@
 - A slow Lua script no longer blocks the window.
 - An edit in a long document is quick while the Page Sorter shows.
 - A name typed into the Content Explorer is no longer lost when the list refreshes.
+- On Ubuntu 24.04 and other systems with GTK older than 4.18, the edge of the sidebar stays at the pointer when you drag
+  it. Before, each drag left it 6 pixels short.
 
 ## [1.0.1] - 23:24 CET 19-12-2026
 
