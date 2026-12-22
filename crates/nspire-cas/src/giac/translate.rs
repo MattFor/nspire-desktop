@@ -862,7 +862,8 @@ impl<'a> Translator<'a> {
 			"√" | "sqrt" => one("sqrt")?,
 			"root" => match n {
 				1 => format!("sqrt({})", arg(0)?),
-				_ => self.root(&args[0], &args[1])?,
+				2 => self.root(&args[0], &args[1])?,
+				_ => return Err(CasError::ti(930)),
 			},
 			"log" => match n {
 				1 => format!("log10({})", arg(0)?),

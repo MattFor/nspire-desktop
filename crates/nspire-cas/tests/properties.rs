@@ -141,3 +141,50 @@ proptest! {
 		}
 	}
 }
+
+/// Every function that the translator and the commands name, with none to five arguments, alone and inside an entry.
+#[test]
+fn no_count_of_arguments_panics() {
+	let sources = [
+		include_str!("../src/giac/translate.rs"),
+		include_str!("../src/commands/mod.rs"),
+	];
+	let names: std::collections::BTreeSet<&str> = (sources.iter().flat_map(|s| s.split('"')))
+		.filter(|w| {
+			(1..24).contains(&w.chars().count()) && w.chars().all(|c| c.is_alphanumeric() || "▶√∫ΣΠ".contains(c))
+		})
+		.collect();
+	assert!(names.len() > 300, "{}", names.len());
+	let x = || MathNode::sym("x");
+	let kinds = [
+		MathNode::int(2),
+		x(),
+		MathNode::List(vec![MathNode::int(1), x()]),
+		MathNode::Matrix(vec![vec![MathNode::int(1), MathNode::int(2)]]),
+		MathNode::List(Vec::new()),
+	];
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::with_program(None);
+	let mut bad = Vec::new();
+	for name in names {
+		for (n, kind) in (0..6).flat_map(|n| kinds.iter().map(move |k| (n, k))) {
+			let call = MathNode::call(name, vec![kind.clone(); n]);
+			let zero = || MathNode::int(0);
+			let entries = [
+				call.clone(),
+				MathNode::call("piecewise", vec![call.clone(), zero()]),
+				MathNode::call("solve", vec![MathNode::binary(BinaryOp::Eq, call.clone(), zero()), x()]),
+				MathNode::call("∫", vec![call.clone(), x(), zero(), MathNode::int(1)]),
+				MathNode::binary(BinaryOp::With, call, MathNode::binary(BinaryOp::Gt, x(), zero())),
+			];
+			for e in entries {
+				let run = std::panic::AssertUnwindSafe(|| cas.evaluate(&e, &s).is_ok());
+				if std::panic::catch_unwind(run).is_err() {
+					bad.push(to_linear(&e));
+					cas = GiacCas::with_program(None);
+				}
+			}
+		}
+	}
+	assert!(bad.is_empty(), "{} entries panic: {}", bad.len(), bad.join("  "));
+}
