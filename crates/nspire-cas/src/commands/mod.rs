@@ -624,8 +624,19 @@ impl InitialValue {
 		};
 		let y = num_list(host, inits)?;
 		let step = num_arg(host, step)?;
-		if exprs.len() != names.len() || y.len() != names.len() || step <= 0.0 {
+		if exprs.len() != names.len() || y.len() != names.len() {
 			return Err(CasError::ti(40));
+		}
+		if step * (tmax - t0) < 0.0 {
+			return Err(CasError::ti(260));
+		}
+		let steps = if step == 0.0 {
+			0.0
+		} else {
+			((tmax - t0) / step + 1e-9).floor()
+		};
+		if steps + 1.0 > MAX_LIST {
+			return Err(CasError::ti(672));
 		}
 		Ok(Self {
 			exprs,
@@ -635,10 +646,11 @@ impl InitialValue {
 			tmax,
 			y,
 			step,
-			steps: ((tmax - t0) / step + 1e-9).floor().max(0.0),
+			steps,
 		})
 	}
 
+	/// The slopes at a point; one without a number there is NaN, which the answer shows as `undef`.
 	fn slope(&self, host: &mut dyn Host, t: f64, y: &[f64]) -> Result<Vec<f64>, CasError> {
 		self.exprs
 			.iter()
@@ -647,74 +659,75 @@ impl InitialValue {
 				for (n, v) in self.names.iter().zip(y) {
 					e = crate::engine::substitute(&e, n, &float(*v));
 				}
-				num_arg(host, &e)
+				match num_arg(host, &e) {
+					Err(CasError::Ti(e)) if e.code != 180 => Ok(f64::NAN),
+					r => r,
+				}
 			})
 			.collect()
 	}
 
-	/// The matrix of the answer: the first row is t, the others are the unknowns.
-	fn table(&self, points: &[Vec<f64>]) -> MathNode {
-		let mut rows = vec![
-			(0..points.len())
-				.map(|k| float(self.t0 + k as f64 * self.step))
-				.collect::<Vec<_>>(),
-		];
-		rows.extend((0..self.y.len()).map(|i| points.iter().map(|p| float(p[i])).collect()));
-		MathNode::Matrix(rows)
+	/// The time of point `k` of the answer.
+	fn time(&self, k: usize) -> f64 {
+		self.t0 + k as f64 * self.step
 	}
+}
+
+/// The matrix of an answer: the first row is t, the others are the unknowns.
+fn solution_table(points: &[(f64, Vec<f64>)]) -> MathNode {
+	let mut rows = vec![points.iter().map(|(t, _)| float(*t)).collect::<Vec<_>>()];
+	rows.extend((0..points[0].1.len()).map(|i| points.iter().map(|(_, y)| float(y[i])).collect()));
+	MathNode::Matrix(rows)
 }
 
 /// `euler(f, t, y, {t0,tmax}, y0, step[, substeps])`.
 fn euler(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
 	let ode = InitialValue::read(host, args)?;
-	let sub = opt_num(host, args.get(6), 1.0)?.floor();
-	if sub < 1.0 {
-		return Err(CasError::ti(40));
+	let sub = opt_num(host, args.get(6), 1.0)?;
+	if sub < 1.0 || sub.fract() != 0.0 || ode.step == 0.0 {
+		return Err(CasError::ti(260));
 	}
 	if ode.steps * sub > MAX_ITEMS {
 		return Err(CasError::ti(670));
 	}
-	let mut points = vec![ode.y.clone()];
+	let mut points = vec![(ode.t0, ode.y.clone())];
 	let dh = ode.step / sub;
 	let mut y = ode.y.clone();
 	for k in 0..ode.steps as usize {
-		let mut tk = ode.t0 + k as f64 * ode.step;
+		let mut tk = ode.time(k);
 		for _ in 0..sub as usize {
 			let d = ode.slope(host, tk, &y)?;
 			y.iter_mut().zip(&d).for_each(|(v, dv)| *v += dh * dv);
 			tk += dh;
 		}
-		points.push(y.clone());
+		points.push((ode.time(k + 1), y.clone()));
 	}
-	Ok(ode.table(&points))
+	Ok(solution_table(&points))
 }
 
 /// `rk23(f, t, y, {t0,tmax}, y0, step[, diftol])`: the Bogacki-Shampine 3(2) pair with cubic Hermite output. TI's
 /// step rule was fitted to its answers, which it gives to 13 digits: the first step is a hundredth of the range and
 /// the largest a fifth; the error, over max(1,|y|), stays under diftol (0.001 at most); the next step is
-/// 0.8*(diftol/error)^(1/3) times the last, from a half to twice it.
+/// 0.8*(diftol/error)^(1/3) times the last, from a half to twice it (no lower limit after a step whose error is too
+/// large). With step 0 the answer has the points of the steps themselves. Past a pole it is `undef`.
 fn rk23(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
 	let ode = InitialValue::read(host, args)?;
 	let tol = opt_num(host, args.get(6), 1e-3)?.min(1e-3);
 	if tol <= 0.0 {
 		return Err(CasError::ti(40));
 	}
-	if ode.steps > MAX_ITEMS {
-		return Err(CasError::ti(670));
-	}
 	let (count, range) = (ode.steps as usize, ode.tmax - ode.t0);
-	let mut points = vec![ode.y.clone()];
-	let (mut t, mut y, mut h) = (ode.t0, ode.y.clone(), range / 100.0);
+	// h and the time left are counted from t0 towards tmax, so that both are positive.
+	let way = range.signum();
+	let mut points = vec![(ode.t0, ode.y.clone())];
+	let (mut t, mut y, mut h) = (ode.t0, ode.y.clone(), range.abs() / 100.0);
 	let mut k1 = ode.slope(host, t, &y)?;
 	let along = |y: &[f64], h: f64, k: &[f64]| -> Vec<f64> { y.iter().zip(k).map(|(v, k)| v + h * k).collect() };
 	let mut tries = 0.0;
-	while points.len() <= count {
+	while points.len() <= count || (ode.step == 0.0 && (ode.tmax - t) * way > 1e-13 * range.abs()) {
 		tries += 1.0;
-		// A solution without bound makes the steps vanish.
-		if tries > MAX_ITEMS || h < 1e-13 * range {
-			return Err(CasError::ti(1060));
-		}
-		h = h.min(range / 5.0).min(ode.tmax - t);
+		let size = h.min(range.abs() / 5.0).min((ode.tmax - t) * way);
+		h = size * way;
 		let k2 = ode.slope(host, t + h / 2.0, &along(&y, h / 2.0, &k1))?;
 		let k3 = ode.slope(host, t + 0.75 * h, &along(&y, 0.75 * h, &k2))?;
 		let mean: Vec<f64> = (0..y.len())
@@ -728,29 +741,37 @@ fn rk23(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
 				e.abs() / y[i].abs().max(1.0)
 			})
 			.fold(0.0, f64::max);
-		let factor = (0.8 * (tol / error).cbrt()).clamp(0.5, 2.0);
+		// A solution without bound makes the steps vanish.
+		if tries > MAX_ITEMS || size < 1e-13 * range.abs() || error.is_nan() || next.iter().any(|v| !v.is_finite()) {
+			points.extend((points.len()..=count).map(|k| (ode.time(k), vec![f64::NAN; y.len()])));
+			break;
+		}
+		let factor = 0.8 * (tol / error).cbrt();
 		if error > tol {
-			h *= factor;
+			h = size * factor;
 			continue;
 		}
 		while points.len() <= count {
-			let s = (ode.t0 + points.len() as f64 * ode.step - t) / h;
+			let at = ode.time(points.len());
+			let s = (at - t) / h;
 			if s > 1.0 + 1e-9 {
 				break;
 			}
-			points.push(
-				(0..y.len())
-					.map(|i| {
-						let ends = y[i] + (3.0 - 2.0 * s) * s * s * (next[i] - y[i]);
-						ends + h * s * (s - 1.0) * ((s - 1.0) * k1[i] + s * k4[i])
-					})
-					.collect(),
-			);
+			let between = (0..y.len())
+				.map(|i| {
+					let ends = y[i] + (3.0 - 2.0 * s) * s * s * (next[i] - y[i]);
+					ends + h * s * (s - 1.0) * ((s - 1.0) * k1[i] + s * k4[i])
+				})
+				.collect();
+			points.push((at, between));
 		}
 		(t, y, k1) = (t + h, next, k4);
-		h *= factor;
+		if ode.step == 0.0 {
+			points.push((t, y.clone()));
+		}
+		h = size * factor.clamp(0.5, 2.0);
 	}
-	Ok(ode.table(&points))
+	Ok(solution_table(&points))
 }
 
 /// A Send string with each `eval(expr)` replaced by the value of `expr`.
