@@ -1031,7 +1031,7 @@ fn eigvc2(m: &[f64]) -> Option<[[f64; 2]; 2]> {
 }
 
 /// The value of an argument; `None` for one with a name without a value in it.
-fn known(host: &mut dyn Host, n: &MathNode) -> Result<Option<Value>, CasError> {
+pub(crate) fn known(host: &mut dyn Host, n: &MathNode) -> Result<Option<Value>, CasError> {
 	match host.concrete(n) {
 		Err(e) if e.code() == 1060 => Ok(None),
 		r => r.map(Some),

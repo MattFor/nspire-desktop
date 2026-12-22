@@ -444,13 +444,19 @@ pub(crate) fn bitwise(
 	rhs: &MathNode,
 ) -> Result<Option<MathNode>, CasError> {
 	if !integer_operand(lhs) && !integer_operand(rhs) {
-		return Ok(None);
+		let truth = MathNode::Constant(Constant::True);
+		let or = op == BinaryOp::Or && (*lhs == truth || *rhs == truth);
+		return Ok(or.then_some(truth));
 	}
-	let (Ok(a), Ok(b)) = (host.concrete(lhs), host.concrete(rhs)) else {
-		return Ok(None);
-	};
-	let (Some(a), Some(b)) = (exact_integer(&a), exact_integer(&b)) else {
-		return Ok(None);
+	let (a, b) = (super::known(host, lhs)?, super::known(host, rhs)?);
+	let integer = |v: &Option<Value>| v.as_ref().and_then(exact_integer);
+	let (Some(a), Some(b)) = (integer(&a), integer(&b)) else {
+		// TI leaves a list or a matrix as it is; everything else has no bits.
+		let other = if integer_operand(lhs) { rhs } else { lhs };
+		return match host.evaluate(other)? {
+			MathNode::List(_) | MathNode::Matrix(_) => Ok(None),
+			_ => Err(CasError::ti(60)),
+		};
 	};
 	let (a, b) = (wrap64(&a), wrap64(&b));
 	let r = match op {

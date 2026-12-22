@@ -940,6 +940,48 @@ fn parts_of_texts_lists_and_relations() {
 	);
 }
 
+/// What TI's software 6.3 answers for elements, truth values and whole numbers in the wrong place.
+#[test]
+fn arguments_of_the_wrong_type() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("l:={4,5,6}", "{4,5,6}"),
+			("m:=[[1,2][3,4]]", "[[1,2][3,4]]"),
+			("l[2.]", "5"),
+			("l[1.5]", "Error: Dimension"),
+			("l[{1,2}]", "Error: Dimension"),
+			("l[[1]]", "Error: Invalid Data type"),
+			("m[[1]]", "Error: Dimension"),
+			("m[{1,2}]", "Error: Dimension"),
+			("l[x]", "{4,5,6}[x]"),
+			("q[1]+q[k+1]", "q[k+1]+q[1]"),
+			("l[x]:=9", "Error: Index out of range"),
+			("l[7]:=9", "Error: Dimension"),
+			("l[[1]]:=9", "Error: Invalid variable or function name"),
+			("m[1]:=[5,6]", "[[5,6]]"),
+			("m[2]:=[5,6,7]", "Error: Dimension"),
+			("m", "[[5,6][3,4]]"),
+			("true+1", "Error: Argument must be an expression"),
+			("√(true)", "Error: Argument must be an expression"),
+			("true and 5", "Error: Argument must be a Boolean expression or integer"),
+			("x and 5", "Error: Argument must be a Boolean expression or integer"),
+			("x>1 and 5", "Error: Argument must be a Boolean expression or integer"),
+			("x or true", "true"),
+			("5 and 3", "1"),
+			("{1,2} and {1,3}", "{1,2}"),
+			("isPrime(1.5)", "false"),
+			("isPrime(\"a\")", "Error: Domain error"),
+			("log(2,0)", "undef"),
+			("RandSeed 1,2", "Error: Too many arguments"),
+			("RandSeed x", "Error: Invalid Data type"),
+		],
+	);
+}
+
 /// The value of a counter or an argument goes into the body before a command such as `string` works on it.
 #[test]
 fn commands_in_sequences_sums_and_functions() {

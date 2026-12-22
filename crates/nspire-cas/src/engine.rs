@@ -769,6 +769,9 @@ impl GiacCas {
 				let MathNode::Symbol(name) = base.as_ref() else {
 					return Err(CasError::ti(390));
 				};
+				if indices.iter().any(|i| matches!(i, MathNode::Matrix(_))) {
+					return Err(CasError::ti(620));
+				}
 				let v = self.with_engine(|me| me.expression(value, s))?;
 				let current = match self.find(name) {
 					Some(Definition::Value(c)) => c.clone(),
@@ -793,15 +796,9 @@ impl GiacCas {
 	}
 
 	fn index_value(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<usize, CasError> {
-		let v = self.concrete(n, s)?;
-		match v {
-			Value::Number(num) => {
-				let x = num.to_f64();
-				if x.fract() != 0.0 || x < 1.0 {
-					return Err(CasError::ti(350));
-				}
-				Ok(x as usize)
-			}
+		let mut host = EngineHost { cas: self, settings: s };
+		match commands::known(&mut host, n)? {
+			Some(Value::Number(num)) if num.to_f64().fract() == 0.0 && num.to_f64() >= 1.0 => Ok(num.to_f64() as usize),
 			_ => Err(CasError::ti(350)),
 		}
 	}
@@ -854,9 +851,12 @@ impl GiacCas {
 		let args = args.as_slice();
 		match name.to_lowercase().as_str() {
 			"randseed" => {
-				let [seed] = args else { return Err(CasError::ti(930)) };
-				let seed = match self.concrete(seed, s)? {
-					Value::Number(n) => n.to_f64(),
+				let [seed] = args else {
+					return Err(CasError::ti(if args.is_empty() { 930 } else { 940 }));
+				};
+				let mut host = EngineHost { cas: self, settings: s };
+				let seed = match commands::known(&mut host, seed)? {
+					Some(Value::Number(n)) => n.to_f64(),
 					_ => return Err(CasError::ti(210)),
 				};
 				self.random.seed(seed as i64);

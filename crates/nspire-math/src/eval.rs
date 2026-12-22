@@ -93,6 +93,14 @@ const DATA_TYPE: EvalError = EvalError::Ti {
 	code: 210,
 	message: "Invalid Data type",
 };
+const EXPRESSION: EvalError = EvalError::Ti {
+	code: 160,
+	message: "Argument must be an expression",
+};
+const BOOLEAN: EvalError = EvalError::Ti {
+	code: 60,
+	message: "Argument must be a Boolean expression or integer",
+};
 const NON_REAL: EvalError = EvalError::Ti {
 	code: 800,
 	message: "Non-real result",
@@ -243,7 +251,8 @@ impl Value {
 	fn as_num(&self) -> Result<&Num, EvalError> {
 		match self {
 			Value::Number(n) => Ok(n),
-			Value::Str(_) | Value::Bool(_) => Err(DATA_TYPE),
+			Value::Str(_) => Err(DATA_TYPE),
+			Value::Bool(_) => Err(EXPRESSION),
 			_ => Err(CAS),
 		}
 	}
@@ -1010,7 +1019,10 @@ impl Evaluator<'_> {
 				[x] => map1(x.clone(), &|x| self.log(x, Some(10.0))),
 				[x, b] => map2(x.clone(), b.clone(), &|x, b| {
 					let base = b.as_num()?.to_f64();
-					if base <= 0.0 || base == 1.0 {
+					if base == 0.0 || base == 1.0 {
+						return Ok(Value::Undef);
+					}
+					if base < 0.0 {
 						return Err(CAS);
 					}
 					self.log(x, Some(base))
@@ -1145,9 +1157,10 @@ impl Evaluator<'_> {
 				))
 			}
 			"isprime" => map1(one()?, &|x| {
-				let Ok(n) = int_of(&x) else {
-					x.as_num()?;
-					return Ok(Value::Bool(false));
+				let n = match int_of(&x) {
+					Err(_) if matches!(x, Value::Number(_)) => return Ok(Value::Bool(false)),
+					Err(e) if e == CAS => return Err(CAS),
+					n => n.map_err(|_| DOMAIN)?,
 				};
 				Ok(Value::Bool(if n.is_positive() {
 					is_prime(&n).ok_or(CAS)?
@@ -1552,10 +1565,7 @@ fn holds(op: BinaryOp, ord: std::cmp::Ordering) -> bool {
 
 /// The 64-bit two's complement pattern of an integer, for TI's bitwise operators.
 fn to_i64_bits(n: &Num) -> Result<i64, EvalError> {
-	let v = n.integer().ok_or(EvalError::Ti {
-		code: 60,
-		message: "Argument must be a Boolean expression or integer",
-	})?;
+	let v = n.integer().ok_or(BOOLEAN)?;
 	let m = BigInt::one() << 64;
 	let mut r: BigInt = v % &m;
 	if r.is_negative() {
@@ -1591,6 +1601,9 @@ fn logic(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
 				_ => !(x ^ y),
 			};
 			Ok(Value::int(r))
+		}
+		(Value::Bool(_) | Value::Number(_) | Value::Str(_), Value::Bool(_) | Value::Number(_) | Value::Str(_)) => {
+			Err(BOOLEAN)
 		}
 		_ => Err(DATA_TYPE),
 	}
@@ -1758,25 +1771,27 @@ fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
 
 fn index(base: Value, idx: &[Value]) -> Result<Value, EvalError> {
 	let at = |len: usize, i: &Value| -> Result<usize, EvalError> {
-		let k = int_of(i)
-			.ok()
-			.and_then(|k| k.to_usize())
-			.filter(|k| (1..=len).contains(k))
-			.ok_or(DIMENSION)?;
-		Ok(k - 1)
+		let k = match int_of(i) {
+			Err(e) if e == CAS && !matches!(i, Value::List(_) | Value::Matrix(_)) => return Err(CAS),
+			k => k.ok().and_then(|k| k.to_usize()),
+		};
+		k.filter(|k| (1..=len).contains(k)).map(|k| k - 1).ok_or(DIMENSION)
 	};
 	match (base, idx) {
+		// l[[1]]
+		(Value::List(_), [Value::Matrix(_)]) => Err(DATA_TYPE),
 		(Value::List(l), [i]) => Ok(l[at(l.len(), i)?].clone()),
 		(Value::Matrix(m), [i]) => Ok(Value::Matrix(vec![m[at(m.len(), i)?].clone()])),
 		(Value::Matrix(m), [i, j]) => {
 			let row = &m[at(m.len(), i)?];
 			Ok(row[at(row.len(), j)?].clone())
 		}
-		(Value::List(_), _) => Err(DIMENSION),
 		(Value::Matrix(_), [_, _, _, ..]) => Err(EvalError::Ti {
 			code: 950,
 			message: "Too many subscripts",
 		}),
+		(Value::List(_) | Value::Matrix(_), _) => Err(DIMENSION),
+		(Value::Str(_), _) => Err(DATA_TYPE),
 		_ => Err(CAS),
 	}
 }
