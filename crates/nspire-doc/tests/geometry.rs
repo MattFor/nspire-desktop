@@ -3350,6 +3350,70 @@ fn a_label_of_a_line_or_a_circle_follows_it() {
 	assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
 }
 
+/// Where TI's software puts a point on a conic through five points by its `t`: it counts from the first point.
+#[test]
+fn a_point_on_a_conic_through_five_points_stands_where_tis_software_puts_it() {
+	for (hyperbola, turn, centre, t, want) in [
+		(
+			false,
+			0.5,
+			[39.0, 54.0],
+			-1.060_627_151_453_1,
+			[37.934_738_016_517_8, 54.484_963_827_617_5],
+		),
+		(
+			true,
+			0.2,
+			[46.0, 54.0],
+			-0.410_483_186_378_6,
+			[47.435_066_958_611_2, 55.765_115_628_349_9],
+		),
+		(
+			true,
+			1.7,
+			[53.0, 54.0],
+			0.261_837_923_654_8,
+			[53.112_448_849_202_3, 55.053_377_431_459_6],
+		),
+		(
+			false,
+			2.0,
+			[60.0, 54.0],
+			-3.572_644_941_824_3,
+			[60.585_971_878_806_9, 52.134_806_297_056_7],
+		),
+	] {
+		let mut doc = Document::new(NewApp::Geometry);
+		let points = [0.3f64, 1.2, 2.4, 3.6, 5.1].map(|a| {
+			let (s, c) = a.sin_cos();
+			let (x, y) = if hyperbola {
+				((1.0 + s * s).sqrt().copysign(c), s)
+			} else {
+				(2.0 * c, s)
+			};
+			let (s, c) = f64::sin_cos(turn);
+			edit(
+				&mut doc,
+				GeometryEdit::AddPoint {
+					at: [centre[0] + x * c - y * s, centre[1] + x * s + y * c],
+				},
+			)
+		});
+		let kind = Construct::Conic5;
+		let on = edit(
+			&mut doc,
+			GeometryEdit::Add {
+				kind,
+				parents: points.to_vec(),
+			},
+		);
+		let id = edit(&mut doc, GeometryEdit::AddPointOn { on, at: want });
+		let made = page(&doc).objects.into_iter().find(|o| o.id == id).expect("the point");
+		let ours = made.param("t").expect("t");
+		assert!((ours - t).abs() < 1e-6, "{hyperbola} {turn}: {ours}, TI {t}");
+	}
+}
+
 /// TI's own results of these expressions with a picked 5: it asks for names in the alphabet's order, and reads the
 /// variables and functions of the problem by itself.
 #[test]

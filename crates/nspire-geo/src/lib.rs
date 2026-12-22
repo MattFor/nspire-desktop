@@ -1079,8 +1079,11 @@ impl Figure {
 	/// [`Figure::conic`] with the pair of `u` and `v` that [`Def::PointOn`] counts from.
 	pub fn rail(&self, id: Id, shapes: &[Option<Shape>]) -> Option<Conic> {
 		let c = self.conic(id, shapes)?;
-		let five = matches!(self.get(id), Some(Def::Conic5(_)));
-		Some(if five { c.level() } else { c })
+		let first = match self.get(id) {
+			Some(Def::Conic5(v)) => point(shapes, v[0]),
+			_ => None,
+		};
+		Some(first.map_or(c, |p| c.from(p)))
 	}
 
 	/// The exact conic that object `id` is (an ellipse, a parabola or an image of one), from `shapes` as

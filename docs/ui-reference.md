@@ -3330,7 +3330,8 @@ through five points that is one; a parabola and a hyperbola have neither.
   conics `pts_gcogco`, both with four. A point without a crossing has the place 0, 0.
 - A point on a conic is `pton_gco`. Its `t` is `−tan φ`. On an ellipse and a hyperbola φ is half the angle in the conic's
   own axes from the second focus: the point is `u·cos 2φ + v·sin 2φ`, or `u/cos 2φ + v·tan 2φ`. On a parabola the point
-  is `2p·tan φ` beside the axis, with p from vertex to focus.
+  is `2p·tan φ` beside the axis, with p from vertex to focus. On a conic through five points `u` goes from the centre to
+  the first of them, and `v` in the direction of the curve there.
 - Lengths are `length_e` and `length_c5p`, areas `area_e` and `area_c5p`.
 
 #### Geometry on a Graphs page, the views, the guides (2026-12-21, runs 13 and 14)

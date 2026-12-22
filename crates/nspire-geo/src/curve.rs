@@ -60,30 +60,23 @@ impl Conic {
 		(area.is_finite() && area != 0.0 && f.origin.is_finite()).then_some(f)
 	}
 
-	/// The same curve from a level `u` where it has one: how TI counts the places on a conic through five points, by
-	/// completing the square in x. `u` and `v` are then no axes, but each is in the direction of the curve at the other.
-	pub(crate) fn level(self) -> Conic {
-		let (centre, u, v, sign) = match self {
-			Conic::Ellipse { centre, u, v } => (centre, u, v, 1.0),
-			Conic::Hyperbola { centre, u, v } => (centre, u, v, -1.0),
-			Conic::Parabola { .. } => return self,
+	/// The same curve with the end of `u` at `first`, a point on it: how TI counts the places on a conic through five
+	/// points, from the first of them. `u` and `v` are then no axes, but `v` is in the direction of the curve at `first`.
+	pub(crate) fn from(self, first: Pt) -> Conic {
+		let turned = |centre: Pt, u: Pt, v: Pt, sign: f64| {
+			let (d, area) = (first - centre, u.cross(v));
+			let (c, s) = (d.cross(v) / area, u.cross(d) / area);
+			let to = (u * s * sign + v * c) * area.signum();
+			(d.is_finite() && to.is_finite()).then_some((d, to))
 		};
-		// u·uᵀ ± v·vᵀ is the same for every such pair.
-		let (xx, xy, yy) = (
-			u.x * u.x + sign * v.x * v.x,
-			u.x * u.y + sign * v.x * v.y,
-			u.y * u.y + sign * v.y * v.y,
-		);
-		let up = Pt::new(xy / yy, 1.0) * yy.abs().sqrt();
-		let flat = Pt::new((xx - xy * xy / yy).abs().sqrt(), 0.0);
-		if !(up.is_finite() && flat.is_finite() && flat.x > 0.0 && up.y > 0.0) {
-			return self;
-		}
 		match self {
-			Conic::Ellipse { .. } => Conic::Ellipse { centre, u: flat, v: up },
-			// The branches open to the side, or up and down.
-			_ if yy < 0.0 => Conic::Hyperbola { centre, u: flat, v: up },
-			_ => Conic::Hyperbola { centre, u: up, v: flat },
+			Conic::Ellipse { centre, u, v } => {
+				turned(centre, u, v, -1.0).map_or(self, |(u, v)| Conic::Ellipse { centre, u, v })
+			}
+			Conic::Hyperbola { centre, u, v } => {
+				turned(centre, u, v, 1.0).map_or(self, |(u, v)| Conic::Hyperbola { centre, u, v })
+			}
+			Conic::Parabola { .. } => self,
 		}
 	}
 
@@ -390,12 +383,13 @@ mod tests {
 		);
 	}
 
-	/// The same curve, with `u` or `v` level.
+	/// The same curve, from another of its points.
 	#[test]
-	fn a_level_conic_is_the_same_curve() {
+	fn a_conic_from_a_point_is_the_same_curve() {
 		for turn in [0.0, 0.3, 1.1, 1.9, 2.8] {
 			for c in conics(1.0, turn, Pt::new(3.0, 1.0)) {
-				let l = c.level();
+				let first = c.at(turn / 2.0 + 0.1).expect("a point");
+				let l = c.from(first);
 				for i in 0..40 {
 					let Some(p) = l.at(PI * (f64::from(i) + 0.3) / 40.0) else {
 						continue;
@@ -403,9 +397,8 @@ mod tests {
 					assert!(c.side(p).abs() < 1e-9 * (1.0 + p.len()), "{c:?} {l:?} {p:?}");
 				}
 				match l {
-					Conic::Ellipse { u, v, .. } => assert!(u.y == 0.0 && u.x > 0.0 && v.y > 0.0),
-					Conic::Hyperbola { u, v, .. } => assert!(u.y == 0.0 && v.y > 0.0 || v.y == 0.0 && u.y > 0.0),
 					Conic::Parabola { .. } => assert_eq!(c, l),
+					_ => assert!(l.at(0.0).expect("its start").dist(first) < 1e-9, "{c:?} {l:?}"),
 				}
 			}
 		}
