@@ -34,6 +34,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	),
 	("editor_notes_tool_after_typing", focus::editor_notes_tool_after_typing),
 	("editor_notes_click_in_box", focus::editor_notes_click_in_box),
+	("editor_notes_box_enter", focus::editor_notes_box_enter),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through
@@ -237,6 +238,7 @@ fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
 	let v = t.notes_view().ok_or("notes")?;
 	w.activate("notes-math-box");
 	v.math_boxes().pop().ok_or("no math box")?.set_text("a+1");
+	text_behind(&v);
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
 	// Without Giac no box has a result; the reopened document must still save unchanged.

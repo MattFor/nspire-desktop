@@ -2239,7 +2239,12 @@ Student Software 6.3.0.119, read from the program and not seen on its screen, un
 
 Student Software 6.3.0.119, Handheld page size, 2026-12-21.
 
-- **An evaluated math box** shows its input in blue and its result in green. The caret goes behind the box.
+- **An evaluated math box** shows its input in blue and its result in green.
+- **Keys of a box.** Right in the text before a box goes into it, and Right behind its last character leaves it. Tab and
+  Escape leave it to the right too. Left at the start of a box that starts a line goes to the end of the line above. Up
+  goes into the box of the line above. Enter in a box with nothing after it runs it and opens an empty box in a new
+  paragraph; in a box in the middle of the page the caret stays. Backspace in an empty box removes the box. A click
+  elsewhere leaves an empty box on the page.
 - **A variable set elsewhere.** A box `a:=5` keeps only `a`, with the new value, when another box, the Calculator or
   `DelVar` changes `a`. `:a:=5` becomes `:a` and `7→c` becomes `c`; the document stores the new text. A box that sets
   the variable to the value it has already changes no other box. `Define f(x)=…` stays. Boxes that read the variable

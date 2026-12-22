@@ -29,6 +29,7 @@ pub(super) fn editor_slider_notes(c: &Ctx) -> Result<(), String> {
 	b.insert_at_cursor(" twice ");
 	let m = v.insert_math_box().ok_or("no math box")?;
 	m.set_text("2*v1");
+	crate::text_behind(&v);
 	m.grab_focus();
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("the result", || v.results() == ["2"])?;

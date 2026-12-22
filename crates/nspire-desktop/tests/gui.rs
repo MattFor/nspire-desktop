@@ -1382,6 +1382,12 @@ fn focus_main(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
+/// Text behind the last math box: Enter in it then opens no new box, and it keeps the keyboard.
+fn text_behind(v: &nspire_desktop::ui::notes::NotesView) {
+	let b = v.buffer();
+	b.insert(&mut b.end_iter(), " ");
+}
+
 fn find_entry(w: &gtk::Widget) -> Option<gtk::Entry> {
 	if let Some(e) = w.downcast_ref::<gtk::Entry>() {
 		return Some(e.clone());
@@ -2106,6 +2112,7 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 	b.place_cursor(&b.end_iter());
 	b.insert_at_cursor(" ");
 	w.activate("notes-math-box");
+	text_behind(&v);
 	focus_main(c)?;
 	type_keys(c, "2*3+1")?;
 	c.h.xdotool(&["key", "Return"])?;
@@ -2310,6 +2317,7 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	w.activate("notes-math-box");
 	let m = v.math_boxes().pop().ok_or("no math box")?;
 	m.set_text("2/3.");
+	text_behind(&v);
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("math box result", || v.results() == ["0.666667"])?;
@@ -2450,6 +2458,7 @@ fn editor_notes_stored_result(c: &Ctx) -> Result<(), String> {
 	w.activate("notes-math-box");
 	let m = v.math_boxes().pop().ok_or("no math box")?;
 	m.set_text("2+3");
+	text_behind(&v);
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
 	let first = |t: &DocTab| -> Option<MathBox> {
@@ -2507,6 +2516,7 @@ fn editor_notes_result_follows_variables(c: &Ctx) -> Result<(), String> {
 	w.activate("notes-math-box");
 	let m = v.math_boxes().pop().ok_or("no math box")?;
 	m.set_text("a+1");
+	text_behind(&v);
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
 	// Only Giac answers a+1, before and after a has a value.

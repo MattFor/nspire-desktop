@@ -864,6 +864,11 @@ fn step_size(size: u16, up: bool) -> u16 {
 	.unwrap_or(size)
 }
 
+/// With one of these a key is another command.
+const MODIFIERS: gdk::ModifierType = gdk::ModifierType::SHIFT_MASK
+	.union(gdk::ModifierType::CONTROL_MASK)
+	.union(gdk::ModifierType::ALT_MASK);
+
 /// The way an arrow key goes.
 #[derive(Clone, Copy)]
 enum Arrow {
@@ -875,8 +880,8 @@ enum Arrow {
 
 /// The arrow of `key` pressed on its own.
 fn arrow(key: gdk::Key, state: gdk::ModifierType) -> Option<Arrow> {
-	use gdk::{Key, ModifierType as M};
-	if state.intersects(M::SHIFT_MASK | M::CONTROL_MASK | M::ALT_MASK) {
+	use gdk::Key;
+	if state.intersects(MODIFIERS) {
 		return None;
 	}
 	match key {
@@ -2100,6 +2105,8 @@ impl NotesView {
 		let weak = Rc::downgrade(&self.0);
 		entry.connect_activate(move |e| {
 			if let Some(v) = weak.upgrade().map(NotesView) {
+				// First, so that the new box is in one undo step with what was typed.
+				v.open_next(e);
 				v.evaluate_entry(e, false);
 			}
 		});
@@ -2118,16 +2125,25 @@ impl NotesView {
 				v.evaluate_entry(&e, true);
 				return glib::Propagation::Stop;
 			}
-			// An arrow that finds nothing more in the box leaves it.
+			let alone = !state.intersects(MODIFIERS);
+			if alone && key == gdk::Key::BackSpace && e.is_editable() && e.text().is_empty() {
+				if let Some(v) = weak.upgrade().map(NotesView) {
+					v.remove_box(&e);
+				}
+				return glib::Propagation::Stop;
+			}
+			// An arrow or Tab that finds nothing more in the box leaves it, and Esc does at once.
 			let mut at = e.editor();
-			let moves = match arrow(key, state) {
-				Some(Arrow::Left) => at.left(false),
-				Some(Arrow::Right) => at.right(false),
-				Some(Arrow::Up) => at.vertical(true),
-				Some(Arrow::Down) => at.vertical(false),
-				None => true,
+			let (moves, to) = match (key, arrow(key, state)) {
+				(_, Some(Arrow::Left)) => (at.left(false), Arrow::Left),
+				(_, Some(Arrow::Right)) => (at.right(false), Arrow::Right),
+				(_, Some(Arrow::Up)) => (at.vertical(true), Arrow::Up),
+				(_, Some(Arrow::Down)) => (at.vertical(false), Arrow::Down),
+				(gdk::Key::Tab | gdk::Key::KP_Tab, None) if alone => (at.tab(false), Arrow::Right),
+				(gdk::Key::Escape, None) if alone => (false, Arrow::Right),
+				_ => return glib::Propagation::Proceed,
 			};
-			if !moves && let Some((v, to)) = weak.upgrade().map(NotesView).zip(arrow(key, state)) {
+			if !moves && let Some(v) = weak.upgrade().map(NotesView) {
 				v.leave_box(&e, to);
 				return glib::Propagation::Stop;
 			}
@@ -2154,16 +2170,44 @@ impl NotesView {
 		entry
 	}
 
-	/// Puts the caret from the box of `entry` into the text: beside the box, or on the line above or below.
-	fn leave_box(&self, entry: &MathEdit, to: Arrow) {
+	/// Where the box of `entry` stands in the text.
+	fn place_of(&self, entry: &MathEdit) -> Option<gtk::TextIter> {
 		let anchor = self.anchors.borrow().iter().find_map(|(a, k)| match k {
 			Anchor::Math { entry: e, .. } if e == entry => Some(a.clone()),
 			_ => None,
 		});
-		let Some(anchor) = anchor.filter(|a| !a.is_deleted()) else {
+		let anchor = anchor.filter(|a| !a.is_deleted())?;
+		Some(self.buffer.iter_at_child_anchor(&anchor))
+	}
+
+	/// Enter in a box with nothing after it opens an empty one on a new line, as in TI. Text that cannot run opens none.
+	fn open_next(&self, entry: &MathEdit) {
+		let text = entry.text();
+		let runs = text.trim().is_empty() || mathbox::notice(&text).is_none() && nspire_math::parse(&text).is_ok();
+		let Some(mut at) = self.place_of(entry).filter(|_| runs && self.view.is_editable()) else {
 			return;
 		};
-		let mut at = self.buffer.iter_at_child_anchor(&anchor);
+		at.forward_char();
+		if at.is_end() {
+			self.buffer.insert(&mut at, "\n");
+			self.insert_math(&mut at, "", None, true).grab_focus();
+			self.schedule_flush();
+		}
+	}
+
+	/// Takes the box of `entry` out of the text and puts the caret in its place.
+	fn remove_box(&self, entry: &MathEdit) {
+		let Some(mut start) = self.place_of(entry) else { return };
+		self.buffer.place_cursor(&start);
+		self.view.grab_focus();
+		let mut end = start;
+		end.forward_char();
+		self.buffer.delete(&mut start, &mut end);
+	}
+
+	/// Puts the caret from the box of `entry` into the text: beside the box, or on the line above or below.
+	fn leave_box(&self, entry: &MathEdit, to: Arrow) {
+		let Some(mut at) = self.place_of(entry) else { return };
 		match to {
 			Arrow::Left => {}
 			Arrow::Right => {

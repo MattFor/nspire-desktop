@@ -138,6 +138,50 @@ pub(super) fn editor_notes_click_in_box(c: &Ctx) -> Result<(), String> {
 	close(c)
 }
 
+/// Enter in the last box of a page opens an empty one below it, Backspace removes an empty box, and Esc and Tab leave a
+/// box to its right.
+pub(super) fn editor_notes_box_enter(c: &Ctx) -> Result<(), String> {
+	let (t, v) = new_page(c)?;
+	let m = v.insert_math_box().ok_or("no math box")?;
+	m.grab_focus();
+	c.h.xdotool(&["type", "1+1"])?;
+	c.wait("typed", || m.text() == "1+1")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("a second box with the keyboard", || {
+		let boxes = v.math_boxes();
+		boxes.len() == 2 && boxes[1].has_focus() && boxes[1].text().is_empty()
+	})?;
+	if giac("editor_notes_box_enter") {
+		c.wait("the result", || v.results().first().is_some_and(|r| r == "2"))?;
+	}
+	c.h.xdotool(&["key", "BackSpace"])?;
+	c.wait("the empty box is gone", || {
+		v.math_boxes().len() == 1 && v.view.has_focus()
+	})?;
+	c.h.xdotool(&["type", "B"])?;
+	c.wait("text in its place", || v.text().ends_with("\nB"))
+		.map_err(|e| format!("{e}: {:?}", v.text()))?;
+	for (key, letter) in [("Escape", "E"), ("Tab", "T")] {
+		m.grab_focus();
+		c.h.xdotool(&["key", key])?;
+		c.wait("the text has the keyboard", || v.view.has_focus())?;
+		c.h.xdotool(&["type", letter])?;
+		c.wait("text beside the box", || {
+			v.text().contains(&format!("{letter}\n")) || v.text().contains(&format!("{letter}E"))
+		})
+		.map_err(|e| format!("{key}: {e}: {:?}", v.text()))?;
+	}
+	// Something stands after the box now.
+	m.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.pump(500);
+	check(v.math_boxes().len() == 1 && m.has_focus(), || {
+		format!("{} boxes", v.math_boxes().len())
+	})?;
+	drop((m, v, t));
+	close(c)
+}
+
 /// Undo, a deletion, another page, a deleted page and a closed document take a math box away that has the keyboard.
 pub(super) fn editor_notes_box_with_keyboard_goes(c: &Ctx) -> Result<(), String> {
 	let boxed = |t: &DocTab| -> Result<(), String> {

@@ -55,6 +55,7 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 		b.place_cursor(&b.end_iter());
 		let m = v.insert_math_box().ok_or("no math box")?;
 		m.set_text(text);
+		text_behind(&v);
 		m.grab_focus();
 		let n = v.math_boxes().len();
 		c.h.xdotool(&["key", "Return"])?;
@@ -172,6 +173,7 @@ pub(super) fn editor_notes_box_and_graph(c: &Ctx) -> Result<(), String> {
 		b.place_cursor(&b.end_iter());
 		let m = v.insert_math_box().ok_or("no math box")?;
 		m.set_text(text);
+		text_behind(&v);
 		m.grab_focus();
 		c.h.xdotool(&["key", "Return"])?;
 		c.wait("result", || v.results().len() == n + 1)?;
@@ -411,6 +413,7 @@ pub(super) fn editor_notes_endless_box(c: &Ctx) -> Result<(), String> {
 	c.wait("Notes page again", || t.notes_view().is_some())?;
 	let v = t.notes_view().ok_or("notes")?;
 	let m = v.math_boxes().into_iter().next().ok_or("no box")?;
+	text_behind(&v);
 	let says = |text: &str| texts(v.root.upcast_ref()).iter().any(|t| t == text);
 	for key in ["F12", "Escape"] {
 		m.set_text("w()+1");

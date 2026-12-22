@@ -60,6 +60,7 @@ pub fn ti_characters(c: &Ctx) -> Result<(), String> {
 	w.activate("notes-math-box");
 	let m = v.math_boxes().pop().ok_or("no math box")?;
 	m.set_text("2/3+1");
+	text_behind(&v);
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("result", || !v.results().is_empty())?;
