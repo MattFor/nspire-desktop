@@ -740,6 +740,22 @@ impl Evaluator<'_> {
 		// 1+1+… is a left spine as tall as it is long (parser MAX_HEIGHT): fold it in a loop, not on the stack.
 		let mut spine = vec![(op, rhs)];
 		let mut bottom = lhs;
+		// A fraction of long whole numbers rounds once: the sum of 1/k for k to 1000.
+		let whole = |n: &MathNode| match n {
+			MathNode::Number(Number::Integer(v)) => Some(BigInt::from(v.clone())),
+			MathNode::Prefix { op: PrefixOp::Neg, arg } => match arg.as_ref() {
+				MathNode::Number(Number::Integer(v)) => Some(-BigInt::from(v.clone())),
+				_ => None,
+			},
+			_ => None,
+		};
+		if self.force_approx
+			&& op == Div
+			&& let (Some(p), Some(q)) = (whole(lhs), whole(rhs))
+			&& !q.is_zero()
+		{
+			return approx_ratio(&BigRational::new(p, q));
+		}
 		while let MathNode::Binary { op, lhs, rhs } = bottom
 			&& !matches!(op, With | Store | Assign | Convert)
 		{
@@ -3245,6 +3261,21 @@ mod tests {
 			let (t, want) = (t.replace("{e}", e), want.replace("{e}", e));
 			assert_eq!(run(&t).as_deref(), Ok(&*want), "{t}");
 		}
+	}
+
+	/// 1.00000000000004ᴇ400/2ᴇ400: each has fewer digits alone.
+	#[test]
+	fn a_fraction_of_long_numbers_rounds_once() {
+		let zeros = "0".repeat(386);
+		let fraction = format!("100000000000004{zeros}/200000000000000{zeros}");
+		assert_eq!(
+			run(&format!("approx({fraction})-0.5")).as_deref(),
+			Ok("2.\u{F000}\u{2212}14")
+		);
+		assert_eq!(
+			run(&format!("approx(-{fraction})+0.5")).as_deref(),
+			Ok("\u{2212}2.\u{F000}\u{2212}14")
+		);
 	}
 
 	#[test]
