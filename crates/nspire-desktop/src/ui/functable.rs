@@ -383,30 +383,29 @@ impl TableView {
 		let Some(t) = read else { return };
 		let settings = tab.doc.borrow().display_settings();
 		let defined = functions(&tab, self.pane);
-		let parse = |s: &str| nspire_math::parse(s).ok();
 		struct Job {
 			body: String,
 			var: String,
 			/// The function's call and its stored body: the first that computes is shown.
-			nodes: Vec<MathNode>,
-			typed: Vec<(u32, MathNode)>,
+			texts: [String; 2],
+			typed: Vec<(u32, String)>,
 		}
 		let jobs: Vec<Job> = t
 			.columns
 			.iter()
 			.map(|c| {
 				let now = defined.iter().find(|f| same_name(&f.name, &c.name));
-				let call = |x: &str| parse(&format!("{}({x})", c.name));
+				let call = |x: &str| format!("{}({x})", c.name);
 				let wanted = |r: &u32| t.auto[1] || c.asked.contains(r);
 				Job {
 					body: now.unwrap_or(c).body.clone(),
 					var: c.var.clone(),
-					nodes: [call(&c.var), parse(&c.body)].into_iter().flatten().collect(),
+					texts: [call(&c.var), c.body.clone()],
 					typed: t
 						.typed
 						.iter()
 						.filter(|(r, _)| !t.auto[0] && now.is_some() && wanted(r))
-						.filter_map(|(r, x)| Some((*r, call(x)?)))
+						.map(|(r, x)| (*r, call(x)))
 						.collect(),
 				}
 			})
@@ -424,17 +423,19 @@ impl TableView {
 			};
 			let shown = cas
 				.call(move |c| {
-					let value = |c: &mut _, n: &MathNode| match nspire_cas::Cas::evaluate(c, n, &approximate) {
-						Ok(o) => to_linear(&format_result(&o.value, &settings)),
-						Err(_) => "undef".to_owned(),
+					// A long table takes a while to parse: here, off the window's thread.
+					let parse = |s: &str| nspire_math::parse(s).ok();
+					let value = |c: &mut _, s: &str| match nspire_cas::Cas::evaluate(c, &parse(s)?, &approximate) {
+						Ok(o) => Some(to_linear(&format_result(&o.value, &settings))),
+						Err(_) => Some("undef".to_owned()),
 					};
 					jobs.into_iter()
 						.map(|j| Shown {
 							function: j
-								.nodes
+								.texts
 								.iter()
-								.find_map(|n| super::graphs::compile(c, n, &j.var, &settings)),
-							typed: j.typed.iter().map(|(r, n)| (*r, value(c, n))).collect(),
+								.find_map(|t| super::graphs::compile(c, &parse(t)?, &j.var, &settings)),
+							typed: j.typed.iter().filter_map(|(r, t)| Some((*r, value(c, t)?))).collect(),
 							body: j.body,
 						})
 						.collect::<Vec<_>>()
