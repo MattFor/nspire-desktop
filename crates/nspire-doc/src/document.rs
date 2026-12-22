@@ -1,5 +1,7 @@
 //! The document: loading, saving, the problem/page/pane tree and the journal that every edit goes through.
 
+use std::sync::{Arc, OnceLock};
+
 use crate::apps::{self, App, AppKind};
 use crate::deps::DependencyGraph;
 use crate::journal::{self, DomOp, Journal, Op, Step, Target};
@@ -55,7 +57,20 @@ pub struct File {
 	origin: Option<usize>,
 	/// Whether `data` is still what the entry held.
 	unchanged: bool,
+	packed: Packed,
 }
+
+/// The entry that the first save made of a file's `data`: compressing a photo takes 50 ms. Not part of its value.
+#[derive(Debug, Clone, Default)]
+struct Packed(Arc<OnceLock<RawEntry>>);
+
+impl PartialEq for Packed {
+	fn eq(&self, _: &Packed) -> bool {
+		true
+	}
+}
+
+impl Eq for Packed {}
 
 impl File {
 	pub(crate) fn new(name: &str, data: Vec<u8>) -> File {
@@ -64,6 +79,7 @@ impl File {
 			data,
 			origin: None,
 			unchanged: false,
+			packed: Packed::default(),
 		}
 	}
 
@@ -82,6 +98,7 @@ impl File {
 			data,
 			origin: self.origin,
 			unchanged: false,
+			packed: Packed::default(),
 		}
 	}
 }
@@ -387,6 +404,7 @@ impl Document {
 					data: std::mem::take(&mut content),
 					origin: Some(i),
 					unchanged: true,
+					packed: Packed::default(),
 				});
 			}
 			sources.push(Source { raw, content });
@@ -531,20 +549,25 @@ impl Document {
 	}
 
 	fn file_entry(&self, f: &File) -> Result<RawEntry, Error> {
-		Ok(match f.origin.map(|o| &self.sources[o]) {
-			Some(s) if f.unchanged => RawEntry {
-				name: f.name.clone(),
-				..s.raw.clone()
-			},
-			Some(s) => {
-				let mut raw = RawEntry {
-					name: f.name.clone(),
-					..s.raw.clone()
+		let source = f.origin.map(|o| &self.sources[o].raw);
+		let raw = match (f.packed.0.get(), source) {
+			(Some(raw), _) => raw,
+			(None, Some(raw)) if f.unchanged => raw,
+			(None, source) => {
+				let raw = match source {
+					Some(raw) => {
+						let mut raw = raw.clone();
+						raw.set_file(&f.data)?;
+						raw
+					}
+					None => RawEntry::new_file(&f.name, &f.data)?,
 				};
-				raw.set_file(&f.data)?;
-				raw
+				f.packed.0.get_or_init(|| raw)
 			}
-			None => RawEntry::new_file(&f.name, &f.data)?,
+		};
+		Ok(RawEntry {
+			name: f.name.clone(),
+			..raw.clone()
 		})
 	}
 

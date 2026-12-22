@@ -2603,3 +2603,44 @@ fn an_empty_page_is_saved_as_ti_writes_it() {
 	.unwrap();
 	assert!(!xml(&doc).contains("Placeholder"));
 }
+
+#[test]
+fn a_saved_file_never_comes_back_with_older_contents() {
+	const NAME: &str = "A.BMP";
+	let mut doc = Document::new(NewApp::Notes);
+	let set = |doc: &mut Document, name: &str, byte: Option<u8>| {
+		let edit = Edit::SetFile {
+			name: name.into(),
+			data: byte.map(|b| vec![b; 5000]),
+		};
+		doc.apply(edit).unwrap();
+	};
+	// The first byte of the file that a reader of the saved document finds; a second save writes the same bytes.
+	let saved = |doc: &Document, name: &str| {
+		let bytes = doc.save().unwrap();
+		assert_eq!(doc.save().unwrap(), bytes);
+		let file = Document::open(&bytes).unwrap().file(name).map(|f| f.data.clone());
+		file.map(|d| {
+			assert_eq!(d.len(), 5000);
+			d[0]
+		})
+	};
+	set(&mut doc, NAME, Some(1));
+	assert_eq!(saved(&doc, NAME), Some(1));
+	set(&mut doc, NAME, Some(2));
+	assert_eq!(saved(&doc, NAME), Some(2));
+	doc.undo();
+	assert_eq!(saved(&doc, NAME), Some(1));
+	doc.redo();
+	assert_eq!(saved(&doc, NAME), Some(2));
+	set(&mut doc, "B.BMP", Some(3));
+	assert_eq!((saved(&doc, NAME), saved(&doc, "B.BMP")), (Some(2), Some(3)));
+	set(&mut doc, NAME, None);
+	assert_eq!((saved(&doc, NAME), saved(&doc, "B.BMP")), (None, Some(3)));
+	set(&mut doc, NAME, Some(4));
+	// A file of an opened document, changed there.
+	let mut back = Document::open(&doc.save().unwrap()).unwrap();
+	set(&mut back, NAME, Some(5));
+	assert_eq!((saved(&back, NAME), saved(&back, "B.BMP")), (Some(5), Some(3)));
+	assert_eq!(saved(&doc, NAME), Some(4));
+}
