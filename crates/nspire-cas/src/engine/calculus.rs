@@ -6,6 +6,30 @@ use super::*;
 /// Function bodies are written out this deep at most.
 pub(super) const DEPTH: u32 = 16;
 
+/// The functions and variables whose definition goes in. One that calls itself stays a call, and there is an end to
+/// those that call others many times.
+#[derive(Default)]
+struct Opened {
+	names: Vec<String>,
+	count: usize,
+}
+
+impl Opened {
+	fn enter(&mut self, name: &str) -> bool {
+		let name = name_key(name);
+		if self.count >= 500 || self.names.contains(&name) {
+			return false;
+		}
+		self.count += 1;
+		self.names.push(name);
+		true
+	}
+
+	fn leave(&mut self) {
+		self.names.pop();
+	}
+}
+
 impl GiacCas {
 	/// The answer to `n`, or `n` in a form that the engine answers right.
 	pub(super) fn prepared(
@@ -14,7 +38,7 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> Result<ControlFlow<MathNode, MathNode>, CasError> {
 		let n = self.with_free_bodies(&unresolved::constant_expansions(n), s, true)?;
-		let n = self.written_out(&n, s.angle, DEPTH);
+		let n = self.written_out(&n, s.angle, &mut Opened::default());
 		if let Some(answer) = self.with_unknown_functions(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}
@@ -80,8 +104,15 @@ impl GiacCas {
 
 	/// `n` with every stored value and function body in.
 	pub(super) fn with_definitions(&self, n: &MathNode, depth: u32) -> MathNode {
-		let n = map_children(n, |c| Ok(self.with_definitions(c, depth))).unwrap_or_else(|_| n.clone());
-		if depth == 0 {
+		self.defined(n, depth, &mut Opened::default())
+	}
+
+	fn defined(&self, n: &MathNode, depth: u32, opened: &mut Opened) -> MathNode {
+		let n = map_children(n, |c| Ok(self.defined(c, depth, opened))).unwrap_or_else(|_| n.clone());
+		let (MathNode::Symbol(name) | MathNode::Call { name, .. }) = &n else {
+			return n;
+		};
+		if depth == 0 || self.find(name).is_none() || !opened.enter(name) {
 			return n;
 		}
 		let known = match &n {
@@ -97,13 +128,15 @@ impl GiacCas {
 			},
 			_ => None,
 		};
-		known.map_or(n, |k| self.with_definitions(&k, depth - 1))
+		let n = known.map_or(n, |k| self.defined(&k, depth - 1, opened));
+		opened.leave();
+		n
 	}
 
 	/// `n` with the calls of user functions whose body holds a sum or an integral replaced by that body. Outside
 	/// Radian mode those with an angle in them too, and the stored values with one.
-	fn written_out(&self, n: &MathNode, angle: AngleMode, depth: u32) -> MathNode {
-		let n = map_children(n, |c| Ok(self.written_out(c, angle, depth))).unwrap_or_else(|_| n.clone());
+	fn written_out(&self, n: &MathNode, angle: AngleMode, opened: &mut Opened) -> MathNode {
+		let n = map_children(n, |c| Ok(self.written_out(c, angle, opened))).unwrap_or_else(|_| n.clone());
 		match &n {
 			MathNode::Symbol(v) if angle != AngleMode::Radian => match self.find(v) {
 				Some(Definition::Value(value)) if holds(value, &angular) => value.clone(),
@@ -111,12 +144,15 @@ impl GiacCas {
 			},
 			MathNode::Call { name, args } => match self.find(name) {
 				Some(Definition::Function { params, body })
-					if depth > 0 && params.len() == args.len() && self.to_write_out(body, angle, depth) =>
+					if opened.names.len() < DEPTH as usize
+						&& params.len() == args.len()
+						&& self.to_write_out(body, angle, &mut Vec::new())
+						&& opened.enter(name) =>
 				{
-					match with_free_arguments(&working_body(body), params, args) {
-						Some(body) => self.written_out(&body, angle, depth - 1),
-						None => n,
-					}
+					let body = with_free_arguments(&working_body(body), params, args);
+					let written = body.map(|body| self.written_out(&body, angle, opened));
+					opened.leave();
+					written.unwrap_or(n)
 				}
 				_ => n,
 			},
@@ -124,14 +160,27 @@ impl GiacCas {
 		}
 	}
 
-	fn to_write_out(&self, body: &MathNode, angle: AngleMode, depth: u32) -> bool {
-		holds(body, &|c| {
-			sum_or_integral(c)
-				|| angle != AngleMode::Radian && angular(c)
-				|| matches!(c, MathNode::Call { name, .. } if depth > 0
-					&& matches!(self.find(name), Some(Definition::Function { body, .. })
-						if self.to_write_out(body, angle, depth - 1)))
-		})
+	/// Whether `body`, or a function that it calls, has such a part. Each function is asked once: one that calls itself
+	/// three times has 3^16 calls sixteen levels down.
+	fn to_write_out(&self, body: &MathNode, angle: AngleMode, asked: &mut Vec<String>) -> bool {
+		let (mut found, mut calls) = (false, Vec::new());
+		visit(body, &mut |c| {
+			found = found || sum_or_integral(c) || angle != AngleMode::Radian && angular(c);
+			if let MathNode::Call { name, .. } = c {
+				calls.push(name_key(name));
+			}
+		});
+		found
+			|| calls.into_iter().any(|name| {
+				if asked.contains(&name) {
+					return false;
+				}
+				let Some(Definition::Function { body, .. }) = self.find(&name) else {
+					return false;
+				};
+				asked.push(name);
+				self.to_write_out(body, angle, asked)
+			})
 	}
 
 	/// In Degree mode the integrals, limits and series of `n` are answered in radians; in Gradian mode, which the
@@ -341,7 +390,7 @@ fn released(n: &MathNode) -> MathNode {
 
 pub(super) fn holds(n: &MathNode, test: &dyn Fn(&MathNode) -> bool) -> bool {
 	let mut found = false;
-	visit(n, &mut |c| found |= test(c));
+	visit(n, &mut |c| found = found || test(c));
 	found
 }
 

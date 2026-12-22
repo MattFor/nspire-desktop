@@ -51,6 +51,11 @@ impl GiacCas {
 		});
 		let whole = self.with_definitions(&whole, DEPTH);
 		let mut relations = Vec::new();
+		let shape = shape(&whole, v, &mut relations);
+		// An equation of a function with a condition inside is an equation.
+		if shape.is_some() && relations.iter().all(|r| r.op == BinaryOp::Eq) {
+			return Ok(None);
+		}
 		let letters: Vec<String> = free_names(&whole).into_iter().filter(|f| *f != name_key(v)).collect();
 		if !letters.is_empty() {
 			let answer = match self.engine_answer_unchecked(n, s) {
@@ -62,9 +67,7 @@ impl GiacCas {
 				.filter(|r| self.holds_for_letters(&whole, r, v, &letters, s));
 			return Ok(Some(right.unwrap_or_else(|| unsolved(n))));
 		}
-		let Some(shape) = shape(&whole, v, &mut relations) else {
-			return Ok(None);
-		};
+		let Some(shape) = shape else { return Ok(None) };
 		let answer = self.engine_answer_unchecked(n, s);
 		if matches!(&answer, Err(e) if e.code() == 180) {
 			return answer.map(Some);

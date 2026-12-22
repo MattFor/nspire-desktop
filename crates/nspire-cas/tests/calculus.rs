@@ -253,6 +253,72 @@ fn integrals_over_a_pole_have_no_value() {
 }
 
 #[test]
+fn an_integral_that_starts_beside_a_pole_has_its_value() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for mode in [CalculationMode::Exact, CalculationMode::Auto] {
+		session.settings.calculation = mode;
+		for k in 3..=12 {
+			let e = 10_f64.powi(-k);
+			for (entry, value) in [
+				(format!("∫(1/r,r,10^(−{k}),1)"), -e.ln()),
+				(format!("∫(1/r^2,r,10^(−{k}),1)"), 1.0 / e - 1.0),
+				(format!("∫(1/r^2,r,1,10^(−{k}))"), 1.0 - 1.0 / e),
+				(format!("∫(1/√(r),r,10^(−{k}),1)"), 2.0 - 2.0 * e.sqrt()),
+				(format!("∫(ln(r),r,10^(−{k}),1)"), e - 1.0 - e * e.ln()),
+				(format!("∫(1/r^(3/2),r,10^(−{k}),1)"), 2.0 / e.sqrt() - 2.0),
+				(format!("∫(1/(r-1)^2,r,1+10^(−{k}),3)"), 1.0 / e - 0.5),
+				(format!("∫(1/(r+10^(−{k}))^2,r,0,1)"), 1.0 / e - 1.0 / (1.0 + e)),
+				(format!("∫(1/(r-10^(−{k}))^2,r,0,1)"), f64::INFINITY),
+				(format!("∫(1/(1+r/10^{k})^2,r,0,∞)"), 1.0 / e),
+				(format!("∫(1/r^2,r,10^{k},∞)"), e),
+				(format!("∫(1/r,r,10^{k},∞)"), f64::INFINITY),
+			] {
+				let answer = session.ask(&entry).unwrap_or_else(|e| panic!("{entry}: {e}"));
+				let got = match &answer {
+					MathNode::Constant(Constant::Infinity) => f64::INFINITY,
+					n => compile(n, "x", &NoEnvironment, AngleMode::Radian).map_or(f64::NAN, |f| f.eval(0.0)),
+				};
+				assert!(
+					got == value || (got - value).abs() <= 1e-9 * value.abs(),
+					"{entry} is {}, not {value}",
+					to_linear(&answer)
+				);
+			}
+		}
+	}
+	// The energy of two charges, from the radius of an atom to a metre.
+	let energy = session.text("∫(8.99*10^9*(1.6*10^(−19))^2/r^2,r,5.3*10^(−11),1)");
+	assert_eq!(energy, "0.000000000000000004342339622411");
+}
+
+#[test]
+fn a_function_that_calls_itself_is_answered_or_stopped() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	session.text("tri(n):=when(n<3,n,tri(n-1)+tri(n-2)+tri(n-3))");
+	for angle in ANGLES {
+		session.settings.angle = angle;
+		for (entry, answer) in [
+			("expand(tri(5)*(x+1)^2)", "11*x^2+22*x+11"),
+			("tri(5)*∫(x,x)", "11*x^2/2"),
+			("solve(tri(5)*x>1,x)", "x>1/11"),
+		] {
+			assert_eq!(session.text(entry), answer, "{entry} {angle:?}");
+		}
+	}
+	session.settings.angle = AngleMode::Radian;
+	session.cas.set_timeout(std::time::Duration::from_secs(2));
+	let start = std::time::Instant::now();
+	for entry in ["solve(tri(x)>0,x)", "∫(tri(x),x,0,2)", "solve(when(x<1,x,x^2)=4,x)"] {
+		let _ = session.ask(entry);
+	}
+	assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+#[test]
 fn extrema_of_a_periodic_function_come_back_in_every_period() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {
 		return;
