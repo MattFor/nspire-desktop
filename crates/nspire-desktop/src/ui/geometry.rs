@@ -1372,7 +1372,10 @@ impl GeometryView {
 			};
 			if let Some(at) = at {
 				let faint = !o.shown || owner.is_some_and(|q| !q.shown);
-				put(text, at, o.constructor == "lbl_p", Some(o.id), faint);
+				let name = o.constructor == "lbl_p";
+				// A text is math: `2*a+b` in the document.
+				let text = if name { text.to_owned() } else { text.replace('*', "·") };
+				put(&text, at, name, Some(o.id), faint);
 			}
 		}
 		drop(put);

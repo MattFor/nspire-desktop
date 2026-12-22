@@ -895,7 +895,7 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	c.h.xdotool(&["type", "a*2"])?;
 	c.h.xdotool(&["key", "Return"])?;
-	c.wait("the text", || v.mark_texts().iter().any(|m| m == "a*2"))?;
+	c.wait("the text", || v.mark_texts().iter().any(|m| m == "a·2"))?;
 	w.activate_with("geometry-menu", "calculate");
 	let (ex, ey) = v.px_of(Pt::new(52.0, 58.0));
 	click_px(c, &v, ex + 6.0, ey + 6.0)?;
@@ -997,13 +997,13 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 		})
 	};
 	c.wait("the text hidden", || free() == Some(false))?;
-	check(v.mark_texts().iter().any(|m| m == "a*2"), || {
+	check(v.mark_texts().iter().any(|m| m == "a·2"), || {
 		format!("{:?}", v.mark_texts())
 	})?;
 	c.h.pump(100);
 	c.h.shot("geometry-hidden-text.png")?;
 	w.activate_with("geometry-menu", "pointer");
-	check(!v.mark_texts().iter().any(|m| m == "a*2"), || {
+	check(!v.mark_texts().iter().any(|m| m == "a·2"), || {
 		format!("{:?}", v.mark_texts())
 	})?;
 	// An angle now shows in gradians: B, A and the ray's start make a right angle.

@@ -62,7 +62,7 @@ pub fn editor_graphs_texts(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	c.h.xdotool(&["type", "2*a+b"])?;
 	c.h.xdotool(&["key", "Return"])?;
-	seen("2*a+b")?;
+	seen("2·a+b")?;
 	c.h.xdotool(&["key", "Escape"])?;
 	let spot = |text: &str| {
 		let p = figure(&t.doc.borrow()).ok()?;
@@ -110,11 +110,11 @@ pub fn editor_graphs_texts(c: &Ctx) -> Result<(), String> {
 
 	// Another window: the text keeps its graph coordinates, the line its equation.
 	let left = |text: &str| v().ok()?.mark_place(text).map(|p| p.0);
-	let before = left("2*a+b").ok_or("no text")?;
+	let before = left("2·a+b").ok_or("no text")?;
 	pick("zoom-out");
 	at(0.0, 0.0)?;
-	c.wait("zoomed", || left("2*a+b").is_some_and(|x| (x - before).abs() > 20.0))
-		.map_err(|e| format!("{e}: {before} {:?}", left("2*a+b")))?;
+	c.wait("zoomed", || left("2·a+b").is_some_and(|x| (x - before).abs() > 20.0))
+		.map_err(|e| format!("{e}: {before} {:?}", left("2·a+b")))?;
 	seen("y=0.5x+6")?;
 	let bytes = t.doc.borrow().save().map_err(|e| e.to_string())?;
 	let back = Document::open(&bytes).map_err(|e| e.to_string())?;
