@@ -610,7 +610,7 @@ fn add_meters(root: &mut Element, columns: &[u32]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
 	use super::super::new::new_page;
-	use super::super::{DataWorld, KnownSensor, Vernier};
+	use super::super::{DataWorld, KnownSensor, NEW_TIMING, Vernier};
 	use super::*;
 	use crate::xml;
 
@@ -729,18 +729,43 @@ mod tests {
 		}
 	}
 
+	fn offline(number: u32) -> VernierEdit {
+		VernierEdit::AddOffline(Collection {
+			base: spec("Time", "Time", "s", 1),
+			sensors: vec![KnownSensor::of(number).unwrap().recorded()],
+			..Collection::default()
+		})
+	}
+
+	/// The collection has the rate and the duration that suit its offline sensors, unless the user chose others.
+	#[test]
+	fn an_offline_sensor_brings_its_timing() {
+		let mut root = experiment();
+		for (e, want) in [
+			(offline(69), (0.05, 5.0)),
+			(offline(24), (1.0, 180.0)),
+			(offline(69), (1.0, 180.0)),
+			(VernierEdit::RemoveOffline(1), (0.05, 5.0)),
+			(VernierEdit::RemoveOffline(1), (0.05, 5.0)),
+			(VernierEdit::RemoveOffline(0), NEW_TIMING),
+		] {
+			let (world, _) = edit(&mut root, e).unwrap();
+			assert_eq!(world.interval.zip(world.duration), Some(want));
+		}
+		let own = vec![("dataCollection/usetyp".into(), "0".into())];
+		edit(&mut root, VernierEdit::Data(own)).unwrap();
+		let (world, _) = edit(&mut root, offline(24)).unwrap();
+		assert_eq!(world.interval.zip(world.duration), Some(NEW_TIMING));
+		assert!(root.to_xml().contains("tbri>0.2"));
+	}
+
 	/// An offline sensor waits with a column and a meter of its own, as TI stores it. The connected one of its kind
 	/// takes its place, and others stay.
 	#[test]
 	fn an_offline_sensor_waits_for_its_kind() {
 		let mut root = experiment();
-		let offline = |number| Collection {
-			base: spec("Time", "Time", "s", 1),
-			sensors: vec![KnownSensor::of(number).unwrap().recorded()],
-			..Collection::default()
-		};
 		for number in [60, 24, 60] {
-			edit(&mut root, VernierEdit::AddOffline(offline(number))).unwrap();
+			edit(&mut root, offline(number)).unwrap();
 		}
 		let xml = root.to_xml();
 		let sensor_of = |c: &DataColumn| format!("<vst:col>{}</vst:col>", c.id.unwrap());

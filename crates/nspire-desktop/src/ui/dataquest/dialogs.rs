@@ -2,7 +2,9 @@
 
 use gtk::glib;
 use gtk::prelude::*;
-use nspire_doc::apps::{GRAPH, GraphHelper, HelperKind, MAX_DATA_ROWS, METER, NEW_TIMING, TABLE, VernierEdit};
+use nspire_doc::apps::{
+	GRAPH, GraphHelper, HelperKind, MAX_DATA_ROWS, METER, NEW_TIMING, TABLE, VernierEdit, timing_texts,
+};
 
 use super::graph::{MARK_ALL, MARK_NONE, MARK_SOME, Trace};
 use super::{DataQuestView, analysis};
@@ -55,13 +57,6 @@ pub(super) fn collection_fault(interval: Option<f64>, duration: Option<f64>) -> 
 pub(super) fn points(interval: f64, duration: f64) -> usize {
 	// A little more than 0 for the 3.9999999 of 2 / 0.5. A document can hold any number.
 	((duration / interval + 1e-6) as usize).saturating_add(1)
-}
-
-/// The texts that set the interval and the duration of a collection. TI shows the rate of `tbri` **[TI]**.
-pub(super) fn timing_texts(interval: f64, duration: f64) -> Vec<(String, String)> {
-	[("tbi", interval), ("tbri", interval), ("tbd", duration)]
-		.map(|(name, n)| (format!("dataCollection/{name}"), format!("{n:.16}")))
-		.to_vec()
 }
 
 impl DataQuestView {
@@ -311,8 +306,9 @@ impl DataQuestView {
 			let mut recommended = !got[4].is_empty();
 			let mut texts = Vec::new();
 			if recommended && !before {
-				// Those of a new experiment stand for the sensor's own.
-				texts = timing_texts(NEW_TIMING.0, NEW_TIMING.1);
+				// Those of a new experiment stand for a connected sensor's own.
+				let (interval, duration) = v.recorded().recommended_timing();
+				texts = timing_texts(interval, duration);
 			} else if !recommended || shown != got[1..3] {
 				// Typed values stay with the box ticked **[TI]**, but these would be the sensor's.
 				recommended &= (interval, duration) != NEW_TIMING;

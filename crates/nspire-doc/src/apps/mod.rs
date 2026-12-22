@@ -27,7 +27,7 @@ pub use dataquest::{
 	Collection, ColumnSpec, DataColumn, DataWorld, EVENTS_WITH_ENTRY, FormulaFault, GRAPH, GraphHelper, HelperKind,
 	KNOWN_SENSORS, KnownSensor, MAX_CELLS, MAX_COLUMN_NAME, MAX_DATA_ROWS, METER, NEW_TIMING, Recorded, Replay, Run,
 	SELECTED_EVENTS, Sensor, TABLE, TIME_BASED, Trigger, Vernier, VernierAxis, VernierEdit, VernierGraph, autoscale,
-	check_formula, column_style, data_world, same_sensor,
+	check_formula, column_style, data_world, same_sensor, timing_texts,
 };
 pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, Coloured, DataStats, DataStatsEdit, HistogramScale, ListColours, Movable,

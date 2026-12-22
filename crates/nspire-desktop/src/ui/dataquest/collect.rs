@@ -10,10 +10,10 @@ use gtk::prelude::*;
 use nspire_doc::PaneId;
 use nspire_doc::apps::{
 	Collection, ColumnSpec, DataColumn, DataWorld, GRAPH, MAX_DATA_ROWS, METER, Recorded, Run, SELECTED_EVENTS, Sensor,
-	TIME_BASED, Vernier, VernierAxis, VernierEdit, autoscale, same_sensor,
+	TIME_BASED, Vernier, VernierAxis, VernierEdit, autoscale, same_sensor, timing_texts,
 };
 
-use super::dialogs::{check, collection_fault, pick, points, timing_texts};
+use super::dialogs::{check, collection_fault, pick, points};
 use super::events::decimals;
 use super::trigger::Wait;
 use super::{DataQuestView, label, sensors, stored_view};

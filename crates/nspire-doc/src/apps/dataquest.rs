@@ -12,7 +12,7 @@ pub use collect::{Collection, Recorded, same_sensor};
 pub use columns::{ColumnSpec, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, check_formula, column_style};
 pub(crate) use edit::apply;
 pub use edit::{VernierEdit, autoscale};
-pub use offline::{KNOWN_SENSORS, KnownSensor};
+pub use offline::{KNOWN_SENSORS, KnownSensor, timing_texts};
 
 use crate::xml::{Element, Ns};
 

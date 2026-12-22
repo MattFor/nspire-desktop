@@ -501,11 +501,13 @@ pub(crate) fn apply(
 		}
 		VernierEdit::AddOffline(c) => {
 			collect::add_offline(root, &c)?;
+			offline::recommend(root)?;
 			columns::recalculate(root, angle)?;
 		}
 		VernierEdit::SetOffline { sensor, unit, reversed } => offline::set(root, sensor, &unit, reversed)?,
 		VernierEdit::RemoveOffline(sensor) => {
 			offline::remove(root, sensor)?;
+			offline::recommend(root)?;
 			columns::recalculate(root, angle)?;
 		}
 		VernierEdit::SetTrigger(t) => collect::set_trigger(root, &t)?,
