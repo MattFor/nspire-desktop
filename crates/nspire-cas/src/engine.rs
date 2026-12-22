@@ -874,7 +874,8 @@ impl GiacCas {
 				}
 			) && logic_equation(lhs)
 				|| matches!(top_call(lhs).as_deref(), Some("solve" | "csolve"))
-				|| self.points.is_some() && matches!(lhs.as_ref(), MathNode::Call { name, .. } if name == nspire_math::DERIVATIVE))
+				|| self.points.is_some()
+					&& matches!(lhs.as_ref(), MathNode::Call { name, .. } if name == nspire_math::DERIVATIVE))
 		{
 			let mut conds = Vec::new();
 			split_and(rhs, &mut conds);
@@ -1281,26 +1282,42 @@ impl GiacCas {
 				return Ok(all.map_or(MathNode::Constant(Constant::False), |all| sort_solutions(all, s)));
 			}
 			// solve(x^2=4 and x≠2,x): the engine gives no solution when x≠2 is among the equations.
-			if let ("solve" | "csolve", [all, x @ MathNode::Symbol(_)]) = (lower.as_str(), args.as_slice()) {
+			if let ("solve" | "csolve", [all, x @ MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice()) {
 				let solve = |all: MathNode| MathNode::call(name, vec![all, x.clone()]);
 				let mut parts = Vec::new();
 				flatten_op(all, BinaryOp::And, &mut parts);
 				let (unequal, equations): (Vec<_>, Vec<_>) =
 					(parts.into_iter()).partition(|p| matches!(p, MathNode::Binary { op: BinaryOp::Ne, .. }));
-				let joined =
-					|parts: Vec<MathNode>| parts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
-				if let (Some(unequal), Some(equations)) = (joined(unequal), joined(equations)) {
-					let found = self.symbolic(&solve(equations.clone()), s)?;
-					let mut ranges = false;
-					visit(&found, &mut |c| {
-						ranges |= matches!(c, MathNode::Binary { op, .. } if is_relation(*op))
-					});
-					return if ranges {
-						let unequal = self.symbolic(&solve(unequal), s)?;
-						self.expression(&MathNode::binary(BinaryOp::And, found, unequal), s)
-					} else {
-						self.expression(&MathNode::binary(BinaryOp::With, solve(equations), unequal), s)
-					};
+				let and = |a, b| MathNode::binary(BinaryOp::And, a, b);
+				if let Some(equations) = equations.into_iter().reduce(and)
+					&& !unequal.is_empty()
+				{
+					let mut found = Vec::new();
+					split_or(&self.symbolic(&solve(equations), s)?, &mut found);
+					let mut kept = Vec::new();
+					for solution in found {
+						let mut all = solution.clone();
+						for c in &unequal {
+							all = and(
+								all,
+								match &solution {
+									MathNode::Binary {
+										op: BinaryOp::Eq,
+										lhs,
+										rhs,
+									} if **lhs == *x => substitute(c, name_key(v).as_str(), rhs),
+									_ if free_names(c).contains(&name_key(v)) => self.symbolic(&solve(c.clone()), s)?,
+									_ => c.clone(),
+								},
+							);
+						}
+						kept.push(self.expression(&all, s)?);
+					}
+					let all = kept.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+					return Ok(sort_solutions(
+						merge_bounds(all.unwrap_or(MathNode::Constant(Constant::False))),
+						s,
+					));
 				}
 			}
 			if let ("csolve" | "czeros", [eq, x @ MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())
@@ -2936,8 +2953,15 @@ impl GiacCas {
 		let holds = |me: &mut Self, var: &str, value: &MathNode| -> bool {
 			conds.iter().all(|c| {
 				let sub = substitute(c, var, value);
-				let env = me.env();
-				!matches!(evaluate(&sub, &env, s), Ok(Value::Bool(false)))
+				let decided = evaluate(&sub, &me.env(), s);
+				match decided {
+					Ok(v) => v != Value::Bool(false),
+					// √(2)≠√(2)
+					Err(_) if free_names(&sub).is_empty() => {
+						me.expression(&sub, s) != Ok(MathNode::Constant(Constant::False))
+					}
+					Err(_) => true,
+				}
 			})
 		};
 		match result {

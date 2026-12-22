@@ -2306,6 +2306,10 @@ fn logic_with_a_decided_side() {
 			("b or not b", "true"),
 			("x=1 and x≠1", "false"),
 			("solve(x^2=4 and x≠2,x)", "x=−2"),
+			("solve(x^2=2 and x≠√(2),x)", "x=−√(2)"),
+			("solve(x^2=2,x)|x≠√(2)", "x=−√(2)"),
+			("solve(a*x=1 and a≠0,x)", "x=1/a and a≠0"),
+			("solve(x>2 and x≠3,x)", "x>2 and x≠3"),
 			("solve(√(x)≠2,x)", "x≠4"),
 		],
 	);

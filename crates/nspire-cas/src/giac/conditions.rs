@@ -306,6 +306,9 @@ impl Line {
 			}
 		}
 		points.sort_by(|a, b| a.0.total_cmp(&b.0));
+		// 10^17 and 10^17+1 have one decimal value.
+		let exact = |n: &MathNode| linear(n).map(|(_, _, v)| v);
+		fits &= !(points.windows(2)).any(|w| w[0].0 == w[1].0 && exact(&w[0].1) != exact(&w[1].1));
 		points.dedup_by(|a, b| a.0 == b.0);
 		x.filter(|_| fits).map(|x| Line { x, points })
 	}
@@ -406,7 +409,11 @@ mod tests {
 			("piecewise(1,x=0,2,x=1,3,x≠0 and x≠1)", 0, "piecewise(2,x=1,3,x≠1)"),
 			("piecewise(1,x=2,2,x≠2)", 1, "piecewise(1,x=2,2,x≠2)"),
 			("piecewise(1,x≥1,2,x<1)", 1, "piecewise(1,x≥1,2,x<1)"),
-			("piecewise(1,x<1,2,x=1,3,1<x<3,4,x≥3)", 1, "piecewise(1,x<1,3,1≤x<3,4,x≥3)"),
+			(
+				"piecewise(1,x<1,2,x=1,3,1<x<3,4,x≥3)",
+				1,
+				"piecewise(1,x<1,3,1≤x<3,4,x≥3)",
+			),
 		] {
 			let got = without_point(
 				&parse(input).unwrap(),
@@ -460,6 +467,10 @@ mod tests {
 			("piecewise(1,x>1 and x<0,0)", "0"),
 			("piecewise(1,x>1,2,true)", "piecewise(1,x>1,2,x≤1)"),
 			("piecewise(1,false,2,x>1)", "piecewise(2,x>1)"),
+			(
+				"piecewise(1,x=100000000000000000,2,x=100000000000000001)",
+				"piecewise(1,x=100000000000000000,2,x=100000000000000001)",
+			),
 			("piecewise(1,x=y,2)", "piecewise(1,x=y,2,x≠y)"),
 			("piecewise(1,x^2=4,2)", "piecewise(1,x^2=4,2,x^2≠4)"),
 			("piecewise(1,abs(x)<2,2)", "piecewise(1,abs(x)<2,2,abs(x)≥2)"),
