@@ -628,7 +628,14 @@ impl Back<'_> {
 		let mut terms = Vec::new();
 		let mut flat = Vec::new();
 		flatten_sum(args, &mut flat);
+		let named = flat.iter().any(|t| gaussian(t).is_none());
 		for t in flat {
+			// (ℯ^w+𝒊)/2: beside a name, 𝒊/2 stays a fraction that can join.
+			if let Some((re, im)) = gaussian(t).filter(|(re, im)| named && re.is_zero() && !im.is_integer()) {
+				let part = self.complex(&fraction_tree(re), &Tree::Int(im.numer().clone()), d)?;
+				terms.push(MathNode::binary(BinaryOp::Div, part, int_node(im.denom())));
+				continue;
+			}
 			// Series remainders (Giac's order_size) are not shown by TI.
 			if !mentions(t, "order_size") {
 				terms.push(self.convert(t, d)?);

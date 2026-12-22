@@ -42,7 +42,13 @@ impl GiacCas {
 		let Some(Definition::Function { params, body }) = self.find(name) else {
 			return Ok(None);
 		};
-		if params.len() != args.len() || !self.calls_own(body) {
+		// sin(M) in the body is the function of the matrix.
+		let matrix = args.iter().any(|a| match a {
+			MathNode::Matrix(_) => true,
+			MathNode::Symbol(a) => matches!(self.find(a), Some(Definition::Value(MathNode::Matrix(_)))),
+			_ => false,
+		});
+		if params.len() != args.len() || !(matrix || self.calls_own(body)) {
 			return Ok(None);
 		}
 		let (params, body) = (params.clone(), working_body(&read_texts(body)));

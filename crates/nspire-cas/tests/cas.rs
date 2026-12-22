@@ -982,6 +982,108 @@ fn arguments_of_the_wrong_type() {
 	);
 }
 
+/// A function of a square matrix is the matrix function, not the function of each element.
+#[test]
+fn functions_of_square_matrices() {
+	let rows = [
+		("sin([[1,2][3,1]])", "[[-0.647853,0.281526][0.42229,-0.647853]]"),
+		("cos([[4,1][1,3]])", "[[-0.268585,0.282137][0.282137,-0.550723]]"),
+		("tan([[4,1][1,3]])", "[[7.38371,5.15036][5.15036,2.23335]]"),
+		(
+			"sin⁻¹([[0.1,0.2][0.3,0.1]])",
+			"[[0.103362,0.203163][0.304745,0.103362]]",
+		),
+		("sinh([[1,2][3,1]])", "[[6.85658,7.24208][10.8631,6.85658]]"),
+		("cot([[1,2][3,1]])", "[[1.51132,1.33353][2.00029,1.51132]]"),
+		("ln([[4,1][1,3]])", "[[1.34698,0.296075][0.296075,1.05091]]"),
+		("log([[4,1][1,3]],2)", "[[1.94329,0.427145][0.427145,1.51614]]"),
+		("√([[4,1][1,3]])", "[[1.98158,0.270832][0.270832,1.71075]]"),
+		("ℯ^([[1,2][3,1]])", "[[15.8595,12.7576][19.1364,15.8595]]"),
+		("2^([[1,2][3,1]])", "[[5.6453,4.31041][6.46562,5.6453]]"),
+		("[[2,1][1,2]]^(1/2)", "[[1.36603,0.366025][0.366025,1.36603]]"),
+		("[[2,1][1,2]]^(-1)", "[[2/3,-1/3][-1/3,2/3]]"),
+		("[[2,1][1,2]]^3.", "[[14,13][13,14]]"),
+		("sin([[0.5]])", "[[0.479426]]"),
+		("ln([[1,0][0,0]])", "[[undef,undef][undef,undef]]"),
+		("ln([[1,2][3,4]])", "Error: Non-real result"),
+		("sin([[a,1][0,1]])", "Error: Invalid Data type"),
+		("sin([1,2])", "Error: Dimension error"),
+		("[[1,2,3][4,5,6]]^2", "Error: Dimension error"),
+		("sin([[1,1][0,1]])", "Error: Matrix not diagonalizable"),
+		("x^([[2,1][1,2]])", "Error: Domain error"),
+		("[[2,1][1,2]]^x", "Error: Invalid Data type"),
+		("2/[[1,2][3,4]]", "Error: Invalid Data type"),
+	];
+	session(&DisplaySettings::default(), &rows);
+}
+
+/// A matrix with a determinant that is zero to 14 digits has no inverse.
+#[test]
+fn singular_matrices() {
+	let rows = [
+		("[[1,2][2,4]]^(-1)", "Error: Singular matrix"),
+		("[[0.1,0.2][0.3,0.6]]^(-1)", "Error: Singular matrix"),
+		("[[a,b][2*a,2*b]]^(-1)", "Error: Singular matrix"),
+		("[[1.,2][2,4]]^(-2)", "Error: Singular matrix"),
+		("[[1.,2][2,4.0000000001]]^(-1)", "[[4.E10,-2.E10][-2.E10,1.E10]]"),
+		("simult([[1,2][2,4]],[[1][2]])", "Error: Singular matrix"),
+		("simult([[1,2][3,4]],[[1][2]])", "[[0][1/2]]"),
+		("det([[0.1,0.2][0.3,0.6]])", "0"),
+		("det([[5]])", "5"),
+		("det([1,2,3])", "Error: Dimension error"),
+		("det(5)", "Error: Invalid Data type"),
+	];
+	session(&DisplaySettings::default(), &rows);
+}
+
+/// A function that gives a list or a matrix has an answer for each element, and the variable stays free.
+#[test]
+fn commands_on_functions_that_give_a_list() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("f(t):={t,t^2}", "Done"),
+			("m(t):=[[t,1][1,t]]", "Done"),
+			("p(t):=normPdf(t,0,1)", "Done"),
+			("expand(f(x+1))", "{x+1,x^2+2*x+1}"),
+			("comDenom(1/x+f(x))", "{(x^2+1)/x,(x^3+1)/x}"),
+			("expand(m(x)*(x+1))", "[[x^2+x,x+1][x+1,x^2+x]]"),
+			("x:=3", "3"),
+			("nDerivative(f(x),x=2)", "{1,4}"),
+			("∫(f(x),x,0,1)", "{1/2,1/3}"),
+			("expand(f(x+1))", "{4,16}"),
+			("nDerivative(p(x),x=1)", "-0.241971"),
+			("∫(p(x),x,-1,1)", "0.682689"),
+		],
+	);
+}
+
+/// Roots of a cubic have no short form; the unknown that stands alone follows from each of them.
+#[test]
+fn systems_with_a_cubic() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("solve(x^3+x+1=0 and y=x^2,{x,y})", "x=-0.682328 and y=0.465571"),
+			("solve({x^2=y,x^3+x+1=0},{y,x})", "y=0.465571 and x=-0.682328"),
+			(
+				"solve(x^3-3*x+1=0 and y=x^2,{x,y})",
+				"x=-1.87939 and y=3.53209 or x=0.347296 and y=0.120615 or x=1.53209 and y=2.3473",
+			),
+			(
+				"solve(x^3+x+1=0 and y=x^2 and z=y+1,{x,y,z})",
+				"x=-0.682328 and y=0.465571 and z=1.46557",
+			),
+		],
+	);
+}
+
 /// The value of a counter or an argument goes into the body before a command such as `string` works on it.
 #[test]
 fn commands_in_sequences_sums_and_functions() {

@@ -634,7 +634,7 @@ pub(super) fn value_of(n: &MathNode, s: &DisplaySettings) -> Option<f64> {
 }
 
 /// `n` with each decimal as a fraction; `None` when a decimal is too large or too small for that.
-pub(super) fn fractions(n: &MathNode) -> Option<MathNode> {
+pub(crate) fn fractions(n: &MathNode) -> Option<MathNode> {
 	map_children(n, |c| fractions(c).ok_or(CasError::ti(40)))
 		.ok()
 		.and_then(|n| match n {

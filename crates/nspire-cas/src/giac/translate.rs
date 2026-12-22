@@ -744,6 +744,11 @@ impl<'a> Translator<'a> {
 		self.solving -= solving;
 		let a = a?;
 		if let Some(internal) = name.strip_prefix(INTERNAL) {
+			let mut a = a;
+			// The function of an eigenvalue is code of ours, not a text.
+			if let ("mf__", Some(MathNode::Str(code))) = (internal, args.get(1)) {
+				a[1].clone_from(code);
+			}
 			return Ok(format!("{internal}({})", a.join(",")));
 		}
 		let mut a = a;

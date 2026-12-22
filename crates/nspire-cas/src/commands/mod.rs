@@ -7,6 +7,7 @@
 //! - [`convert`]: `▶` conversions, bases, bitwise operations on 64-bit integers, temperature conversion;
 //! - [`lists`]: void handling, `count`, `countIf`, `sumIf`, `frequency`, `shift`, `rotate`, sorting;
 //! - [`plain`]: the statistics commands on plain values, without an engine.
+//! - [`matrices`]: `sin(M)`, `ln(M)`, `b^M` and the like of a square matrix.
 //!
 //! Each submodule has plain numeric functions (for Graphs, Lists & Spreadsheet and Data & Statistics too) and the
 //! glue here reads TI arguments and builds TI results. A command returns `None` when its arguments are not
@@ -17,6 +18,7 @@ pub mod distributions;
 mod elements;
 pub mod finance;
 pub mod lists;
+mod matrices;
 pub mod plain;
 mod root;
 pub mod stats;
@@ -268,6 +270,9 @@ fn canonical(lower: &str) -> String {
 /// Evaluate `n` if it is a call of one of our own functions, a `▶` conversion or a bitwise operation on integers;
 /// `None` leaves it to the fast path or Giac.
 pub(crate) fn call(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathNode>, CasError> {
+	if let Some(r) = matrices::function(host, n)? {
+		return Ok(Some(r));
+	}
 	match n {
 		MathNode::Binary {
 			op: BinaryOp::Convert,

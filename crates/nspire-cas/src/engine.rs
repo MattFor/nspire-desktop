@@ -12,7 +12,8 @@
 //! definitions.
 
 use self::calculus::with_free_arguments;
-use self::solve::{fractions, high_polynomial, value_of};
+pub(crate) use self::solve::fractions;
+use self::solve::{high_polynomial, value_of};
 use crate::commands::{self, Host};
 use crate::error::CasError;
 use crate::giac::back::{Back, common_root, factored, has_imaginary};
@@ -3502,6 +3503,8 @@ impl GiacCas {
 		if free_names(&at).contains(&name_key(x)) || calculus::holds(&at, &|c| *c == MathNode::Constant(Constant::Infinity)) {
 			return false;
 		}
+		// From one side abs(x), sign(x) and tan⁻¹(1/x) have a series.
+		let one_sided = args.len() == 5;
 		let (mut inner, mut corners) = (Vec::new(), Vec::new());
 		visit(&args[0], &mut |c| match c {
 			MathNode::Binary {
@@ -3509,8 +3512,10 @@ impl GiacCas {
 			} => inner.push(rhs.as_ref().clone()),
 			MathNode::Call { name, args } if args.len() == 1 => {
 				let name = name.to_lowercase();
-				corners.extend(["abs", "sign"].contains(&name.as_str()).then(|| args[0].clone()));
-				if ["sin", "cos", "tan", "sinh", "cosh", "tanh", "exp", "tan\u{F005}"].contains(&name.as_str()) {
+				corners.extend((!one_sided && ["abs", "sign"].contains(&name.as_str())).then(|| args[0].clone()));
+				if ["sin", "cos", "tan", "sinh", "cosh", "tanh", "exp"].contains(&name.as_str())
+					|| !one_sided && name == "tan\u{F005}"
+				{
 					inner.push(args[0].clone());
 				}
 			}
@@ -3992,7 +3997,8 @@ impl GiacCas {
 						op: BinaryOp::Convert | BinaryOp::And | BinaryOp::Or | BinaryOp::Xor,
 						..
 					}
-			);
+			) || matches!(c, MathNode::Binary { op: BinaryOp::Pow, rhs, .. }
+				if !matches!(rhs.as_ref(), MathNode::Number(nspire_math::Number::Integer(_))));
 		});
 		if !needed {
 			return Ok(n.clone());
@@ -4033,6 +4039,11 @@ impl GiacCas {
 		};
 		for (op, rhs) in spine.into_iter().rev() {
 			acc = MathNode::binary(op, acc, self.pre_evaluate(rhs, s)?);
+			// 2^M of a matrix M.
+			if op == BinaryOp::Pow {
+				let mut host = EngineHost { cas: self, settings: s };
+				acc = commands::call(&mut host, &acc)?.unwrap_or(acc);
+			}
 		}
 		Ok(acc)
 	}
@@ -5945,13 +5956,6 @@ fn needs_engine(n: &MathNode) -> bool {
 			found |= name.eq_ignore_ascii_case("cumulativeSum");
 			// …max/min of a matrix (one value per column).
 			found |= matches!(lower.as_str(), "max" | "min") && matches!(args.as_slice(), [MathNode::Matrix(_)]);
-		}
-		// b^M of a square matrix is a matrix function, not element by element.
-		if let MathNode::Binary {
-			op: BinaryOp::Pow, rhs, ..
-		} = c
-		{
-			found |= matches!(rhs.as_ref(), MathNode::Matrix(rows) if rows.len() > 1 && rows.iter().all(|r| r.len() == rows.len()));
 		}
 	});
 	found
