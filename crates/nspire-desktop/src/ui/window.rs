@@ -2045,8 +2045,12 @@ impl Window {
 
 	fn delete_page(&self, t: &DocTab) {
 		let (t, keep) = (t.clone(), self.sorter_focus.get());
-		self.spawn(|w| async move {
-			t.delete_page().await;
+		// Now, not in the next event: a drawn test that ends in between shows its own page.
+		let gone = t.delete_page();
+		self.spawn(move |w| async move {
+			if !gone {
+				t.delete_last_page().await;
+			}
 			if keep {
 				w.focus_sorter();
 			}

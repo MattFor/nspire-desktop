@@ -2022,24 +2022,34 @@ impl DocTab {
 		self.fill_slot(edits, layout, slots, label)
 	}
 
-	/// Edit ▸ Page Layout ▸ Delete Page. The last page of a problem deletes the problem; the document's last page
-	/// loses its applications (TI asks first in both cases).
-	pub async fn delete_page(&self) {
+	/// Edit ▸ Page Layout ▸ Delete Page. Whether the page went; [`DocTab::delete_last_page`] asks about the last one of
+	/// a problem.
+	pub fn delete_page(&self) -> bool {
 		self.flush();
+		let page = self.page.get();
+		let others = self
+			.doc
+			.borrow()
+			.problem(page.problem)
+			.is_ok_and(|p| p.page_count() > 1);
+		if others {
+			self.apply(Edit::DeletePage { page });
+		}
+		others
+	}
+
+	/// The last page of a problem deletes the problem; the document's last page loses its applications (TI asks first
+	/// in both cases).
+	pub async fn delete_last_page(&self) {
 		let p = self.page.get();
-		let (pages, problems, panes) = {
+		let (problems, panes) = {
 			let d = self.doc.borrow();
-			let pages = d.problem(p.problem).map_or(1, |pr| pr.page_count());
 			let panes = d
 				.problem(p.problem)
 				.and_then(|pr| pr.page(p.page))
 				.map_or(0, |pg| pg.pane_count());
-			(pages, d.problem_count(), panes)
+			(d.problem_count(), panes)
 		};
-		if pages > 1 {
-			self.apply(Edit::DeletePage { page: p });
-			return;
-		}
 		let Some(w) = self.window() else { return };
 		let asked = dialogs::ask(
 			&w.win,

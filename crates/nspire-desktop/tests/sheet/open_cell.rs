@@ -113,13 +113,14 @@ pub fn editor_lists_page_moves(c: &Ctx) -> Result<(), String> {
 
 /// A test with Draw on a full page adds a page: Delete Page on another page meanwhile takes that page.
 pub fn editor_lists_drawn_page_moves(c: &Ctx) -> Result<(), String> {
-	for ms in [1, 15, 45] {
-		drawn_page_moves(c, ms).map_err(|e| format!("after {ms} ms: {e}"))?;
+	for (ms, held) in [(1, 0), (15, 0), (45, 0), (1, 600)] {
+		drawn_page_moves(c, ms, held).map_err(|e| format!("after {ms} ms, held {held} ms: {e}"))?;
 	}
 	Ok(())
 }
 
-fn drawn_page_moves(c: &Ctx, ms: u64) -> Result<(), String> {
+/// `held`: how long nothing is dispatched, so that the test ends before Delete Page is chosen and shows its page after.
+fn drawn_page_moves(c: &Ctx, ms: u64, held: u64) -> Result<(), String> {
 	let mut doc = Document::new(NewApp::Lists);
 	let mut run = |e: Edit| doc.apply(e).map(|_| ()).map_err(|e| e.to_string());
 	for row in 1..=3u32 {
@@ -154,7 +155,9 @@ fn drawn_page_moves(c: &Ctx, ms: u64) -> Result<(), String> {
 		})?;
 	}
 	let bytes = doc.save().map_err(|e| e.to_string())?;
-	open_timed(c, &format!("drawn-page-{ms}.tns"), &bytes, |t| t.lists_view().is_some())?;
+	open_timed(c, &format!("drawn-page-{ms}-{held}.tns"), &bytes, |t| {
+		t.lists_view().is_some()
+	})?;
 	let t = tab(c)?;
 	t.lists_view().ok_or("lists")?.select(Selection::at(Pos::new(0, 1)));
 	activate_with(c, "lists-menu", "stat:tTest")?;
@@ -198,6 +201,7 @@ fn drawn_page_moves(c: &Ctx, ms: u64) -> Result<(), String> {
 		problem: 0,
 		page: page("pagetwo").ok_or("no second page")?,
 	});
+	std::thread::sleep(std::time::Duration::from_millis(held));
 	c.w.activate("delete-page");
 	c.wait("the page is gone", || page("pagetwo").is_none())
 		.map_err(|e| format!("{e}; pageone is {:?}", page("pageone")))?;
