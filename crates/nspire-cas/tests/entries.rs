@@ -1412,3 +1412,45 @@ fn gcd_and_lcm_of_decimals() {
 		("gcd(1/3.,2)", "1."),
 	]);
 }
+
+#[test]
+fn systems_have_the_cases_of_their_letters() {
+	auto(&[
+		(
+			"solve(x*y=a and x*y*(x-1)=0,{x,y})",
+			"x=1 and y=a or x=0 and y=@c1 and a=0 or x=@c2 and y=0 and a=0",
+		),
+		(
+			"solve(x*y=a and x*(y-1)=0,{x,y})",
+			"x=a and y=1 or x=0 and y=@c3 and a=0",
+		),
+		("solve(x*y=a and x=0,{x,y})", "x=0 and y=@c4 and a=0"),
+		(
+			"solve(x*(a-x-y)=0 and y*(b-x-y)=0,{x,y})",
+			"x=0 and y=0 or x=0 and y=b or x=a and y=0 or x=b-@c5 and y=@c5 and a=b",
+		),
+		("solve(x+y=1 and x+y=a,{x,y})", "x=1-@c6 and y=@c6 and a=1"),
+		("solve(a*x=a and y=x,{x,y})", "x=1 and y=1 or x=@c7 and y=@c7 and a=0"),
+		("solve(X*Y=A and X=0,{X,Y})", "x=0 and y=@c8 and a=0"),
+		("solve(x*(x-1)=0 and x=a,x)", "x=0 and a=0 or x=1 and a=1"),
+		("zeros({x*(x-1),x-a},x)", "{piecewise(0,a=0),piecewise(1,a=1)}"),
+		("solve(x*y=a and x*y*(x-1)=0,{x,y})|a>0", "x=1 and y=a"),
+		// A line that the general answer leaves out, as it divides by its constant.
+		("solve(x*y=a,{x,y})", "x=@c9 and y=a/@c9 or x=0 and y=@c10 and a=0"),
+		(
+			"solve(a*x+b*y=c,{x,y})",
+			"x=−(b*@c11-c)/a and y=@c11 or x=@c12 and y=c/b and a=0 or x=@c13 and y=@c14 and a=0 and b=0 and c=0",
+		),
+	]);
+	// TI has the general answer only.
+	auto(&[
+		("solve(a*x+y=1 and x+a*y=1,{x,y})", "x=1/(a+1) and y=1/(a+1)"),
+		("solve(a*x+y=0 and x+a*y=0,{x,y})", "x=0 and y=0"),
+		("solve(x^2+y^2=r^2 and x+y=r,{x,y})", "x=r and y=0 or x=0 and y=r"),
+		(
+			"solve(m*v+n*w=m*u and m*v^2+n*w^2=m*u^2,{v,w})",
+			"v=u and w=0 or v=(m*u-n*u)/(m+n) and w=2*m*u/(m+n)",
+		),
+		("solve(x*y=a^2+b^2 and x*y=0,{x,y})", "x*y=a^2+b^2 and x*y=0"),
+	]);
+}

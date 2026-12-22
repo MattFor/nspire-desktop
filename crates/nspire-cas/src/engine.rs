@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 
 mod calculus;
 mod calls;
+mod cases;
 mod inequalities;
 mod integrals;
 mod inverse;
@@ -111,6 +112,8 @@ pub struct GiacCas {
 	texts: u32,
 	/// Engine names under an assumption from `|` (x>0) while that entry runs: not purged.
 	assumed: Vec<String>,
+	/// 1 while the engine works on a whole system, 2 while it works on the cases of one.
+	splits: u8,
 	random: Random,
 	/// The warnings of the entry that runs, and whether the caller shows them.
 	warnings: RefCell<Vec<u16>>,
@@ -170,6 +173,7 @@ impl GiacCas {
 			text_depth: 0,
 			texts: 0,
 			assumed: Vec::new(),
+			splits: 0,
 			random: Random::default(),
 			warnings: RefCell::default(),
 			tells: false,
@@ -1784,6 +1788,9 @@ impl GiacCas {
 
 	/// Giac evaluation of a resolved expression.
 	fn symbolic(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		if let Some(r) = self.with_cases(n, s) {
+			return r;
+		}
 		if let MathNode::Call { name, args } = n {
 			let lower = name.to_lowercase();
 			// solve({x^3-x-3=0},x): one equation in a list is the equation itself.

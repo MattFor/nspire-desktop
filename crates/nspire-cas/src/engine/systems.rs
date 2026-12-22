@@ -376,7 +376,13 @@ impl GiacCas {
 	}
 
 	/// Whether the answer `r` of a system has the point, also as a value of its free constants.
-	fn has_solution(&self, r: &MathNode, unknowns: &[MathNode], point: &[MathNode], s: &DisplaySettings) -> bool {
+	pub(super) fn has_solution(
+		&self,
+		r: &MathNode,
+		unknowns: &[MathNode],
+		point: &[MathNode],
+		s: &DisplaySettings,
+	) -> bool {
 		// A line of points is there when one place on it is.
 		let place = |n: &MathNode| {
 			let mut names = free_names(n);
@@ -613,7 +619,7 @@ impl GiacCas {
 }
 
 /// Whether `n` has only the unknowns, whole numbers and arithmetic.
-fn rational_in(n: &MathNode, unknowns: &[MathNode]) -> bool {
+pub(super) fn rational_in(n: &MathNode, unknowns: &[MathNode]) -> bool {
 	use BinaryOp::{Add, Div, Mul, Pow, Sub};
 	match n {
 		MathNode::Number(nspire_math::Number::Integer(_)) => true,
@@ -685,7 +691,7 @@ fn row_of(n: &MathNode, unknowns: &[MathNode]) -> Option<Vec<MathNode>> {
 }
 
 /// The rows as `x=… and y=… or …`.
-fn alternatives(rows: Vec<Vec<MathNode>>, unknowns: &[MathNode]) -> MathNode {
+pub(super) fn alternatives(rows: Vec<Vec<MathNode>>, unknowns: &[MathNode]) -> MathNode {
 	let all = rows.into_iter().filter_map(|row| {
 		let parts = unknowns
 			.iter()

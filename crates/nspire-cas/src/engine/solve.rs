@@ -695,7 +695,7 @@ pub(super) fn high_polynomial(eq: &MathNode, x: &str) -> Option<MathNode> {
 }
 
 /// The degree of a polynomial, or of both sides of a relation, in all `names` together.
-fn degree(n: &MathNode, names: &[String]) -> Option<u64> {
+pub(super) fn degree(n: &MathNode, names: &[String]) -> Option<u64> {
 	if !free_names(n).iter().any(|k| names.contains(k)) {
 		return Some(0);
 	}
