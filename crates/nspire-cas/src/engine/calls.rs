@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 impl GiacCas {
 	/// Whether `n`, or a function that it calls, has a command of our own or a conversion in it.
-	fn calls_own(&self, n: &MathNode) -> bool {
+	pub(super) fn calls_own(&self, n: &MathNode) -> bool {
 		let (mut found, mut seen, mut pending) = (false, Vec::new(), vec![n]);
 		while let Some(n) = pending.pop() {
 			visit(n, &mut |c| match c {
@@ -49,11 +49,51 @@ impl GiacCas {
 				return Ok(None);
 			}
 		}
+		// By value: in a recursion the expression of an argument would grow with each call.
 		let args = args
 			.iter()
-			.map(|a| self.drawn(a.clone(), s))
+			.map(|a| self.expression(a, s))
 			.collect::<Result<Vec<_>, _>>()?;
 		Ok(with_free_arguments(&body, &params, &args))
+	}
+
+	/// `n` with our own commands in its parts worked out. The variable of `∫`, `solve` and the like has no value in
+	/// the body, also when one is stored; a body that has no value without it (`normPdf(x,0,1)`) stays as it is.
+	pub(super) fn with_parts(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let MathNode::Call { name, args } = n else {
+			return map_children(n, |c| self.pre_evaluate(c, s));
+		};
+		let vars = args.iter().skip(1).take(variable_arguments(name));
+		let vars: Vec<String> = vars.flat_map(free_names).collect();
+		if vars.is_empty() || !self.calls_own(&args[0]) {
+			return map_children(n, |c| self.pre_evaluate(c, s));
+		}
+		let mut held = Vec::new();
+		for v in &vars {
+			if let Some(at) = self.vars.iter().position(|(k, _)| k == v)
+				&& let Some(value) = self.swap(v, None, s)
+			{
+				held.push((at, v, value));
+			}
+		}
+		let body = self.pre_evaluate(&args[0], s);
+		for (at, v, value) in held.into_iter().rev() {
+			self.swap(v, Some(value), s);
+			// Back to its place among the variables.
+			let last = self.vars.pop();
+			self.vars.splice(at..at, last);
+		}
+		let open = matches!(&body, Err(e) if e.code() == 1060);
+		let mut parts = vec![if open { args[0].clone() } else { body? }];
+		for a in &args[1..] {
+			parts.push(self.pre_evaluate(a, s)?);
+		}
+		// The engine has no antiderivative of a command that it does not know.
+		if open && parts.len() == 4 && (name == nspire_math::INTEGRAL || name.eq_ignore_ascii_case("integral")) {
+			let decimal = MathNode::call("nInt", parts);
+			return Ok(self.integral(&decimal, s)?.unwrap_or(decimal));
+		}
+		Ok(MathNode::call(name, parts))
 	}
 
 	/// The branch that a `when` or a `piecewise` takes. TI leaves the others alone: that ends a recursion, and

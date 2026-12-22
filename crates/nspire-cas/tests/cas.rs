@@ -1028,6 +1028,16 @@ fn commands_in_sequences_sums_and_functions() {
 			("dim(g(40))", "71"),
 			("h(x):=piecewise(eff(5,x),x>0,0)", "Done"),
 			("h(-1)", "0"),
+			// Arguments go in by value: as expressions they would double with each call.
+			("e(a,b):=when(b=0,string(a),e(b,mod(a,b)))", "Done"),
+			("e(17711,10946)", "\"1\""),
+			("dim(string(x)|x=12)", "2"),
+			// The variable of the command is free in the body, whatever is stored in it.
+			("x:=3", "3"),
+			("∫(normPdf(x,0,1),x,-1,1)", "0.682689"),
+			("nDerivative(normPdf(x,0,1),x=1)", "-0.241971"),
+			("solve(sign(x)*x=4,x)", "x=-4 or x=4"),
+			("x", "3"),
 		],
 	);
 }

@@ -90,6 +90,10 @@ pub struct GiacCas {
 	brk: BreakHandle,
 	/// The engine ended by itself during the work in progress.
 	lost: bool,
+	/// That work has defined or deleted a variable.
+	stored: bool,
+	/// Definitions that ended an engine: a new one goes without them.
+	refused: Vec<String>,
 	timeout: Duration,
 	/// When the entry that runs now came in.
 	started: Instant,
@@ -154,6 +158,8 @@ impl GiacCas {
 			constants: (0, 0),
 			brk: BreakHandle::default(),
 			lost: false,
+			stored: false,
+			refused: Vec::new(),
 			timeout: DEFAULT_TIMEOUT,
 			started: Instant::now(),
 			inlining: 0,
@@ -263,6 +269,10 @@ impl GiacCas {
 			}
 			self.sent_mode = None;
 			self.replay()?;
+			// A definition that ends the engine is left out of the next one.
+			if self.process.is_none() {
+				return self.engine();
+			}
 		}
 		self.process
 			.as_mut()
@@ -274,15 +284,20 @@ impl GiacCas {
 		let settings = DisplaySettings::default();
 		let defs: Vec<(String, Definition)> = self.vars.clone();
 		for (name, def) in defs {
-			if self.unsent.iter().any(|(k, _)| *k == name) {
+			if self.unsent.iter().any(|(k, _)| *k == name) || self.refused.contains(&name) {
 				continue;
 			}
 			if let Some(code) = giac_definition(&name, &def, &settings) {
 				// A definition Giac rejects stays ours only (TI may accept forms Giac cannot represent).
-				let _ = self.raw(&code);
-				// The next request would start one more engine, which would end on the same definition.
+				let answer = self.raw(&code);
 				if self.process.is_none() {
-					break;
+					if let Err(e) = answer
+						&& e.code() == 180
+					{
+						return Err(e);
+					}
+					self.refused.push(name);
+					return Ok(());
 				}
 			}
 		}
@@ -330,14 +345,17 @@ impl GiacCas {
 	/// had set up in the old one (an assumption, a variable taken free).
 	fn with_engine<T>(&mut self, work: impl Fn(&mut Self) -> Result<T, CasError>) -> Result<T, CasError> {
 		let (place, constants) = (self.random.place(), self.constants);
-		self.lost = false;
-		let answer = work(self);
-		if !std::mem::take(&mut self.lost) {
-			return answer;
+		let (lost, stored) = (std::mem::take(&mut self.lost), std::mem::take(&mut self.stored));
+		let mut answer = work(self);
+		// Not after a store: `expr("c:=c+1")` would count twice.
+		if self.lost && !self.stored {
+			self.random.back(place);
+			self.constants = constants;
+			answer = work(self);
 		}
-		self.random.back(place);
-		self.constants = constants;
-		work(self)
+		self.lost = lost;
+		self.stored |= stored;
+		answer
 	}
 
 	/// Define the long values a store put off.
@@ -1087,7 +1105,7 @@ impl GiacCas {
 		// An own command at the root is the whole answer; below the root its value feeds the rest.
 		let n = match &n {
 			MathNode::Call { .. } | MathNode::Binary { .. } | MathNode::Prefix { .. } | MathNode::Matrix(_) => {
-				let inner = map_children(&n, |c| self.pre_evaluate(c, s))?;
+				let inner = self.with_parts(&n, s)?;
 				let mut host = EngineHost { cas: self, settings: s };
 				if let Some(v) = commands::call(&mut host, &inner)? {
 					return Ok(v);
@@ -1226,6 +1244,7 @@ impl GiacCas {
 				Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
 				// rand(x): a name is no number.
 				Err(EvalError::NeedsCas) if own => return Err(CasError::ti(260)),
+				// rand()*z takes the first number, not one more.
 				Err(EvalError::NeedsCas) => self.random.back(place),
 			}
 		}
@@ -3354,6 +3373,16 @@ impl GiacCas {
 		if !needed {
 			return Ok(n.clone());
 		}
+		// The value first: string(x)|x=12 has two characters.
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			..
+		} = n
+			&& self.calls_own(lhs)
+		{
+			return self.expression(n, s);
+		}
 		// Peel ordinary binary left spines iteratively so tall sums stay within the stack budget.
 		let mut spine = Vec::new();
 		let mut cur = n;
@@ -3370,7 +3399,7 @@ impl GiacCas {
 		} else if let Some(v) = self.counted(cur, s)? {
 			v
 		} else {
-			let cur = map_children(cur, |c| self.pre_evaluate(c, s))?;
+			let cur = self.with_parts(cur, s)?;
 			if let Some(body) = self.own_body(&cur, s)? {
 				self.inlined(|me| me.pre_evaluate(&body, s))?
 			} else {
@@ -3444,7 +3473,7 @@ impl GiacCas {
 			let put_back = derivative || line || indefinite || matches!(lower.as_str(), "series" | "taylor");
 			let free = matches!(
 				lower.as_str(),
-				"zeros" | "czeros" | "polyroots" | "cpolyroots" | "arclen" | "nint"
+				"solve" | "csolve" | "nsolve" | "zeros" | "czeros" | "polyroots" | "cpolyroots" | "arclen" | "nint"
 			);
 			let var = match args.as_slice() {
 				[_, MathNode::Symbol(v), ..] if put_back || free => v,
@@ -3636,6 +3665,9 @@ impl GiacCas {
 
 	/// Runs an inlined function body, with a bound on the nesting (a recursive function).
 	fn inlined(&mut self, run: impl FnOnce(&mut Self) -> Result<MathNode, CasError>) -> Result<MathNode, CasError> {
+		if self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) {
+			return Err(CasError::ti(180));
+		}
 		let deep = self.stack.abs_diff(stack_here()) > INLINE_STACK;
 		if deep || self.inlining >= 255 || self.inlined >= 2000 {
 			return Err(CasError::ti(670));
@@ -3747,6 +3779,8 @@ impl Cas for GiacCas {
 		{
 			self.with_units.push(key.clone());
 		}
+		self.refused.retain(|k| *k != key);
+		self.stored = true;
 		if let Some(code) = giac_definition(&key, &definition, settings)
 			&& self.program.is_some()
 			&& settings.cas != CasMode::Off
@@ -3793,6 +3827,8 @@ impl Cas for GiacCas {
 		self.decimals.retain(|(k, _)| *k != key);
 		self.with_units.retain(|k| *k != key);
 		self.unsent.retain(|(k, _)| *k != key);
+		self.refused.retain(|k| *k != key);
+		self.stored = true;
 		self.spelling.remove(&key);
 		self.access.remove(&key);
 		if self.process.is_some() {
@@ -3836,6 +3872,7 @@ impl Cas for GiacCas {
 		self.process = None;
 		self.sent_mode = None;
 		self.unsent.clear();
+		self.refused.clear();
 	}
 }
 
@@ -5744,7 +5781,7 @@ mod tests {
 			("RandSeed 1", "Done"),
 			("r:=rand()", ""),
 			("RandSeed 1", "Done"),
-			("rand()-r+factor(z^2-1)", "(z-1.)*(z+1.)"),
+			("factor((rand()-r)*z+z^2+z)", "z*(z+1.)"),
 		] {
 			let n = nspire_math::parse(entry).unwrap();
 			let got = cas.evaluate(&n, &s).map(|o| nspire_math::to_linear(&o.display));
