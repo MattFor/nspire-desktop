@@ -2244,6 +2244,14 @@ pub fn density(subtype: u32, params: &[f64], x: f64) -> Option<f64> {
 fn area(subtype: u32, params: &[f64], [a, b]: [f64; 2]) -> Option<f64> {
 	use nspire_cas::commands::distributions as d;
 	density(subtype, params, 0.0)?;
+	// As the commands: a file can hold 1E300 degrees of freedom, and the area would take minutes.
+	let freedom = match (subtype, params) {
+		(15, &[df]) => df + 1.0,
+		(16, &[df]) => df,
+		(17, &[x, y]) => x + y,
+		_ => 0.0,
+	};
+	d::check_freedom(freedom).ok()?;
 	Some(match (subtype, params) {
 		(14, &[mu, sigma]) => d::norm_cdf(a, b, mu, sigma),
 		(15, &[df]) => d::t_cdf(a, b, df),
