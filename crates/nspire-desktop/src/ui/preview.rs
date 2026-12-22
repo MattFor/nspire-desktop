@@ -53,7 +53,7 @@ pub fn rich_markup(t: &RichText) -> String {
 		.join("\n")
 }
 
-/// Calculator history entries a read-only view or thumbnail builds: two labels each.
+/// Calculator entries and spreadsheet rows a read-only view or thumbnail builds, each of some labels.
 const PREVIEW_ROWS: usize = 50;
 
 /// The read-only view of a pane the editor cannot edit yet.
@@ -147,13 +147,14 @@ fn spreadsheet(columns: &[nspire_tns::Column]) -> gtk::Widget {
 		let h = label(&head);
 		h.add_css_class("heading");
 		g.attach(&h, c, 0, 1, 1);
-		for cell in &col.cells {
+		for cell in col.cells.iter().filter(|c| c.row as usize <= PREVIEW_ROWS) {
 			let text = cell.value.clone().or_else(|| cell.formula.clone()).unwrap_or_default();
 			let row = i32::try_from(cell.row).unwrap_or(i32::MAX);
 			g.attach(&label(&text), c, row, 1, 1);
 		}
 	}
-	let max_row = columns.iter().flat_map(|c| &c.cells).map(|c| c.row).max().unwrap_or(0);
+	let cells = columns.iter().flat_map(|c| &c.cells);
+	let max_row = cells.map(|c| c.row).max().unwrap_or(0).min(PREVIEW_ROWS as u32);
 	for r in 1..=max_row {
 		// Not `label`: it wraps, and a narrow picture breaks 10 into two lines.
 		let l = gtk::Label::new(Some(&r.to_string()));

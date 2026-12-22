@@ -18,6 +18,7 @@ mod geometry;
 mod graphs;
 mod hostile;
 mod kept;
+mod large;
 mod lists;
 mod lua;
 mod notes;
@@ -4333,6 +4334,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			datastats::plots::TESTS,
 			hostile::TESTS,
 			kept::TESTS,
+			large::TESTS,
 			lua::TESTS,
 			numbers::TESTS,
 			pyeditor::TESTS,
