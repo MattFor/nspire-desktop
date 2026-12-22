@@ -167,7 +167,7 @@ fn sign_condition(g: MathNode, strict: bool) -> MathNode {
 	MathNode::binary(op, g, MathNode::int(0))
 }
 
-/// The exponent `p/q` of a power.
+/// The exponent `p/q` of a power, in lowest terms: x^(2/4) is √(x), not a square.
 fn ratio(n: &MathNode) -> Option<(u64, u64)> {
 	let whole = |n: &MathNode| match n {
 		MathNode::Number(nspire_math::Number::Integer(k)) => k.to_string().parse().ok().filter(|k| *k > 0),
@@ -178,7 +178,10 @@ fn ratio(n: &MathNode) -> Option<(u64, u64)> {
 			op: BinaryOp::Div,
 			lhs,
 			rhs,
-		} => Some((whole(lhs)?, whole(rhs)?)),
+		} => {
+			let r = num_rational::Ratio::new(whole(lhs)?, whole(rhs)?);
+			Some((*r.numer(), *r.denom()))
+		}
 		n => Some((whole(n)?, 1)),
 	}
 }

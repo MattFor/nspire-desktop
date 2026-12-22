@@ -590,8 +590,17 @@ impl GiacCas {
 			match evaluate(&n, &env, s) {
 				Ok(v) => return Ok(v.to_node()),
 				// TI leaves "a">0 as it is.
-				Err(EvalError::Ti { code: 210, .. }) if string_order(&n) => return Ok(n),
-				Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
+				Err(EvalError::Ti { code, .. }) => {
+					let value = |n: &MathNode| match n {
+						MathNode::Symbol(name) => match self.find(name) {
+							Some(Definition::Value(v)) => v.clone(),
+							_ => n.clone(),
+						},
+						n => n.clone(),
+					};
+					let answer = if code == 210 { string_answer(&n, value) } else { None };
+					return answer.ok_or_else(|| CasError::ti(code));
+				}
 				Err(EvalError::NeedsCas) => {}
 			}
 		}
@@ -1325,6 +1334,14 @@ impl GiacCas {
 			&& let Some(cond) = self.even_power_condition(eq, x, s)
 		{
 			result = conditioned(result, (!cmd.starts_with('c')).then_some(&cond));
+		}
+		if let (Some(cmd @ ("solve" | "csolve" | "linsolve")), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let [_, unknowns @ ..] = args.as_slice()
+		{
+			result = solve::free_unknowns(result, unknowns);
+			if cmd == "linsolve" && result == MathNode::List(Vec::new()) {
+				result = MathNode::Str("No solution found".into());
+			}
 		}
 		Ok(merge_bounds(self.number_constants(settled(result, s))))
 	}
@@ -3878,20 +3895,31 @@ fn string_for_variable(n: &MathNode) -> bool {
 	found
 }
 
-/// An inequality of one string and one number.
-fn string_order(n: &MathNode) -> bool {
-	let MathNode::Binary {
-		op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
-		lhs,
-		rhs,
-	} = n
-	else {
-		return false;
+/// TI's answer for a relation or a calculation of two values with a string in it: a string is not a number (`"a"=0`
+/// is false), two strings have an order, and `"a">0` and `"a"+1` stay as they are.
+fn string_answer(n: &MathNode, value: impl Fn(&MathNode) -> MathNode) -> Option<MathNode> {
+	let MathNode::Binary { op, lhs, rhs } = n else {
+		return None;
 	};
-	matches!(
-		(lhs.as_ref(), rhs.as_ref()),
-		(MathNode::Str(_), MathNode::Number(_)) | (MathNode::Number(_), MathNode::Str(_))
-	)
+	let (l, r) = (value(lhs), value(rhs));
+	let truth = match (&l, &r) {
+		(MathNode::Str(a), MathNode::Str(b)) => match op {
+			BinaryOp::Lt => a < b,
+			BinaryOp::Le => a <= b,
+			BinaryOp::Gt => a > b,
+			BinaryOp::Ge => a >= b,
+			_ => return None,
+		},
+		(MathNode::Str(_), MathNode::Number(_)) | (MathNode::Number(_), MathNode::Str(_)) => match op {
+			BinaryOp::Eq => false,
+			BinaryOp::Ne => true,
+			BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Nor | BinaryOp::Nand => return None,
+			BinaryOp::Implies | BinaryOp::Iff | BinaryOp::With | BinaryOp::Convert | BinaryOp::Concat => return None,
+			_ => return Some(MathNode::binary(*op, l, r)),
+		},
+		_ => return None,
+	};
+	Some(MathNode::Constant(if truth { Constant::True } else { Constant::False }))
 }
 
 /// A string, or with `numbers` a number, where a variable belongs (`solve(x=1,2)`, `solve({x+y=2},{1,2})`).

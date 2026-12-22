@@ -1093,6 +1093,14 @@ fn points_bounds_and_orders_as_ti() {
 			("impDif(x^2+y^2=100,x,y,2)", "-x^2/y^3-1/y"),
 			("ceiling({-1.5,2.1,x})", "{-1.,3.,-floor(-x)}"),
 			("\"a\">0", "\"a\">0"),
+			("\"a\"=0", "false"),
+			("\"a\"≠1", "true"),
+			("\"a\"<\"b\"", "true"),
+			("\"a\"+1", "\"a\"+1"),
+			("2*\"a\"", "2*\"a\""),
+			("txt:=\"a\"", "\"a\""),
+			("txt=0", "false"),
+			("txt+1", "\"a\"+1"),
 			("getType(1.5)", "Error: Argument must be a variable name."),
 			("getVarInfo(\"tmp3\")", "Error: Library document not found"),
 			("libShortcut(\"linalg2\",\"la\")", "Error: Library document not found"),
@@ -1546,6 +1554,21 @@ fn solve_is_real_in_every_complex_format() {
 	);
 }
 
+/// An unknown that a system leaves free is an arbitrary constant.
+#[test]
+fn a_free_unknown_of_a_system_is_a_constant() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("solve(x+y=3 and 2*x+2*y=6,{x,y})", "x=3-@c1 and y=@c1"),
+			("linSolve({x+y=3,2*x+2*y=6},{x,y})", "{3-@c2,@c2}"),
+			("linSolve({x+y=3,x+y=4},{x,y})", "\"No solution found\""),
+			("linSolve({x+y=3,x-y=1},{x,y})", "{2,1}"),
+			("solve(x+y=3 and x-y=1,{x,y})", "x=2 and y=1"),
+		],
+	);
+}
+
 /// What stands around the unknown is undone with TI's conditions, and a factor without the unknown may be 0 too.
 #[test]
 fn equations_with_a_parameter_keep_their_conditions() {
@@ -1555,6 +1578,7 @@ fn equations_with_a_parameter_keep_their_conditions() {
 			("solve(abs(x-1)=a,x)", "x=1-a and a≥0 or x=a+1 and a≥0"),
 			("solve(y^(3/4)=t,y)", "y=t^(4/3) and t≥0"),
 			("solve(y^(2/3)=t,y)", "y=−t^(3/2) and t≥0 or y=t^(3/2) and t≥0"),
+			("solve(x^(2/4)=a,x)", "x=a^2 and a≥0"),
 			("solve(√(x+1)=a,x)", "x=a^2-1 and a≥0"),
 			("solve(@e^x=a,x)", "x=ln(a) and a>0"),
 			("solve(a*x=0,x)", "x=0 or a=0"),

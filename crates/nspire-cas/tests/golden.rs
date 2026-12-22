@@ -595,7 +595,7 @@ fn suite(name: &str, folder_var: &str, report_var: &str, floor: f64) {
 /// the layer improves; a Giac update that moves outputs may need a look at the report first (88.8 with expand's
 /// partial fractions; 90.9 with equations solved factor by factor and implicit ODEs; 95 with
 /// results factored and signed as TI does).
-const MIN_IDENTICAL_PERCENT: f64 = 95.7;
+const MIN_IDENTICAL_PERCENT: f64 = 95.8;
 
 /// The same floor for the oracle set (93 on its first 283 rows; 86 when statistics and unit rows joined it; 95 since
 /// the layer covers those rows; 97 with `stat.stat` and the inverse hyperbolic forms; 96 since the set grew to 476
@@ -603,4 +603,4 @@ const MIN_IDENTICAL_PERCENT: f64 = 95.7;
 /// with forms the layer lacks: deSolve's implicit answers, rk23, factor's order, solve with a parameter; 91.8 with
 /// shared ℯ^u collected and tCollect over one denominator; 94.1 with deSolve's separable forms; 98.2 with rk23 and factor's
 /// order).
-const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 98.2;
+const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 98.4;

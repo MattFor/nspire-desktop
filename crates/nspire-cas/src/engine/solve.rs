@@ -77,8 +77,11 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> Result<MathNode, CasError> {
 		// An equation that holds for every value has no list of roots.
-		if matches!(&whole, Err(e) if e.code() == 180) || matches!(&whole, Ok(MathNode::Constant(Constant::True))) {
-			return whole;
+		match &whole {
+			Err(e) if e.code() == 180 => return whole,
+			Ok(MathNode::Constant(Constant::True)) => return whole,
+			Ok(MathNode::List(l)) if l.first() == Some(x) => return whole,
+			_ => {}
 		}
 		let complex = cmd.starts_with('c');
 		let list = MathNode::call(
@@ -207,6 +210,73 @@ impl GiacCas {
 				.unwrap_or(MathNode::Constant(Constant::False)),
 		))
 	}
+}
+
+/// The solutions of a system in which an unknown stays free: `y=y` becomes a constant, as TI has it (x=3-@c1 and
+/// y=@c1; {3-@c1,@c1} from linSolve).
+pub(super) fn free_unknowns(result: MathNode, unknowns: &[MathNode]) -> MathNode {
+	let unknowns = match unknowns {
+		[MathNode::List(l)] => l.as_slice(),
+		l if l.len() > 1 => l,
+		_ => return result,
+	};
+	// A guess stands with its unknown: {x,y=1}.
+	let name = |u: &MathNode| match u {
+		MathNode::Symbol(v) => Some(v.clone()),
+		MathNode::Binary { lhs, .. } => match lhs.as_ref() {
+			MathNode::Symbol(v) => Some(v.clone()),
+			_ => None,
+		},
+		_ => None,
+	};
+	let names: Vec<String> = unknowns.iter().filter_map(name).collect();
+	let put = |v: MathNode, free: &[&String]| {
+		free.iter().enumerate().fold(v, |v, (k, n)| {
+			let c = format!("{}{}{k}", nspire_math::chars::ARB_REAL, crate::giac::back::FRESH);
+			substitute(&v, n, &MathNode::Symbol(c))
+		})
+	};
+	let is = |n: &MathNode, name: &str| matches!(n, MathNode::Symbol(v) if name_key(v) == name_key(name));
+	if let MathNode::List(values) = result {
+		let free: Vec<&String> = values
+			.iter()
+			.zip(&names)
+			.filter(|(v, n)| is(v, n))
+			.map(|(_, n)| n)
+			.collect();
+		return MathNode::List(values.into_iter().map(|v| put(v, &free)).collect());
+	}
+	let mut alternatives = Vec::new();
+	split_or(&result, &mut alternatives);
+	let mut closed = Vec::new();
+	for a in alternatives {
+		let mut parts = Vec::new();
+		split_and(&a, &mut parts);
+		let free: Vec<&String> = (names.iter())
+			.filter(|n| {
+				parts
+					.iter()
+					.any(|p| matches!(p, MathNode::Binary { op: BinaryOp::Eq, lhs, rhs } if is(lhs, n) && is(rhs, n)))
+			})
+			.collect();
+		let part = |p: MathNode| match p {
+			MathNode::Binary { op, lhs, rhs } => MathNode::binary(op, *lhs, put(*rhs, &free)),
+			p => p,
+		};
+		closed.extend(if free.is_empty() {
+			Some(a.clone())
+		} else {
+			parts
+				.into_iter()
+				.cloned()
+				.map(part)
+				.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+		});
+	}
+	closed
+		.into_iter()
+		.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+		.unwrap_or(result)
 }
 
 /// `n` with `u^0.5` as √(u) and `u^3.` as u^3.

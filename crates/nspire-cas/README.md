@@ -76,11 +76,12 @@ software):
 | This crate, round 1                                | 74.3 %    | 9.8 %                   | 10.4 % | 2.7 % | 2.8 %    |
 | This crate, 2026-12-05 (Giac 2.0.0-21)             | 87.0 %    | 8.3 %                   | 3.3 %  | 0.7 % | 0.7 %    |
 | This crate, 2026-12-19 (Giac 2.0 and 2.1)          | 89.8 %    | 6.2 %                   | 2.5 %  | 0.7 % | 0.8 %    |
-| This crate, 2026-12-21 (Giac 2.0)                  | 96.0 %    | 2.2 %                   | 1.4 %  | 0.4 % | 0.0 %    |
+| This crate, 2026-12-21 (Giac 1.9, 2.0 and 2.1)     | 96.0 %    | 2.2 %                   | 1.4 %  | 0.4 % | 0.0 %    |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-On 2026-12-21 the reference guide is **96.0 % identical (1092 of 1138), 98.2 % identical or right value** with Giac 2.0.
+On 2026-12-21 the reference guide is **96.0 % identical (1092 of 1138), 98.2 % identical or right value**, the
+same rows with Giac 1.9.0.93 (Ubuntu 24.04), 2.0 and 2.1.
 The TI oracle set (573 rows since 2026-12-12) is **98.6 % identical (565)**, and the other 8 rows have the right value.
 Its 113 rows of 2026-12-05 cover commands with
 no guide example (`eigVl`, `eigVc`, `interpolate`, `rk23`, `getPlatform`, `warnCodes`, `▶sin`, `▶cos`) and
@@ -105,7 +106,10 @@ and `csch⁻¹(1)` kept as `sinh⁻¹(…)`, `sinh⁻¹(x)` kept, `domain` with 
 (`x≠4 and 0≤x<∞`), series in ascending powers, `series` of an undefined function left as entered with its
 point, `series` at ∞ up to 1/x^order, `zeros` of a system in the reverse of `solve`'s order, an exact `0` from
 `det` after its tolerance, `eigVc` signs from LAPACK's Schur rotation, `getPlatform()` = `"dt"`, no `comden` in
-TI 6.3 (the guide's example is outdated).
+TI 6.3 (the guide's example is outdated), the conditions of a parameter in `solve` and `zeros` (`x=1-a and a≥0`,
+`x=ln(a) and a>0`, `x=0 or a=0`), a free unknown of a system as a constant (`x=3-c1 and y=c1`), `when()` with an
+undecided condition (its fourth argument, or both branches), and `rk23` and `euler` backwards, past a pole (`undef`),
+with step 0 and above 10,000 points ("Resource exhaustion").
 
 **What Giac cannot reach, and why:**
 
@@ -133,8 +137,8 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
 - Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
-- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (95.7 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (98.2 %). Raise them as the layer improves, and look at the report first after a
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (95.8 %) or
+  `MIN_ORACLE_IDENTICAL_PERCENT` (98.4 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests

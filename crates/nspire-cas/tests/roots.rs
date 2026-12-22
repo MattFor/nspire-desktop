@@ -299,6 +299,7 @@ fn everyday_equations_and_the_numeric_commands_after_them() {
 			"{-1.1,-1.1,-1.1}",
 		),
 		(CalculationMode::Auto, "solve(x^3-x^3=0,x)", "true"),
+		(CalculationMode::Auto, "zeros(x^3-x^3,x)", "{x}"),
 		(CalculationMode::Auto, "solve(0*x^3=1,x)", "false"),
 		(
 			CalculationMode::Auto,
