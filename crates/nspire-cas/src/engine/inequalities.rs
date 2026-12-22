@@ -123,6 +123,7 @@ impl GiacCas {
 				None => None,
 			};
 			let found = found.filter(|r| holds(self, r));
+			let found = found.or_else(|| self.searched_between(n, s));
 			return Ok(Some(found.unwrap_or_else(|| unsolved(n))));
 		}
 		let Some(roots) = self.critical_points(&mut relations, x, None, s)? else {

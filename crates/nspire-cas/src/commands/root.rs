@@ -93,10 +93,9 @@ fn nearest_root(f: &dyn Fn(f64) -> f64, guess: Option<f64>, low: f64, high: f64)
 	xs.push(start);
 	xs.extend(offsets.iter().map(|d| (start + d).min(high)));
 	xs.dedup();
-	let ys: Vec<f64> = xs.iter().map(|x| f(*x)).collect();
 	let distance = |x: f64| (x - start).abs();
 	let mut best: Option<f64> = None;
-	let mut offer = |x: f64| {
+	roots_among(f, &xs, &mut |x| {
 		let nearer = best.is_none_or(|b| {
 			let tie = (distance(x) - distance(b)).abs() <= 1e-9 * distance(b).max(1e-3);
 			if tie { x > b } else { distance(x) < distance(b) }
@@ -104,7 +103,58 @@ fn nearest_root(f: &dyn Fn(f64) -> f64, guess: Option<f64>, low: f64, high: f64)
 		if (low..=high).contains(&x) && nearer {
 			best = Some(x);
 		}
-	};
+	});
+	best
+}
+
+/// All roots of `f` between the bounds in ascending order. A function that turns round and round, one radian in
+/// `turn`, can have them without end: then those near 0, or near the bound next to it. `None` where it is 0 in whole
+/// ranges.
+pub(crate) fn all_roots(f: &dyn Fn(f64) -> f64, turn: Option<f64>, (low, high): (f64, f64)) -> Option<Vec<f64>> {
+	// Beyond NEAR a wave has shown whether its roots end; TI lists about the same ones of an endless row.
+	const FAR: f64 = 200.0;
+	const NEAR: f64 = 22.0;
+	if low > high {
+		return Some(Vec::new());
+	}
+	let start = 0f64.max(low).min(high);
+	// Two roots can lie side by side near 0: √(x)=10*sin(x).
+	let mut offsets: Vec<f64> = (0..18).map(|k| 1e-6 * 2f64.powi(k)).collect();
+	match turn {
+		Some(turn) => offsets.extend((1..=8000).map(|k| f64::from(k) * FAR / 8000.0 * turn)),
+		// shortcut: steps that grow with the distance; two roots closer than a step far from 0 are missed.
+		None => {
+			let mut d: f64 = 0.0;
+			while d < 1e15 {
+				d += (d * 0.05).max(0.05);
+				offsets.push(d);
+			}
+		}
+	}
+	offsets.sort_by(f64::total_cmp);
+	let mut xs: Vec<f64> = offsets.iter().rev().map(|d| (start - d).max(low)).collect();
+	xs.push(start);
+	xs.extend(offsets.iter().map(|d| (start + d).min(high)));
+	xs.dedup();
+	let flat = |w: &[f64]| w.iter().all(|x| f(*x) == 0.0);
+	if xs.windows(3).any(|w| flat(w) && (w[2] - w[0]) > 0.01) {
+		return None;
+	}
+	let mut out = Vec::new();
+	roots_among(f, &xs, &mut |x| out.push(x + 0.0));
+	out.sort_by(f64::total_cmp);
+	out.dedup_by(|b, a| (*b - *a).abs() <= 1e-9 * a.abs().max(1e-3));
+	if let Some(turn) = turn
+		&& out.iter().any(|x| (x - start).abs() > 0.95 * FAR * turn)
+	{
+		out.retain(|x| (x - start).abs() <= NEAR * turn);
+	}
+	Some(out)
+}
+
+/// The roots of `f` at and between the places `xs`.
+fn roots_among(f: &dyn Fn(f64) -> f64, xs: &[f64], offer: &mut dyn FnMut(f64)) {
+	let ys: Vec<f64> = xs.iter().map(|x| f(*x)).collect();
 	// ℯ^x is 0 far down: a 0 beside the smallest numbers there are is no root.
 	let tiny = |y: Option<&f64>| y.is_some_and(|y| *y != 0.0 && y.abs() < 1e-250);
 	let mut k = 0;
@@ -133,7 +183,6 @@ fn nearest_root(f: &dyn Fn(f64) -> f64, guess: Option<f64>, low: f64, high: f64)
 			}
 		}
 	}
-	best
 }
 
 /// The root between `a` and `b` where `f` changes its sign, or at the edge of the part where `f` has a value.

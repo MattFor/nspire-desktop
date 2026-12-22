@@ -479,7 +479,7 @@ impl GiacCas {
 				self.symbolic(&MathNode::call("solve", vec![zero(f), x.clone()]), s)?
 			} else if polynomial && cmd == "zeros" {
 				return Ok(Some(MathNode::call(cmd, vec![eq.clone(), x.clone()])));
-			} else if polynomial || s.calculation == CalculationMode::Exact {
+			} else if (polynomial || s.calculation == CalculationMode::Exact) && cmd != "zeros" {
 				zero(f)
 			} else {
 				return Ok(None);

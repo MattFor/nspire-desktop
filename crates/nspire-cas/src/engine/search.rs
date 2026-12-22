@@ -1,0 +1,171 @@
+//! Equations that the engine cannot isolate, as √(x)=cos(x): their real solutions as decimals, from a look along the
+//! line.
+
+use super::*;
+use crate::commands::root;
+
+/// Functions that turn round and round: an equation of them can have solutions without end.
+const WAVES: &[&str] = &["sin", "cos", "tan", "sec", "csc", "cot"];
+
+pub(super) const EVERYWHERE: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+
+impl GiacCas {
+	/// The solutions of `solve(f=g,x)`, `cSolve(f=g,x)`, `zeros(f,x)` or `cZeros(f,x)` for a function of `x` alone.
+	/// `None` for another entry, where nothing is found, and where whole ranges solve it.
+	pub(super) fn searched(&self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let (zeros, f, x) = equation_of(n)?;
+		if s.calculation == CalculationMode::Exact {
+			return None;
+		}
+		let f = self.with_definitions_but(&f, calculus::DEPTH, &name_key(&x));
+		if free_names(&f).iter().any(|k| *k != name_key(&x)) {
+			return None;
+		}
+		let curve = nspire_math::eval::compile(&f, &x, &self.env(), s.angle).ok()?;
+		let waves = calculus::holds(
+			&f,
+			&|c| matches!(c, MathNode::Call { name, args } if WAVES.contains(&name.to_lowercase().as_str()) && args.iter().any(|a| free_names(a).contains(&name_key(&x)))),
+		);
+		let turn = match s.angle {
+			AngleMode::Radian => 1.0,
+			AngleMode::Degree => 180.0 / std::f64::consts::PI,
+			AngleMode::Gradian => 200.0 / std::f64::consts::PI,
+		};
+		let mut roots = root::all_roots(&|v| curve.eval(v), waves.then_some(turn), self.within)?;
+		// 0^0 has no value.
+		roots.retain(|r| {
+			let at = substitute(&f, &x, &commands::float(*r));
+			!matches!(evaluate(&at, &self.env(), s), Ok(v) if !matches!(v, Value::Number(_)))
+		});
+		let values = roots.into_iter().map(commands::float);
+		if zeros {
+			return Some(MathNode::List(values.collect())).filter(|l| *l != MathNode::List(Vec::new()));
+		}
+		values
+			.map(|v| MathNode::binary(BinaryOp::Eq, MathNode::Symbol(x.clone()), v))
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+	}
+
+	/// The same for an entry with bounds of the unknown too.
+	pub(super) fn searched_between(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let Some((call, bounds)) = with_bounds(n) else {
+			return self.searched(n, s);
+		};
+		let bounds: Vec<_> = bounds.iter().collect();
+		let range = range_of(&call, &bounds, self.within, s);
+		let wide = std::mem::replace(&mut self.within, range);
+		let found = self.searched(&call, s);
+		self.within = wide;
+		found.map(|r| self.filter_solutions(r, &call, &bounds, s))
+	}
+}
+
+/// The numbers between which the conditions keep the unknown of `call`.
+pub(super) fn range_of(call: &MathNode, conds: &[&MathNode], wide: (f64, f64), s: &DisplaySettings) -> (f64, f64) {
+	let MathNode::Call { args, .. } = call else { return wide };
+	let Some(MathNode::Symbol(x)) = args.get(1) else {
+		return wide;
+	};
+	let (lo, hi) = bounds_of(conds, x);
+	let bound = |b: Option<MathNode>, far| b.and_then(|b| solve::value_of(&b, s)).unwrap_or(far);
+	(bound(lo, wide.0), bound(hi, wide.1))
+}
+
+/// `solve(f=g and x>1 and x<9,x)` or `solve(f=g,x)|x>1 and x<9` as the equation alone and its bounds.
+fn with_bounds(n: &MathNode) -> Option<(MathNode, Vec<MathNode>)> {
+	let mut parts = Vec::new();
+	let body = match n {
+		MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} => {
+			split_and(rhs, &mut parts);
+			lhs.as_ref()
+		}
+		n => n,
+	};
+	let MathNode::Call { name, args } = body else {
+		return None;
+	};
+	let [whole, x @ MathNode::Symbol(v)] = args.as_slice() else {
+		return None;
+	};
+	if equation_of(body).is_some_and(|(zeros, ..)| zeros) {
+		let bounded = parts.iter().all(|b| !matches!(bounds_of(&[b], v), (None, None)));
+		return (bounded && !parts.is_empty()).then(|| (body.clone(), parts.into_iter().cloned().collect()));
+	}
+	split_and(whole, &mut parts);
+	let (equations, bounds): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| is_equation(p));
+	let ([equation], false) = (equations.as_slice(), bounds.is_empty()) else {
+		return None;
+	};
+	if bounds.iter().any(|b| matches!(bounds_of(&[b], v), (None, None))) {
+		return None;
+	}
+	let call = MathNode::call(name, vec![(*equation).clone(), x.clone()]);
+	has_equation(&call).then(|| (call, bounds.into_iter().cloned().collect()))
+}
+
+/// Whether the entry is an equation, or a function to be zero, in one unknown: an error of the engine says only that it
+/// has no way to solve it.
+pub(super) fn has_equation(n: &MathNode) -> bool {
+	equation_of(n).is_some()
+}
+
+/// Whether `r` is the equation of `n` still, or its `zeros` call.
+pub(super) fn is_open(n: &MathNode, r: &MathNode) -> bool {
+	let solved = matches!((r, equation_of(n)), (MathNode::Binary { op: BinaryOp::Eq, lhs, rhs }, Some((_, _, x)))
+		if **lhs == MathNode::sym(&x) && !free_names(rhs).contains(&name_key(&x)));
+	!solved && has_equation(n) && *r == periodic::unsolved(n)
+}
+
+/// Whether `n` asks for zeros, the function that has to be 0, and the unknown.
+fn equation_of(n: &MathNode) -> Option<(bool, MathNode, String)> {
+	let MathNode::Call { name, args } = n else { return None };
+	let [f, MathNode::Symbol(x)] = args.as_slice() else {
+		return None;
+	};
+	let zeros = match name.to_lowercase().as_str() {
+		"zeros" | "czeros" => true,
+		"solve" | "csolve" => false,
+		_ => return None,
+	};
+	let f = match f {
+		MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} if !zeros => MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
+		f if zeros && !is_comparison(f) => f.clone(),
+		_ => return None,
+	};
+	let mixed = |c: &MathNode| {
+		matches!(
+			c,
+			MathNode::List(_) | MathNode::Matrix(_) | MathNode::Str(_) | MathNode::Constant(Constant::True | Constant::False)
+		) || is_comparison(c)
+	};
+	(!calculus::holds(&f, &mixed)).then(|| (zeros, f, x.clone()))
+}
+
+/// How many decimal solutions an answer has; `None` when something else is in it.
+pub(super) fn decimal_solutions(answer: &MathNode) -> Option<usize> {
+	let mut parts = Vec::new();
+	match answer {
+		MathNode::List(l) => parts.clone_from(l),
+		answer => split_or(answer, &mut parts),
+	}
+	let decimal = |p: &MathNode| {
+		let v = match p {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} if matches!(lhs.as_ref(), MathNode::Symbol(_)) => rhs.as_ref(),
+			p => p,
+		};
+		contains_float(v) && free_names(v).is_empty()
+	};
+	parts.iter().all(decimal).then_some(parts.len())
+}

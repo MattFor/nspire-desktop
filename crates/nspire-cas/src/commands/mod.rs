@@ -20,7 +20,7 @@ pub mod finance;
 pub mod lists;
 mod matrices;
 pub mod plain;
-mod root;
+pub(crate) mod root;
 pub mod stats;
 mod texts;
 mod tolerance;

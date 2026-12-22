@@ -40,7 +40,8 @@ impl GiacCas {
 			} => lhs,
 			_ => n,
 		};
-		Ok(self.asks_for_angles(body).then(|| unsolved(n)))
+		let asks = self.asks_for_angles(body);
+		Ok(asks.then(|| self.searched_between(n, s).unwrap_or_else(|| unsolved(n))))
 	}
 
 	/// Whether `n` is a solve or zeros call with a trigonometric function of an unknown.

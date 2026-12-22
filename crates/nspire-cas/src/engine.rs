@@ -47,6 +47,7 @@ mod limits;
 mod ode;
 mod periodic;
 mod pieces;
+mod search;
 mod shapes;
 mod solve;
 mod sums;
@@ -117,6 +118,8 @@ pub struct GiacCas {
 	texts: u32,
 	/// Engine names under an assumption from `|` (x>0) while that entry runs: not purged.
 	assumed: Vec<String>,
+	/// The bounds of the unknown while an equation with conditions runs.
+	within: (f64, f64),
 	/// 1 while the engine works on a whole system, 2 while it works on the cases of one.
 	splits: u8,
 	random: Random,
@@ -178,6 +181,7 @@ impl GiacCas {
 			text_depth: 0,
 			texts: 0,
 			assumed: Vec::new(),
+			within: search::EVERYWHERE,
 			splits: 0,
 			random: Random::default(),
 			warnings: RefCell::default(),
@@ -1961,6 +1965,7 @@ impl GiacCas {
 				};
 				let found = undone.is_some();
 				let mut whole = undone.map_or_else(|| self.engine_answer(n, s), Ok);
+				let open = whole.as_ref().is_ok_and(|r| search::is_open(n, r));
 				if lower == "solve"
 					&& let Ok(r) = whole
 				{
@@ -1982,6 +1987,7 @@ impl GiacCas {
 					// x^3+a*x+1=0 has a root; the engine finds no form for it.
 					Ok(MathNode::Constant(Constant::False)) => polynomial.is_some(),
 					Ok(MathNode::List(l)) if l.is_empty() => polynomial.is_some(),
+					Ok(_) if open => true,
 					Ok(r) => s.calculation == CalculationMode::Exact && contains_float(r) && !contains_float(n),
 				};
 				if poor && let Ok(Some(r)) = self.solve_factors(&lower, eq, x, s) {
@@ -2026,7 +2032,14 @@ impl GiacCas {
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let r = self.whole_answer(n, s)?;
 		let r = self.between_ends(n, &r, s).unwrap_or(r);
-		Ok(self.checked_waves(n, &r, s).unwrap_or(r))
+		let r = self.checked_waves(n, &r, s).unwrap_or(r);
+		// Between bounds the engine calls an equation with sin, cos or tan false that has solutions there.
+		let none = r == MathNode::Constant(Constant::False) || r == MathNode::List(Vec::new());
+		let lost = none && !self.assumed.is_empty() && self.asks_for_angles(n);
+		if lost && search::has_equation(n) || search::is_open(n, &r) {
+			return Ok(self.searched(n, s).unwrap_or(r));
+		}
+		Ok(r)
 	}
 
 	fn whole_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
@@ -2389,6 +2402,9 @@ impl GiacCas {
 				let MathNode::Call { args, .. } = n else { return Err(e) };
 				return self.implicit_ode(args, s)?.ok_or(e);
 			}
+			Err(e) if e.code() == 40 && search::has_equation(n) => {
+				return Ok(self.searched(n, s).unwrap_or_else(|| periodic::unsolved(n)));
+			}
 			t => t?,
 		};
 		let log_base = match n {
@@ -2476,6 +2492,15 @@ impl GiacCas {
 				result = MathNode::Constant(Constant::True);
 			}
 			result = sort_solutions(result, s);
+		}
+		// The engine's own list of decimals ends early: tan(x)=x.
+		if matches!(top.as_deref(), Some("solve" | "zeros"))
+			&& !contains_float(n)
+			&& let Some(count @ 1..) = search::decimal_solutions(&result)
+			&& let Some(all) = self.searched(n, s)
+			&& (self.within != search::EVERYWHERE || search::decimal_solutions(&all) >= Some(count))
+		{
+			result = all;
 		}
 		let fraction = |t: &MathNode| match t {
 			MathNode::Binary {
@@ -3344,7 +3369,10 @@ impl GiacCas {
 			Some(e) => MathNode::binary(BinaryOp::With, body.clone(), e),
 			None => body.clone(),
 		};
+		let range = search::range_of(body, conds, self.within, s);
+		let wide = std::mem::replace(&mut self.within, range);
 		let result = self.symbolic(&inner, s);
+		self.within = wide;
 		assumed.sort();
 		assumed.dedup();
 		for v in &assumed {
@@ -5477,6 +5505,11 @@ fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<
 		}
 		_ => {}
 	}
+}
+
+/// A relation, `=` and `≠` too.
+fn is_comparison(n: &MathNode) -> bool {
+	matches!(n, MathNode::Binary { op, .. } if is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
 }
 
 fn is_equation(n: &MathNode) -> bool {
