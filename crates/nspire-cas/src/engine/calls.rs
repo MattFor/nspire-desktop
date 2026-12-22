@@ -68,6 +68,20 @@ impl GiacCas {
 		Ok(with_free_arguments(&body, &params, &args))
 	}
 
+	/// What `f` gives while the variable `key` has no value.
+	pub(super) fn set_aside<T>(&mut self, key: &str, s: &DisplaySettings, f: impl FnOnce(&mut Self) -> T) -> T {
+		let at = self.vars.iter().position(|(k, _)| k == key);
+		let value = self.swap(key, None, s);
+		let r = f(self);
+		if let (Some(at), Some(value)) = (at, value) {
+			self.swap(key, Some(value), s);
+			// Back to its place among the variables.
+			let last = self.vars.pop();
+			self.vars.splice(at..at, last);
+		}
+		r
+	}
+
 	/// `n` with our own commands in its parts worked out. The variable of `∫`, `solve` and the like has no value in
 	/// the body, also when one is stored; a body that has no value without it (`normPdf(x,0,1)`) stays as it is.
 	pub(super) fn with_parts(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {

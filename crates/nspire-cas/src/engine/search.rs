@@ -31,7 +31,7 @@ impl GiacCas {
 			AngleMode::Degree => 180.0 / std::f64::consts::PI,
 			AngleMode::Gradian => 200.0 / std::f64::consts::PI,
 		};
-		let mut roots = root::all_roots(&|v| curve.eval(v), waves.then_some(turn), self.within)?;
+		let mut roots = root::all_roots(&|v| curve.eval(v), waves.then_some(turn), self.range)?;
 		// 0^0 has no value.
 		roots.retain(|r| {
 			let at = substitute(&f, &x, &commands::float(*r));
@@ -52,10 +52,10 @@ impl GiacCas {
 			return self.searched(n, s);
 		};
 		let bounds: Vec<_> = bounds.iter().collect();
-		let range = range_of(&call, &bounds, self.within, s);
-		let wide = std::mem::replace(&mut self.within, range);
+		let range = range_of(&call, &bounds, self.range, s);
+		let wide = std::mem::replace(&mut self.range, range);
 		let found = self.searched(&call, s);
-		self.within = wide;
+		self.range = wide;
 		found.map(|r| self.filter_solutions(r, &call, &bounds, s))
 	}
 }
@@ -113,6 +113,12 @@ pub(super) fn has_equation(n: &MathNode) -> bool {
 	equation_of(n).is_some()
 }
 
+/// Whether `n` asks for the solutions of one inequality.
+pub(super) fn has_inequality(n: &MathNode) -> bool {
+	matches!(n, MathNode::Call { name, args } if name.eq_ignore_ascii_case("solve")
+		&& matches!(args.as_slice(), [f, MathNode::Symbol(_)] if is_comparison(f)))
+}
+
 /// Whether `r` is the equation of `n` still, or its `zeros` call.
 pub(super) fn is_open(n: &MathNode, r: &MathNode) -> bool {
 	let solved = matches!((r, equation_of(n)), (MathNode::Binary { op: BinaryOp::Eq, lhs, rhs }, Some((_, _, x)))
@@ -143,7 +149,10 @@ fn equation_of(n: &MathNode) -> Option<(bool, MathNode, String)> {
 	let mixed = |c: &MathNode| {
 		matches!(
 			c,
-			MathNode::List(_) | MathNode::Matrix(_) | MathNode::Str(_) | MathNode::Constant(Constant::True | Constant::False)
+			MathNode::List(_)
+				| MathNode::Matrix(_)
+				| MathNode::Str(_)
+				| MathNode::Constant(Constant::True | Constant::False)
 		) || is_comparison(c)
 	};
 	(!calculus::holds(&f, &mixed)).then(|| (zeros, f, x.clone()))

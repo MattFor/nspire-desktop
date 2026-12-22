@@ -40,7 +40,10 @@ pub(super) fn nsolve(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<Ma
 	if crate::engine::holds_factorial(&f, name) {
 		let bound = |host: &mut dyn Host, i: usize, all: f64| args.get(i).map_or(Ok(all), |a| num_arg(host, a));
 		let (low, high) = (bound(host, 2, -60.0)?, bound(host, 3, 170.0)?);
-		for k in (0i64..=170).chain((1..=60).map(|k| -k)).filter(|k| (low..=high).contains(&(*k as f64))) {
+		for k in (0i64..=170)
+			.chain((1..=60).map(|k| -k))
+			.filter(|k| (low..=high).contains(&(*k as f64)))
+		{
 			let at = crate::engine::substitute(&f, name, &super::integer(k));
 			if matches!(host.concrete(&at), Ok(Value::Number(v)) if v.to_f64() == 0.0) {
 				return Ok(Some(float(k as f64)));
@@ -252,7 +255,10 @@ fn touching(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Vec<f64> {
 		if f(u).abs() <= f(v).abs() { q = v } else { p = u }
 	}
 	let m = p + (q - p) / 2.0;
-	if f(m).abs() > 1e-13 * size {
+	// Near the top of sin(x)−1 the rounding is large beside the values between a and b.
+	let around = f(m - 1.0).abs().min(f(m + 1.0).abs());
+	let least = (1e-13 * size).max(1e-15 * if around.is_finite() { around } else { 0.0 });
+	if f(m).abs() > least {
 		return Vec::new();
 	}
 	// The least value is flat to 8 digits only; its slope is 0 to more.
@@ -265,7 +271,7 @@ fn touching(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Vec<f64> {
 			let m = p + (q - p) / 2.0;
 			if (slope(m) < 0.0) == falls { p = m } else { q = m }
 		}
-		if f(p).abs() <= 1e-13 * size {
+		if f(p).abs() <= least {
 			return vec![neat(f, p)];
 		}
 	}

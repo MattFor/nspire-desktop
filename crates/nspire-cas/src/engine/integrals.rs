@@ -64,6 +64,9 @@ impl GiacCas {
 		if let Some(value) = self.measured(n, s) {
 			return value;
 		}
+		if let Some(value) = self.with_letters(n, s) {
+			return value;
+		}
 		// Beside other terms the engine writes t^t as ℯ^(t*ln(t)) in an integral that stays open.
 		if let MathNode::Call { name, args } = n
 			&& name == nspire_math::INTEGRAL
@@ -93,6 +96,35 @@ impl GiacCas {
 			return n.clone();
 		}
 		map_children(n, |c| Ok(self.checked_integrals(c, s))).unwrap_or_else(|_| n.clone())
+	}
+
+	/// ∫(a*x,x,0,1) in Approximate mode: the engine would add up samples with the letter in them. The decimals of the
+	/// exact integral.
+	fn with_letters(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let MathNode::Call { name, args } = n else { return None };
+		let [f, MathNode::Symbol(x), _, _] = args.as_slice() else {
+			return None;
+		};
+		let letter = |k: &String| *k != name_key(x) && self.find(k).is_none();
+		let open = free_names(f).iter().any(letter) || holds(f, &|c| self.valueless_call(c, s));
+		if s.calculation != CalculationMode::Approximate || !is_integral(name) || !open {
+			return None;
+		}
+		let mut auto = *s;
+		auto.calculation = CalculationMode::Auto;
+		let exact = match self.engine_answer_unchecked(&fractions(n)?, &auto) {
+			Err(e) if e.code() == 180 => return None,
+			Err(_) => return Some(held(n)),
+			Ok(exact) => exact,
+		};
+		let open = holds(
+			&exact,
+			&|c| matches!(c, MathNode::Call { name, .. } if is_integral(name)),
+		);
+		if open {
+			return Some(held(n));
+		}
+		self.decimals(&exact, &auto).ok()
 	}
 
 	/// The number of a definite integral with decimals where the engine's is wrong: its samples miss a narrow peak, so
@@ -150,6 +182,113 @@ impl GiacCas {
 			return exact.filter(|_| (engine - value).abs() <= 1e-5 * value.abs());
 		}
 		exact.or(own.filter(|_| settled))
+	}
+
+	/// ∫(x^(1/3),x,−1,1) in parts where the root is of a positive number: the engine has complex numbers for the odd
+	/// root of a negative one. `None` without such a root.
+	pub(super) fn over_odd_roots(
+		&mut self,
+		f: &MathNode,
+		x: &MathNode,
+		a: &MathNode,
+		b: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let MathNode::Symbol(v) = x else { return Ok(None) };
+		let (Some(from), Some(to)) = (self.number(a, s), self.number(b, s)) else {
+			return Ok(None);
+		};
+		let mut bases = Vec::new();
+		visit(f, &mut |c| {
+			if let MathNode::Binary {
+				op: BinaryOp::Pow,
+				lhs,
+				rhs,
+			} = c
+				&& odd_root(rhs).is_some()
+				&& free_names(lhs).contains(&name_key(v))
+			{
+				bases.push(lhs.as_ref().clone());
+			}
+		});
+		if bases.is_empty() {
+			return Ok(None);
+		}
+		let mut ends = vec![(a.clone(), from), (b.clone(), to)];
+		for base in bases {
+			let zero = MathNode::binary(BinaryOp::Eq, base, MathNode::int(0));
+			let Ok(found) = self.engine_answer(&MathNode::call("solve", vec![zero, x.clone()]), s) else {
+				return Ok(None);
+			};
+			let mut alts = Vec::new();
+			split_or(&found, &mut alts);
+			alts.retain(|a| *a != MathNode::Constant(Constant::False));
+			for a in alts {
+				let Some(at) = periodic::equal_to(a, x) else {
+					return Ok(None);
+				};
+				let Some(value) = self.number(&at, s) else {
+					return Ok(None);
+				};
+				if from.min(to) < value && value < from.max(to) {
+					ends.push((at, value));
+				}
+			}
+		}
+		ends.sort_by(|a, b| a.1.total_cmp(&b.1));
+		ends.dedup_by(|b, a| a.1 == b.1);
+		if from > to {
+			ends.reverse();
+		}
+		let mut sum = MathNode::int(0);
+		for w in ends.windows(2) {
+			let middle = match (w[0].1, w[1].1) {
+				(l, r) if l.is_finite() && r.is_finite() => f64::midpoint(l, r),
+				(l, r) if l.is_finite() => l + r.signum(),
+				(l, r) if r.is_finite() => r + l.signum(),
+				_ => 0.0,
+			};
+			let part = self.with_positive_bases(f, v, middle, s);
+			let args = vec![part, x.clone(), w[0].0.clone(), w[1].0.clone()];
+			match self.engine_answer(&MathNode::call(nspire_math::INTEGRAL, args.clone()), s) {
+				Err(e) if e.code() == 180 => return Err(e),
+				Err(_) => return Ok(None),
+				// Giac 1.9 finds no value of 1/(1-x^2)^(1/3) up to its pole at 1.
+				Ok(MathNode::Constant(Constant::Undef)) => {
+					let n = MathNode::call("nInt", args);
+					let Ok(v @ Value::Number(_)) = evaluate(&n, &self.env(), s) else {
+						return Ok(None);
+					};
+					sum = MathNode::binary(BinaryOp::Add, sum, v.to_node());
+				}
+				Ok(part) => sum = MathNode::binary(BinaryOp::Add, sum, part),
+			}
+		}
+		Ok(Some(sum))
+	}
+
+	/// `f` with −(−x)^(1/3) for x^(1/3) and (−x)^(2/3) for x^(2/3) where x is negative at `at`.
+	fn with_positive_bases(&self, f: &MathNode, x: &str, at: f64, s: &DisplaySettings) -> MathNode {
+		let n = map_children(f, |c| Ok(self.with_positive_bases(c, x, at, s))).unwrap_or_else(|_| f.clone());
+		let MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} = &n
+		else {
+			return n;
+		};
+		let env = self.env();
+		let Some(odd) = odd_root(rhs) else { return n };
+		if !nspire_math::eval::compile(lhs, x, &env, s.angle).is_ok_and(|g| g.eval(at) < 0.0) {
+			return n;
+		}
+		let power = MathNode::binary(
+			BinaryOp::Pow,
+			MathNode::negate(lhs.as_ref().clone()),
+			rhs.as_ref().clone(),
+		);
+		if odd { MathNode::negate(power) } else { power }
 	}
 
 	/// The real value of a node without free names.
@@ -319,6 +458,33 @@ impl GiacCas {
 /// Whether two places are the same but for the rounding.
 fn same_place(a: f64, b: f64) -> bool {
 	(a - b).abs() <= 1e-12 * a.abs().max(b.abs()) || (a - b).abs() <= 1e-30
+}
+
+/// Whether p is odd in an exponent p/q with an odd q above 1; `None` for other exponents.
+fn odd_root(exponent: &MathNode) -> Option<bool> {
+	let whole = |n: &MathNode| match n {
+		MathNode::Number(_) => nspire_math::to_linear(n).parse::<u64>().ok(),
+		_ => None,
+	};
+	match exponent {
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => odd_root(arg),
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => {
+			let lhs = match lhs.as_ref() {
+				MathNode::Prefix { op: PrefixOp::Neg, arg } => arg,
+				other => other,
+			};
+			let (mut p, mut q) = (whole(lhs)?, whole(rhs)?);
+			while p % 2 == 0 && q % 2 == 0 && p > 0 {
+				(p, q) = (p / 2, q / 2);
+			}
+			(q % 2 == 1 && q > 1 && p % q != 0).then_some(p % 2 == 1)
+		}
+		_ => None,
+	}
 }
 
 fn steps(name: &str) -> bool {

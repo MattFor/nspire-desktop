@@ -16,7 +16,10 @@ impl GiacCas {
 		if !of_x(eq) {
 			return Ok(None);
 		}
-		let typed = MathNode::call(if solve { "solve" } else { "zeros" }, vec![eq.clone(), MathNode::sym(x)]);
+		let typed = MathNode::call(
+			if solve { "solve" } else { "zeros" },
+			vec![eq.clone(), MathNode::sym(x)],
+		);
 		let left = match eq {
 			MathNode::Binary {
 				op: BinaryOp::Eq,
@@ -41,7 +44,9 @@ impl GiacCas {
 			let value = match evaluate(&value, &env, s) {
 				Ok(v) => v.to_node(),
 				Err(_) if alone => continue,
-				Err(_) => self.expression(&value, s).unwrap_or(MathNode::Constant(Constant::Undef)),
+				Err(_) => self
+					.expression(&value, s)
+					.unwrap_or(MathNode::Constant(Constant::Undef)),
 			};
 			if number_text(&value) == Some(0.0) {
 				roots.push(crate::commands::float(k as f64));

@@ -32,10 +32,11 @@
   sensors need the udev rule of the newest nspire-driver.
 - Question pages take expressions, numbers, equations, points, lists, chemistry, labels on an image and points on a
   graph, and Check Answer marks them.
-- The keypad's `scratch` key opens the Scratchpad, a Calculator and a Graphs page outside your documents. `on` shows a
+- The keypad's `scratch` key opens the Scratchpad, a Calculator and a Graphs page outside the documents. `on` shows a
   home list, and `ctrl ▲` shows the pages of the document.
-- `▶` converts to compound units, such as `36*_km/_hr▶_m/_s`. You can define your own units.
-- Group joins up to four applications on a page. Document Settings ▸ Make Default gives new documents your settings.
+- `▶` converts to compound units, such as `36*_km/_hr▶_m/_s`, and to units that the document defines.
+- `sin`, `ln`, `√` and other functions take a square matrix, and so do powers such as `M^(1/2)` and `2^M`.
+- Group joins up to four applications on a page. Document Settings ▸ Make Default keeps the settings for new documents.
 - A right click on a document tab closes or switches tabs. F6 goes to Document Tools and back. Screen captures can be
   saved as GIF and TIFF.
 - Preferences ▸ Advanced has a TI compatibility mode, off by default. It repeats known errors of TI's software.
@@ -43,16 +44,16 @@
 ### Changed
 
 - The app draws its own icons, starts faster, and its window fits in half of a 1366 px screen.
-- You can work in read-only documents, such as TI's classroom activities. Save then asks for a new name, and the
-  original stays as it was.
+- Read-only documents, such as TI's classroom activities, take changes. Save then asks for a new name, and the original
+  stays as it was.
 - Photos on Notes and Graphs pages are stored with at most 845 × 573 pixels, as in TI's software.
-- A Calculator entry can run longer than 30 seconds. It has a Break button and keeps what you type meanwhile. It can use
+- A Calculator entry can run longer than 30 seconds, with a Break button. Text typed meanwhile stays. An entry can use
   at most 2 GB of memory.
-- The Calculator shows its whole history. A wide entry scrolls, and you can select a part of it.
+- The Calculator shows its whole history. A wide entry scrolls, and a part of it can be selected.
 - The Notes format bar stands above the page, and the arrow keys enter and leave a math box. Math boxes run again when a
   document opens.
-- A page that you copy to another problem brings the variables it uses. When that would change a value there, nothing is
-  added and a message says why.
+- A page copied to another problem brings the variables it uses. When that would change a value there, nothing is added
+  and a message says why.
 - A line or ray on a Geometry page is as long as the document says, as in TI's software. Drag an end to change that.
   Lines from earlier versions still cross the page.
 - Python drawings have the pen widths and dashes of the handheld, and the editor keeps the indent.
@@ -73,8 +74,8 @@
 - Save no longer replaces a write-protected file, and asks before it replaces the changes of another program. Rename
   never replaces another file, and a copy or save that fails leaves the old file as it was.
 - Large documents open again after saving, also those from 1.0.1. A document too large to open again is not saved.
-- Save and Undo keep an entry or a cell that is still being computed. Pages keep what you typed without Enter.
-- Logging out and shutting down ask about unsaved documents. The Flatpak cannot ask when you log out of XFCE.
+- Save and Undo keep an entry or a cell that is still being computed. Pages keep text typed without Enter.
+- Logging out and shutting down ask about unsaved documents. The Flatpak cannot ask at the end of an XFCE session.
 - A copy to the handheld stops when the handheld cannot say whether the file exists.
 - A document with an empty page, or with a drawn F Pdf or F Cdf, no longer closes TI's software. Open and save an older
   one once.
@@ -90,7 +91,11 @@
   `false`. A system whose solutions the engine cannot find stays as typed.
 - `solve` answers equations with decimals, every root of a cubic or quartic, and equations with `max`, `min`, `floor`
   and `ceiling`. An equation that holds on a stretch says so: `solve(abs(x-1)+abs(x)=1,x)` is `0≤x≤1`.
-- An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined. A derivative where a function jumps is `undef`.
+- `solve` searches for decimals where there is no closed form, also between bounds: `solve(√(x)=cos(x),x)` was an error.
+- Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`, and `solve(x^2<a,x)` was `false`.
+- A relation that holds for every value or for none says so: `(x+1)^2=x^2+2*x+1` is `true` and `x=x+1` is `false`.
+- An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined, and `∫(1/x^(2/3),x,−1,1)` is 6. A derivative where a
+  function jumps is `undef`.
 - A function follows later changes of the variables that it names. `x^2|x=5` counts when `x` has a stored value.
 - Regressions over years and other large x values give the right coefficients. Very small P values and interest rates
   keep their digits. Data that have no answer give an error.
@@ -100,24 +105,25 @@
 - `fMin` and `fMax` find the ends, corners and poles of a function, every equal place, and a value that is only reached
   far out. `fMin(cos(x)+sin(x),x,0,2π)` was at an end, and `fMax(1/x,x,0,3)` at 3.
 - `nInt`, `nfMin` and `nfMax` are right at narrow peaks and breaks. `dbd` reads US dates in the year 2000.
+- Approximate mode answers integrals with letters: `∫(a*x+b,x,0,2)` is `2.*a+2.*b`. Before, they had no useful answer.
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)` and `solve(x^2)` was `x=0`.
 - `chi2Cdf`, `chi2Pdf`, `invChi2`, `chi2GOF` and `chi22way` from the Catalog compute.
 - Two lists of different lengths are no longer cut to the shorter one when one holds `undef`.
 
 #### Pages
 
-- A function cannot take the name of a built-in one, so `sin(x)` keeps working.
+- A function or variable cannot take the name of a built-in function, also not from a script: `sin(x)` keeps working.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. A second Graphs page no longer
   replaces the first page's function.
 - Dragging a selection in Notes no longer deletes its math boxes and images.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
-- Print and PDF hold the graphs and drawings of pages that you had not looked at.
+- Print and PDF hold the graphs and drawings of pages that were not shown yet.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
 
 #### Speed and stability
 
 - Large expressions, a text that evaluates itself, and `solve(when(sin(x)>0,1,0)=1,x)` could close the app.
-- The app no longer stops when you type on a page and click a tool at once, or when you close a key's popup on GTK 4.14.
+- Typing on a page and clicking a tool at once, or closing a key's popup on GTK 4.14, no longer stops the app.
 - A slow script, slow graphs or a long function table no longer block the window. Long documents and programs stay
   quick.
 - A calculation or a Python program ends when the app is ended from outside. Before, it kept a processor busy.

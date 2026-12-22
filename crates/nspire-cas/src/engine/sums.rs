@@ -2,10 +2,19 @@
 //! loses summands that cancel to a constant (Σ(k−(k+1),k,1,n) came out as n) and takes factors for zero that are not.
 //! Without a right closed form the entry stays as typed.
 
+use super::calculus::holds;
 use super::*;
 
 /// Ends the name of a Σ or ∏ that stays as typed, so the engine takes it for a function it does not know.
 pub(crate) const HELD: char = '\u{F8FF}';
+
+/// Whether a sum or product stays in `n`.
+fn has_open_sum(n: &MathNode) -> bool {
+	holds(
+		n,
+		&|c| matches!(c, MathNode::Call { name, .. } if sum_or_product(name.trim_end_matches(HELD)).is_some()),
+	)
+}
 
 /// What the engine makes of one sum.
 enum Closed {
@@ -80,8 +89,61 @@ impl GiacCas {
 		let own = format!("{k}{HELD}");
 		let key = &MathNode::Symbol(own.clone());
 		let inner = substitute(f, k, key);
+		// The engine divides by the 0 of ∏(k^2-k^2,k,1,n), and so does TI.
+		if product && self.engine_answer(&inner, s).is_ok_and(|f| f == MathNode::int(0)) {
+			return Ok(MathNode::int(0));
+		}
+		// ∏(2*k,k,1,n) is 2^n*n!: the engine leaves 2^(n+1)/2.
+		if product
+			&& infinite(a).or(infinite(b)).is_none()
+			&& let MathNode::Binary {
+				op: BinaryOp::Mul,
+				lhs: c,
+				rhs,
+			} = f
+			&& !free_names(c).contains(&name_key(k))
+		{
+			let before = MathNode::binary(BinaryOp::Sub, a.clone(), MathNode::int(1));
+			let count = MathNode::binary(BinaryOp::Sub, b.clone(), before);
+			let rest = self.checked_sums(&call(rhs.as_ref().clone()), s)?;
+			let power = MathNode::binary(BinaryOp::Pow, c.as_ref().clone(), count);
+			return Ok(MathNode::binary(BinaryOp::Mul, power, rest));
+		}
+		// ∏(a^k,k,1,n) is a^Σ(k,k,1,n).
+		if product
+			&& infinite(a).or(infinite(b)).is_none()
+			&& let MathNode::Binary {
+				op: BinaryOp::Pow,
+				lhs: base,
+				rhs,
+			} = f
+			&& !free_names(base).contains(&name_key(k))
+		{
+			let args = vec![rhs.as_ref().clone(), args[1].clone(), a.clone(), b.clone()];
+			let sum = self.engine_answer(&MathNode::call(SUM, args), s)?;
+			if !has_open_sum(&sum) {
+				return Ok(MathNode::binary(BinaryOp::Pow, base.as_ref().clone(), sum));
+			}
+		}
 		let found = match (infinite(a), infinite(b)) {
-			(None, None) => self.finite_sum(product, &inner, key, a, b, s)?,
+			(None, None) => match self.finite_sum(product, &inner, key, a, b, s)? {
+				None if product => {
+					if let MathNode::Binary {
+						op: BinaryOp::Mul,
+						lhs,
+						rhs,
+					} = f
+					{
+						let left = self.engine_answer(&call(lhs.as_ref().clone()), s)?;
+						let right = self.engine_answer(&call(rhs.as_ref().clone()), s)?;
+						if !has_open_sum(&left) && !has_open_sum(&right) {
+							return Ok(MathNode::binary(BinaryOp::Mul, left, right));
+						}
+					}
+					None
+				}
+				found => found,
+			},
 			(None, Some(true)) => self.infinite_sum(product, &inner, key, a, s)?,
 			_ => return Ok(n),
 		};

@@ -29,37 +29,48 @@ Tests and intervals that use these functions follow the mode too.
 
 The mode does not repeat these: the rule behind TI's answers is not known, or is not built in. Both states give the same answer.
 
-| Entry                                                                      | TI 6.3                 | Right                        | Nspire Desktop     | Seen |
-|----------------------------------------------------------------------------|------------------------|------------------------------|--------------------|------|
-| `solve(x^2+100000000.*x+1=0,x)`, the root near 0                           | `1.ᴇ−6`                | `−1.ᴇ−8`                     | right              | run  |
-| `solve(x^2+1.ᴇ12*x+1=0,x)`, the root near 0                                | `0.`                   | `−1.ᴇ−12`                    | right              | run  |
-| `solve(x^2+1.ᴇ20*x+1=0,x)`, the root near 0                                | `2000000.`             | `−1.ᴇ−20`                    | right              | run  |
-| `solve(x^2+x=1.ᴇ−20,x)`, the root near 0                                   | `1.ᴇ−14`               | `1.ᴇ−20`                     | right              | run  |
-| `sec⁻¹([[0.1,0.2][0.3,0.1]])` in Real mode, `csc⁻¹` too                    | a real matrix          | the error `Non-real result`  | right              | run  |
-| `sin(1ᴇ12)`                                                                | −0.643741              | −0.611239                    | right              | run  |
-| `sin(100000.)`                                                             | 0.035748802            | 0.035748798                  | right              | run  |
-| `nDerivative(mod(x,2),x=2)`, where the function jumps                      | 1                      | `undef`                      | right              | run  |
-| `nDerivative(when(x=1,5,x),x=1)`, where the function jumps                 | 0                      | `undef`                      | right              | run  |
-| the derivative of `mod(x,2)` at 2, where the function jumps                | 1                      | `undef`                      | right              | run  |
-| `nInt(floor(x),x,0,10.5)`                                                  | 49.875                 | 50                           | right              | run  |
-| `nInt(x^(−0.99),x,0,1)`                                                    | 28.1766                | 100                          | `undef`, no answer | run  |
-| `nInt(sin(1000*x),x,0,100)`                                                | 0.00199930             | 0.00199936                   | `undef`, no answer | run  |
-| `nInt(1/x,x,0,1)`                                                          | 33.066                 | ∞                            | `undef`, no answer | run  |
-| `∫(1/x,x,0,1)`, `∫(1/x,x,1000,∞)`, `∫(tan(x),x,0,π/2)` in Approximate mode | 33.066, 33.759, 31.529 | ∞                            | right              | run  |
-| `∫(1/x^1.01,x,1,∞)`, `∫(1/x^1.1,x,1,∞)` in Approximate mode                | 29.1654, 9.69144       | 100, 10                      | right              | run  |
-| `∫(sin(x)/x,x,0,∞)`                                                        | −2.39459               | `π/2`                        | right              | run  |
-| `nSolve(ℯ^(x)=0,x)`                                                        | −2302.585              | `No solution found`          | right              | run  |
-| `solve((x^2-1)/(x-1)=2,x)`, where the left side has no value at 1          | `x=1`                  | `false`                      | right              | run  |
-| `solve((x^2-3*x)/√(x)=0,x)`, where the left side has no value at 0         | `x=0 or x=3`           | `x=3`                        | right              | run  |
-| `zeros(d(floor(x),x),x)`                                                   | `{}`                   | every `x` that is not whole  | stays as typed     | run  |
-| `∫(d(floor(x),x),x,0,2)`                                                   | 1                      | no value at 1                | stays as typed     | run  |
-| `ln(8)=3*ln(2)` in Approximate mode, `tan(π/8)=√(2)-1`                     | `false`                | `true`                       | right              | run  |
-| `floor(log(1000.,10))`                                                     | 2                      | 3                            | right              | run  |
-| `gcd(2.5,5)`                                                               | 1                      | 2.5                          | right              | run  |
-| `fMax(ℯ^(−x),x,0,3)`                                                       | `x=0 or x=3`           | `x=0`                        | right              | run  |
-| `fMin(x*sin(x),x,0,10)`                                                    | `x=0 or x=10`          | `x=10`                       | right              | run  |
-| `fMin((x-a)^2,x,0,1)`                                                      | `x=0 or x=1`           | `x=a` for an `a` from 0 to 1 | stays as typed     | run  |
-| `c(x):=x+1\|x>0 or x<−5`, then `c(−1)`: a domain with `or` is lost         | 0                      | `undef`                      | right              | run  |
+| Entry                                                                                       | TI 6.3                              | Right                         | Nspire Desktop     | Seen |
+|---------------------------------------------------------------------------------------------|-------------------------------------|-------------------------------|--------------------|------|
+| `∏(k^2-k^2,k,1,n)`                                                                          | `undef`                             | 0                             | right              | run  |
+| `solve(x^2+100000000.*x+1=0,x)`, the root near 0                                            | `1.ᴇ−6`                             | `−1.ᴇ−8`                      | right              | run  |
+| `solve(x^2+1.ᴇ12*x+1=0,x)`, the root near 0                                                 | `0.`                                | `−1.ᴇ−12`                     | right              | run  |
+| `solve(x^2+1.ᴇ20*x+1=0,x)`, the root near 0                                                 | `2000000.`                          | `−1.ᴇ−20`                     | right              | run  |
+| `solve(x^2+x=1.ᴇ−20,x)`, the root near 0                                                    | `1.ᴇ−14`                            | `1.ᴇ−20`                      | right              | run  |
+| `sec⁻¹([[0.1,0.2][0.3,0.1]])` in Real mode, `csc⁻¹` too                                     | a real matrix                       | the error `Non-real result`   | right              | run  |
+| `sin(1ᴇ12)`                                                                                 | −0.643741                           | −0.611239                     | right              | run  |
+| `sin(100000.)`                                                                              | 0.035748802                         | 0.035748798                   | right              | run  |
+| `nDerivative(mod(x,2),x=2)`, where the function jumps                                       | 1                                   | `undef`                       | right              | run  |
+| `nDerivative(when(x=1,5,x),x=1)`, where the function jumps                                  | 0                                   | `undef`                       | right              | run  |
+| the derivative of `mod(x,2)` at 2, where the function jumps                                 | 1                                   | `undef`                       | right              | run  |
+| `nInt(floor(x),x,0,10.5)`                                                                   | 49.875                              | 50                            | right              | run  |
+| `nInt(x^(−0.99),x,0,1)`                                                                     | 28.1766                             | 100                           | `undef`, no answer | run  |
+| `nInt(sin(1000*x),x,0,100)`                                                                 | 0.00199930                          | 0.00199936                    | `undef`, no answer | run  |
+| `nInt(1/x,x,0,1)`                                                                           | 33.066                              | ∞                             | `undef`, no answer | run  |
+| `∫(1/x,x,0,1)`, `∫(1/x,x,1000,∞)`, `∫(tan(x),x,0,π/2)` in Approximate mode                  | 33.066, 33.759, 31.529              | ∞                             | right              | run  |
+| `∫(1/x^1.01,x,1,∞)`, `∫(1/x^1.1,x,1,∞)` in Approximate mode                                 | 29.1654, 9.69144                    | 100, 10                       | right              | run  |
+| `∫(sin(x)/x,x,0,∞)`                                                                         | −2.39459                            | `π/2`                         | right              | run  |
+| `nSolve(ℯ^(x)=0,x)`                                                                         | −2302.585                           | `No solution found`           | right              | run  |
+| `solve((x^2-1)/(x-1)=2,x)`, where the left side has no value at 1                           | `x=1`                               | `false`                       | right              | run  |
+| `solve((x^2-3*x)/√(x)=0,x)`, where the left side has no value at 0                          | `x=0 or x=3`                        | `x=3`                         | right              | run  |
+| `zeros(d(floor(x),x),x)`                                                                    | `{}`                                | every `x` that is not whole   | stays as typed     | run  |
+| `∫(d(floor(x),x),x,0,2)`                                                                    | 1                                   | no value at 1                 | stays as typed     | run  |
+| `ln(8)=3*ln(2)` in Approximate mode, `tan(π/8)=√(2)-1`                                      | `false`                             | `true`                        | right              | run  |
+| `floor(log(1000.,10))`                                                                      | 2                                   | 3                             | right              | run  |
+| `gcd(2.5,5)`                                                                                | 1                                   | 2.5                           | right              | run  |
+| `fMax(piecewise(x,x<2,0,x≥2),x,0,3)`                                                        | `2≤x≤3 or x=0`                      | no greatest value, 2 at `x→2` | `x=2`              | run  |
+| `solve(√(x+3-4*√(x-1))+√(x+8-6*√(x-1))=1,x)`                                                | `true`                              | `5≤x≤10`                      | stays as typed     | run  |
+| `domain(cot(x),x)`                                                                          | leaves out `π/2`, allows `π`        | `x≠n*π`                       | right              | run  |
+| `solve(tan(x)=x and x>30 and x<40,x)`; with <code>&#124;x>30 and x<40</code> it finds three | `false`                             | 32.9564, 36.1006, 39.2444     | right              | run  |
+| `solve(√(x)=10*sin(x),x)`                                                                   | the solutions below 10              | 33 solutions up to `x=100`    | right              | run  |
+| `solve(2^(x)=√(x)+1,x)`                                                                     | `x=0. or x=1. or x=1.0000000000001` | `x=0 or x=1`                  | right              | run  |
+| `cSolve(ℯ^(x)=√(x)-3,x)`                                                                    | `x=0.`                              | 0 is no solution              | stays as typed     | run  |
+| `zeros(g(x),x)`, `zeros(√(x)-a*cos(x),x)`, which cannot be solved                           | `{}`                                | unknown                       | stays as typed     | run  |
+| `polyRoots(0,x)`                                                                            | `{1}`                               | every number                  | an error           | run  |
+| `polyEval([1,2],3)`                                                                         | `{1,2}`                             | 5                             | an error           | run  |
+| `cumulativeSum({})`                                                                         | 0                                   | `{}`                          | right              | run  |
+| `fMin(x*sin(x),x,0,10)`                                                                     | `x=0 or x=10`                       | `x=10`                        | right              | run  |
+| `fMin((x-a)^2,x,0,1)`                                                                       | `x=0 or x=1`                        | `x=a` for an `a` from 0 to 1  | stays as typed     | run  |
+| `c(x):=x+1\|x>0 or x<−5`, then `c(−1)`: a domain with `or` is lost                          | 0                                   | `undef`                       | right              | run  |
 
 ## Menus and pages
 

@@ -161,14 +161,26 @@ fn polynomial(points: &[Point], basis: &[&dyn Fn(f64) -> f64]) -> Option<Polynom
 		0.0
 	};
 	let shifted: Vec<Point> = points.iter().map(|p| Point { x: p.x - middle, ..*p }).collect();
-	let near = least_squares(&shifted, basis)?;
-	let mut c = near.clone();
-	// Horner's scheme, once for each power.
+	// A coefficient within the rounding of a short decimal is that decimal: 2.5000000000000004 is 2.5.
+	let short = |v: f64| {
+		let r = format!("{v:.12e}").parse().unwrap_or(v);
+		if (v - r).abs() <= 4.0 * f64::EPSILON * v.abs() {
+			r
+		} else {
+			v
+		}
+	};
+	let near: Vec<f64> = least_squares(&shifted, basis)?.into_iter().map(short).collect();
+	// Horner's scheme, once for each power; as fractions, since the terms are far larger than their sum.
+	let exact = |v: f64| num_rational::BigRational::from_float(v);
+	let mut c = near.iter().map(|v| exact(*v)).collect::<Option<Vec<_>>>()?;
 	for last in (1..c.len()).rev() {
 		for k in 1..=last {
-			c[k] -= c[k - 1] * middle;
+			let part = &c[k - 1] * exact(middle)?;
+			c[k] -= part;
 		}
 	}
+	let c: Vec<f64> = c.iter().filter_map(num_traits::ToPrimitive::to_f64).collect();
 	c.iter().all(|v| v.is_finite()).then_some(Polynomial {
 		coefficients: c,
 		near,

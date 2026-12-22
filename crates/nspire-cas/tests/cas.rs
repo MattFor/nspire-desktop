@@ -1007,8 +1007,11 @@ fn functions_of_square_matrices() {
 		("ln([[1,0][0,0]])", "[[undef,undef][undef,undef]]"),
 		("ln([[1,2][3,4]])", "Error: Non-real result"),
 		("sin([[a,1][0,1]])", "Error: Invalid Data type"),
-		("sin([1,2])", "Error: Dimension error"),
-		("[[1,2,3][4,5,6]]^2", "Error: Dimension error"),
+		("sin([1,2])", "Error: Dimension error. The matrix must be square"),
+		(
+			"[[1,2,3][4,5,6]]^2",
+			"Error: Dimension error. The matrix must be square",
+		),
 		("sin([[1,1][0,1]])", "Error: Matrix not diagonalizable"),
 		("x^([[2,1][1,2]])", "Error: Domain error"),
 		("[[2,1][1,2]]^x", "Error: Invalid Data type"),
@@ -1030,7 +1033,7 @@ fn singular_matrices() {
 		("simult([[1,2][3,4]],[[1][2]])", "[[0][1/2]]"),
 		("det([[0.1,0.2][0.3,0.6]])", "0"),
 		("det([[5]])", "5"),
-		("det([1,2,3])", "Error: Dimension error"),
+		("det([1,2,3])", "Error: Dimension error. The matrix must be square"),
 		("det(5)", "Error: Invalid Data type"),
 	];
 	session(&DisplaySettings::default(), &rows);

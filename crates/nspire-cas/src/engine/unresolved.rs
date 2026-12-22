@@ -149,6 +149,9 @@ impl GiacCas {
 			}
 			[_, MathNode::Symbol(_)] => Ok(held),
 			[f, MathNode::Symbol(x), a, b] => {
+				if let Some(value) = self.over_odd_roots(f, &args[1], a, b, s)? {
+					return Ok(value);
+				}
 				if let (Some(lo), Some(hi)) = (self.number(a, s), self.number(b, s)) {
 					let env = self.env();
 					let real = nspire_math::eval::compile(f, x, &env, s.angle).is_ok_and(|g| {
@@ -160,7 +163,12 @@ impl GiacCas {
 						let slope = |c: &MathNode| matches!(c, MathNode::Call { name, .. } if name.trim_end_matches(HELD) == nspire_math::DERIVATIVE);
 						return Ok(if holds(f, &slope) { held } else { n });
 					}
-					let value = self.expression(&MathNode::call("nInt", args.clone()), s);
+					let sum = MathNode::call("nInt", args.clone());
+					// nInt itself then asks for the exact integral, which is this one.
+					if matches!(evaluate(&sum, &self.env(), s), Ok(Value::Undef)) {
+						return Ok(held);
+					}
+					let value = self.expression(&sum, s);
 					return Ok(match value {
 						Err(e) if e.code() == 180 => return Err(e),
 						Ok(v @ (MathNode::Number(_) | MathNode::Prefix { .. }))

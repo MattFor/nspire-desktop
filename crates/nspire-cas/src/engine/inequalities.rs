@@ -75,8 +75,18 @@ impl GiacCas {
 		}
 		let letters: Vec<String> = free_names(&whole).into_iter().filter(|f| *f != name_key(v)).collect();
 		if !letters.is_empty() {
-			let opened = self.with_definitions(what, DEPTH);
-			let given = conds.map(|c| self.with_definitions(c, DEPTH));
+			let mut opened = self.with_definitions(what, DEPTH);
+			let mut given = conds.map(|c| self.with_definitions(c, DEPTH));
+			// solve(a*x<b and a<0,x): what says nothing of x is a condition.
+			let mut parts = Vec::new();
+			split_and(&opened, &mut parts);
+			let (about, others): (Vec<_>, Vec<_>) =
+				parts.into_iter().partition(|p| free_names(p).contains(&name_key(v)));
+			if let ([one], false) = (about.as_slice(), others.is_empty()) {
+				let all = given.into_iter().chain(others.into_iter().cloned());
+				given = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+				opened = (*one).clone();
+			}
 			if let Some(given) = &given
 				&& let Some(r) = self.by_cases_of_letters(&opened, Some(given), x, &letters, s)?
 			{
@@ -94,6 +104,16 @@ impl GiacCas {
 				&& let Some(r) = self.by_cases_of_letters(&opened, None, x, &letters, s)?
 			{
 				return Ok(Some(r));
+			}
+			if right.is_none() {
+				let mut parts = Vec::new();
+				if let Some(c) = &given {
+					split_and(c, &mut parts);
+				}
+				let given: Vec<_> = parts.into_iter().cloned().collect();
+				if let Some(r) = self.letter_cases(&opened, &given, x, s)? {
+					return Ok(Some(r));
+				}
 			}
 			return Ok(Some(right.unwrap_or_else(|| unsolved(n))));
 		}

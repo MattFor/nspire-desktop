@@ -126,7 +126,12 @@ impl GiacCas {
 				return self.expression(&rows, s).map(ControlFlow::Break);
 			}
 		}
-		if let Some(answer) = self.inequality(&n, s)? {
+		let answer = match self.inequality(&n, s) {
+			// solve(g(x)>0,x) of an undefined g stays.
+			Err(e) if e.code() == 40 && search::has_inequality(&n) => Some(periodic::unsolved(&n)),
+			r => r?,
+		};
+		if let Some(answer) = answer {
 			return Ok(ControlFlow::Break(answer));
 		}
 		let n = limits::with_cases(&n);

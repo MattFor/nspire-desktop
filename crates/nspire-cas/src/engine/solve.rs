@@ -378,7 +378,10 @@ impl GiacCas {
 		match &whole {
 			Err(e) if e.code() == 180 => return whole,
 			Ok(MathNode::Constant(Constant::True)) => return whole,
-			Ok(MathNode::List(l)) if l.first() == Some(x) => return whole,
+			Ok(MathNode::List(l)) if matches!(l.first(), Some(MathNode::Symbol(v)) if v.starts_with(nspire_math::chars::ARB_REAL)) =>
+			{
+				return whole;
+			}
 			_ => {}
 		}
 		let complex = cmd.starts_with('c');

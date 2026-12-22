@@ -128,7 +128,7 @@ impl<'a> Translator<'a> {
 				let a = as_list(arg, self.expr(arg)?);
 				match op {
 					PrefixOp::Neg => format!("(-({a}))"),
-					PrefixOp::PlusMinus => return Err(unsupported("±")),
+					PrefixOp::PlusMinus => format!("(sg0__*({a}))"),
 					PrefixOp::Indirection => return Err(unsupported("#")),
 					PrefixOp::Not | PrefixOp::Angle => return Err(CasError::ti(640)),
 				}
@@ -140,7 +140,10 @@ impl<'a> Translator<'a> {
 						Some(k) => {
 							let rest = format!("normal(({a})-({k}))");
 							let steps = |from: i64, to: i64| {
-								(from..=to).map(|j| format!("({rest}+({j}))")).collect::<Vec<_>>().join("*")
+								(from..=to)
+									.map(|j| format!("({rest}+({j}))"))
+									.collect::<Vec<_>>()
+									.join("*")
 							};
 							if k > 0 {
 								format!("({}*({rest})!)", steps(1, k))

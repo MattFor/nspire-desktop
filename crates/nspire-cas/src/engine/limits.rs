@@ -140,6 +140,11 @@ impl GiacCas {
 				.is_ok_and(|g| g.starts_with(crate::giac::translate::PREFIX)))
 	}
 
+	/// Whether `n` calls a function that has no value at all: `normPdf` is unknown to the engine, but not to us.
+	pub(super) fn valueless_call(&self, n: &MathNode, s: &DisplaySettings) -> bool {
+		self.undefined_call(n, s) && !matches!(n, MathNode::Call { name, .. } if commands::is_own(&name.to_lowercase()))
+	}
+
 	/// The answer to an entry with a derivative of `f(x^2)`, `f(x,y)` and the like: the engine gets `F(x)` for each.
 	pub(super) fn with_unknown_functions(
 		&mut self,

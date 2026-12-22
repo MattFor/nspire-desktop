@@ -43,10 +43,12 @@ mod factorials;
 mod inequalities;
 mod integrals;
 mod inverse;
+mod letters;
 mod limits;
 mod ode;
 mod periodic;
 mod pieces;
+mod relations;
 mod search;
 mod shapes;
 mod solve;
@@ -119,7 +121,7 @@ pub struct GiacCas {
 	/// Engine names under an assumption from `|` (x>0) while that entry runs: not purged.
 	assumed: Vec<String>,
 	/// The bounds of the unknown while an equation with conditions runs.
-	within: (f64, f64),
+	range: (f64, f64),
 	/// 1 while the engine works on a whole system, 2 while it works on the cases of one.
 	splits: u8,
 	random: Random,
@@ -181,7 +183,7 @@ impl GiacCas {
 			text_depth: 0,
 			texts: 0,
 			assumed: Vec::new(),
-			within: search::EVERYWHERE,
+			range: search::EVERYWHERE,
 			splits: 0,
 			random: Random::default(),
 			warnings: RefCell::default(),
@@ -1317,6 +1319,9 @@ impl GiacCas {
 				args.iter().map(|a| self.expression(a, s)).collect::<Result<_, _>>()?,
 			));
 		}
+		if let Some(holds) = self.always(&n, s)? {
+			return Ok(relations::truth_node(holds));
+		}
 		// TI keeps a relation when its sides differ by something that is not a number (`x≠2`, `a≤b`); Giac would say
 		// true, or turn it round.
 		if let MathNode::Binary { op, lhs, rhs } = &n
@@ -1490,7 +1495,7 @@ impl GiacCas {
 
 	/// The number of an `nInt`, before anything else works on its function: `normPdf(x)` alone is an error, and Giac
 	/// gives a number for an integral over a pole. `None` for another entry, and with a name left.
-	fn integral(&self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+	fn integral(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
 		if let MathNode::Binary {
 			op: BinaryOp::With,
 			lhs,
@@ -1513,6 +1518,14 @@ impl GiacCas {
 			return Err(CasError::ti(140));
 		}
 		match evaluate(n, &self.env(), s) {
+			// The samples meet the pole of 1/x^(2/3), whose integral has a value.
+			Ok(Value::Undef) => {
+				let exact = self.engine_answer(&MathNode::call(nspire_math::INTEGRAL, args.clone()), s);
+				Ok(Some(match exact.ok().and_then(|r| self.number(&r, s)) {
+					Some(v) if v.is_finite() => commands::float(v),
+					_ => MathNode::Constant(Constant::Undef),
+				}))
+			}
 			Ok(v) => Ok(Some(v.to_node())),
 			Err(EvalError::Ti { code, .. }) => Err(CasError::ti(code)),
 			Err(EvalError::NeedsCas) => Ok(None),
@@ -1851,6 +1864,15 @@ impl GiacCas {
 					r => return r,
 				}
 			}
+			// zeros finds its x whatever x holds.
+			if let ("zeros" | "czeros", [_, MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())
+				&& matches!(self.find(v), Some(Definition::Value(_)))
+			{
+				return self.set_aside(&name_key(v), s, |me| me.symbolic(n, s));
+			}
+			if let Some(r) = self.without_identities(&lower, args, s)? {
+				return Ok(r);
+			}
 			if let Some(r) = self.zeros_beside_poles(&lower, args, s)? {
 				return Ok(r);
 			}
@@ -2005,6 +2027,11 @@ impl GiacCas {
 				}
 				self.engine_answer(&inner, s)
 			}
+			// cSolve(√(x)=cos(x),x): the real solutions are all that a search finds.
+			Err(e) if e.code() == 40 && search::has_inequality(n) => return Ok(periodic::unsolved(n)),
+			Err(e) if e.code() == 40 && search::has_equation(n) => {
+				return Ok(self.searched(n, s).unwrap_or_else(|| periodic::unsolved(n)));
+			}
 			Err(e) if e.code() != 180 => self.system_in_steps(n, s)?.ok_or(e),
 			// The engine loses the solutions of x^3+x+1=0 and x^2+y^2=1.
 			Ok(none) if none == MathNode::Constant(Constant::False) || none == MathNode::List(Vec::new()) => {
@@ -2033,6 +2060,15 @@ impl GiacCas {
 		let r = self.whole_answer(n, s)?;
 		let r = self.between_ends(n, &r, s).unwrap_or(r);
 		let r = self.checked_waves(n, &r, s).unwrap_or(r);
+		// zeros(x-x,x): any number.
+		if let (MathNode::Call { args, .. }, MathNode::List(l)) = (n, &r)
+			&& l.len() == 1
+			&& args.get(1) == l.first()
+			&& top_call(n).is_some_and(|t| ["zeros", "czeros"].contains(&t.as_str()))
+		{
+			let any = format!("{}{}0", nspire_math::chars::ARB_REAL, crate::giac::back::FRESH);
+			return Ok(self.number_constants(MathNode::List(vec![MathNode::Symbol(any)])));
+		}
 		// Between bounds the engine calls an equation with sin, cos or tan false that has solutions there.
 		let none = r == MathNode::Constant(Constant::False) || r == MathNode::List(Vec::new());
 		let lost = none && !self.assumed.is_empty() && self.asks_for_angles(n);
@@ -2051,9 +2087,16 @@ impl GiacCas {
 			ControlFlow::Break(answer) => Ok(answer),
 			ControlFlow::Continue(n) => match self.engine_answer_unchecked(&n, s) {
 				Err(e) => self.without_closed_form(&n, e, s),
-				Ok(MathNode::Constant(Constant::Undef)) => Ok(self
-					.slope_at_a_place(&n, s)?
-					.unwrap_or(MathNode::Constant(Constant::Undef))),
+				Ok(undef @ MathNode::Constant(Constant::Undef)) => match &n {
+					// Giac 1.9 calls ∫(1/(x^2-1)^(1/3),x,0,2) undefined.
+					MathNode::Call { name, args } if calculus::is_integral(name) && args.len() == 4 => {
+						match self.over_odd_roots(&args[0], &args[1], &args[2], &args[3], s)? {
+							Some(parts) => self.expression(&parts, s),
+							None => Ok(undef),
+						}
+					}
+					_ => Ok(self.slope_at_a_place(&n, s)?.unwrap_or(undef)),
+				},
 				Ok(_) if self.breaks_at_the_place(&n, s) => Ok(MathNode::Constant(Constant::Undef)),
 				Ok(MathNode::List(r)) if r.is_empty() => match by_elements(&self.recall(&n)) {
 					Some(each) if each != MathNode::List(r) => map_children(&each, |c| self.engine_answer(c, s)),
@@ -2206,6 +2249,24 @@ impl GiacCas {
 		{
 			return Ok(r);
 		}
+		if let (Some("impdif"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let Some(r) = self.slope_of_unknown(args, s)?
+		{
+			return Ok(r);
+		}
+		// solve(g(x)=2,g(x)): only a variable can be the unknown.
+		if let (Some("solve" | "csolve" | "zeros" | "czeros"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let [
+				_,
+				MathNode::Call { .. }
+				| MathNode::Binary {
+					op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow,
+					..
+				},
+			] = args.as_slice()
+		{
+			return Err(CasError::ti(140));
+		}
 		if let (Some("fmax" | "fmin"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x), bounds @ ..] = args.as_slice()
 		{
@@ -2232,11 +2293,20 @@ impl GiacCas {
 				Err(_) => return exact,
 			}
 			if free_names(&MathNode::List(vec![a.clone(), b.clone()])).is_empty() {
-				let n = MathNode::call("nInt", vec![f.clone(), x.clone(), a.clone(), b.clone()]);
-				return match evaluate(&n, &self.env(), s) {
-					Ok(v @ Value::Number(_)) => Ok(v.to_node()),
-					_ => self.symbolic(&n, s),
-				};
+				let sum = MathNode::call("nInt", vec![f.clone(), x.clone(), a.clone(), b.clone()]);
+				if let Ok(v @ Value::Number(_)) = evaluate(&sum, &self.env(), s) {
+					return Ok(v.to_node());
+				}
+				// ∫(sin(1/x),x,0,1): two estimates that differ are no answer, the closed form has one.
+				let closed = MathNode::call("approx", vec![MathNode::call("integral", args.clone())]);
+				return Ok(match self.engine_answer_unchecked(&closed, s) {
+					Err(e) if e.code() == 180 => return Err(e),
+					Ok(r) if self.number(&r, s).is_some_and(f64::is_finite) => r,
+					_ => match self.symbolic(&sum, s)? {
+						MathNode::List(_) => n.clone(),
+						r => r,
+					},
+				});
 			}
 			return Ok(n.clone());
 		}
@@ -2402,7 +2472,9 @@ impl GiacCas {
 				let MathNode::Call { args, .. } = n else { return Err(e) };
 				return self.implicit_ode(args, s)?.ok_or(e);
 			}
-			Err(e) if e.code() == 40 && search::has_equation(n) => {
+			Err(e)
+				if e.code() == 40 && matches!(top.as_deref(), Some("solve" | "zeros")) && search::has_equation(n) =>
+			{
 				return Ok(self.searched(n, s).unwrap_or_else(|| periodic::unsolved(n)));
 			}
 			t => t?,
@@ -2498,7 +2570,9 @@ impl GiacCas {
 			&& !contains_float(n)
 			&& let Some(count @ 1..) = search::decimal_solutions(&result)
 			&& let Some(all) = self.searched(n, s)
-			&& (self.within != search::EVERYWHERE || search::decimal_solutions(&all) >= Some(count))
+			&& (self.range != search::EVERYWHERE
+				|| self.asks_for_angles(n)
+				|| search::decimal_solutions(&all) >= Some(count))
 		{
 			result = all;
 		}
@@ -2846,10 +2920,15 @@ impl GiacCas {
 		if has_definite_integral(&result)
 			&& free_names(&result).is_empty()
 			&& !mentions_call(&result, nspire_math::DERIVATIVE)
+			&& !calculus::holds(&result, &|c| self.valueless_call(c, s))
 		{
 			let code = format!("ts__(evalf({}))", Translator::new(s).expr(&result)?);
 			let tree = self.giac(&code, s)?;
-			result = back.node(&tree)?;
+			// Two estimates that differ are no value of ∫(sin(1/x^2),x,0,1).
+			match back.node(&tree)? {
+				MathNode::List(_) if !matches!(result, MathNode::List(_)) => {}
+				r => result = r,
+			}
 		}
 		// An integral that stays open keeps its function: the engine shows t*sin(ℯ^(t*ln(t)))/t for sin(t^t).
 		if let (MathNode::Call { name, args }, MathNode::Call { name: left, args: open }) = (n, &result)
@@ -2881,6 +2960,11 @@ impl GiacCas {
 				result = MathNode::Str("No solution found".into());
 			}
 		}
+		let command = matches!(
+			top.as_deref(),
+			Some("solve" | "zeros" | "csolve" | "czeros" | "cpolyroots")
+		);
+		let result = if command { result } else { parted(result) };
 		let result = self.decided(settled(result, s), s)?;
 		let result = merge_bounds(self.number_constants(result));
 		Ok(if matches!(n, MathNode::Binary { op: BinaryOp::Xor, .. }) {
@@ -2888,6 +2972,46 @@ impl GiacCas {
 		} else {
 			result
 		})
+	}
+
+	/// The slope of f(x,y)=0 with a function in it that has no value: −(∂f/∂x)/(∂f/∂y).
+	fn slope_of_unknown(&mut self, args: &[MathNode], s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let [f, x @ MathNode::Symbol(_), y @ MathNode::Symbol(_), order @ ..] = args else {
+			return Ok(None);
+		};
+		let unknown = |c: &MathNode| self.undefined_call(c, s);
+		let order = match order {
+			[] => 1,
+			[k] => self
+				.number(k, s)
+				.filter(|k| (1.0..=10.0).contains(k))
+				.ok_or_else(|| CasError::ti(260))? as u8,
+			_ => return Ok(None),
+		};
+		if x == y || !calculus::holds(f, &unknown) {
+			return Ok(None);
+		}
+		let f = match f {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} => MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
+			f => f.clone(),
+		};
+		let by = |f: &MathNode, x: &MathNode| MathNode::call(nspire_math::DERIVATIVE, vec![f.clone(), x.clone()]);
+		let down = self.symbolic(&by(&f, y), s)?;
+		if down == MathNode::int(0) {
+			return Ok(None);
+		}
+		let first = MathNode::negate(MathNode::binary(BinaryOp::Div, self.symbolic(&by(&f, x), s)?, down));
+		let first = self.symbolic(&first, s)?;
+		let mut slope = first.clone();
+		for _ in 1..order {
+			let along = MathNode::binary(BinaryOp::Mul, by(&slope, y), first.clone());
+			slope = self.symbolic(&MathNode::binary(BinaryOp::Add, by(&slope, x), along), s)?;
+		}
+		Ok(Some(slope))
 	}
 
 	/// `ln(8)=3*ln(2)` is true: the engine compares two numbers in 60 digits, also in a list of equations.
@@ -2909,6 +3033,7 @@ impl GiacCas {
 					_ => r,
 				})
 			}
+			MathNode::Binary { .. } => Ok(self.always(&r, s)?.map_or(r, relations::truth_node)),
 			_ => Ok(r),
 		}
 	}
@@ -3369,10 +3494,24 @@ impl GiacCas {
 			Some(e) => MathNode::binary(BinaryOp::With, body.clone(), e),
 			None => body.clone(),
 		};
-		let range = search::range_of(body, conds, self.within, s);
-		let wide = std::mem::replace(&mut self.within, range);
+		let range = search::range_of(body, conds, self.range, s);
+		let wide = std::mem::replace(&mut self.range, range);
 		let result = self.symbolic(&inner, s);
-		self.within = wide;
+		self.range = wide;
+		let result = result.map(|r| {
+			let conds = conds.iter().map(|c| (*c).clone());
+			let conds = conds.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+			// solve(x=x,x)|x>0: the condition is all that is left.
+			if r == MathNode::Constant(Constant::True) && top_call(body).as_deref() == Some("solve") {
+				return conds.map_or(r, |c| ascending_conditions(merge_bounds(c)));
+			}
+			if search::is_open(body, &r) {
+				return periodic::unsolved(
+					&conds.map_or(body.clone(), |c| MathNode::binary(BinaryOp::With, body.clone(), c)),
+				);
+			}
+			r
+		});
 		assumed.sort();
 		assumed.dedup();
 		for v in &assumed {
@@ -3528,7 +3667,9 @@ impl GiacCas {
 	fn essential(&mut self, args: &[MathNode], s: &DisplaySettings) -> bool {
 		let MathNode::Symbol(x) = &args[1] else { return false };
 		let at = args.get(3).cloned().unwrap_or(MathNode::int(0));
-		if free_names(&at).contains(&name_key(x)) || calculus::holds(&at, &|c| *c == MathNode::Constant(Constant::Infinity)) {
+		if free_names(&at).contains(&name_key(x))
+			|| calculus::holds(&at, &|c| *c == MathNode::Constant(Constant::Infinity))
+		{
 			return false;
 		}
 		// From one side abs(x), sign(x) and tan⁻¹(1/x) have a series.
@@ -3551,7 +3692,11 @@ impl GiacCas {
 		});
 		let endless = |c: &MathNode| matches!(c, MathNode::Constant(Constant::Infinity | Constant::Undef));
 		inner.retain(|u| {
-			free_names(u).contains(&name_key(x)) && calculus::holds(u, &|c| matches!(c, MathNode::Binary { op, .. } if matches!(op, BinaryOp::Div | BinaryOp::Pow)))
+			free_names(u).contains(&name_key(x))
+				&& calculus::holds(
+					u,
+					&|c| matches!(c, MathNode::Binary { op, .. } if matches!(op, BinaryOp::Div | BinaryOp::Pow)),
+				)
 		});
 		corners.retain(|u| free_names(u).contains(&name_key(x)));
 		let mut limit = |u: MathNode| {
@@ -3561,7 +3706,9 @@ impl GiacCas {
 		inner
 			.into_iter()
 			.any(|u| limit(u).is_ok_and(|v| calculus::holds(&v, &endless)))
-			|| corners.into_iter().any(|u| limit(u).is_ok_and(|v| v == MathNode::int(0)))
+			|| corners
+				.into_iter()
+				.any(|u| limit(u).is_ok_and(|v| v == MathNode::int(0)))
 	}
 
 	/// `domain(f,x)` from what `f` asks of `x` as written (Giac's own domain fails in TI mode): denominators not 0,
@@ -3577,7 +3724,9 @@ impl GiacCas {
 					op: PostfixOp::Factorial,
 					arg,
 				} => has_x(arg),
-				MathNode::Call { name, .. } => ["when", "piecewise"].contains(&name.to_lowercase().as_str()) && has_x(c),
+				MathNode::Call { name, .. } => {
+					["when", "piecewise"].contains(&name.to_lowercase().as_str()) && has_x(c)
+				}
 				_ => false,
 			}
 		});
@@ -4438,7 +4587,12 @@ impl Cas for GiacCas {
 					..
 				}
 		);
-		let value = match self.entry(entry, settings) {
+		// TI works in complex numbers when 𝒊 is typed: √(−4)+𝒊 is 3*𝒊 in the Real format too.
+		let mut wide = *settings;
+		if settings.complex == ComplexFormat::Real && has_imaginary(entry) {
+			wide.complex = ComplexFormat::Rectangular;
+		}
+		let value = match self.entry(entry, &wide) {
 			// The entry stays as typed when the engine's answer has no form in TI's syntax.
 			Err(CasError::Unsupported(what)) if what.starts_with("engine result") && !stores => entry.clone(),
 			value => value?,
@@ -5464,7 +5618,10 @@ fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<
 				MathNode::Prefix { op: PrefixOp::Neg, arg } => (true, arg.as_ref()),
 				MathNode::Binary {
 					op: BinaryOp::Div, lhs, ..
-				} => (matches!(lhs.as_ref(), MathNode::Prefix { op: PrefixOp::Neg, .. }), rhs.as_ref()),
+				} => (
+					matches!(lhs.as_ref(), MathNode::Prefix { op: PrefixOp::Neg, .. }),
+					rhs.as_ref(),
+				),
 				other => (false, other),
 			};
 			match e {
@@ -6777,15 +6934,44 @@ fn giac_error(message: &str) -> CasError {
 		860
 	} else if m.contains("domain__") {
 		260
-	} else if let Some(code) = m
-		.split_once("code")
-		.and_then(|(_, c)| c.split_once("__")?.0.parse().ok())
-	{
-		code
 	} else {
-		40
+		let code = m
+			.split_once("code")
+			.and_then(|(_, c)| c.split_once("__")?.0.parse().ok());
+		code.unwrap_or(40)
 	};
 	CasError::ti(code)
+}
+
+/// TI writes a/2+1/2*𝒊 where solutions have (a+𝒊)/2.
+fn parted(n: MathNode) -> MathNode {
+	let n = map_children(&n, |c| Ok(parted(c.clone()))).unwrap_or(n);
+	let MathNode::Binary {
+		op: BinaryOp::Div,
+		lhs,
+		rhs,
+	} = &n
+	else {
+		return n;
+	};
+	let i = MathNode::Constant(Constant::I);
+	let times = match lhs.as_ref() {
+		l if *l == i => MathNode::int(1),
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} if **rhs == i && matches!(lhs.as_ref(), MathNode::Number(_)) => lhs.as_ref().clone(),
+		_ => return n,
+	};
+	if !matches!(rhs.as_ref(), MathNode::Number(_)) {
+		return n;
+	}
+	MathNode::binary(
+		BinaryOp::Mul,
+		MathNode::binary(BinaryOp::Div, times, rhs.as_ref().clone()),
+		i,
+	)
 }
 
 #[cfg(test)]

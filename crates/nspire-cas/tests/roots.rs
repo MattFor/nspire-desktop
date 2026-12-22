@@ -299,7 +299,7 @@ fn everyday_equations_and_the_numeric_commands_after_them() {
 			"{-1.1,-1.1,-1.1}",
 		),
 		(CalculationMode::Auto, "solve(x^3-x^3=0,x)", "true"),
-		(CalculationMode::Auto, "zeros(x^3-x^3,x)", "{x}"),
+		(CalculationMode::Auto, "zeros(x^3-x^3,x)", "{\u{f041}1}"),
 		// The search for complex roots leaves the real mode on for the next entry.
 		(CalculationMode::Auto, "solve(x^4+1=0,x)", "false"),
 		(CalculationMode::Auto, "√(x^2)", "abs(x)"),

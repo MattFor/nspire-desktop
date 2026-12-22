@@ -200,7 +200,13 @@ fn factorial(name: &str, args: &[Tree]) -> Option<Tree> {
 	let count = whole.len();
 	let offset: BigInt = whole
 		.into_iter()
-		.map(|t| if let Tree::Int(v) = t { v.clone() } else { BigInt::zero() })
+		.map(|t| {
+			if let Tree::Int(v) = t {
+				v.clone()
+			} else {
+				BigInt::zero()
+			}
+		})
 		.sum::<BigInt>()
 		- i32::from(gamma);
 	let split = offset.magnitude() <= &BigUint::from(2u8);
@@ -298,6 +304,7 @@ impl Back<'_> {
 		}
 		Ok(match name {
 			"pi" => MathNode::Constant(Constant::Pi),
+			"sg0__" => MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1)),
 			VOID => MathNode::Void,
 			// Unsigned (complex) infinity, as tan(π/2) gives, is TI's undef; signed ones are ±∞.
 			"infinity" | "undef" | "ud__" | "no__" => MathNode::Constant(Constant::Undef),
@@ -539,6 +546,7 @@ impl Back<'_> {
 			),
 			"asin" | "acos" | "atan" | "asec" | "acsc" | "acot" => inverse(&name[1..])?,
 			"asinh" | "acosh" | "atanh" | "asech" | "acsch" | "acoth" => inverse(&name[1..])?,
+			"abs" if matches!(args, [t] if is_plus_minus(t)) => MathNode::int(1),
 			"abs" | "sign" => parity(call(name)?),
 			"floor" | "round" | "conj" | "max" | "min" | "gcd" | "lcm" | "det" | "mod" => call(name)?,
 			"ceil" => call("ceiling")?,
@@ -683,6 +691,25 @@ impl Back<'_> {
 	}
 
 	fn product(&self, args: &[Tree], d: u32) -> Res {
+		// 2*sign(0) is ±2.
+		if let Some(k) = args.iter().position(is_plus_minus) {
+			let rest: Vec<Tree> = args
+				.iter()
+				.enumerate()
+				.filter(|(i, _)| *i != k)
+				.map(|(_, t)| t.clone())
+				.collect();
+			let rest = self.product(&rest, d)?;
+			let size = if leading_negative(&rest) {
+				negate_leading(rest)
+			} else {
+				rest
+			};
+			return Ok(match size {
+				MathNode::Number(_) => MathNode::prefix(PrefixOp::PlusMinus, size),
+				_ => MathNode::binary(BinaryOp::Mul, size, self.ident("sg0__")?),
+			});
+		}
 		// Giac multiplies whole numbers itself, so a product of them is ifactor's (123457*1234577): keep it.
 		let prime = |a: &Tree| match a {
 			Tree::Op(n, x) if n == "^" => matches!(x.as_slice(), [Tree::Int(b), Tree::Int(_)] if b.is_positive()),
@@ -943,6 +970,10 @@ impl Back<'_> {
 		}
 		Ok(MathNode::binary(BinaryOp::Pow, base, self.convert(exp, d)?))
 	}
+}
+
+fn is_plus_minus(t: &Tree) -> bool {
+	matches!(t, Tree::Ident(n) if n == "sg0__")
 }
 
 /// `ℯ^u±ℯ^(-u)` → `2*cosh(u)`, `2*sinh(u)`, as TI writes them.

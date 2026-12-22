@@ -1,0 +1,255 @@
+solve(abs(x)+x=0,x)	x≤0
+polyDegree(9,2)	Error 40
+polyDegree(x^3+1,2)	Error 40
+polyDegree(sin(x),x)	Error 1140
+polyDegree(1/x,x)	Error 1140
+polyCoeffs(sin(x),x)	Error 1140
+cumulativeSum({a,b,c})	{a,a+b,a+b+c}
+unitV([0,0])	[[undef,undef]]
+series(ℯ^(1/x),x,3)	series(^(1/x),x,3,0)
+nCr(5,z)	120/(z!*(5-z)!)
+(2+3*)/(1-)	−1/2+5/2*
+(2+3*)▶Polar	^(*(π/2-tan(2/3)))*√(13)
+(z+1)!	(z+1)*z!
+(z+2)!	(z+1)*(z+2)*z!
+(z-1)!	z!/z
+(2*z+1)!	(2*z+1)*(2*z)!
+(z+1)!/z!	z+1
+z!/(z-1)!	z
+(a+b+1)!	(a+b+1)*(a+b)!
+nCr(6,z)	720/(z!*(6-z)!)
+nCr(n+1,k)	−(n+1)*n!/((k-n-1)*k!*(n-k)!)
+nCr(5,z+1)	120/((z+1)*z!*(4-z)!)
+nCr(5,2*z)	120/((2*z)!*(5-2*z)!)
+nCr(5,z-1)	120*z/(z!*(6-z)!)
+nCr(z,z-1)	z
+domain(sin⁻¹(x),x)	−1≤x≤1
+domain(cos⁻¹(2*x),x)	−1/2≤x≤1/2
+domain(cosh⁻¹(x),x)	1≤x<∞
+domain(tanh⁻¹(x),x)	−1<x<1
+domain(sin⁻¹(1/x),x)	−∞<x≤−1 or 1≤x<∞
+domain(1/x,y)	−∞<y<∞ and x≠0
+domain(√(a),x)	−∞<x<∞ and a≥0
+domain(x!,x)	domain(x!,x)
+domain(ln(y),x)	−∞<x<∞ and y>0
+domain(x^(−1/3),x)	x≠0
+domain(log(x,2),x)	0<x<∞
+domain(log(2,x),x)	x≠1 and 0<x<∞
+domain(sec⁻¹(x),x)	−∞<x≤−1 or 1≤x<∞
+unitV([0.,0.])	[[undef,undef]]
+unitV([[0][0]])	[[undef][undef]]
+cumulativeSum({a})	{a}
+cumulativeSum({x,x,x})	{x,2*x,3*x}
+cumulativeSum({1,void,a})	{1,_,a+1}
+cumulativeSum({0.5,a})	{0.5,a+0.5}
+cumulativeSum({x^2,(x+1)^2})	{x^2,2*x^2+2*x+1}
+list▶mat({1,void,3,4},2)	[[1,_][3,4]]
+list▶mat({void},2)	[[_,0]]
+mat▶list([[1,void]])	{1,_}
+ref([[a,b][c,d]],1)	[[1,d/c][0,1]]
+rref([[a,b][c,d]],1)	[[1,0][0,1]]
+simult([[1.,2.][1.,2.0000001]],[[1][2]],0.001)	Error 890
+simult([[1,2][3,4]],[[1][2]],5)	[[0][1/2]]
+simult([[a,b][c,d]],[[1][2]],1)	[[−(2*b-d)/(a*d-b*c)][(2*a-c)/(a*d-b*c)]]
+rref([[1,2][3,4]],a)	[[1,0][0,1]]
+series(ℯ^(−1/x),x,3)	series(^(−1/x),x,3,0)
+series(ℯ^(1/x^2),x,3)	series(^(1/x^2),x,3,0)
+series(ℯ^(1/x)*x,x,3)	series(^(1/x)*x,x,3,0)
+series(ℯ^(1/(x-1)),x,3,1)	series(^(1/(x-1)),x,3,1)
+series(cos(1/x),x,2)	series(cos(1/x),x,2,0)
+taylor(abs(x),x,2)	taylor(abs(x),x,2,0)
+taylor(ℯ^(1/x),x,2)	taylor(^(1/x),x,2,0)
+polyDegree(ln(x),x)	Error 1140
+polyDegree(x+1/x,x)	Error 1140
+polyDegree(f(x),x)	Error 1140
+polyDegree(x^(1/2)*x^(1/2),x)	1
+polyCoeffs(sin(x)*x,x)	Error 1140
+polyCoeffs(f(x),x)	Error 1140
+polyQuotient(x^3,sin(x),x)	Error 1150
+polyQuotient(√(x),x,x)	Error 1150
+polyQuotient(x^2,1/x,x)	Error 1150
+polyRemainder(sin(x),x,x)	Error 1150
+polyRoots(√(x),x)	Error 1290
+polyRoots(abs(x)-1,x)	Error 1290
+cPolyRoots(sin(x),x)	Error 1290
+cPolyRoots(1/x,x)	Error 1290
+polyRoots(x^2-1)	Error 90
+(n-k-2)!	(n-k)!/((k-n)*(k-n+1))
+(z^2+1)!	(z^2+1)*(z^2)!
+(z/2+1)!	(z/2+1)*(z/2)!
+(−z-1)!	−(−z)!/z
+1/(z+1)!	1/((z+1)*z!)
+(z+a+2)!	(z+a+1)*(z+a+2)*(z+a)!
+nPr(n+1,k)	−(n+1)*n!/((k-n-1)*(n-k)!)
+nCr(2*n,n+1)	n*(2*n)!/((n+1)*(n!)^2)
+solve(n!=24,n)	n=4.
+solve((n+1)!=24,n)	n=3.
+ref([[1,b][c,d]])	[[1,b][0,1]]
+simult([[1.,2.][3.,4.]],[[1][2]],1.5)	Error 890
+simult([[1.,2.][3.,4.]],[[1][2]],2.5)	Error 890
+simult([[1,2][3,4]],[[1][2]],0.5)	[[0][1/2]]
+simult([[1,2][3,4]],[[1][2]],2)	[[0][1/2]]
+simult([[1,2][3,4]],[[1][2]],1)	[[0][1/2]]
+rref([[1,2][3,4]],2)	[[1,0][0,1]]
+zeros(x-x,x)	{}
+∫(sin(1/x),x,0,1)	0.504067
+solve(x=x or x>0,x)	true
+solve(x=x,x)|x>0	x>0
+solve(x=x and y>0,x)	y>0
+∫(1/x^(2/3),x,−1,1)	6
+∫(1/x^(1/3),x,−1,1)	0
+∫(1/x^(1/3),x,1,−8)	9/2
+∫(1/x^(4/5),x,−1,1)	10
+∫(1/(x-1)^(2/3),x,0,2)	6
+1+∫(x^(1/3),x,−8,1)	−41/4
+solve(f(x)=0,x)	f(x)=0
+impDif(x^2+f(y)=1,x,y)	−2*x/((f(y),y))
+zeros(√(π*x)-sin(x)-1,x)	{1.17822}
+x=x+1	false
+x=x+1 or x=2	x=2
+{x,1}={x+1,1}	{false,true}
+ifFn(x=x+1,1,2)	2
+(x+y)^2=x^2+2*x*y+y^2	true
+(x+y)^2>x^2+2*x*y+y^2	false
+(sin(x))^2+(cos(x))^2≥1	true
+(x^2-1)/(x-1)=x+2	false
+4^x=2^(2*x)	true
+sin⁻¹([[0.1,0.2][0.3,0.1]])	[[0.103362,0.203163][0.304745,0.103362]]
+cot([[1,2][3,1]])	[[1.51132,1.33353][2.00029,1.51132]]
+log([[4,1][1,3]],2)	[[1.94329,0.427145][0.427145,1.51614]]
+[[2,1][1,2]]^(1/2)	[[1.36603,0.366025][0.366025,1.36603]]
+[[2,1][1,2]]^3.	[[14,13][13,14]]
+ln([[1,0][0,0]])	[[undef,undef][undef,undef]]
+sin([[a,1][0,1]])	Error 210
+sin([[1,1][0,1]])	Error 665
+x^([[2,1][1,2]])	Error 260
+[[2,1][1,2]]^x	Error 210
+2/[[1,2][3,4]]	Error 210
+[[1.,2][2,4.0000000001]]^(-1)	[[4.10,−2.10][−2.10,1.10]]
+det([[5]])	5
+det(5)	Error 210
+solve(a*x≤b,x)	x≥b/a and a<0 or x≤b/a and a>0 or a=0 and b≥0
+solve(g(x)=0,x)	g(x)=0
+solve(g(x)=2,g(x))	Error 140
+solve(g(x)>0,x)	g(x)>0
+impDif(x^2+g(y)=1,x,y)	−2*x/((g(y),y))
+impDif(g(x)+y^2=1,x,y)	−(g(x),x)/(2*y)
+solve(√(π*x)=sin(x)+1,x)	x=1.17822
+solve(√(x)=cos(x),x)	x=0.641714
+∫(1/x^(1/3),x,−8,1)	−9/2
+∫(x^(1/3),x,−1,1)	0
+∫(x^(1/3),x,−8,0)	−12
+zeros(0,x)	{}
+solve(true,x)	true
+sin(x)=sin(x)+1	false
+ifFn({x=x,x=x+1,x=1},1,2,3)	{1,2,3}
+solve(√(x)=sin(x)+1,x)	x=2.51546
+solve(ℯ^(x)=√(x)+2,x)	x=1.11747
+solve(√(x)*ℯ^(x)=3,x)	x=1.06645
+solve(ln(x)=√(x)-1,x)	x=1. or x=12.3402
+solve(ln(x)=√(x)-2,x)	x=0.215224 or x=28.6942
+solve(√(x)=2*cos(x)+1,x)	x=1.46534 or x=5.44173 or x=6.90346
+solve(√(x)+x^2=ln(x)+3,x)	x=0.064442 or x=1.47445
+solve(√(x+1)=tan(x) and x>0 and x<10,x)	x=0.949245 or x=4.3027 or x=7.52399
+solve(x^(1/3)=cos(x),x)	x=0.58244
+zeros(√(x)-cos(x),x)	{0.641714}
+zeros({√(x)-cos(x),y-x},{x,y})	[[0.641714,0.641714]]
+solve(√(x)=cos(x) and y=x^2,{x,y})	x=0.641714 and y=0.411797
+cSolve(√(x)=cos(x),x)	x=0.641714
+solve(√(x)^3=ℯ^(−x),x)	x=0.648844
+solve(2^(x)=x^2,x)	x=−0.766665 or x=2. or x=4.
+solve(tan(x)=x,x)	x=−20.3713 or x=−17.2208 or x=−14.0662 or x=−10.9041 or x=−7.72525 or x=−4.49341 or x=0. or x=4.49341 or x=7.72525 or x=10.9041 or x=14.0662 or x=17.2208 or x=20.3713
+solve(√(sin(x))=x/2,x)	x=0. or x=1.93375
+solve(sin(x)=1 and x>0,x)	x=2**π+π/2 and ≥0
+solve(tan(x)=x,x)|x>30 and x<40	x=32.9564 or x=36.1006 or x=39.2444
+solve(√(x)=cos(x) or x=5,x)	x=0.641714 or x=5
+solve(a*x<b and a<0,x)	x>b/a and a<0
+solve(x^2≠a,x)	x≠−√(a) and x≠√(a) or a<0
+solve(a*x+1≥0,x)	x≥−1/a and a>0 or x≤−1/a and a<0 or a=0
+solve(ℯ^(x)>a,x)	x>ln(a) and a>0 or a≤0
+∫(x^(1/3)*x,x,−1,2)	12*2^(1/3)/7+3/7
+∫(1/(x^2-1)^(1/3),x,0,2)	−0.169382
+∫((x-1)^(5/3),x,−1,2)	3/8-3*2^(2/3)/2
+∫(x^(2/3)+1,x,−8,8)	272/5
+nInt(1/x^(2/3),x,−1,1)	6.
+(x+1)^2=x^2+2*x+1	true
+sin(x)^2=1-cos(x)^2	true
+ln(x)+1=ln(ℯ*x)	true
+f(x)=f(x)+1	false
+tan(x)=sin(x)/cos(x)	true
+x=x+1 or y=2	y=2
+{x=x+1,y=y}	{false,true}
+{x,y}={x+1,y}	{false,true}
+solve(false,x)	false
+cZeros(x-x,x)	{}
+zeros({x-x,y-1},{x,y})	[[,1]]
+ifFn(not({1,2}=2),3,4)	{3,4}
+nInt(sin(1/x),x,0,1)	0.504067
+∫(cos(1/x),x,0,1)	−0.084411
+∫(sin(1/x^2),x,0,1)	∫(sin(1/x^2),x,0,1)
+∫(sin(1/x),x,0,2)	1.13664
+solve(sin(x)=0,sin(x))	Error 140
+solve(x+1=2,x+1)	Error 140
+zeros(g(x)-2,g(x))	Error 140
+cSolve(g(x)=2,g(x))	Error 140
+impDif(g(x)+h(y)=1,x,y)	−(g(x),x)/((h(y),y))
+impDif(g(x*y)=1,x,y)	−(g(x*y),x)/((g(x*y),y))
+/2	1/2*
+{a+/2,/3}	{a+1/2*,1/3*}
+cSolve(2*x=a+,x)	x=(a+)/2
+cZeros(2*x-a-,x)	{(a+)/2}
+expand((a+)/2)	a/2+1/2*
+zeros(x^3-x^3,x)	{}
+1/[1,2]	Error 210
+1/[x,1]	Error 210
+2/[1,2;3,4]	Error 210
+1/[4]	Error 210
+zeros(2*x-x-x,x)	{}
+cZeros(x^2-x^2,x)	{}
+zeros(x-x+0*y,{x,y})	[[,]]
+sign({−2,0,x})	{−1,±1,sign(x)}
+2*sign(0)	±2
+sign(0)+1	±1+1
+abs(sign(0))	1
+√(−4)+	3*
+√(−1)=	true
+ifFn(not({1,2}=2),3,4)	{3,4}
+∏(a^k,k,1,n)	a^(n^2/2+n/2)
+∏(2*k,k,1,5)	3840
+∏(3-k,k,1,n)|n=2	2
+∏(k-3,k,5,n)	(n-3)!
+# Rectangular
+(3+4*)▶Polar	^(*(π/2-tan(3/4)))*5
+(1+3*)▶Polar	^(*(π/2-tan(1/3)))*√(10)
+(1+)▶Polar	^(*π/4)*√(2)
+▶Polar	^(*π/2)
+(−2)▶Polar	−2
+2▶Polar	2
+(1.5+2*)▶Polar	^(0.927295*)*2.5
+(4*ℯ^(*π/3))▶Polar	^(*π/3)*4
+{1+,2}▶Polar	{^(*π/4)*√(2),2}
+(−3-4*)▶Polar	^(*(−tan(3/4)-π/2))*5
+(1+)/2	1/2+1/2*
+(2+)/(1+3*)	1/2-1/2*
+(1-)/4	1/4-1/4*
+(−1-)/4	−1/4-1/4*
+−(1+)/4	−1/4-1/4*
+ln(/2)	−ln(2)+π/2*
+sin(x+)	cosh(1)*sin(x)+sinh(1)*cos(x)*
+(1+)/2+1/3	5/6+1/2*
+(1+)/2*3	3/2+3/2*
+cZeros(4*x^2+1,x)	{1/2*,−1/2*}
+cZeros(9*x^2+6*x+2,x)	{−1/3+1/3*,−1/3-1/3*}
+cSolve(9*x^2+6*x+2=0,x)	x=−1/3+1/3* or x=−1/3-1/3*
+cPolyRoots(4*x^2+1,x)	{−1/2*,1/2*}
+expand((x+/2)^2)	x^2-1/4+x*
+[[1,][,1]]^(−1)	[[1/2,−1/2*][−1/2*,1/2]]
+[[1+,2][3,4]]^(−1)	[[−2/5-4/5*,1/5+2/5*][3/10+3/5*,1/10-3/10*]]
+det([[1+,2][3,4*]]/2)	−5/2+
+∫(*x,x,0,1)	1/2*
+limit((*x+1)/(2*x),x,∞)	1/2*
+(1+2*)^3/8	−11/8-1/4*
+(1+)^(−2)	−1/2*
+(1+)^(−3)	−1/4-1/4*
+(a+b*)*(c+d*)	a*c-b*d+(a*d+b*c)*
+x*/2+1	1+x/2*

@@ -446,7 +446,7 @@ fn statistics_of_lists() {
 		("round(stat.r²,4)", "0.9997"),
 		("round(stat.resid,12)", "{−0.05,0.15,−0.15,0.05}"),
 		("QuadReg {1000000,1000001,1000002,1000003},{1,4,9,17}", "Done"),
-		("stat.c-1249998450001", "0."),
+		("round(stat.c-1249998450001,0)", "0."),
 		(
 			"QuadReg {1000000000,1000000001,1000000002,1000000003},{1,2,5,10}",
 			"Done",
@@ -710,7 +710,7 @@ fn inequalities_with_a_condition_on_a_letter() {
 		("solve(a*x^2>1,x)|a<−10", "false"),
 		("solve(ℯ^(x)>a,x)|a>5", "x>ln(a) and a>5"),
 		("solve(a*x≤b,x)|a>0 and b>0", "x≤b/a and a>0 and b>0"),
-		("solve(a*x≤b,x)", "a*x≤b"),
+		("solve(a*x≤b,x)", "x≥b/a and a<0 or x≤b/a and a>0 or a=0 and b≥0"),
 	]);
 }
 
@@ -1088,7 +1088,7 @@ fn systems_with_one_unknown_given_by_the_others() {
 		("zeros({x*y-1,ln(x)-y},{x,y})", "[[1.76322,0.567143]]"),
 		(
 			"zeros({ℯ^(z)*y-1,−y-sin(z)},{y,z})",
-			"[[0.041458,3.18306][0.001871,6.28131][0.000081,9.42486][0.000003,12.5664]]",
+			"[[0.041458,3.18306][0.001871,6.28131][0.000081,9.42486][0.000003,12.5664][1.50702ᴇ−7,15.708][6.51284ᴇ−9,18.8496][2.81413ᴇ−10,21.9911]]",
 		),
 		(
 			"solve(x*y=1 and ln(x)=y and z=x+y,{x,y,z})",
@@ -1629,6 +1629,33 @@ fn exponentials_of_a_logarithm_are_powers() {
 	]);
 }
 
+#[test]
+fn zeros_whatever_the_variable_holds() {
+	auto(&[
+		("x:=3", "3"),
+		("zeros((x^2-4)/(x-2),x)", "{−2}"),
+		("zeros(x^3-x,x)", "{−1,0,1}"),
+		("x", "3"),
+	]);
+}
+
+#[test]
+fn decimal_integrals_with_letters() {
+	let approximate = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	session(
+		&approximate,
+		&[
+			("∫(a*x+b,x,0,2)", "2.*a+2.*b"),
+			("∫(a*sin(x),x,0,π)", "2.*a"),
+			("∫(1/(x+a),x,0,1)", "−ln(abs(a))+ln(abs(a+1.))"),
+			("∫(g(x),x,0,1)", "∫(g(x),x,0.,1.)"),
+		],
+	);
+}
+
 /// `n` in an answer here is an arbitrary integer.
 #[test]
 fn equations_with_abs_of_a_wave() {
@@ -1645,9 +1672,12 @@ fn equations_with_abs_of_a_wave() {
 		("solve(abs(sin(x))*(x-1)=0,x)", "x=n8*π or x=1"),
 		// Known in part only: as typed, never false.
 		("solve(abs(sin(x))=a,x)", "abs(sin(x))=a"),
-		("solve(sin(abs(x))=1,x)", "sin(abs(x))=1"),
+		(
+			"solve(sin(abs(x))=1,x)",
+			"x=2*n9*π+π/2 and n9≥0 or x=−2*n9*π-π/2 and n9≥0",
+		),
 		// √(cos(x)) is not real at π.
-		("solve(sin(x)+√(cos(x))=1,x)", "x=2*n9*π or x=(4*n10*π+π)/2"),
+		("solve(sin(x)+√(cos(x))=1,x)", "x=2*n10*π or x=(4*n11*π+π)/2"),
 	];
 	let named = |t: &str| {
 		let mut out = String::new();

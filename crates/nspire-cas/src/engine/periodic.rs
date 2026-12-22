@@ -531,6 +531,41 @@ impl GiacCas {
 		if inner.len() > 4 {
 			return Ok(Some(typed));
 		}
+		// sin(abs(x))=1: the places x≥0 of sin(x)=1, and the same below 0.
+		if let [(node, u)] = &inner[..]
+			&& u == x
+			&& !free_names(&pieces::replaced(what, node, &MathNode::int(0))).contains(&name_key(v))
+		{
+			let part = pieces::replaced(what, node, x);
+			let r = self.engine_answer(&MathNode::call("solve", vec![part, x.clone()]), s)?;
+			let right = MathNode::binary(BinaryOp::Ge, x.clone(), MathNode::int(0));
+			if counted(&r)
+				&& let Some(r) = self.within(&r, x, &[&right], s)?
+			{
+				let mut alts = Vec::new();
+				split_or(&r, &mut alts);
+				for a in alts.clone() {
+					let (eq, cond) = match a {
+						MathNode::Binary {
+							op: BinaryOp::And,
+							lhs,
+							rhs,
+						} => (*lhs, Some(*rhs)),
+						a => (a, None),
+					};
+					let Some(at) = equal_to(eq, x) else {
+						return Ok(Some(typed));
+					};
+					let at = self.engine_answer(&MathNode::negate(at), s)?;
+					let eq = MathNode::binary(BinaryOp::Eq, x.clone(), at);
+					alts.push(match cond {
+						Some(c) => MathNode::binary(BinaryOp::And, eq, c),
+						None => eq,
+					});
+				}
+				return Ok(alts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b)));
+			}
+		}
 		let numbered = self.constants;
 		let whole = self.period(what, v, s);
 		let turn = whole.as_ref().map_or(0.0, |p| p.1);

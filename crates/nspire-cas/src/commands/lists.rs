@@ -209,6 +209,18 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 /// The condition of `ifFn`. It is about each element of a list, where a relation elsewhere compares the whole list;
 /// one TI cannot decide ("a"<2.5) leaves its element undefined.
 fn each_test(host: &mut dyn Host, n: &MathNode) -> Result<MathNode, CasError> {
+	if let MathNode::Prefix { op: PrefixOp::Not, arg } = n {
+		let not = |n| MathNode::Prefix {
+			op: PrefixOp::Not,
+			arg: Box::new(n),
+		};
+		return match each_test(host, arg)? {
+			MathNode::List(l) => {
+				(l.into_iter().map(|t| host.evaluate(&not(t))).collect::<Result<_, _>>()).map(MathNode::List)
+			}
+			t => host.evaluate(&not(t)),
+		};
+	}
 	let MathNode::Binary { op, lhs, rhs } = n else {
 		return host.evaluate(n);
 	};

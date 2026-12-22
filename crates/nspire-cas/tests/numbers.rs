@@ -209,7 +209,7 @@ fn a_doubtful_integral_has_a_warning() {
 		(to_linear(&o.display), o.warnings)
 	};
 	let doubtful = "nInt(sin(1/x),x,0,1)";
-	assert_eq!(answer(&mut cas, doubtful), ("undef".into(), vec![]));
+	assert_eq!(answer(&mut cas, doubtful), ("0.504067".into(), vec![]));
 	cas.show_warnings(true);
 	for (entry, value, warnings) in [
 		("round(nInt(sin(1/x),x,0,1),5)", "0.50407", vec![10_003]),
@@ -219,8 +219,8 @@ fn a_doubtful_integral_has_a_warning() {
 		("nInt(1/x,x,−1,1)", "undef", vec![]),
 		("nInt(1/x,x,0,1)", "undef", vec![]),
 		("nInt(1/x,x,1,∞)", "undef", vec![]),
-		("nInt(sin(1000*x),x,0,100)", "undef", vec![]),
-		("nInt(sin(x)/x,x,0,∞)", "undef", vec![]),
+		("nInt(sin(1000*x),x,0,100)", "0.001999", vec![]),
+		("nInt(sin(x)/x,x,0,∞)", "1.5708", vec![]),
 	] {
 		assert_eq!(answer(&mut cas, entry), (value.to_owned(), warnings), "{entry}");
 	}

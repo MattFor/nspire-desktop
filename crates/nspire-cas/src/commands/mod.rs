@@ -350,11 +350,8 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			let [a] = args else { return Ok(None) };
 			// √(2)-1 is exact, though its value here is a decimal. Worked out once: rand() gives a new number each time.
 			let Ok(written) = host.evaluate(a) else { return Ok(None) };
-			let Ok(v) = host.concrete(&written) else {
-				return Ok(None);
-			};
 			if let MathNode::List(items) = &written
-				&& crate::engine::contains_float(&written)
+				&& (crate::engine::contains_float(&written) || items.contains(&MathNode::int(0)))
 				&& items.len() > 1
 			{
 				let each = items.iter().map(|i| {
@@ -363,6 +360,9 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				});
 				return Ok(Some(MathNode::List(each.collect::<Result<_, CasError>>()?)));
 			}
+			let Ok(v) = host.concrete(&written) else {
+				return Ok(None);
+			};
 			let decimal = crate::engine::contains_float(&written);
 			Ok(map_values(&v, &mut |x| match x {
 				Value::Number(Num::Exact(r)) if r.is_zero() => {
@@ -571,9 +571,12 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			if matches!(args, [MathNode::List(items)] if items.contains(&MathNode::Void)
 				&& !crate::engine::free_names(&args[0]).is_empty()) =>
 		{
-			let MathNode::List(items) = &args[0] else { return Ok(None) };
+			let MathNode::List(items) = &args[0] else {
+				return Ok(None);
+			};
 			let items = items.iter().filter(|i| **i != MathNode::Void).cloned().collect();
-			host.evaluate(&MathNode::call(lower, vec![MathNode::List(items)])).map(Some)
+			host.evaluate(&MathNode::call(lower, vec![MathNode::List(items)]))
+				.map(Some)
 		}
 		"mean" | "median" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop" => lists::summary(host, lower, args),
 		"sum" | "product" => lists::partial(host, lower, args),
