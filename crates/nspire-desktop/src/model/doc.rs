@@ -134,6 +134,11 @@ impl Steps {
 		self.saved = self.undo.last().copied();
 	}
 
+	/// The newest step.
+	pub fn newest(&self) -> Option<u64> {
+		self.undo.last().copied()
+	}
+
 	/// Whether there are unsaved changes.
 	pub fn dirty(&self) -> bool {
 		self.undo.last().copied() != self.saved

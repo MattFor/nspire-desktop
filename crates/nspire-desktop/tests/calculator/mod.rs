@@ -12,6 +12,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_wide_items", calculator_wide_items),
 	("calculator_long_entry", calculator_long_entry),
 	("calculator_left_entry", calculator_left_entry),
+	("calculator_undo_entry", calculator_undo_entry),
 	("keypad_screens", keypad_screens),
 ];
 
@@ -459,6 +460,96 @@ fn calculator_left_entry(c: &Ctx) -> Result<(), String> {
 	c.wait("stopped", || t.settled())?;
 	c.h.pump(100);
 	check(rows().is_empty(), || format!("in another Calculator: {:?}", rows()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Undo while an entry runs takes that entry back, never the finished one before it.
+fn calculator_undo_entry(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let rows = || t.calc_view().map(|v| v.rows()).unwrap_or_default();
+	let line = || t.calc_view().map(|v| v.entry.text()).unwrap_or_default();
+	let busy = || t.calc_view().is_some_and(|v| v.busy());
+	let row = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+	let enter = |text: &str| {
+		let v = t.calc_view().ok_or("no Calculator")?;
+		v.entry.set_text(text);
+		v.entry.emit_activate();
+		Ok::<_, String>(())
+	};
+	// The entry waits until the engine is let go.
+	let run = |text: &str| {
+		let (gate, held) = mpsc::channel::<()>();
+		let engine = t.cas(0);
+		gtk::glib::spawn_future_local(async move {
+			engine
+				.call(move |_| {
+					let _ = held.recv_timeout(Duration::from_secs(20));
+				})
+				.await;
+		});
+		enter(text)?;
+		check(busy(), || format!("{text} does not run"))?;
+		Ok::<_, String>(gate)
+	};
+	let settle = |gate: mpsc::Sender<()>| {
+		gate.send(()).map_err(|e| e.to_string())?;
+		c.wait("the engine is free", || t.settled())?;
+		c.h.pump(200);
+		check(
+			gtk::Window::list_toplevels().iter().filter(|w| w.is_visible()).count() == 1,
+			|| "a message".into(),
+		)
+	};
+	// The first entry of a new page: the page stays.
+	let gate = run("1+1")?;
+	w.activate("undo");
+	check(t.calc_view().is_some() && !busy() && line() == "1+1", line)?;
+	settle(gate)?;
+	check(rows().is_empty() && line() == "1+1", || format!("{:?}", rows()))?;
+	// After finished entries: they stay, and the variable is not defined.
+	for (n, text) in ["2+3", "4*5"].iter().enumerate() {
+		enter(text)?;
+		c.wait(text, || rows().len() == n + 1)?;
+	}
+	let two = [row("2+3", "5"), row("4*5", "20")];
+	check(rows() == two, || format!("{:?}", rows()))?;
+	let gate = run("k:=12+3")?;
+	w.activate("undo");
+	check(rows() == two && !busy() && line() == "k:=12+3", line)?;
+	settle(gate)?;
+	check(rows() == two && line() == "k:=12+3", || format!("{:?}", rows()))?;
+	enter("k")?;
+	c.wait("k", || rows().len() == 3)?;
+	check(rows()[2] == row("k", "k"), || format!("{:?}", rows()))?;
+	// A newer step goes first, and the entry goes on.
+	let gate = run("7+7")?;
+	t.insert_app(NewApp::Calculator);
+	c.wait("a new page", || t.page().page == 1)?;
+	w.activate("undo");
+	c.wait("one page", || t.page().page == 0 && busy())?;
+	settle(gate)?;
+	c.wait("its result", || rows().len() == 4 && rows()[3] == row("7+7", "14"))?;
+	// Other text in the line stays, and the entry is in the history as after Break.
+	let gate = run("9+9")?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	v.entry.set_text("8+");
+	w.activate("undo");
+	settle(gate)?;
+	c.wait("Break", || rows().len() == 5 && rows()[4] == row("9+9", "Error: Break"))?;
+	check(line() == "8+", line)?;
+	// Ctrl+Z right after Enter, whichever comes first.
+	focus_main(c)?;
+	v.entry.set_text("5*5");
+	v.entry.grab_focus();
+	c.h.xdotool(&["key", "Return", "ctrl+z"])?;
+	c.h.pump(1000);
+	check(rows().len() == 5, || format!("{:?}", rows()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

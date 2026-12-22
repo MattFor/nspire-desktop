@@ -42,6 +42,8 @@ pub struct Run {
 	text: String,
 	engine: CasWorker,
 	stopped: Arc<AtomicBool>,
+	/// The newest undo step when it started.
+	after: Option<u64>,
 }
 
 impl Run {
@@ -78,11 +80,49 @@ impl Run {
 				}
 			}
 		}
-		self.pane = found.map(|(_, _, id)| id);
-		if found.is_none() {
-			self.stop();
+		drop(doc);
+		match found {
+			Some((_, _, id)) => self.pane = Some(id),
+			None => self.discard(tab),
 		}
 	}
+
+	/// Stop it, and give its result to nobody.
+	fn discard(&mut self, tab: &DocTab) {
+		self.pane = None;
+		self.stop();
+		// The engine may know what the entry defined; the document does not.
+		tab.restart_cas();
+	}
+}
+
+/// Undo while an entry runs. When nothing was done after it, the entry is what Undo takes back: it stops, and its
+/// text is in the entry line again. False when no such entry runs.
+pub fn undo_run(tab: &DocTab) -> bool {
+	let newest = tab.newest_step();
+	let mut runs = tab.runs.borrow_mut();
+	let last = runs.iter_mut().rev().find(|r| r.after == newest && r.pane.is_some());
+	let Some((run, pane)) = last.and_then(|r| r.pane.map(|p| (r, p))) else {
+		return false;
+	};
+	let view = tab.calc_at(pane);
+	if let Some(v) = view.as_ref().filter(|v| v.entry.text().trim().is_empty()) {
+		v.entry.set_text(&run.text);
+	}
+	let line = view
+		.as_ref()
+		.map_or_else(|| stored_line(tab, pane), |v| v.entry.text().trim().to_owned());
+	if line == run.text {
+		run.discard(tab);
+	} else {
+		// Something else is in the line: the entry goes to the history as after Break, so its text stays.
+		run.stop();
+	}
+	drop(runs);
+	if let Some(v) = view {
+		v.show_run();
+	}
+	true
 }
 
 /// The text of the entry line that the document has.
@@ -90,6 +130,14 @@ fn entry_line(c: &Calculator) -> String {
 	c.entry_line_expr()
 		.map(|n| nspire_math::to_linear(&n).trim().to_owned())
 		.unwrap_or_default()
+}
+
+/// [`entry_line`] of the Calculator `pane`.
+fn stored_line(tab: &DocTab, pane: PaneId) -> String {
+	match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+		Ok(App::Calculator(c)) => entry_line(&c),
+		_ => String::new(),
+	}
 }
 
 /// A Calculator pane. Clones share it.
@@ -1140,7 +1188,9 @@ impl CalcView {
 			text: text.clone(),
 			engine: cas.clone(),
 			stopped: stopped.clone(),
+			after: tab.newest_step(),
 		});
+		let own = stopped.clone();
 		let weak = Rc::downgrade(&self.0);
 		glib::timeout_add_local_once(BUSY_DELAY, move || {
 			if let Some(v) = weak.upgrade() {
@@ -1185,8 +1235,8 @@ impl CalcView {
 				s.finish(result.as_ref().is_none_or(|r| r.0.is_err()));
 			}
 			let Some(tab) = v.tab.upgrade() else { return };
-			let run = tab.runs.borrow().iter().position(|r| Rc::ptr_eq(&r.view.0, &v.0));
-			// The document closed, or its Calculator is gone.
+			let run = tab.runs.borrow().iter().position(|r| Arc::ptr_eq(&r.stopped, &own));
+			// The document closed, its Calculator is gone, or Undo took the entry back.
 			let Some(pane) = run.and_then(|i| tab.runs.borrow_mut().remove(i).pane) else {
 				return;
 			};
@@ -1260,17 +1310,7 @@ impl CalcView {
 		let empties = self.entry.text().trim() == ran;
 		// What the document has: a view that was left does not know what a later one stored.
 		let line = if self.detached.get() {
-			let doc = tab.doc.borrow();
-			doc.pane(pane).and_then(|p| p.app()).map_or_else(
-				|_| String::new(),
-				|a| {
-					if let App::Calculator(c) = a {
-						entry_line(&c)
-					} else {
-						String::new()
-					}
-				},
-			)
+			stored_line(tab, pane)
 		} else {
 			self.stored.borrow().clone()
 		};
@@ -1331,6 +1371,12 @@ impl CalcView {
 			edit: CalculatorEdit::SetEntryLine(expr),
 		};
 		if tab.apply_from(edit, Some(self.pane)) {
+			// The line still holds the entry that runs: Undo takes back the entry, not the line.
+			for r in tab.runs.borrow_mut().iter_mut() {
+				if r.pane == Some(self.pane) && r.text == text {
+					r.after = tab.newest_step();
+				}
+			}
 			*self.stored.borrow_mut() = text;
 		}
 	}

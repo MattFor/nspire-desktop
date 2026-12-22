@@ -832,6 +832,9 @@ impl DocTab {
 	/// Undo the last step.
 	pub fn undo(&self) {
 		self.flush_views(false);
+		if calc::undo_run(self) {
+			return;
+		}
 		let changes = self.doc.borrow_mut().undo();
 		if let Some(c) = changes {
 			self.steps.borrow_mut().undid();
@@ -847,6 +850,11 @@ impl DocTab {
 			self.steps.borrow_mut().redid();
 			self.changed(&c, None, false);
 		}
+	}
+
+	/// The newest undo step.
+	pub(super) fn newest_step(&self) -> Option<u64> {
+		self.steps.borrow().newest()
 	}
 
 	/// Whether Undo / Redo have something to do.

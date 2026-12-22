@@ -2904,8 +2904,9 @@ A run keeps all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 10
 **Long entries (app).** An entry that runs longer than 0.4 s shows `Calculating…` and a `Break` button above the
 entry line. Its time limit is a day. What is typed meanwhile stays, and Enter does nothing until the result is there.
 The entry goes on when its page is left, and its Calculator gets the result. The other pages of the problem wait for
-it; F12 is Break there too. The entry stops when the Calculator is deleted or the document closes. Math boxes and
-spreadsheets still stop after 30 s with `Error: Break`.
+it; F12 is Break there too. Undo takes the entry back: it stops, and its text is in the entry line again. After a
+newer change, Undo takes back that change and the entry goes on. The entry stops when the Calculator is deleted or
+the document closes. Math boxes and spreadsheets still stop after 30 s with `Error: Break`.
 
 **Keys while a program runs (app).** F12 is Break, and Esc too until the program calls `getKey()`; after that Esc
 is its `"esc"`. `getKey()` gets TI's desktop names from the reference guide: `"esc"`, `"tab"`, `"down"`,
