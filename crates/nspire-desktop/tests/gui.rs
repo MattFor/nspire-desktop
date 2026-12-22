@@ -15,6 +15,7 @@ mod compose;
 mod dataquest;
 mod datastats;
 mod draw;
+mod edge;
 mod explorer;
 mod files;
 mod focus;
@@ -26,10 +27,12 @@ mod hostile;
 mod kept;
 mod keyboard;
 mod large;
+mod limits;
 mod lists;
 mod lua;
 mod notes;
 mod numbers;
+mod older;
 mod physics;
 mod print;
 mod program;
@@ -42,6 +45,7 @@ mod slider;
 mod statvars;
 mod utilities;
 mod ux;
+mod walk;
 mod window;
 mod wizards;
 
@@ -4446,6 +4450,10 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			question::TESTS,
 			datastats::plots::TESTS,
 			hostile::TESTS,
+			edge::TESTS,
+			limits::TESTS,
+			older::TESTS,
+			walk::TESTS,
 			kept::TESTS,
 			compose::TESTS,
 			keyboard::TESTS,
