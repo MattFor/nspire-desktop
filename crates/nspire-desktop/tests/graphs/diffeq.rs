@@ -85,6 +85,12 @@ pub fn editor_graphs_diff_eq(c: &Ctx) -> Result<(), String> {
 	button("add-initial-condition")?.emit_clicked();
 	c.h.pump(100);
 	c.h.xdotool(&["type", "1"])?;
+	// An x without its y is not dropped.
+	c.h.xdotool(&["key", "Return"])?;
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("Wrong number of initial conditions"), || said.clone())?;
+	focus_main(c)?;
+	c.h.pump(100);
 	c.h.xdotool(&["key", "Tab"])?;
 	c.h.xdotool(&["type", "2"])?;
 	c.h.xdotool(&["key", "Return"])?;

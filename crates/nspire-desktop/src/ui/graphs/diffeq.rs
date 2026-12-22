@@ -130,11 +130,10 @@ impl Draft {
 		let mut starts = Vec::new();
 		for (x, y) in &self.starts {
 			let y = &y[..count];
-			if y.iter().all(|t| t.trim().is_empty()) {
-				continue;
-			}
-			if x.trim().is_empty() || y.iter().any(|t| t.trim().is_empty()) {
-				return Err("Wrong number of initial conditions");
+			match y.iter().chain([x]).filter(|t| !t.trim().is_empty()).count() {
+				0 => continue,
+				given if given <= count => return Err("Wrong number of initial conditions"),
+				_ => {}
 			}
 			let value = |t: &String| number(t).ok_or("Invalid initial condition value");
 			starts.push(Start {

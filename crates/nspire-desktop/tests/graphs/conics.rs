@@ -102,6 +102,56 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 	view()?.set_attributes("e2".into(), 1, 2);
 	c.h.pump(200);
 	c.h.shot("graphs-conics.png")?;
+	// A page with a hyperbola and a parabola, each with all its parts, for a look in TI's software.
+	if let Some(out) = std::env::var_os("NSPIRE_EDITOR_OUT") {
+		let kept = t.doc.borrow().save().map_err(|e| e.to_string())?;
+		for (name, text, form, at, items) in [
+			(
+				"e3",
+				"(x-1)^2/2^2-(y+1)^2/1^2=1",
+				"hyp_e_w(1,2,(\u{2212}1),1)",
+				[3.0, -1.0],
+				&[
+					"center",
+					"vertices",
+					"foci",
+					"axes",
+					"directrix",
+					"asymptotes",
+					"latus-rectum",
+				][..],
+			),
+			(
+				"e4",
+				"y=1*(x+6)^2-5",
+				"par_vtx_x(1,(\u{2212}6),(\u{2212}5))",
+				[-6.0, -5.0],
+				&["vertices", "foci", "axes", "directrix", "latus-rectum"][..],
+			),
+		] {
+			check(t.apply_from(equation(name, text, form), Some(PANE)), || name.into())?;
+			view()?.reload();
+			for item in items {
+				let n = texts().len();
+				menu(&format!("conic-{item}"))?;
+				view()?.click_at(at[0], at[1]);
+				c.wait(item, || texts().len() == n + 1)
+					.map_err(|e| format!("{name} {e}: {:?}", texts()))?;
+			}
+			menu("conic-eccentricity")?;
+			view()?.click_at(at[0], at[1]);
+			view()?.click_at(at[0], at[1] + 5.0);
+			c.h.pump(100);
+		}
+		c.h.shot("graphs-conics-all.png")?;
+		let made = t.doc.borrow().save().map_err(|e| e.to_string())?;
+		let out = std::path::PathBuf::from(out);
+		std::fs::write(out.join("graphs-conics.tns"), kept).map_err(|e| e.to_string())?;
+		std::fs::write(out.join("graphs-conics-all.tns"), made).map_err(|e| e.to_string())?;
+		w.activate("close-document");
+		c.h.answer("Save Document", "No")?;
+		return c.wait("closed", || w.document_titles().len() == open);
+	}
 	// Another ellipse under the same name: its parts go with it.
 	let edit = equation("e1", "(x-1)^2/5^2+(y-1)^2/3^2=1", "ellip_center(1,5,1,3)");
 	check(t.apply_from(edit, Some(PANE)), || "redefined".into())?;
