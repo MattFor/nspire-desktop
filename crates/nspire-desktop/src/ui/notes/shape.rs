@@ -163,14 +163,13 @@ impl ShapeText {
 		e.set_width_request(layout.pixel_size().0 + 1);
 		e.set_attributes(Some(&list));
 		if let Some(m) = &self.0.mark {
-			// TI's mark grows with the text, and has its look where all of it has one.
+			// TI's mark has the look of the text where all of it has one.
 			let first = runs.first().map_or(self.0.default, |r| r.format);
 			let mut look = if runs.iter().all(|r| r.format == first) {
 				first
 			} else {
 				self.0.default
 			};
-			look.size = runs.iter().map(|r| r.format.size).max().unwrap_or(look.size);
 			(look.underline, look.strike) = (false, false);
 			let list = pango::AttrList::new();
 			attributes(&look).into_iter().for_each(|a| list.insert(a));
