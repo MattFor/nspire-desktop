@@ -720,6 +720,10 @@ impl GiacCas {
 		{
 			return Some(spans);
 		}
+		// Of an equation with a condition inside, when(sin(x)>0,1,0)=1, the places are the question itself.
+		if is_equation(what) {
+			return None;
+		}
 		// Giac 1.9 has no answer for an inequality, but for its equation.
 		let mut relations = Vec::new();
 		let shape = inequalities::shape(what, v, &mut relations)?;

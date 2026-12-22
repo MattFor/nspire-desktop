@@ -896,6 +896,27 @@ fn derivatives_of_pieces_with_open_conditions() {
 }
 
 #[test]
+fn equations_with_a_periodic_condition_inside_end() {
+	if locate_giac().is_none() {
+		return;
+	}
+	let r = |entry: &str| {
+		let mut cas = GiacCas::new();
+		plain(
+			&cas.evaluate(&parse(entry).unwrap(), &DisplaySettings::default())
+				.unwrap()
+				.full,
+		)
+	};
+	for (entry, want) in [
+		("solve(when(sin(x)>0,1,0)=1,x)", "<x<"),
+		("solve(when(sin(x)>0,3,2)=2,x)", "≤x≤"),
+	] {
+		assert!(r(entry).contains(want), "{entry}: {}", r(entry));
+	}
+}
+
+#[test]
 fn undef_in_a_list_leaves_the_other_elements() {
 	auto(&[
 		("{undef,x}", "{undef,x}"),
