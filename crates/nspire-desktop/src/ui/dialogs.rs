@@ -23,10 +23,13 @@ fn icon_for(title: &str) -> &'static str {
 }
 
 fn message_label(text: &str) -> gtk::Label {
+	let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
 	gtk::Label::builder()
 		.label(text)
 		.wrap(true)
 		.wrap_mode(pango::WrapMode::WordChar)
+		// The dialog gets the least width of its text: a short message asks for one line.
+		.width_chars(longest.clamp(28, 60) as i32)
 		.max_width_chars(60)
 		.xalign(0.0)
 		.selectable(true)

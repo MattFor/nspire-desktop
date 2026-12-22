@@ -281,6 +281,12 @@ pub fn editor_program_keys(c: &Ctx) -> Result<(), String> {
 	let v = t.program_view().0.ok_or("program")?;
 	v.buffer().set_text("Disp 1\nWait 1\nReturn 1");
 	c.w.activate("program-store");
+	// A short message stays on one line.
+	let (error, _) = c.h.dialog("Error", 10)?;
+	let message = error.child().and_then(|b| frame::find_type(&b, "GtkLabel"));
+	let lines = message.and_downcast::<gtk::Label>().map(|l| l.layout().line_count());
+	check(lines == Some(1), || format!("the message has {lines:?} lines"))?;
+	drop(error);
 	let text = c.h.answer("Error", "OK")?;
 	check(text.contains("Invalid in a function"), || text.clone())?;
 	let b = v.buffer();
