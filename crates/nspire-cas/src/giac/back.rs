@@ -117,7 +117,15 @@ pub(crate) fn float_node(text: &str) -> Option<MathNode> {
 				return None;
 			}
 			let digits = BigUint::parse_bytes(format!("{int}{frac}").as_bytes(), 10).unwrap_or_default();
-			MathNode::Number(Number::Float(Decimal::new(digits, exp - frac.len() as i64)))
+			// approx() works with up to 480 digits: TI's 14 of them. A number of the engine's own has at most 17.
+			let length = digits.to_string().len() as u32;
+			let extra = if length > 17 { length - 14 } else { 0 };
+			let unit = BigUint::from(10u32).pow(extra);
+			let digits = (digits + &unit / 2u32) / unit;
+			MathNode::Number(Number::Float(Decimal::new(
+				digits,
+				exp - frac.len() as i64 + i64::from(extra),
+			)))
 		}
 	};
 	let zero = matches!(&node, MathNode::Number(Number::Float(d)) if d.is_zero());
@@ -615,7 +623,9 @@ impl Back<'_> {
 		}
 		let int = |v: &BigInt| MathNode::Number(Number::Integer(v.magnitude().clone()));
 		let mut num = Vec::new();
-		if let Some(c) = f.float_coef.take() {
+		// 1.*x is x.
+		let one = MathNode::Number(Number::Float(Decimal::new(BigUint::one(), 0)));
+		if let Some(c) = f.float_coef.take().filter(|c| f.num.is_empty() || *c != one) {
 			num.push(c);
 		}
 		if !f.num_coef.is_one() || (f.num.is_empty() && num.is_empty() && !f.imaginary) {
@@ -1816,6 +1826,10 @@ mod tests {
 		assert_eq!(
 			float_node("-6.6e+19").map(|n| n.to_string()),
 			Some("\u{2212}66000000000000000000.".into())
+		);
+		assert_eq!(
+			float_node("0.99999999999999996250000e-9").map(|n| n.to_string()),
+			float_node("1e-9").map(|n| n.to_string())
 		);
 		assert_eq!(float_node("x"), None);
 		assert_eq!(float_node(""), None);

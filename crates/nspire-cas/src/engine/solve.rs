@@ -5,15 +5,31 @@ use super::*;
 
 impl GiacCas {
 	/// An equation with a decimal, or any equation in Approximate mode: solved with each decimal as a fraction, then
-	/// the values become decimals. The engine's own approximate search loses roots and keeps values outside the
-	/// domain. `None` for another command, a search from a guess, or an equation without an exact answer.
+	/// the values become decimals; the commands for polynomials work the same way. The engine's own approximate
+	/// search loses roots and keeps values outside the domain, and it drops a coefficient that is small beside the
+	/// others. `None` for another command, a search from a guess, or an equation without an exact answer.
 	pub(super) fn solve_in_decimals(
 		&mut self,
 		cmd: &str,
 		n: &MathNode,
 		s: &DisplaySettings,
 	) -> Result<Option<MathNode>, CasError> {
-		if !["solve", "zeros", "csolve", "czeros", "polyroots", "cpolyroots"].contains(&cmd)
+		if ![
+			"solve",
+			"zeros",
+			"csolve",
+			"czeros",
+			"polyroots",
+			"cpolyroots",
+			"expand",
+			"propfrac",
+			"comdenom",
+			"polyquotient",
+			"polyremainder",
+			"taylor",
+			"series",
+		]
+		.contains(&cmd)
 			|| s.calculation == CalculationMode::Exact
 			|| (s.calculation == CalculationMode::Auto && !contains_float(n))
 		{
@@ -29,16 +45,44 @@ impl GiacCas {
 		let mut auto = *s;
 		auto.calculation = CalculationMode::Auto;
 		match self.symbolic(&exact, &auto) {
+			// taylor(1/(x*(x-0.5)),x,3) stays as it is.
+			Ok(r) if mentions_call(&r, cmd) => Ok(None),
+			Ok(r) if matches!(cmd, "propfrac" | "comdenom" | "taylor" | "series") => {
+				self.decimal_terms(&r, s).map(Some)
+			}
 			Ok(r) => self.decimals(&r, s).map(Some),
 			Err(e) if e.code() == 180 => Err(e),
 			Err(_) => Ok(None),
 		}
 	}
 
-	/// `n` with the values in its relations, lists and conditions as decimals.
-	fn decimals(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+	/// `n` with decimals in each term, in the same order; the first coefficient of a denominator becomes 1.
+	fn decimal_terms(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		match n {
-			MathNode::Symbol(_) | MathNode::Constant(_) => Ok(n.clone()),
+			MathNode::List(_)
+			| MathNode::Binary {
+				op: BinaryOp::Add | BinaryOp::Sub,
+				..
+			}
+			| MathNode::Prefix { op: PrefixOp::Neg, .. } => map_children(n, |c| self.decimal_terms(c, s)),
+			MathNode::Binary {
+				op: BinaryOp::Div, rhs, ..
+			} if !free_names(rhs).is_empty() => {
+				let name = format!("{}nd__", crate::giac::translate::INTERNAL);
+				let mut auto = *s;
+				auto.calculation = CalculationMode::Auto;
+				let approximate = MathNode::int(u64::from(s.calculation == CalculationMode::Approximate));
+				self.symbolic(&MathNode::call(&name, vec![n.clone(), approximate]), &auto)
+			}
+			_ => self.decimals(n, s),
+		}
+	}
+
+	/// `n` with the values in its relations, lists and conditions as decimals.
+	pub(super) fn decimals(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match n {
+			MathNode::Constant(Constant::Pi | Constant::E) => Ok(value_of(n, s).map_or(n.clone(), commands::float)),
+			MathNode::Symbol(_) | MathNode::Constant(_) | MathNode::Str(_) => Ok(n.clone()),
 			MathNode::List(_) | MathNode::Matrix(_) => map_children(n, |c| self.decimals(c, s)),
 			MathNode::Call { name, .. } if name == "piecewise" => map_children(n, |c| self.decimals(c, s)),
 			MathNode::Binary {
@@ -56,11 +100,21 @@ impl GiacCas {
 			value => {
 				let mut approx = *s;
 				approx.calculation = CalculationMode::Approximate;
-				match evaluate(value, &nspire_math::eval::NoEnvironment, &approx) {
-					Ok(v) => Ok(v.to_node()),
-					Err(_) => self
-						.engine_answer(&MathNode::call("approx", vec![value.clone()]), s)
-						.map(|v| plain_powers(&v)),
+				if keeps_digits(value)
+					&& let Ok(v) = evaluate(value, &nspire_math::eval::NoEnvironment, &approx)
+				{
+					return Ok(v.to_node());
+				}
+				// The exact value: with decimals in it the engine would lose the small root of x^2-10^9*x+1.
+				let mut auto = *s;
+				auto.calculation = CalculationMode::Auto;
+				match self.engine_answer(&MathNode::call("approx", vec![value.clone()]), &auto) {
+					Ok(v) => Ok(plain_powers(&v)),
+					// The engine has no decimal form of (-1)^(floor(x/π)): each part has one.
+					Err(e) if e.code() != 180 && !free_names(value).is_empty() => {
+						map_children(value, |c| self.decimals(c, s)).map(|v| plain_powers(&v))
+					}
+					Err(e) => Err(e),
 				}
 			}
 		}
@@ -279,25 +333,50 @@ pub(super) fn free_unknowns(result: MathNode, unknowns: &[MathNode]) -> MathNode
 		.unwrap_or(result)
 }
 
-/// `n` with `u^0.5` as √(u) and `u^3.` as u^3.
-fn plain_powers(n: &MathNode) -> MathNode {
+/// `n` with `u^0.5` as √(u), `u^3.` as u^3 and `u^(-3.)` as u^(-3).
+pub(super) fn plain_powers(n: &MathNode) -> MathNode {
 	let n = map_children(n, |c| Ok(plain_powers(c))).unwrap_or_else(|_| n.clone());
-	if let MathNode::Binary {
+	let MathNode::Binary {
 		op: BinaryOp::Pow,
 		lhs,
 		rhs,
 	} = &n
-		&& let MathNode::Number(nspire_math::Number::Float(d)) = rhs.as_ref()
-	{
-		let k = d.to_f64();
-		if k == 0.5 {
-			return MathNode::call(nspire_math::SQRT, vec![lhs.as_ref().clone()]);
-		}
-		if k.fract() == 0.0 && (0.0..1e9).contains(&k) {
-			return MathNode::binary(BinaryOp::Pow, lhs.as_ref().clone(), MathNode::int(k as u64));
-		}
+	else {
+		return n;
+	};
+	let (negative, size) = match rhs.as_ref() {
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => (true, arg.as_ref()),
+		size => (false, size),
+	};
+	let MathNode::Number(nspire_math::Number::Float(d)) = size else {
+		return n;
+	};
+	let k = d.to_f64();
+	if k == 0.5 && !negative {
+		return MathNode::call(nspire_math::SQRT, vec![lhs.as_ref().clone()]);
 	}
-	n
+	if k.fract() != 0.0 || !(0.0..1e9).contains(&k) {
+		return n;
+	}
+	let whole = MathNode::int(k as u64);
+	MathNode::binary(
+		BinaryOp::Pow,
+		lhs.as_ref().clone(),
+		if negative { MathNode::negate(whole) } else { whole },
+	)
+}
+
+/// Whether 16 digits are enough to work `n` out: large numbers can go out of range, and a sum can cancel.
+fn keeps_digits(n: &MathNode) -> bool {
+	let mut safe = true;
+	visit(n, &mut |c| {
+		safe &= match c {
+			MathNode::Number(nspire_math::Number::Integer(v)) => v.bits() < 50,
+			MathNode::Binary { op, .. } => !matches!(op, BinaryOp::Add | BinaryOp::Sub),
+			_ => true,
+		}
+	});
+	safe
 }
 
 /// The number `n` is, when it is real.
@@ -311,7 +390,7 @@ pub(super) fn value_of(n: &MathNode, s: &DisplaySettings) -> Option<f64> {
 }
 
 /// `n` with each decimal as a fraction; `None` when a decimal is too large or too small for that.
-fn fractions(n: &MathNode) -> Option<MathNode> {
+pub(super) fn fractions(n: &MathNode) -> Option<MathNode> {
 	map_children(n, |c| fractions(c).ok_or(CasError::ti(40)))
 		.ok()
 		.and_then(|n| match n {

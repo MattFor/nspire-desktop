@@ -12,7 +12,7 @@
 //! definitions.
 
 use self::calculus::with_free_arguments;
-use self::solve::{high_polynomial, value_of};
+use self::solve::{fractions, high_polynomial, value_of};
 use crate::commands::{self, Host};
 use crate::error::CasError;
 use crate::giac::back::{Back, common_root, factored, has_imaginary};
@@ -909,7 +909,7 @@ impl GiacCas {
 		{
 			return Ok(n);
 		}
-		self.symbolic(&n, s)
+		self.approximate(&n, s)
 	}
 
 	/// The number of an `nInt`, before anything else works on its function: `normPdf(x)` alone is an error, and Giac
@@ -1025,6 +1025,105 @@ impl GiacCas {
 			.map(term)
 			.reduce(|a, b| MathNode::binary(BinaryOp::Add, a, b))
 			.unwrap_or(MathNode::int(0)))
+	}
+
+	/// `n` with the decimal value of each fraction of numbers with over 300 digits, also of one in a variable: the
+	/// engine would make ∞/∞ of it.
+	fn short_fractions(&self, n: &MathNode, bound: &[String]) -> MathNode {
+		use num_traits::ToPrimitive;
+		match n {
+			MathNode::Binary {
+				op: BinaryOp::Div,
+				lhs,
+				rhs,
+			} => {
+				if let (
+					MathNode::Number(nspire_math::Number::Integer(a)),
+					MathNode::Number(nspire_math::Number::Integer(b)),
+				) = (lhs.as_ref(), rhs.as_ref())
+				{
+					let big = |v: &num_bigint::BigUint| num_bigint::BigInt::from(v.clone());
+					let value = num_rational::Ratio::new_raw(big(a), big(b)).to_f64();
+					return match value.filter(|v| v.is_normal() && a.bits().max(b.bits()) > 1000) {
+						Some(v) => commands::float(v),
+						None => n.clone(),
+					};
+				}
+				MathNode::binary(
+					BinaryOp::Div,
+					self.short_fractions(lhs, bound),
+					self.short_fractions(rhs, bound),
+				)
+			}
+			MathNode::Symbol(name) if !bound.contains(&name_key(name)) => match self.find(name) {
+				Some(Definition::Value(v @ MathNode::Binary { op: BinaryOp::Div, .. })) => {
+					let short = self.short_fractions(v, bound);
+					if short == *v { n.clone() } else { short }
+				}
+				_ => n.clone(),
+			},
+			other => map_children(other, |c| Ok(self.short_fractions(c, bound))).unwrap_or_else(|_| other.clone()),
+		}
+	}
+
+	/// Approximate mode calculates with decimals. Where that gives no answer (∑(1/k^2,k,1,∞), propFrac(7/3)), the
+	/// exact answer becomes a decimal. In Auto mode it does so where a decimal made the answer undef.
+	fn approximate(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let decimal = contains_float(n);
+		let numeric = matches!(
+			top_call(n).as_deref(),
+			Some("nsolve" | "nint" | "nderivative" | "nderiv" | "centraldiff")
+		);
+		let n = &if decimal || numeric || s.calculation == CalculationMode::Approximate {
+			// The variable of a sum or an equation, or of a condition, keeps its name.
+			let mut bound = Vec::new();
+			visit(n, &mut |c| match c {
+				MathNode::Call { args, .. } => bound.extend(args.iter().skip(1).flat_map(free_names)),
+				MathNode::Binary {
+					op: BinaryOp::With,
+					rhs,
+					..
+				} => bound.extend(free_names(rhs)),
+				_ => {}
+			});
+			self.short_fractions(n, &bound)
+		} else {
+			n.clone()
+		};
+		let direct = self.symbolic(n, s);
+		// limit(x*sin(π/x),x,∞) is π also with decimals, and ∏(1+1/k^2,k,1,300) a fraction with 1200 digits.
+		if let (CalculationMode::Approximate, Ok(r)) = (s.calculation, &direct) {
+			let mut exact = false;
+			visit(r, &mut |c| {
+				exact |= match c {
+					MathNode::Constant(c) => *c == Constant::Pi,
+					MathNode::Number(nspire_math::Number::Integer(v)) => v.bits() > 50,
+					_ => false,
+				}
+			});
+			if exact {
+				return self.decimals(r, s).or(direct);
+			}
+		}
+		let open = |r: &MathNode| {
+			[nspire_math::INTEGRAL, nspire_math::SUM, nspire_math::PRODUCT]
+				.iter()
+				.any(|c| mentions_call(r, c))
+		};
+		// The engine makes ∞/∞ of a fraction with more digits than a decimal can hold: Σ(1/k,k,1,1000)*1.
+		let lost = matches!(&direct, Ok(MathNode::Constant(Constant::Undef)));
+		let missing = s.calculation == CalculationMode::Approximate
+			&& (matches!(&direct, Err(e) if e.code() != 180) || matches!(&direct, Ok(r) if open(r)));
+		if !(missing || lost && (decimal || s.calculation == CalculationMode::Approximate)) {
+			return direct;
+		}
+		let mut auto = *s;
+		auto.calculation = CalculationMode::Auto;
+		let exact = fractions(n);
+		match self.symbolic(exact.as_ref().unwrap_or(n), &auto) {
+			Ok(r) if !open(&r) => self.decimals(&r, &auto).or(direct),
+			_ => direct,
+		}
 	}
 
 	/// Giac evaluation of a resolved expression.
@@ -1516,6 +1615,30 @@ impl GiacCas {
 				(variable.is_none(), variable, !fraction(t))
 			});
 			result = join_terms(terms).unwrap_or(result);
+		}
+		// expand divides each term by a number below the sum: x^2+3*x+9/4, not (4*x^2+12*x+9)/4.
+		if top.as_deref() == Some("expand")
+			&& let MathNode::Binary {
+				op: BinaryOp::Div,
+				lhs,
+				rhs,
+			} = &result
+			&& matches!(rhs.as_ref(), MathNode::Number(_))
+		{
+			let mut terms = Vec::new();
+			signed_terms(lhs, false, &mut terms);
+			let (signs, terms): (Vec<_>, Vec<_>) = terms.into_iter().unzip();
+			if terms.len() > 1 {
+				let divided = terms
+					.into_iter()
+					.map(|t| MathNode::binary(BinaryOp::Div, t, rhs.as_ref().clone()))
+					.collect();
+				if let MathNode::List(parts) = self.engine_answer(&MathNode::List(divided), s)?
+					&& parts.len() == signs.len()
+				{
+					result = join_terms(signs.into_iter().zip(parts).collect()).unwrap_or(result);
+				}
+			}
 		}
 		// expand lists partial fractions by variable (its own first, then by name), in each the fractions over a sum
 		// first, constants last: 1/(x-1)-1/x+1/(y-1)-1/y, (2*x)/(x^2-2)+x+1, -x^3-x^2-x-1/x-1.
@@ -3142,6 +3265,23 @@ impl GiacCas {
 
 impl Cas for GiacCas {
 	fn evaluate(&mut self, entry: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
+		// exact(0.333) is 333/1000 in Approximate mode too.
+		let mut auto = *settings;
+		auto.calculation = CalculationMode::Auto;
+		let asked = match entry {
+			MathNode::Binary {
+				op: BinaryOp::Convert,
+				rhs,
+				..
+			} => rhs,
+			entry => entry,
+		};
+		let exact = matches!(top_call(asked).as_deref(), Some("exact" | "approxfraction"));
+		let settings = if exact && settings.calculation == CalculationMode::Approximate {
+			&auto
+		} else {
+			settings
+		};
 		self.brk.clear();
 		self.inlined = 0;
 		self.texts = 0;
@@ -3155,17 +3295,19 @@ impl Cas for GiacCas {
 		let based = |n: &MathNode| matches!(n, MathNode::Number(nspire_math::Number::Based { .. }));
 		let keep =
 			based(&value) || matches!(&value, MathNode::List(items) if !items.is_empty() && items.iter().all(based));
+		// The 2 of x^2 stays whole in Approximate mode.
+		let written = |format: fn(&MathNode, &DisplaySettings) -> MathNode| {
+			if keep {
+				value.clone()
+			} else if settings.calculation == CalculationMode::Approximate {
+				solve::plain_powers(&format(&value, settings))
+			} else {
+				format(&value, settings)
+			}
+		};
 		Ok(Outcome {
-			display: if keep {
-				value.clone()
-			} else {
-				format_result(&value, settings)
-			},
-			full: if keep {
-				value.clone()
-			} else {
-				format_full(&value, settings)
-			},
+			display: written(format_result),
+			full: written(format_full),
 			value,
 			warnings: self.warnings.take(),
 		})
@@ -3778,7 +3920,7 @@ fn rebase_logs(n: &MathNode, b: &MathNode) -> MathNode {
 }
 
 /// Whether `n` is a polynomial in `x`: `x` appears only under `+ - *` and natural powers.
-fn is_polynomial(n: &MathNode, x: &str) -> bool {
+pub(crate) fn is_polynomial(n: &MathNode, x: &str) -> bool {
 	let mentions = |m: &MathNode| {
 		let mut found = false;
 		visit(m, &mut |c| {
@@ -4806,7 +4948,7 @@ fn walk_shapes(n: &MathNode, vars: &[(String, Definition)], lists: &mut bool, ma
 	}
 }
 
-fn contains_float(n: &MathNode) -> bool {
+pub(crate) fn contains_float(n: &MathNode) -> bool {
 	let mut found = false;
 	visit(n, &mut |c| {
 		found |= matches!(c, MathNode::Number(nspire_math::Number::Float(_)))

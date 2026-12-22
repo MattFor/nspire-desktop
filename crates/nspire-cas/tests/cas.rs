@@ -148,6 +148,9 @@ fn algebra_in_ti_forms() {
 			("solve(x^2=-4,x)", "false"),
 			("factor(x^2-5*x+6)", "(x-3)*(x-2)"),
 			("expand((x+2)^2)", "x^2+4*x+4"),
+			("expand((x+3/2)^2)", "x^2+3*x+9/4"),
+			("expand((x+1.5)^2)", "x^2+3.*x+2.25"),
+			("expand((a+b)/2)", "a/2+b/2"),
 			("d(x^4,x)", "4*x^3"),
 			("∫(2*x,x)", "x^2"),
 			("∫(x,x,0,2)", "2"),
@@ -1955,6 +1958,118 @@ fn equations_with_a_parameter_keep_their_conditions() {
 			("solve(abs(x)=a,x)", "x=−2 or x=2"),
 			("a:=-2", "−2"),
 			("solve(abs(x)=a,x)", "false"),
+		],
+	);
+}
+
+/// approx() has all its digits where large terms cancel.
+#[test]
+fn approx_keeps_its_digits() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("approx(∫(x^20*@e^(-x),x,0,1))", "0.01835"),
+			("approx(∫(x^15*sin(x),x,0,1))", "0.05044"),
+			("approx(∫(x^40,x,0,√(2)-1))", "4.93643E-18"),
+			("approx(∑((√(2)-1)^k,k,30,40))", "5.61001E-12"),
+			("approx(∑(1/k,k,1,1000))", "7.48547"),
+			("approx(solve(x^2-10^9*x+1=0,x))", "x=1.E-9 or x=1.E9"),
+			("approx(√(2)*x+x^3/3)", "0.333333*x^3+1.41421*x"),
+			("approx(∫(x^50*sin(x),x,0,1))", "0.01629"),
+			("approx(∫(x^120*@e^(-x),x,0,1))", "0.003065"),
+			// Roots far below and above 1 are not taken for 0 or for one another.
+			("factor(x^2+1.E-20)", "x^2+1.E-20"),
+			("factor(x^2-1.E-20)", "(x-1.E-10)*(x+1.E-10)"),
+			("factor(x^2-2.E-10*x+1.E-20)", "(x-1.E-10)^2"),
+			("factor(x^2-1000000000.*x+1)", "(x-1.E-9)*(x-1.E9)"),
+			("factor((x-1.1)^3*(x+2))", "(x+2.)*(x-1.1)^3"),
+			("polyRoots({1.,-2.E-10,1.E-20})", "{1.E-10,1.E-10}"),
+			("polyRoots({1,0,1.E-20})", "{}"),
+			("∫({1,2,3}*x,x,0,1)", "{1/2,1,3/2}"),
+			("∫({x,x^2}*2,x,0,1)", "{1,2/3}"),
+			("solve(x^2+100000000.*x+1=0,x)", "x=-1.E8 or x=-1.E-8"),
+			("zeros(x^2+100000000.*x+1,x)", "{-1.E8,-1.E-8}"),
+			("expand((x+1)*(x+1.E-20))", "x^2+x+1.E-20"),
+			("propFrac((x^2+1.E-20)/x)", "1.E-20/x+x"),
+			("comDenom(1/x+1.E-20/x^2)", "(x+1.E-20)/x^2"),
+			("comDenom(1.5/(x+1)+2/x)", "(3.5*x+2.)/(x^2+x)"),
+			("comDenom(1/(x+0.5)+1)", "(x+1.5)/(x+0.5)"),
+			("propFrac(2.5)", "2.+0.5"),
+			("propFrac((2.5*x^2+0.5*x+1)/(x+1))", "3./(x+1)+2.5*x-2."),
+			("polyRemainder(x^2+1.E-20,x)", "1.E-20"),
+			("taylor(1.E-20*sin(x),x,1)", "1.E-20*x"),
+			("taylor(sin(0.5*x),x,3)", "0.5*x-0.020833*x^3"),
+			("taylor(1/(x*(x-0.5)),x,3)", "taylor(1/(x*(x-0.5)),x,3,0)"),
+		],
+	);
+}
+
+/// A fraction of numbers with over 300 digits is divided before it becomes a decimal.
+#[test]
+fn long_fractions_have_a_decimal_value() {
+	if !giac() {
+		return;
+	}
+	let (mut cas, s) = (engine(), DisplaySettings::default());
+	show(&mut cas, &s, "h:=∑(1/k,k,1,1000)");
+	for (input, want) in [
+		("∑(1/k,k,1,1000)*1.", "7.48547"),
+		("approx(ln(10^(-400)))", "-921.034"),
+		("∫(h*x,x,0,1)*1.", "3.74274"),
+		("∫(h*x,x,0,1.)", "3.74274"),
+		("d(h*x^2,x)|x=1.", "14.9709"),
+		("nSolve(h*x=1,x)", "0.133592"),
+		("solve(h*x=1.,x)", "x=0.133592"),
+		// h is the variable of the sum, not its value.
+		("∑(h*1.,h,1,3)", "6."),
+		("1/0.", "undef"),
+		("{1/0.,1/3}", "{undef,1/3}"),
+	] {
+		session_step(&mut cas, &s, input, want);
+	}
+}
+
+/// Approximate mode gives the decimal value of the exact answer; whole exponents stay whole.
+#[test]
+fn approximate_mode_is_the_value_of_the_exact_answer() {
+	session(
+		&DisplaySettings {
+			calculation: CalculationMode::Approximate,
+			..DisplaySettings::default()
+		},
+		&[
+			("√(x^2)", "abs(x)"),
+			("√(x^2)|x=-3", "3."),
+			("(x^2)^(1/2)+x|x=-5", "0."),
+			("(x^4)^(1/4)|x=-2", "2."),
+			("d(√(x^2),x)|x=-2", "-1."),
+			("polyRemainder(x^3+1,x-2)", "9."),
+			("polyCoeffs(3*x^2-2*x+1,x)", "{3.,-2.,1.}"),
+			("∫(x^2,x)", "0.333333*x^3"),
+			("d(1/x,x)", "(-1.)/(x^2)"),
+			("expand((x+1.5)^2)", "x^2+3.*x+2.25"),
+			("factor(x^2-2.25)", "(x-1.5)*(x+1.5)"),
+			("limit(x*sin(π/x),x,∞)", "3.14159"),
+			("dominantTerm(@e^(-1/z),z)", "dominantTerm(@e^((-1.)/z),z,0.)"),
+			("tan⁻¹(tan(x))|x=1", "1."),
+			("sin⁻¹(sin(x))|x=3", "0.141593"),
+			("Σ(1/k^2,k,1,∞)", "1.64493"),
+			("Σ(1/k^2,k,1,1000)", "1.64393"),
+			("Σ(√(k),k,1,1000)", "21097.5"),
+			("∫(x^20*@e^(-x),x,0,1)", "0.01835"),
+			("∫(√(x^2),x,-1,1)", "1."),
+			("propFrac(7/3)", "2.+0.333333"),
+			("polyDegree(x^3+1,x)", "3."),
+			("exact(0.333)", "333/1000"),
+			("solve(x^2=2,x)", "x=-1.41421 or x=1.41421"),
+			("solve(x^2-10^9*x+1=0,x)", "x=1.E-9 or x=1.E9"),
+			("∏(1+1/k^2,k,1,300)", "3.66387"),
+			("∏(k/(k+1),k,1,1000)", "0.000999"),
+			("factor(x^3-1.5*x^2)", "x^2*(x-1.5)"),
+			("factor(x^2-2.25,y)", "x^2-2.25"),
+			("0.75▶approxFraction(0.00001)", "3/4"),
+			("factor(x^2+x/4+5)", "x^2+0.25*x+5."),
+			("factor(x^4-3)", "(x-1.31607)*(x+1.31607)*(x^2+1.73205)"),
 		],
 	);
 }

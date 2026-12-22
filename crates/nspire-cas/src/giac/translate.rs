@@ -70,6 +70,8 @@ pub(crate) struct Translator<'a> {
 	pub(crate) real_roots: bool,
 	/// Inside deSolve: `y'` is Giac's derivative. Elsewhere TI keeps `y'` as a name.
 	desolve: u32,
+	/// Inside an exponent or a bound of whole numbers: they stay exact in every mode.
+	whole: bool,
 }
 
 type Res = Result<String, CasError>;
@@ -84,6 +86,7 @@ impl<'a> Translator<'a> {
 			settings,
 			real_roots: false,
 			desolve: 0,
+			whole: false,
 		}
 	}
 
@@ -174,10 +177,41 @@ impl<'a> Translator<'a> {
 		Ok(format!("[{}]", rows.join(",")))
 	}
 
+	/// `n` with its whole numbers exact in every mode, when it has nothing else in it.
+	fn whole(&mut self, n: &MathNode) -> Res {
+		let before = self.whole;
+		self.whole = before || numbers_only(n);
+		let r = self.expr(n);
+		self.whole = before;
+		r
+	}
+
+	/// `n` with its decimals as fractions, for a Giac string: read in Approximate mode it would lose digits.
+	fn fractions(&self, n: &MathNode) -> Res {
+		let mut exact = *self.settings;
+		exact.calculation = CalculationMode::Exact;
+		Translator::new(&exact).expr(n)
+	}
+
+	/// The variable of `factor(p)` or `factor(p,x)` when p is a polynomial in one name with decimals.
+	fn decimal_polynomial(&self, args: &[MathNode]) -> Option<String> {
+		let p = args.first()?;
+		if self.settings.calculation != CalculationMode::Approximate && !crate::engine::contains_float(p) {
+			return None;
+		}
+		let mut names = crate::engine::free_names(p);
+		names.dedup();
+		let [x] = names.as_slice() else { return None };
+		let asked = args
+			.get(1)
+			.is_none_or(|v| matches!(v, MathNode::Symbol(v) if v.eq_ignore_ascii_case(x)));
+		(asked && crate::engine::is_polynomial(p, x)).then(|| self.symbol(x).ok())?
+	}
+
 	fn number(&self, n: &Number) -> String {
 		match n {
 			Number::Integer(v) | Number::Based { value: v, .. } => {
-				if self.settings.calculation == CalculationMode::Approximate {
+				if self.settings.calculation == CalculationMode::Approximate && !self.whole {
 					format!("{v}.0")
 				} else {
 					v.to_string()
@@ -263,7 +297,9 @@ impl<'a> Translator<'a> {
 		if op == Store || op == Assign {
 			return Err(CasError::ti(450));
 		}
-		let (l, r) = (self.expr(lhs)?, self.expr(rhs)?);
+		let l = self.expr(lhs)?;
+		// The 2 of x^2 stays whole in Approximate mode: √(x^2.) would be x, and x^3.+1. no polynomial.
+		let r = if op == Pow { self.whole(rhs) } else { self.expr(rhs) }?;
 		Ok(match op {
 			// TI's .+ and .- with a matrix and a scalar act on every element (Giac's + adds to the diagonal).
 			// (Giac's map would take whole rows, which it adds as polynomials.)
@@ -553,7 +589,13 @@ impl<'a> Translator<'a> {
 		}
 		let desolve = u32::from(lower == "desolve");
 		self.desolve += desolve;
-		let a = args.iter().map(|x| self.expr(x)).collect::<Result<Vec<String>, _>>();
+		// Between 1. and 1000. the engine makes one fraction of a product, which overflows.
+		let bounds = [SUM, "σ", "sumseq", PRODUCT, "π", "prodseq"].contains(&lower.as_str());
+		let a = args
+			.iter()
+			.enumerate()
+			.map(|(i, x)| if bounds && i > 1 { self.whole(x) } else { self.expr(x) })
+			.collect::<Result<Vec<String>, _>>();
 		self.desolve -= desolve;
 		let a = a?;
 		if let Some(internal) = name.strip_prefix(INTERNAL) {
@@ -591,6 +633,11 @@ impl<'a> Translator<'a> {
 				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
 			}
 			"factor" if matches!(args.first(), Some(MathNode::Number(_))) && n == 1 => format!("ifactor({})", a[0]),
+			// With decimals TI factors at the decimal roots; Giac's own answer to x^4-3. is wrong.
+			"factor" if self.decimal_polynomial(args).is_some() => {
+				let x = self.decimal_polynomial(args).unwrap_or_default();
+				format!("ff__(\"{}\",{x})", self.fractions(&args[0])?)
+			}
 			// Without a variable TI factors over the rationals: x^2-3 stays (collect does not bring in √3).
 			"factor" if n == 1 => format!("collect({})", a[0]),
 			// With a variable TI splits each factor at its real roots (oracle sessions R and W): a quadratic over
@@ -771,9 +818,14 @@ impl<'a> Translator<'a> {
 			"polygcd" => format!("gcd({all})"),
 			"polyroots" | "cpolyroots" => {
 				let complex = u8::from(lower == "cpolyroots");
+				let approximate = self.settings.calculation == CalculationMode::Approximate;
+				let (p, quote) = match args.first() {
+					Some(p) if approximate || crate::engine::contains_float(p) => (self.fractions(p)?, "\""),
+					_ => (arg(0)?, ""),
+				};
 				match n {
-					1 => format!("pr__(poly2symb({},x__),x__,{complex})", arg(0)?),
-					_ => format!("pr__({},{},{complex})", arg(0)?, arg(1)?),
+					1 => format!("pr__({quote}poly2symb({p},x__){quote},x__,{complex})"),
+					_ => format!("pr__({quote}{p}{quote},{},{complex})", arg(1)?),
 				}
 			}
 			"nsolve" => match (args.get(1), n) {
@@ -907,6 +959,10 @@ impl<'a> Translator<'a> {
 				3 => format!("diff({},{},{})", arg(0)?, arg(1)?, arg(2)?),
 				_ => return Err(CasError::ti(if n < 2 { 930 } else { 940 })),
 			},
+			// Giac gives a list of both when its exact integral has another value than its numeric one.
+			_ if (lower == INTEGRAL || lower == "integral") && n == 4 && !matches!(args[0], MathNode::List(_)) => {
+				format!("li__({},integrate({all}))", arg(0)?)
+			}
 			_ if lower == INTEGRAL || lower == "integral" => format!("integrate({all})"),
 			// A closed form in a symbolic bound comes factored: n*(n+1)*(2*n+1)/6.
 			_ if lower == SUM || lower == "σ" || lower == "sumseq" => {
@@ -1133,6 +1189,20 @@ fn exact_decimal(d: &Decimal) -> String {
 		format!("{}", &d.digits * BigUint::from(10u32).pow(d.exponent as u32))
 	} else {
 		format!("({}/{})", d.digits, BigUint::from(10u32).pow((-d.exponent) as u32))
+	}
+}
+
+/// Whole numbers and what +, −, · and / make of them.
+fn numbers_only(n: &MathNode) -> bool {
+	match n {
+		MathNode::Number(Number::Integer(_)) => true,
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => numbers_only(arg),
+		MathNode::Binary { op, lhs, rhs } => {
+			matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div)
+				&& numbers_only(lhs)
+				&& numbers_only(rhs)
+		}
+		_ => false,
 	}
 }
 
