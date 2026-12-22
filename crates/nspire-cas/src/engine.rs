@@ -1220,6 +1220,7 @@ impl GiacCas {
 		if string_for_variable(&n) {
 			return Err(CasError::ti(140));
 		}
+		argument_count(&n)?;
 		let n = match self.units(n, s)? {
 			ControlFlow::Break(answer) => return Ok(answer),
 			ControlFlow::Continue(n) => n,
@@ -6118,6 +6119,83 @@ fn has_logic(n: &MathNode) -> bool {
 		);
 	});
 	found
+}
+
+/// The least and the most arguments of TI's functions, from the syntax lines of the Catalog. Without the check some
+/// give a number for `sin(1,2)` or `limit(x^2,x)`.
+const ARGUMENTS: [(usize, usize, &str); 21] = [
+	(0, 0, "getlanginfo"),
+	(0, 1, "getkey getvarinfo rand"),
+	(
+		1,
+		1,
+		"abs angle approx ceiling char coldim colnorm conj cos cosh cot coth csc csch cumulativesum delvoid diag \
+		dim eigvc eigvl exp expr floor fpart getdenom getlockinfo getmode getnum gettype identity imag int ipart \
+		isprime isvoid ln mat▶list newlist norm ord real rowdim rownorm sec sech sign sin sinh string tan tanh \
+		tcollect texpand trace unitv √",
+	),
+	(
+		1,
+		2,
+		"approxrational cfactor comdenom cpolyroots det exact expand factor format left list▶mat log max mean \
+		median min polycoeffs polydegree polyroots propfrac ref right root rotate round rref setmode shift stdevpop \
+		stdevsamp varpop varsamp",
+	),
+	(1, 3, "invnorm normpdf product sum"),
+	(1, 4, "seqn"),
+	(1, 5, "submat"),
+	(1, usize::MAX, "count piecewise"),
+	(
+		2,
+		2,
+		"augment charpoly colaugment countif crossp dbd dbd_dmy dbd_mdy domain dotp eff exp▶list freqtable▶list \
+		frequency gcd geompdf intdiv invt invχ² lcm mod ncr newmat nom npr poisspdf polyeval polygcd p▶rx p▶ry randmat \
+		randpoly remain r▶pr r▶pθ tmpcnv tpdf warncodes δtmpcnv χ²pdf",
+	),
+	(
+		2,
+		3,
+		"avgrc binompdf centraldiff d dominantterm geomcdf instring irr libshortcut mid nderivative normalline \
+		poisscdf polyquotient polyremainder randbin randint randnorm randsamp simult sumif tangentline",
+	),
+	(2, 4, "binomcdf fmax fmin iffn nfmax nfmin normcdf nsolve when ∫"),
+	(2, 10, "bal"),
+	(
+		2,
+		usize::MAX,
+		"completesquare corrmat csolve czeros linsolve solve zeros",
+	),
+	(3, 3, "desolve fpdf invf mrow rowadd rowswap tcdf χ²cdf"),
+	(3, 4, "impdif invbinom invbinomn lim limit npv series taylor"),
+	(4, 4, "arclen fcdf interpolate mrowadd nint"),
+	(4, 5, "mirr seq"),
+	(4, 7, "seqgen tvmfv tvmi tvmn tvmpmt tvmpv"),
+	(4, 10, "amorttbl"),
+	(5, 5, "constructmat"),
+	(6, 7, "euler rk23"),
+];
+
+/// TI's error for a built-in function in `n` with too few or too many arguments.
+fn argument_count(n: &MathNode) -> Result<(), CasError> {
+	let mut wrong = None;
+	visit(n, &mut |c| {
+		let MathNode::Call { name, args } = c else { return };
+		let lower = name.to_lowercase();
+		let row = ARGUMENTS
+			.iter()
+			.find(|(.., names)| names.split_whitespace().any(|n| n == lower));
+		let (least, most) = match row {
+			_ if name == SUM || name == PRODUCT => (4, 4),
+			Some((least, most, _)) => (*least, *most),
+			None => return,
+		};
+		if args.len() < least {
+			wrong = Some(930);
+		} else if args.len() > most {
+			wrong = Some(940);
+		}
+	});
+	wrong.map_or(Ok(()), |code| Err(CasError::ti(code)))
 }
 
 /// A string or number where a command takes its variable (`solve(x=1,"a")`, `d(x^2,"a")`, `solve(x=1,2)`): TI's

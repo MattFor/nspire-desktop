@@ -126,7 +126,11 @@ const COMMANDS: &[&str] = &[
 /// The command whose name this is, compared without case (TI names are case-insensitive).
 pub(crate) fn command_name(name: &str) -> Option<&'static str> {
 	// TI stores FTest_2Samp with its own F (U+F021).
-	let name = name.replace('\u{F021}', "F");
+	let mut name = name.replace('\u{F021}', "F");
+	// TI's Catalog has these spellings too.
+	if name.get(..4).is_some_and(|c| c.eq_ignore_ascii_case("chi2")) {
+		name.replace_range(..4, "χ²");
+	}
 	COMMANDS.iter().copied().find(|c| c.eq_ignore_ascii_case(&name))
 }
 
