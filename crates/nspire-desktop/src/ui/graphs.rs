@@ -1157,6 +1157,15 @@ impl GraphsView {
 				})
 		});
 		v.show_entry(shown, false);
+		// What was typed before the page was left, without Enter.
+		let typed = tab.entry_texts.borrow_mut().remove(&pane);
+		if let Some((slot, text)) = typed.filter(|_| shown) {
+			if let Some(slot) = slot {
+				v.slot.set(slot);
+				v.show_current(false);
+			}
+			v.entry.set_text(&text);
+		}
 		v
 	}
 
@@ -3974,6 +3983,11 @@ impl GraphsView {
 			Ok(App::Graphs(g)) => g.entry_line,
 			_ => return,
 		};
+		if let Some(typed) = self.typed() {
+			tab.entry_texts.borrow_mut().insert(self.pane, typed);
+		} else {
+			tab.entry_texts.borrow_mut().remove(&self.pane);
+		}
 		let shown = self.entry_shown();
 		if stored != shown && !tab.doc.borrow_mut().set_entry_line_unrecorded(self.pane, shown) {
 			let edit = Edit::Graphs {
@@ -3982,6 +3996,26 @@ impl GraphsView {
 			};
 			tab.apply_from(edit, Some(self.pane));
 		}
+	}
+
+	/// The text of a function in the entry line that Enter has not taken.
+	fn typed(&self) -> Option<(Option<u32>, String)> {
+		if self.kind.get() != EntryKind::Function || !self.entry_shown() {
+			return None;
+		}
+		let name = format!("f{}", self.slot.get());
+		let curves = self.curves.borrow();
+		let has = match curves.iter().find(|c| c.name.eq_ignore_ascii_case(&name)) {
+			Some(c) => nspire_math::to_linear(&c.body),
+			None => self
+				.variable(&name)
+				.filter(is_of_x)
+				.map(|v| v.value)
+				.unwrap_or_default(),
+		};
+		let text = self.entry.text();
+		let slot = (!self.fresh.get()).then(|| self.slot.get());
+		(!text.trim().is_empty() && text != has).then_some((slot, text))
 	}
 
 	/// Whether the entry line shows.

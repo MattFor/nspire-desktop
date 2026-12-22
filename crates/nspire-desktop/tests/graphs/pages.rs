@@ -78,6 +78,27 @@ pub fn editor_graphs_pages(c: &Ctx) -> Result<(), String> {
 	c.wait("no line for a number", || {
 		v.prompt.label() == "f3(x)=" && v.entry.text() == "x-5"
 	})?;
+	// A function without Enter stays on its line, on another page and on a new one.
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	v.entry.set_text("x-6");
+	let line = || {
+		t.graphs_view()
+			.map(|v| (v.prompt.label().to_string(), v.entry.text().to_string()))
+	};
+	let same = |prompt: &str, text: &str| line().is_some_and(|l| l.0 == prompt && l.1 == text);
+	t.go_to(pane(0).page_id());
+	c.wait("the first page's line", || !same("f3(x)=", "x-6"))?;
+	t.go_to(pane(1).page_id());
+	c.wait("the text again", || same("f3(x)=", "x-6"))
+		.map_err(|e| format!("{e}: {:?}", line()))?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	v.show_entry(true, true);
+	v.entry.set_text("x-7");
+	w.activate("insert-page");
+	c.wait("a new page", || t.graphs_view().is_none())?;
+	t.go_to(pane(1).page_id());
+	c.wait("the new text again", || same("f5(x)=", "x-7"))
+		.map_err(|e| format!("{e}: {:?}", line()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

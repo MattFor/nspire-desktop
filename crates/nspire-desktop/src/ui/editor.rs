@@ -230,6 +230,8 @@ pub struct TabInner {
 	pub(super) sets: Cell<u64>,
 	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
 	pub(super) entry_lines: RefCell<HashMap<PaneId, bool>>,
+	/// Functions typed in a Graphs entry line without Enter, with the number of one that is drawn already.
+	pub(super) entry_texts: RefCell<HashMap<PaneId, (Option<u32>, String)>>,
 	/// Where Go Back leads from a Program Editor: by problem and lowercase program name.
 	pub(super) program_back: RefCell<HashMap<(usize, String), super::progactions::From>>,
 	/// The cases (rows of its lists) selected on the Data & Statistics pages of a problem, view state too.
@@ -429,6 +431,7 @@ impl DocTab {
 			rounds: Cell::default(),
 			sets: Cell::default(),
 			entry_lines: RefCell::default(),
+			entry_texts: RefCell::default(),
 			program_back: RefCell::default(),
 			cases: RefCell::default(),
 			python: python::PythonState::default(),
@@ -1326,6 +1329,7 @@ impl DocTab {
 			// Pane ids may now name other panes.
 			if matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_)) {
 				self.entry_lines.borrow_mut().clear();
+				self.entry_texts.borrow_mut().clear();
 				self.runs.borrow_mut().iter_mut().for_each(|r| r.follow(self));
 			}
 			match c {
@@ -1841,9 +1845,23 @@ impl DocTab {
 			problem: p.problem,
 			page: p.page + 1,
 		};
-		if self.apply(Edit::AddPage { at, app: None }) {
+		self.add_page(at, None);
+	}
+
+	/// Adds page `at` and shows it. What was typed on the other pages stays with them.
+	fn add_page(&self, at: PageId, app: Option<NewApp>) {
+		let texts = self.entry_texts.take();
+		let added = self.apply(Edit::AddPage { at, app });
+		if added {
 			self.go_to(at);
 		}
+		let moved = texts.into_iter().map(|(mut pane, text)| {
+			if added && pane.problem == at.problem && pane.page >= at.page {
+				pane.page += 1;
+			}
+			(pane, text)
+		});
+		self.entry_texts.borrow_mut().extend(moved);
 	}
 
 	/// Put an application on the current page when it is empty, else on a new page after it.
@@ -1879,9 +1897,7 @@ impl DocTab {
 				problem: p.problem,
 				page: p.page + 1,
 			};
-			if self.apply(Edit::AddPage { at, app: Some(app) }) {
-				self.go_to(at);
-			}
+			self.add_page(at, Some(app));
 		}
 	}
 
