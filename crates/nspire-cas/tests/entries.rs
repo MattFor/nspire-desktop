@@ -1475,3 +1475,17 @@ fn systems_of_products_have_a_solution_for_each_factor() {
 		),
 	]);
 }
+
+#[test]
+fn integrals_of_slopes_with_max_and_of_unknown_functions() {
+	auto(&[
+		("∫(d(max(x,1),x),x,0,2)", "1"),
+		("∫(d(min(x,1),x),x,2,0)", "−1"),
+		("∫(x*d(max(x,1),x),x,0,2)", "3/2"),
+		("∫(d(max(x,x^2),x),x,0,2)", "4"),
+		("∫(d(max(sin(x),0),x),x,0,2*π)", "0"),
+		("∫(d(g(x),x),x,0,2)", "∫(d(g(x),x),x,0,2)"),
+		("∫(d(max(x,a),x),x,0,2)", "∫(d(max(x,a),x),x,0,2)"),
+		("2*∫(d(g(x),x),x,0,2)+1", "2*∫(d(g(x),x),x,0,2)+1"),
+	]);
+}

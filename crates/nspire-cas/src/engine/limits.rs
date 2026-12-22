@@ -566,8 +566,18 @@ impl GiacCas {
 }
 
 /// `d(max(x,1),x)|x=2` with when(x≥1,x,1): the engine puts the 2 in for the variable of a derivative that it cannot
-/// work out.
+/// work out, and has no value for ∫(d(max(x,1),x),x,0,2).
 pub(super) fn with_cases(n: &MathNode) -> MathNode {
+	fn slopes_in_integrals(n: &MathNode, inside: bool) -> MathNode {
+		if inside
+			&& let Some((_, x)) = derivative_of(n)
+			&& free_names(n).iter().all(|v| *v == name_key(x))
+		{
+			return in_cases(n);
+		}
+		let inside = inside || matches!(n, MathNode::Call { name, args } if is_integral(name) && args.len() == 4);
+		map_children(n, |c| Ok(slopes_in_integrals(c, inside))).unwrap_or_else(|_| n.clone())
+	}
 	fn in_cases(n: &MathNode) -> MathNode {
 		let n = map_children(n, |c| Ok(in_cases(c))).unwrap_or_else(|_| n.clone());
 		let MathNode::Call { name, args } = &n else { return n };
@@ -593,7 +603,7 @@ pub(super) fn with_cases(n: &MathNode) -> MathNode {
 			lhs,
 			rhs,
 		} if derivative_of(lhs).is_some() => MathNode::binary(BinaryOp::With, in_cases(lhs), rhs.as_ref().clone()),
-		_ => n.clone(),
+		n => slopes_in_integrals(n, false),
 	}
 }
 

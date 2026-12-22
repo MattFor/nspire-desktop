@@ -156,7 +156,9 @@ impl GiacCas {
 						(1..64).all(|k| !g.eval(lo + (hi - lo) * f64::from(k) / 64.0).is_nan())
 					});
 					if !real {
-						return Ok(n);
+						// The slope of a function that is not known: ∫(d(f(x),x),x,0,2).
+						let slope = |c: &MathNode| matches!(c, MathNode::Call { name, .. } if name.trim_end_matches(HELD) == nspire_math::DERIVATIVE);
+						return Ok(if holds(f, &slope) { held } else { n });
 					}
 					let value = self.expression(&MathNode::call("nInt", args.clone()), s);
 					return Ok(match value {

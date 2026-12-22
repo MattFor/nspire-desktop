@@ -2014,6 +2014,11 @@ impl GiacCas {
 	}
 
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let r = self.whole_answer(n, s)?;
+		Ok(self.between_ends(n, &r, s).unwrap_or(r))
+	}
+
+	fn whole_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		// The engine would read these as 0 or ∞, in the body of a function too.
 		if let Some(kept) = with_far_numbers(&self.with_definitions(n, calculus::DEPTH), s)? {
 			return Ok(kept);

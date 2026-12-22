@@ -63,6 +63,26 @@ impl GiacCas {
 		r
 	}
 
+	/// The exact value of ∫(d(f(x),x),x,a,b) with pieces in f, where `r` has it as a decimal: f(b)−f(a), if that is
+	/// the same number.
+	pub(super) fn between_ends(&mut self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let MathNode::Call { name, args } = n else { return None };
+		let [slope, MathNode::Symbol(x), a, b] = args.as_slice() else {
+			return None;
+		};
+		if name != nspire_math::INTEGRAL || !contains_float(r) || contains_float(n) {
+			return None;
+		}
+		let MathNode::Call { args: of, .. } = slope else {
+			return None;
+		};
+		let (f, _) = limits::derivative_of(slope).filter(|(_, v)| of.len() == 2 && name_key(v) == name_key(x))?;
+		let gap = MathNode::binary(BinaryOp::Sub, substitute(f, x, b), substitute(f, x, a));
+		let gap = self.expression(&gap, s).ok()?;
+		let (exact, decimal) = (solve::value_of(&gap, s)?, solve::value_of(r, s)?);
+		((exact - decimal).abs() < 1e-8 * (1.0 + exact.abs())).then_some(gap)
+	}
+
 	/// `f` worked out, its first `piecewise` and the pieces of that along `x`.
 	fn pieces(
 		&mut self,
