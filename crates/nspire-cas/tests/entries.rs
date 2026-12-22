@@ -715,6 +715,33 @@ fn inequalities_with_a_condition_on_a_letter() {
 }
 
 #[test]
+fn pieces_with_a_value_for_open_conditions() {
+	auto(&[
+		("d(when(x>2,x^2,3*x,0),x)", "piecewise(2*x,x>2,3,x<2)"),
+		("q(x):=when(x>2,x^2,3*x,0)", "Done"),
+		("d(q(x),x)|x=2", "undef"),
+		("p(x):=piecewise(x,x<0)", "Done"),
+		("∫(p(x),x,−1,1)", "undef"),
+		("∫(p(x),x,−1,0)", "−1/2"),
+	]);
+}
+
+#[test]
+fn small_forms_of_elements_bounds_and_units() {
+	auto(&[
+		("b[1/2]", "b[1/2]"),
+		("b[2.5]", "b[2.5]"),
+		("b[i+1]", "b[i+1]"),
+		("Σ(k,k,1,[2,3])", "[[3,6]]"),
+		("0*_m=0", "true"),
+		("0*_m=5*_s", "Error 345"),
+		("t:=2", "2"),
+		("expand((t+1)^2,t)", "9"),
+		("expand((y+1)^2,t)", "y^2+2*y+1"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

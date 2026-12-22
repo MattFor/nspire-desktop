@@ -53,6 +53,16 @@ impl GiacCas {
 			});
 			return Ok(MathNode::List(sums.collect::<Result<_, _>>()?));
 		}
+		// A matrix as a bound: one sum for each element.
+		for (i, bound) in [a, b].into_iter().enumerate() {
+			if let cells @ MathNode::Matrix(_) = self.recall(bound) {
+				return map_children(&cells, |cell| {
+					let mut args = args.clone();
+					args[2 + i] = cell.clone();
+					self.checked_sums(&MathNode::call(name, args), s)
+				});
+			}
+		}
 		let symbolic = |b: &MathNode| infinite(b).is_some() || !free_names(&self.recall(b)).is_empty();
 		if !symbolic(a) && !symbolic(b) {
 			let undefined = self.undefined_term(f, k, a, b, s);

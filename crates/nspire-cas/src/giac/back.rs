@@ -1189,13 +1189,19 @@ fn one_more(index: &Tree) -> Tree {
 		Tree::Op(o, terms) if o == "+" => terms.clone(),
 		t => vec![t.clone()],
 	};
-	let number = terms.iter().position(|t| matches!(t, Tree::Int(_)));
-	let more: BigInt = match number.map(|i| terms.remove(i)) {
-		Some(Tree::Int(v)) => v + 1,
-		_ => 1.into(),
+	let number = terms
+		.iter()
+		.position(|t| matches!(t, Tree::Int(_) | Tree::Rat(..) | Tree::Float(_)));
+	let more = match number.map(|i| terms.remove(i)) {
+		Some(Tree::Int(v)) => Tree::Int(v + 1),
+		Some(Tree::Rat(p, q)) => Tree::Rat(p + &q, q),
+		Some(Tree::Float(v)) => v
+			.parse::<f64>()
+			.map_or(Tree::Float(v), |v| Tree::Float(format!("{:?}", v + 1.0))),
+		_ => Tree::Int(1.into()),
 	};
-	if !more.is_zero() || terms.is_empty() {
-		terms.push(Tree::Int(more));
+	if terms.is_empty() || !matches!(&more, Tree::Int(v) if v.is_zero()) {
+		terms.push(more);
 	}
 	if terms.len() == 1 {
 		terms.remove(0)

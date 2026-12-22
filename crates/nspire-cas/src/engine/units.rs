@@ -721,7 +721,15 @@ impl GiacCas {
 		use Quantity::{List, One};
 		// A list of unlike units is worked out element by element.
 		let (a, b) = match (a, b) {
-			(One(a, da), One(b, db)) => {
+			(One(a, mut da), One(b, mut db)) => {
+				// 0*_m is 0.
+				if da != db && (is_relation(op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne)) {
+					for (value, dims) in [(&a, &mut da), (&b, &mut db)] {
+						if matches!(self.concrete(value, s), Ok(Value::Number(k)) if k.to_f64() == 0.0) {
+							*dims = Dims::new();
+						}
+					}
+				}
 				let v = |a, b| MathNode::binary(op, a, b);
 				return Ok(match op {
 					BinaryOp::Mul | BinaryOp::DotMul => One(v(a, b), product(&da, &db, 1.0)),

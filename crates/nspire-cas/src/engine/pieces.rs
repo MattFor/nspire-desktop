@@ -66,7 +66,13 @@ impl GiacCas {
 		x: &str,
 		s: &DisplaySettings,
 	) -> Result<Option<(MathNode, MathNode, Pieces)>, CasError> {
-		let f = self.expression(f, s)?;
+		let opened = self.with_definitions(f, calculus::DEPTH);
+		let undecided = |c: &MathNode| matches!(c, MathNode::Call { name, args } if name.eq_ignore_ascii_case("when") && args.len() == 4);
+		let f = if calculus::holds(&opened, &undecided) {
+			self.expression(&decided(&opened), s)?
+		} else {
+			self.expression(f, s)?
+		};
 		Ok(first_piecewise(&f).and_then(|node| Pieces::of(&node, x).map(|p| (f, node, p))))
 	}
 
@@ -199,7 +205,12 @@ impl GiacCas {
 		// One formula on both sides of a point is one stretch.
 		let (mut points, mut values) = (Vec::new(), Vec::new());
 		for (i, v) in pieces.values.into_iter().step_by(2).enumerate() {
-			let Some(v) = v else { return Ok(None) };
+			// A place without a value: undef between bounds.
+			let v = match v {
+				Some(v) => v,
+				None if bounds.is_empty() => return Ok(None),
+				None => MathNode::Constant(Constant::Undef),
+			};
 			if values.last() == Some(&v) {
 				continue;
 			}
@@ -225,6 +236,9 @@ impl GiacCas {
 				let end = points.get(i).filter(|p| p.0 < to);
 				if end.is_some_and(|p| p.0 <= from) {
 					continue;
+				}
+				if *v == MathNode::Constant(Constant::Undef) {
+					return Ok(Some(v.clone()));
 				}
 				let high = end.map_or(b, |p| &p.1).clone();
 				terms.push(integral(vec![part(v), MathNode::sym(x), low, high.clone()]));
@@ -304,6 +318,17 @@ impl GiacCas {
 			parts.push(c.clone());
 		}
 		Ok(Some(MathNode::call("piecewise", parts)))
+	}
+}
+
+/// `n` without the value of a `when` for a condition that stays open: along x every condition is true or false.
+fn decided(n: &MathNode) -> MathNode {
+	match map_children(n, |c| Ok(decided(c))).unwrap_or_else(|_| n.clone()) {
+		MathNode::Call { name, mut args } if name.eq_ignore_ascii_case("when") && args.len() == 4 => {
+			args.pop();
+			MathNode::Call { name, args }
+		}
+		n => n,
 	}
 }
 
