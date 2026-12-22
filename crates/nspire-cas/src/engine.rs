@@ -38,7 +38,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Definition code longer than this goes to the engine only when an evaluation needs it.
 const LONG_VALUE: usize = 64 * 1024;
 
-/// Nodes that [`GiacCas::opened`] puts into one entry at most.
+/// Nodes that [`GiacCas::opened`] puts into one entry at most; an answer of `solve` has some hundred.
 const OPENED_NODES: usize = 1000;
 
 /// TI-Nspire CAS semantics on top of a Giac child process. One instance per problem.
@@ -277,6 +277,9 @@ impl GiacCas {
 			}
 		}
 		let n = &self.opened(n);
+		if let Some(v) = self.unsolved_integral(n, s) {
+			return Ok(v);
+		}
 		let mut v = self.expression(n, s)?;
 		// Its answer is a table of names.
 		if mentions_call(n, "getVarInfo") {
@@ -332,8 +335,8 @@ impl GiacCas {
 		own
 	}
 
-	/// `n` with the stored values in that the engine would leave out: that of the x in `x=y`, and of a formula with the
-	/// variable of `seq` in it.
+	/// `n` with the stored values in that the engine would change or leave out: it takes `x=−2 or x=2` for false, gives the
+	/// variable of a stored integral or of `seq` its value, and does not look at the value of the x in `x=y`.
 	fn opened(&self, n: &MathNode) -> MathNode {
 		let mut n = n.clone();
 		// A document can hold definitions in a circle, or some that double each other's length.
@@ -351,9 +354,9 @@ impl GiacCas {
 				let Some(Definition::Value(value)) = self.find(name) else {
 					return None;
 				};
-				let opens = opens
-					.entry(name_key(name))
-					.or_insert_with(|| self.reaches(value, &counted));
+				let opens = opens.entry(name_key(name)).or_insert_with(|| {
+					self.reaches(value, &counted) || logic_equation(value) || !integral_variables(value).is_empty()
+				});
 				let put = (left || *opens).then(|| value.clone())?;
 				let mut nodes = 0;
 				visit(&put, &mut |_| nodes += 1);
@@ -372,6 +375,41 @@ impl GiacCas {
 			n = next;
 		}
 		n
+	}
+
+	/// The answer in which an integral stays: TI shows ∫(sin(t^t),t)+t as ∫(sin(t^t),t)+5 when t is 5.
+	fn unsolved_integral(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let held: Vec<(String, MathNode)> = integral_variables(n)
+			.into_iter()
+			.filter_map(|key| match self.find(&key) {
+				Some(Definition::Value(value)) => Some((key, value.clone())),
+				_ => None,
+			})
+			.collect();
+		if held.is_empty() {
+			return None;
+		}
+		let beside = |n: &MathNode| {
+			replaced_names(n, &mut |c, _| match c {
+				MathNode::Symbol(v) => held
+					.iter()
+					.find(|(k, _)| *k == name_key(v))
+					.map(|(_, value)| value.clone()),
+				c => indefinite(c).map(|_| c.clone()),
+			})
+		};
+		let old: Vec<_> = held.iter().map(|(k, _)| (k, self.swap(k, None, s))).collect();
+		let mut answer = self.expression(&beside(n), s).ok();
+		// ∫(x^2,x) beside it has an answer in x.
+		if let Some(put) = answer.as_ref().map(beside)
+			&& Some(&put) != answer.as_ref()
+		{
+			answer = self.expression(&put, s).ok();
+		}
+		for (k, old) in old {
+			self.swap(k, old, s);
+		}
+		answer.filter(|v| !integral_variables(v).is_empty())
 	}
 
 	/// Whether the stored formula `n` has one of `names`, also in the formulas of its names.
@@ -3770,6 +3808,26 @@ fn counted_variables(n: &MathNode) -> Vec<String> {
 /// Whether `value` has the name `v`.
 fn itself(v: &str, value: &MathNode) -> bool {
 	free_names(value).contains(&v.to_lowercase())
+}
+
+/// The variable of the indefinite integral `n`.
+fn indefinite(n: &MathNode) -> Option<&str> {
+	match n {
+		MathNode::Call { name, args } if name == nspire_math::INTEGRAL => match args.as_slice() {
+			[_, MathNode::Symbol(v)] => Some(v),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+/// The variables of the indefinite integrals in `n`.
+fn integral_variables(n: &MathNode) -> Vec<String> {
+	let mut found = Vec::new();
+	visit(n, &mut |c| found.extend(indefinite(c).map(name_key)));
+	found.sort_unstable();
+	found.dedup();
+	found
 }
 
 /// `n` with another node for each name and each call that `other` knows, except where a command needs the name.

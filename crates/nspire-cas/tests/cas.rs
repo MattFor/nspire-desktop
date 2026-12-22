@@ -1622,6 +1622,55 @@ fn a_document_may_hold_a_formula_after_its_names() {
 }
 
 #[test]
+fn a_stored_answer_is_not_changed_by_asking_for_it() {
+	// TI 6.3's answers, in this order in one problem.
+	session(
+		&DisplaySettings::default(),
+		&[
+			("sol:=solve(x^2=4,x)", "x=-2 or x=2"),
+			("sol", "x=-2 or x=2"),
+			("x:=3", "3"),
+			("sol", "false"),
+			("DelVar x", "Done"),
+			("sol", "x=-2 or x=2"),
+			("sol|x=2", "true"),
+			("getType(sol)", "\"EXPR\""),
+			("getLockInfo(sol)", "0"),
+			("sol|sol=5", "5"),
+			("string(sol)", "\"x=−2 or x=2\""),
+			("x^2|e0", "Error: Invalid constraint"),
+			("e0:=x=5", "x=5"),
+			("solve(e0,x)", "x=5"),
+			("x^2|e0", "25"),
+			("DelVar e0", "Done"),
+			("e1:=y=2*x+1", "y=2*x+1"),
+			("x:=4", "4"),
+			("e1", "y=9"),
+			("solve(e1,y)", "y=9"),
+			("DelVar x", "Done"),
+			("solve(e1,x)", "x=(y-1)/2"),
+			("b1:=x=1 and y=2", "x=1 and y=2"),
+			("x+y|b1", "3"),
+			("x:=1", "1"),
+			("b1", "y=2"),
+			("DelVar x", "Done"),
+			("b1", "x=1 and y=2"),
+			("c:=∫(@e^(-x^2)*sin(x^3),x)", "∫(@e^(-x^2)*sin(x^3),x)"),
+			("x:=2", "2"),
+			("c", "∫(@e^(-x^2)*sin(x^3),x)"),
+			("c+1", "∫(@e^(-x^2)*sin(x^3),x)+1"),
+			("c+x", "∫(@e^(-x^2)*sin(x^3),x)+2"),
+			("∫(@e^(-x^2)*sin(x^3),x)", "∫(@e^(-x^2)*sin(x^3),x)"),
+			("∫(x^2,x)", "8/3"),
+			("DelVar x", "Done"),
+			("c", "∫(@e^(-x^2)*sin(x^3),x)"),
+			("x:=3", "3"),
+			("∫(x^2,x)", "9"),
+		],
+	);
+}
+
+#[test]
 fn conditions_count_in_place_of_stored_values() {
 	// TI 6.3's answers, in this order in one problem.
 	session(

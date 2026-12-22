@@ -3099,7 +3099,8 @@ the first counts, `x^2|x=a and x=b` is `a^2`; `x=5 and x=6` is error 200, and so
 and one on what `solve` is to find. `x=y|x=5` is `5=y`.
 
 **Stored expressions [TI].** After `a:=b+1` and `b:=4`, `a` is 5, also in lists, matrices and functions. A store works out its value
-first: `c:=a` keeps 5 when b changes. A value that names its own target is error 190 (`a:=a+1` with a undefined).
+first: `c:=a` keeps 5 when b changes. A value that names its own target is error 190 (`a:=a+1` with a undefined). A stored answer
+`s:=solve(x^2=4,x)` is false while x is 3, and the answer again after `DelVar x`. An integral that stays keeps its variable.
 
 ### 12.21 Geometry
 
