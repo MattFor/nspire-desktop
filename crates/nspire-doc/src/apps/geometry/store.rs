@@ -272,9 +272,11 @@ pub(crate) fn is_behind(w: &Element, ns: &Ns, var: &Variable) -> bool {
 	let page = read(w, ns);
 	let Some(o) = linked(&page, var) else { return false };
 	let value = value_of(var);
-	if o.constructor == "num_" {
+	let texts = page.shown_by(o.id);
+	// A point's typed coordinate has no text.
+	if o.constructor == "num_" && !texts.is_empty() {
 		let text = value.map(|v| typed_text(o, var, v));
-		return page.shown_by(o.id).iter().any(|t| t.text != text);
+		return texts.iter().any(|t| t.text != text);
 	}
 	!o.value.zip(value).is_some_and(|(a, b)| shows(a, b))
 }
