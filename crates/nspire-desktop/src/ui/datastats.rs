@@ -861,6 +861,18 @@ impl DataStatsView {
 			if !same {
 				s.trace = None;
 			}
+			// The Document Tools were filled when the edit landed, from the page before it.
+			let kinds = |columns: &[Column]| columns.iter().map(Column::is_numeric).collect::<Vec<_>>();
+			if s.page.is_some() && (s.page != page || kinds(&s.columns) != kinds(&columns)) {
+				let weak = self.tab.clone();
+				glib::idle_add_local_once(move || {
+					if let Some(tab) = weak.upgrade()
+						&& let Some(w) = tab.window()
+					{
+						w.document_edited(&tab, false);
+					}
+				});
+			}
 			s.page = page;
 			s.columns = columns;
 			s.curve = curve;
@@ -1366,7 +1378,7 @@ impl DataStatsView {
 		if let Some(p) = open {
 			p.popdown();
 			if p.parent().is_some() {
-				p.unparent();
+				super::take_off(&p);
 			}
 		}
 	}
@@ -2232,6 +2244,12 @@ impl DataStatsView {
 			let (shown, variable) = match out {
 				Ok(r) => r,
 				Err(msg) => {
+					// The entry stays for a correction.
+					if let Some(v) = view.upgrade().map(DataStatsView) {
+						v.open_entry(function);
+						v.entry.set_text(&text);
+						v.entry.set_position(-1);
+					}
 					if let Some(w) = tab.window() {
 						super::dialogs::show_error(w.win.upcast_ref(), msg);
 					}

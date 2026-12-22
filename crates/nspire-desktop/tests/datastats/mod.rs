@@ -537,6 +537,14 @@ pub fn editor_datastats_plotted(c: &Ctx) -> Result<(), String> {
 	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
 	menu("plot-function")?;
 	c.wait("function entry", || v.entry_prompt().as_deref() == Some("f1(x) :="))?;
+	// A wrong entry stays for a correction.
+	v.entry.set_text("2x+");
+	v.entry.emit_activate();
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("Syntax error") && !said.contains("byte"), || said.clone())?;
+	c.wait("the entry stays", || {
+		v.entry_prompt().as_deref() == Some("f1(x) :=") && v.entry.text() == "2x+"
+	})?;
 	v.entry.set_text("x+1");
 	v.entry.emit_activate();
 	c.wait("function plotted", || plotted().len() == 2)?;

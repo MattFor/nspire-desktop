@@ -363,9 +363,14 @@ pub enum Drawn {
 	Function(CompiledFunction),
 }
 
+/// `text` read as math, or what is wrong with it in TI's words: `Syntax error`, `Missing )`.
+fn typed(text: &str) -> Result<MathNode, String> {
+	nspire_math::parse(text).map_err(|e| e.message.split(": ").next().unwrap_or_default().to_owned())
+}
+
 /// Plot Value: `text` evaluated as a number, as TI stores it in the problem (`3.`), and as its label shows it.
 pub fn value_of(cas: &mut impl Cas, text: &str, settings: &DisplaySettings) -> Result<(MathNode, String), String> {
-	let entry = nspire_math::parse(text).map_err(|e| e.to_string())?;
+	let entry = typed(text)?;
 	let approx = DisplaySettings {
 		calculation: nspire_math::format::CalculationMode::Approximate,
 		..*settings
@@ -383,7 +388,7 @@ pub fn value_of(cas: &mut impl Cas, text: &str, settings: &DisplaySettings) -> R
 
 /// Plot Function: `text` as the body of a function of x, as TI stores it (`x+1`).
 pub fn function_body(text: &str) -> Result<String, String> {
-	let body = nspire_math::parse(text).map_err(|e| e.to_string())?;
+	let body = typed(text)?;
 	Ok(nspire_math::to_linear(&body))
 }
 
@@ -2983,6 +2988,12 @@ mod tests {
 		assert_eq!(list("{1,nothere,3}"), [Item::Num(1.0), Item::Void, Item::Num(3.0)]);
 		assert_eq!(items("{nothere}"), None);
 		assert!(number("√(4)/3").is_some_and(|v| (v - 2.0 / 3.0).abs() < 1e-9));
+	}
+
+	#[test]
+	fn a_wrong_entry_is_named_in_tis_words() {
+		assert_eq!(function_body("2x+"), Err("Syntax error".to_owned()));
+		assert_eq!(function_body("abs(x"), Err("Missing )".to_owned()));
 	}
 
 	/// Two lists with 2500 different names have 6.25 million pairs: only those with a case are drawn.

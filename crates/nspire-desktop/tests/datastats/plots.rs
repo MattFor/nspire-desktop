@@ -25,6 +25,8 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_context_menu", editor_datastats_context_menu),
 	("editor_datastats_vertical_line", editor_datastats_vertical_line),
 	("editor_datastats_vertical_list", editor_datastats_vertical_list),
+	("editor_datastats_many_labels", editor_datastats_many_labels),
+	("editor_datastats_tools", editor_datastats_tools),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -893,5 +895,75 @@ pub fn editor_datastats_cell_formulas(c: &Ctx) -> Result<(), String> {
 	check((0..5).filter(|&i| i != 2).all(|i| now[i] == before[i]), || {
 		format!("{before:?} {now:?}")
 	})?;
+	p.close()
+}
+
+/// Show All Labels on 200 names split by 200 names: only bars with room get one, and the window goes on.
+pub fn editor_datastats_many_labels(c: &Ctx) -> Result<(), String> {
+	let names = |stem: &str, n: usize| {
+		let all: Vec<String> = (0..200).map(|i| format!("\"{stem}{}\"", i % n)).collect();
+		format!("{{{}}}", all.join(","))
+	};
+	let lists = [
+		("many", names("m", 200)),
+		("parts", names("p", 200)),
+		("few", names("f", 5)),
+	];
+	let lists: Vec<(&str, &str)> = lists.iter().map(|(n, v)| (*n, v.as_str())).collect();
+	let labels = |p: &Page| p.view().map_or(0, |v| v.turned().len());
+	for (x, by, least) in [("many", "parts", 0), ("few", "few", 5)] {
+		let p = Page::new(c, &lists, Some(x), None)?;
+		p.menu("bar-chart")?;
+		c.wait("a bar chart", || kind_of(&p) == Some(PlotKind::BarChart))?;
+		p.menu("split")?;
+		c.wait("the lists", || p.view().is_ok_and(|v| v.picking()))?;
+		p.view()?.choose(by);
+		c.wait("split bars", || p.page().is_ok_and(|d| d.split.as_deref() == Some(by)))?;
+		let before = nspire_test::CpuInstant::now();
+		p.menu("all-labels")?;
+		c.wait("all labels", || p.plot().all_labels)?;
+		c.h.pump(200);
+		let took = before.elapsed();
+		check(took.as_secs() < 3, || format!("{x} by {by}: {took:?}"))?;
+		check((least..=100).contains(&labels(&p)), || {
+			format!("{x} by {by}: {}", labels(&p))
+		})?;
+		p.close()?;
+	}
+	Ok(())
+}
+
+/// The rows of the Document Tools follow the first list on an axis at once, and its removal.
+pub fn editor_datastats_tools(c: &Ctx) -> Result<(), String> {
+	fn row(w: &gtk::Widget, label: &str) -> Option<gtk::Widget> {
+		let own = w.downcast_ref::<gtk::Button>().and_then(gtk::prelude::ButtonExt::child);
+		if own.is_some_and(|l| {
+			l.downcast_ref::<gtk::Label>()
+				.is_some_and(|l| l.text().ends_with(label))
+		}) {
+			return Some(w.clone());
+		}
+		let mut child = w.first_child();
+		while let Some(c) = child {
+			if let Some(found) = row(&c, label) {
+				return Some(found);
+			}
+			child = c.next_sibling();
+		}
+		None
+	}
+	const ITEMS: [&str; 3] = ["Window Settings...", "Force Categorical X", "Box Plot"];
+	let p = Page::new(c, &[("a1", "{1,2,2,3,10}")], None, None)?;
+	let on = || ITEMS.map(|i| row(c.w.win.upcast_ref(), i).is_some_and(|r| r.is_sensitive()));
+	check(on() == [false; 3], || format!("{:?}", on()))?;
+	p.menu("add-x")?;
+	c.wait("the lists", || p.view().is_ok_and(|v| v.picking()))?;
+	p.view()?.choose("a1");
+	c.wait("the tools", || on() == [true; 3])
+		.map_err(|e| format!("{e}: {:?}", on()))?;
+	c.h.shot("datastats-tools.png")?;
+	p.menu("remove-x")?;
+	c.wait("no tools", || on() == [false; 3])
+		.map_err(|e| format!("{e}: {:?}", on()))?;
 	p.close()
 }
