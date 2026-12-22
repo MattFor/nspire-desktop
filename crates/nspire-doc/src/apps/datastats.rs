@@ -2042,6 +2042,7 @@ fn plot_of<'a>(w: &'a mut Element, ns: &Ns) -> Option<&'a mut Element> {
 /// Plots lists on the page, as [`DataStatsEdit::Plot`].
 fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	check(&spec)?;
+	let old = read(w, ns);
 	editor_states(w, ns, spec.kind);
 	let root = need(w, ns, "DG_WIDGET")?;
 	// The data source keeps every list the page has used.
@@ -2135,17 +2136,25 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 			put(plot, ns, "MaxWorldY", &v[1], &["MinWorldY"]);
 		}
 	}
-	for old in [
-		"WhiskerType",
-		"Histogram",
-		"PlotElement",
-		"PlotLine",
-		"LineBetweenPoints",
-		"allLabelsShowing",
-	] {
+	for old in ["WhiskerType", "Histogram", "LineBetweenPoints", "allLabelsShowing"] {
 		remove(plot, ns, old);
 	}
-	put(plot, ns, "ShowMoveableLine", "0", &["ShowLeastSquareLine"]);
+	// Another plot of the same list keeps the vertical lines and the values on its axis **[TI]**.
+	let same = |old: &Option<String>, new: &Option<AxisVar>| match (old, new) {
+		(Some(a), Some(b)) => crate::sym::same_name(a, &b.name),
+		(a, b) => a.is_none() && b.is_none(),
+	};
+	let same = same(&old.x, &spec.x) && same(&old.y, &spec.y) && !categorical && !kind.two_lists();
+	let stays =
+		|e: &Element| e.attr("type").as_deref() == Some("UnivarX") || e.attr("ElementType").as_deref() == Some("value");
+	plot.children.retain(|c| {
+		c.as_element().is_none_or(|e| {
+			let drawn = ns.is(e, "PlotLine") || ns.is(e, "PlotElement");
+			!drawn || same && stays(e)
+		})
+	});
+	let lines = if ns.child(plot, "PlotLine").is_some() { "1" } else { "0" };
+	put(plot, ns, "ShowMoveableLine", lines, &["ShowLeastSquareLine"]);
 	// Bar and pie charts show category labels only on demand (Plot Properties > Show All Labels).
 	let labels = matches!(kind, PlotKind::BarChart | PlotKind::PieChart);
 	if labels {
@@ -2162,7 +2171,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 			plot,
 			ns,
 			ns.text_element("LineBetweenPoints", lines),
-			&["ShowMoveableLine"],
+			&["ShowMoveableLine", "PlotLine", "PlotElement"],
 		);
 	}
 	let extra = match kind {
@@ -2172,7 +2181,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		_ => None,
 	};
 	if let Some(e) = extra {
-		insert(plot, ns, e, &["ShowMoveableLine"]);
+		insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]);
 	}
 	let inst = need(plot, ns, "PlotInstance")?;
 	inst.set_attr("type", &kind.galileo().to_string());
@@ -2414,6 +2423,84 @@ mod tests {
 		assert_eq!(page.x.as_deref(), Some("num2"));
 		assert_eq!(page.range(true), Some([0.4, 7.599_999_999_999_999]));
 		assert_eq!(read(&widget(ti(11)), &ns).caption(), Some("zcat"));
+	}
+
+	/// TI, session 8: a vertical line and a plotted value stay through dot plot, box plot, histogram and back.
+	#[test]
+	fn another_plot_of_one_list_keeps_its_lines_and_values() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let mut w = widget(include_str!("../../tests/datastats/ti-12.xml"));
+		let line = Movable {
+			name: "m1".into(),
+			m: 5.5,
+			vertical: true,
+			..Movable::default()
+		};
+		let value = Plotted {
+			name: "v1".into(),
+			expression: "4".into(),
+			shown: "4.".into(),
+			function: false,
+		};
+		apply(&mut w, &ns, DataStatsEdit::MovableLine(line.clone())).expect("line");
+		apply(&mut w, &ns, DataStatsEdit::Plotted(value.clone())).expect("value");
+		let dot = dg_widget(&w);
+		let plot = |kind, x: &str, bins, normal| PlotSpec {
+			x: num(x),
+			y: None,
+			kind,
+			x_range: Some([0.4, 7.599_999_999_999_999]),
+			y_range: None,
+			bins,
+			normal,
+		};
+		for (spec, order) in [
+			(plot(PlotKind::Box, "num2", None, None), "WhiskerType"),
+			(
+				plot(PlotKind::Histogram, "num2", Some([1.0, 1.0, 0.0]), None),
+				"Histogram>",
+			),
+			(
+				plot(PlotKind::NormalProbability, "num2", None, Some([4.0, 2.0])),
+				"QuantileFunction",
+			),
+		] {
+			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
+			let page = read(&w, &ns);
+			assert_eq!(
+				(&page.plots[0].movables[..], &page.plots[0].plotted[..]),
+				(&[line.clone()][..], &[value.clone()][..])
+			);
+			// TI's order: the lines, the values, then what belongs to the plot type.
+			let xml = dg_widget(&w);
+			let at = [
+				"<dg:ShowMoveableLine>1<",
+				"<dg:PlotLine ",
+				"ElementType=\"value\"",
+				order,
+				"<dg:PlotInstance",
+			];
+			let at = at.map(|t| xml.find(t).unwrap_or_else(|| panic!("{t}: {xml}")));
+			assert!(at.is_sorted(), "{order}: {at:?}");
+		}
+		apply(
+			&mut w,
+			&ns,
+			DataStatsEdit::Plot(plot(PlotKind::Dot, "num2", None, None)),
+		)
+		.expect("applies");
+		let plot_of =
+			|xml: &str| xml[xml.find("<dg:FreqType").expect("plot")..xml.find("</dg:DG_PLOT").expect("end")].to_owned();
+		assert_eq!(plot_of(&dg_widget(&w)), plot_of(&dot));
+		// Another list has other values: its plot starts empty.
+		apply(
+			&mut w,
+			&ns,
+			DataStatsEdit::Plot(plot(PlotKind::Dot, "num3", None, None)),
+		)
+		.expect("applies");
+		let page = read(&w, &ns);
+		assert!(page.plots[0].movables.is_empty() && page.plots[0].plotted.is_empty());
 	}
 
 	/// Run 6's page 1.3 holds a movable line, a plotted value, a plotted function and a residual plot: X-Y Line Plot

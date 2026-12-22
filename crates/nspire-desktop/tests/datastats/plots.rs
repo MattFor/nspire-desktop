@@ -703,7 +703,7 @@ pub fn editor_datastats_settings(c: &Ctx) -> Result<(), String> {
 
 /// Add Movable Line on a plot of one list stands at a value, which is the number `m1`; a drag moves it sideways.
 pub fn editor_datastats_vertical_line(c: &Ctx) -> Result<(), String> {
-	let p = Page::new(c, &[("a1", "{1,2,2,3,10}")], Some("a1"), None)?;
+	let p = Page::new(c, &[("a1", "{1,2,2,3,10}"), ("b1", "{2,4,6,8,15}")], Some("a1"), None)?;
 	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
 	p.menu("movable-line")?;
 	let line = || p.page().ok()?.plots.first()?.movables.first().cloned();
@@ -730,14 +730,43 @@ pub fn editor_datastats_vertical_line(c: &Ctx) -> Result<(), String> {
 	check(number() == Some((VarKind::Number, moved.function())), || {
 		format!("{:?}", number())
 	})?;
-	for kind in ["box-plot", "histogram", "normal-probability"] {
+	// Another plot of the list keeps the line and the plotted value.
+	p.menu("plot-value")?;
+	p.view()?.entry.set_text("3");
+	p.view()?.entry.emit_activate();
+	c.wait("a value", || p.plot().plotted.len() == 1)?;
+	for (kind, is) in [
+		("box-plot", PlotKind::Box),
+		("histogram", PlotKind::Histogram),
+		("normal-probability", PlotKind::NormalProbability),
+		("dot-plot", PlotKind::Dot),
+	] {
 		p.menu(kind)?;
-		c.wait("another plot", || line().is_none())?;
-		p.menu("movable-line")?;
-		c.wait(kind, || line().is_some_and(|l| l.vertical))?;
-		let name = line().ok_or("line")?.name;
-		c.wait("drawn", || p.view().is_ok_and(|v| v.line_point(&name, 0.5).is_some()))?;
+		c.wait(kind, || kind_of(&p) == Some(is))?;
+		check(line() == Some(moved.clone()) && p.plot().plotted.len() == 1, || {
+			format!("{kind}: {:?}", p.plot())
+		})?;
+		c.wait("drawn", || {
+			p.view()
+				.is_ok_and(|v| v.line_point("m1", 0.5).is_some() && !v.plotted_labels().is_empty())
+		})?;
 		c.h.shot(&format!("datastats-vertical-line-{kind}.png"))?;
+	}
+	// A list on y makes another plot: the line of one list goes.
+	p.view()?.set_variable(false, Some("b1".into()));
+	c.wait("a scatter plot", || {
+		kind_of(&p) == Some(PlotKind::Scatter) && line().is_none()
+	})?;
+	p.menu("movable-line")?;
+	c.wait("a sloped line", || line().is_some_and(|l| !l.vertical))?;
+	p.menu("regression-0")?;
+	c.wait("a fit", || p.plot().regressions.len() == 1)?;
+	for (kind, is) in [("xy-line", PlotKind::XyLine), ("scatter", PlotKind::Scatter)] {
+		p.menu(kind)?;
+		c.wait(kind, || kind_of(&p) == Some(is))?;
+		check(line().is_some() && p.plot().regressions.len() == 1, || {
+			format!("{kind}: {:?}", p.plot())
+		})?;
 	}
 	p.close()
 }
