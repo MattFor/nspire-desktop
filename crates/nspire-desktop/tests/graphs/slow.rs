@@ -81,8 +81,7 @@ pub fn editor_graphs_slow(c: &Ctx) -> Result<(), String> {
 		w.open_computer_document(path);
 		c.wait("opened", || w.document_titles().len() == open + 1)?;
 		let t = tab(c)?;
-		c.wait("the page", || t.graphs_view().is_some_and(|v| v.is_sampling()))
-			.map_err(|e| format!("{what}: {e}"))?;
+		c.wait("the page", || t.graphs_view().is_some())?;
 		let v = t.graphs_view().ok_or("no Graphs view")?;
 		let mut longest = Duration::ZERO;
 		for _ in 0..3 {

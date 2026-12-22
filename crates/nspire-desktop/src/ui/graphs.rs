@@ -180,6 +180,9 @@ struct Relation {
 	/// `lhs − rhs` in x with y in its slot, once compiled, and the sampling thread's own; one with problem variables
 	/// comes from the CAS thread.
 	compiled: Option<(Formula, Arc<Mutex<Formula>>)>,
+	/// It reads no variable of the problem.
+	closed: bool,
+	angle: AngleMode,
 	drawn: Rc<Kept<Shape>>,
 	/// Its label `x²+y²=9` and the label's top left corner in graph units (`nspire_doc::apps::Relation::label`).
 	label: MathView,
@@ -187,8 +190,24 @@ struct Relation {
 }
 
 impl Relation {
-	/// `x^2+y^2=9` or `y>x^2`; `None` for anything else.
-	fn parse(r: &nspire_doc::apps::Relation, colour: Option<gdk::RGBA>, angle: AngleMode) -> Option<Relation> {
+	/// `x^2+y^2=9` or `y>x^2`; `None` for anything else. A long one takes time: the parts of `old`, the same relation
+	/// before a reload, are used again.
+	fn parse(
+		r: &nspire_doc::apps::Relation,
+		colour: Option<gdk::RGBA>,
+		angle: AngleMode,
+		old: Option<Relation>,
+	) -> Option<Relation> {
+		if let Some(o) = old.filter(|o| o.text == r.expr && o.colour == colour && o.angle == angle) {
+			return Some(Relation {
+				anchor: r.label,
+				weight: r.weight,
+				style: r.style,
+				visible: r.visible,
+				compiled: o.compiled.filter(|_| o.closed),
+				..o
+			});
+		}
 		let typed = nspire_math::parse(&r.expr).ok()?;
 		let (op, body) = nspire_doc::apps::relation_body(&typed)?;
 		let label = MathView::new(Some(&typed));
@@ -196,14 +215,17 @@ impl Relation {
 		if rgb != 0 {
 			label.add_css_class(&format!("graph-{rgb:06x}"));
 		}
+		let compiled = compile_relation(&body, &nspire_math::eval::NoEnvironment, angle);
 		Some(Relation {
+			closed: compiled.is_some(),
+			compiled,
+			angle,
 			label,
 			anchor: r.label,
 			name: r.name.clone(),
 			text: r.expr.clone(),
 			weight: r.weight,
 			style: r.style,
-			compiled: compile_relation(&body, &nspire_math::eval::NoEnvironment, angle),
 			drawn: Rc::default(),
 			body,
 			op,
@@ -1027,7 +1049,7 @@ impl GraphsView {
 		let kept = |name: &str, body: &MathNode| {
 			old.iter()
 				.find(|c| c.name == name && c.body == *body)
-				.map(|c| (c.compiled.clone(), c.drawn.clone()))
+				.map(|c| (c.compiled.clone(), c.drawn.clone(), Some((c.colour, c.label.clone()))))
 				.unwrap_or_default()
 		};
 		let curves: Vec<Curve> = graphs
@@ -1036,18 +1058,21 @@ impl GraphsView {
 			.filter_map(|f| {
 				let body = nspire_math::parse(&f.expr).ok()?;
 				let colour = colour_of(f.colour, dark);
-				let label = MathView::new(
-					nspire_math::parse(&format!("{}(x)={}", f.name, nspire_math::to_linear(&body)))
-						.ok()
-						.as_ref(),
+				let (compiled, drawn, label) = kept(&f.name, &body);
+				let label = label.filter(|l| l.0 == colour).map_or_else(
+					|| {
+						let text = format!("{}(x)={}", f.name, nspire_math::to_linear(&body));
+						let label = MathView::new(nspire_math::parse(&text).ok().as_ref());
+						let rgb = shown_colour(f.colour);
+						if rgb != 0 {
+							label.add_css_class(&format!("graph-{rgb:06x}"));
+						}
+						label
+					},
+					|l| l.1,
 				);
-				let rgb = shown_colour(f.colour);
-				if rgb != 0 {
-					label.add_css_class(&format!("graph-{rgb:06x}"));
-				}
 				label.set_visible(f.visible);
 				self.marks.put(&label, 0.0, 0.0);
-				let (compiled, drawn) = kept(&f.name, &body);
 				Some(Curve {
 					compiled,
 					drawn,
@@ -1169,7 +1194,7 @@ impl GraphsView {
 				}),
 			})
 			.collect();
-		let old = self.relations.take();
+		let mut old = self.relations.take();
 		for r in &old {
 			self.marks.remove(&r.label);
 		}
@@ -1178,13 +1203,9 @@ impl GraphsView {
 			.relations
 			.iter()
 			.take(SLOTS as usize)
-			.filter_map(|r| Relation::parse(r, colour_of(r.colour, dark), angle))
-			.map(|mut r| {
-				if let Some(o) = old.iter().find(|o| o.name == r.name && o.text == r.text) {
-					r.drawn = o.drawn.clone();
-					r.drawn.defined(true);
-				}
-				r
+			.filter_map(|r| {
+				let o = old.iter().position(|o| o.name == r.name).map(|i| old.swap_remove(i));
+				Relation::parse(r, colour_of(r.colour, dark), angle, o)
 			})
 			.collect();
 		for r in self.relations.borrow().iter() {

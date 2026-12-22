@@ -386,9 +386,10 @@ impl GraphsView {
 		});
 	}
 
-	/// Whether a thread still makes pictures.
+	/// Whether the page still waits for pictures of its view.
 	pub fn is_sampling(&self) -> bool {
-		self.sampling.borrow().is_some()
+		let missing = || self.area.is_mapped() && !self.to_sample(&self.viewport(), false).is_empty();
+		self.sampling.borrow().is_some() || missing()
 	}
 }
 

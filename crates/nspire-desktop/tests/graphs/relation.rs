@@ -68,7 +68,9 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 			visible: false,
 		},
 	});
-	c.wait("rel2 hidden", || relations() == [true, false])?;
+	c.wait("rel2 hidden", || {
+		relations() == [true, false] && view().is_some_and(|v| v.area.width() > 1)
+	})?;
 	// Hide/Show: a click on the circle hides it, a second shows it again.
 	let v = view().ok_or("no Graphs view")?;
 	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"hide-show".to_variant()))
