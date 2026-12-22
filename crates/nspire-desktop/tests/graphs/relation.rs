@@ -120,7 +120,7 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Down"])?;
 	c.wait("rel4", || v.prompt.label() == "rel4(x,y):")?;
-	v.entry.set_text("y=2");
+	v.entry.set_text("x>1 and y<2");
 	v.entry.set_position(-1);
 	c.h.xdotool(&["key", "Return"])?;
 	let names = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
@@ -128,6 +128,14 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 		_ => Vec::new(),
 	};
 	c.wait("rel4 defined", || names() == ["rel1", "rel2", "rel4"])?;
+	// Its line ends at y = 2: about 9 × 8.7 of 20 × 13.3.
+	let quarter = || view().and_then(|v| Some((v.relation_shapes().last()?.1, v.area.width() * v.area.height())));
+	c.wait("rel4 covers a part of the page", || {
+		quarter().is_some_and(|(cells, page)| (0.24..0.36).contains(&(4.0 * cells as f64 / f64::from(page))))
+	})
+	.map_err(|e| format!("{e}: {:?}", quarter()))?;
+	c.h.pump(100);
+	c.h.shot("graphs-relation-and.png")?;
 	// Backspace in an empty function entry starts an inequality.
 	let v = view().ok_or("no Graphs view")?;
 	menu("function")?;

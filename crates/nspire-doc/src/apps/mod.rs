@@ -39,7 +39,7 @@ pub use graphs::{
 	COLOURS, CURVE_RANGE, ConicMark, ConicPart, DiffEq, DiffEqSettings, Equation, Function, GraphObject, Graphs,
 	GraphsEdit, Interest, MAX_EQUATIONS, MAX_STARTS, Measure, MeasureKind, PageImage, ParamGraph, PointOfInterest,
 	Relation, SEQUENCE_RANGE, ScatterPlot, Sequence, Solution, Start, TraceStep, Window, coordinate_text, curve_names,
-	graph_settings, is_relation, palette_colour, point_text, shown_colour, ti_number,
+	graph_settings, is_relation, palette_colour, point_text, relation_body, shown_colour, ti_number,
 };
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_HEIGHT, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_HEIGHT, MAX_ROWS,

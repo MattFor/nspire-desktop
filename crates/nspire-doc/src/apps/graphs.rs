@@ -13,12 +13,14 @@ mod conic;
 mod diffeq;
 mod equation;
 mod image;
+mod relation;
 mod remove;
 mod sequence;
 pub use colour::{palette_colour, shown_colour};
 pub use conic::{ConicMark, ConicPart};
 pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
 pub use image::PageImage;
+pub use relation::relation_body;
 pub use sequence::{SEQUENCE_RANGE, Sequence};
 
 use super::functable::{field, follow_graphs, function_table, graphed};
@@ -1899,10 +1901,9 @@ fn add_curve_edit(
 	Ok(())
 }
 
-/// Whether `relation` is one TI graphs: `=`, `<`, `≤`, `>` or `≥` between expressions in x, y and what the problem's
-/// `variables` define.
+/// Whether `relation` is one TI graphs ([`relation_body`]) of expressions in x, y and what the problem's `variables`
+/// define.
 pub fn is_relation(relation: &MathNode, variables: &[Variable]) -> bool {
-	use nspire_math::BinaryOp::{Eq, Ge, Gt, Le, Lt, Sub};
 	use nspire_math::eval::{Environment, Num, UserFunction, Value};
 	struct Known<'a>(&'a [Variable]);
 	impl Known<'_> {
@@ -1924,21 +1925,9 @@ pub fn is_relation(relation: &MathNode, variables: &[Variable]) -> bool {
 			})
 		}
 	}
-	match relation {
-		MathNode::Binary {
-			op: Eq | Lt | Le | Gt | Ge,
-			lhs,
-			rhs,
-		} => {
-			let body = MathNode::Binary {
-				op: Sub,
-				lhs: lhs.clone(),
-				rhs: rhs.clone(),
-			};
-			nspire_math::eval::compile(&body, "x", &Known(variables), nspire_math::format::AngleMode::Radian).is_ok()
-		}
-		_ => false,
-	}
+	relation_body(relation).is_some_and(|(_, body)| {
+		nspire_math::eval::compile(&body, "x", &Known(variables), nspire_math::format::AngleMode::Radian).is_ok()
+	})
 }
 
 /// [`GraphsEdit::SetRelation`]: a new relation in TI's form (s8, K) or new text for an existing one.
@@ -1958,7 +1947,7 @@ fn set_relation(
 	let stored = nspire_math::edit::Editor::from_node(relation).template_text();
 	check_text(&typed)?;
 	check_text(&stored)?;
-	let equation = matches!(relation, MathNode::Binary { op: Eq, .. });
+	let equation = relation_body(relation).is_some_and(|b| b.0 == Eq);
 	let taken: Vec<String> = variables.into_iter().map(|v| v.name).collect();
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let g = read(w, ns);

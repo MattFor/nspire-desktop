@@ -98,7 +98,7 @@ pub(super) fn remove_graph(root: &mut Element, path: [usize; 2], ns: &Ns, name: 
 		all,
 		ns,
 		with_built_on(all, ns, &[id]),
-		&["expression", "systexpression"],
+		&["expression", "systexpression", "point"],
 	);
 	let names = variables(&read(w, ns), name);
 	remove(objs_mut(w, ns)?, ns, &gone);

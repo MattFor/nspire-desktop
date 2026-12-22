@@ -71,7 +71,7 @@ pub struct ConicMark {
 	pub part: ConicPart,
 	/// Its points in graph units, two of each segment; for a radius the direction from the centre alone.
 	pub points: Vec<[f64; 2]>,
-	/// The equation of each line, and where it stands in graph units.
+	/// The equation of each line or the length of each latus rectum (`8/3 u`), and where it stands in graph units.
 	pub equations: Vec<(String, [f64; 2])>,
 	/// The radius or the eccentricity, and where the number stands in graph units.
 	pub value: Option<(f64, [f64; 2])>,
@@ -116,14 +116,21 @@ pub(super) fn conics_of(objs: &Element, ns: &Ns, page: &Page, graphs: &[&str]) -
 				ConicPart::Radius => vec![[num(made, "ux")?, num(made, "uy")?]],
 				_ => Vec::new(),
 			};
-			// `par` of an equation is the item, its line, the axes.
+			// `par` of an equation is the item, its line, the axes; a length's is its number, whose `par` starts so.
+			let of_item = |t: &Element| match parents(t, ns).first() {
+				Some(&on) if part == ConicPart::LatusRectum => {
+					numbers.get(&on).is_some_and(|n| parents(n, ns).first() == Some(&id))
+				}
+				on => part.is_line() && on == Some(&id),
+			};
 			let equations = objs
 				.elements()
-				.filter(|t| part.is_line() && ns.is(t, "text") && parents(t, ns).first() == Some(&id))
+				.filter(|t| ns.is(t, "text") && of_item(t))
 				.filter_map(|t| {
 					let chrs = ns.text(t, "chrs")?;
 					let text = chrs.splitn(7, ' ').nth(6)?.trim_end().to_owned();
-					Some((text, place(t)?))
+					// The line a parabola lacks has an empty one.
+					(!text.is_empty()).then_some((text, place(t)?))
 				})
 				.collect();
 			Some(ConicMark {
@@ -155,11 +162,7 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 	let on = graph_id(objs, ns, &mark.graph).ok_or_else(|| invalid(format!("no graph {}", mark.graph)))?;
 	let p = ns.prefix();
 	let made = |inner: &str| format!("<{p}:{0}>{inner}</{p}:{0}>", mark.part.tag());
-	let first = free_ids(
-		objs,
-		ns,
-		1 + 4 * mark.points.len().max(mark.equations.len()).max(2) as u32,
-	)?;
+	let first = free_ids(objs, ns, 11)?;
 	let mut out = String::new();
 	let mut next = first;
 	// The points of these three are black with their coordinates; TI keeps two in a sequence, an unused one empty.
@@ -236,6 +239,12 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 			],
 		)
 	};
+	let end = |id: u32, i: usize| format!("<{p}:par>{id} </{p}:par><{p}:vx_subl><{p}:i>{i}</{p}:i></{p}:vx_subl>");
+	let number = |head: String, [num, cpr, apre, tge]: [&str; 4]| {
+		head + &fields(p, &[("num", num), ("cpr", cpr), ("anst", "0"), ("apre", apre)])
+			+ &fields(p, &[("aloc", "0"), ("asho", "1"), ("acol", "0"), ("tge", tge)])
+			+ &fields(p, &[("anfc", "1"), ("lbl", ""), ("stat", "16")])
+	};
 	let par = |ids: &[u32]| {
 		let ids: String = ids.iter().map(|id| format!("{id} ")).collect();
 		format!("<{p}:par>{ids}</{p}:par>")
@@ -245,21 +254,58 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 	match mark.part {
 		ConicPart::LatusRectum => {
 			let all = add("sequence", sequence);
-			for i in 0..mark.points.len() / 2 {
-				add("segment", line(par(&[all]) + &nth(i), COLOUR));
+			// TI keeps two, the one a parabola lacks empty.
+			for i in 0..2 {
+				let ends = mark.points.get(2 * i..2 * i + 2);
+				let shown = mark.equations.get(i).filter(|_| ends.is_some());
+				let id = add(
+					"segment",
+					line(par(&[all]) + &nth(i), if shown.is_some() { COLOUR } else { "65536" }),
+				);
+				let zero = page.to_graph([0.0; 2]);
+				let [a, b] = [0, 1].map(|n| ends.map_or(zero, |e| e[n]));
+				add("point", point(end(id, 0), a));
+				add("point", point(end(id, 1), b));
+				let length = ti_number((a[0] - b[0]).hypot(a[1] - b[1]));
+				let exact = shown.map_or("", |s| s.0.trim_end_matches(" u"));
+				let made = format!("<{p}:lengths_x></{p}:lengths_x>");
+				let size = [length.as_str(), "0", if shown.is_some() { "4" } else { "1" }, exact];
+				let length = add("number", number(par(&[all, id, 1]) + &made, size));
+				let (text, at) = shown.map_or(("", zero), |s| (s.0.as_str(), s.1));
+				let level = (a[1] - b[1]).abs() <= (a[0] - b[0]).abs();
+				let anchor = fields(
+					p,
+					&[
+						("dx", if level { "0" } else { "0.5" }),
+						("dy", "0"),
+						("t", "0.5"),
+						("px", &ti_number(at[0])),
+						("py", &ti_number(at[1])),
+					],
+				);
+				let head = par(&[length, 1]) + &format!("<{p}:an_text_>{anchor}</{p}:an_text_>");
+				let [x, y] = page.to_page(at);
+				let x = if level { x } else { x + 0.5 };
+				add("text", label(p, head, &format!("1 1 1 0 0 1 {text}\n"), ([x, y], "1")));
 			}
 		}
 		ConicPart::Axes | ConicPart::Directrix | ConicPart::Asymptotes => {
 			let all = add("sequence", sequence);
-			for (i, (text, at)) in mark.equations.iter().enumerate() {
-				let id = add("line", line(par(&[all]) + &nth(i), COLOUR));
+			for i in 0..2 {
+				let shown = mark.equations.get(i);
+				let id = add(
+					"line",
+					line(par(&[all]) + &nth(i), if shown.is_some() { COLOUR } else { "65536" }),
+				);
 				let win = page.win;
+				let (text, at) = shown.map_or(("", [win.xmin, 0.0]), |s| (s.0.as_str(), s.1));
 				let t = (at[0] - win.xmin) / (win.xmax - win.xmin);
 				let anchor = fields(p, &[("t", &ti_number(t)), ("dx", "0"), ("dy", "0")]);
 				let head = par(&[all, id, 1]) + &format!("<{p}:equa_x>{anchor}</{p}:equa_x>");
+				let colour = if shown.is_some() { "65791" } else { "1" };
 				add(
 					"text",
-					label(p, head, &format!("1 1 2 1 0 0 {text}\n"), (page.to_page(*at), "65791")),
+					label(p, head, &format!("1 1 2 1 0 0 {text}\n"), (page.to_page(at), colour)),
 				);
 			}
 		}
@@ -270,33 +316,18 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 				let along = fields(p, &[("ux", &ti_number(u[0])), ("uy", &ti_number(u[1]))]);
 				let radius = add("segment", line(par(&[on]) + &made(&along), "5657941"));
 				for i in 0..2 {
-					let head = par(&[radius]) + &format!("<{p}:vx_subl><{p}:i>{i}</{p}:i></{p}:vx_subl>");
-					add(
-						"point",
-						point(head, mark.points.get(1 + i).copied().unwrap_or_default()),
-					);
+					let at = mark.points.get(1 + i).copied().unwrap_or_default();
+					add("point", point(end(radius, i), at));
 				}
 				(format!("<{p}:conic_nrad></{p}:conic_nrad>"), vec![on, radius])
 			} else {
 				(made(""), vec![on])
 			};
-			let number = fields(
-				p,
-				&[
-					("num", &ti_number(value)),
-					("cpr", "1"),
-					("anst", "0"),
-					("apre", "2"),
-					("aloc", "0"),
-					("asho", "1"),
-					("acol", "0"),
-					("tge", "2"),
-					("anfc", "1"),
-					("lbl", ""),
-					("stat", "16"),
-				],
+			let shown = coordinate_text(value, nspire_math::format::DisplayDigits::FloatN(4));
+			let number = add(
+				"number",
+				number(par(&parents) + &made_by, [&ti_number(value), "1", "2", &shown]),
 			);
-			let number = add("number", par(&parents) + &made_by + &number);
 			let [x, y] = page.to_page(at);
 			// Where it stands from the middle of the page.
 			let middle = [page.s[0] + page.s[2] / 2.0, page.s[1] + page.s[3] / 2.0];
@@ -311,7 +342,6 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 				],
 			);
 			let head = par(&[number, 1]) + &format!("<{p}:an_text_>{anchor}</{p}:an_text_>");
-			let shown = coordinate_text(value, nspire_math::format::DisplayDigits::FloatN(4));
 			add("text", label(p, head, &format!("1 1 1 0 0 1 {shown}\n"), ([x, y], "1")));
 		}
 	}

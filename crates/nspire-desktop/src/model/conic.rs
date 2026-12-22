@@ -116,6 +116,13 @@ pub fn equation((p, d): Line) -> String {
 	}
 }
 
+/// The length of a segment as TI writes it, `8/3 u`, and its middle, where it stands.
+pub fn length([a, b]: [Pt; 2]) -> (String, [f64; 2]) {
+	let size = a.dist(b);
+	let middle = a + (b - a) * 0.5;
+	(format!("{} u", number(size, size.max(1.0))), [middle.x, middle.y])
+}
+
 /// `v` as a fraction with a small denominator, else with four digits; `size` is what rounding is measured against.
 fn number(v: f64, size: f64) -> String {
 	for q in 1..=100u32 {

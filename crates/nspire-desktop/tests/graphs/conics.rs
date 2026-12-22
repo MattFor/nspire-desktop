@@ -57,7 +57,7 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 		("conic-directrix", "Directrix x=\u{2212}3.619 x=5.619"),
 		(
 			"conic-latus-rectum",
-			"LatusRectum (\u{2212}2.4641, \u{2212}1)-(\u{2212}2.4641, 1) (4.4641, \u{2212}1)-(4.4641, 1)",
+			"LatusRectum (\u{2212}2.4641, \u{2212}1)-(\u{2212}2.4641, 1) (4.4641, \u{2212}1)-(4.4641, 1) label 2 u label 2 u",
 		),
 	]
 	.into_iter()

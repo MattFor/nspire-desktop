@@ -51,6 +51,57 @@ fn a_focus_is_saved_with_its_coordinates_as_ti_writes_it() {
 	}
 }
 
+/// A parabola has one axis and one latus rectum; TI keeps an empty second one of each.
+#[test]
+fn a_parabola_keeps_an_empty_second_part() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let mut apply = |edit: GraphsEdit| doc.apply(Edit::Graphs { pane: PANE, edit }).map(|_| ());
+	apply(GraphsEdit::SetFunction {
+		name: "f1".into(),
+		expr: nspire_math::parse("(x-1)^2/4-3").expect("parses"),
+	})
+	.expect("defined");
+	let mark = |part: ConicPart, points: Vec<[f64; 2]>, text: &str, at: [f64; 2]| ConicMark {
+		id: 0,
+		graph: "f1".into(),
+		part,
+		points,
+		equations: vec![(text.into(), at)],
+		value: None,
+	};
+	let marks = [
+		mark(ConicPart::Axes, Vec::new(), "x=1", [1.0, 5.0]),
+		mark(
+			ConicPart::LatusRectum,
+			vec![[3.0, -2.0], [-1.0, -2.0]],
+			"4 u",
+			[1.0, -2.0],
+		),
+	];
+	for m in marks {
+		apply(GraphsEdit::AddConic(m)).expect("added");
+	}
+	let back = Document::open(&doc.save().expect("saved")).expect("opened");
+	let Ok(App::Graphs(g)) = back.pane(PANE).and_then(|p| p.app()) else {
+		panic!("not a Graphs page");
+	};
+	let texts = |i: usize| g.conics[i].equations.iter().map(|e| e.0.as_str()).collect::<Vec<_>>();
+	assert_eq!((texts(0), texts(1)), (vec!["x=1"], vec!["4 u"]));
+	let xml = back.problem(0).expect("a problem").element().to_xml();
+	for (part, count) in [
+		("<gg:obj_seq>", 4),
+		("<gg:vx_subl>", 4),
+		("<gg:lengths_x>", 2),
+		("<gg:num>4</gg:num>", 1),
+		("<gg:tge>4</gg:tge>", 1),
+		("<gg:chrs>1 1 1 0 0 1 4 u\n</gg:chrs>", 1),
+		("<gg:chrs>1 1 1 0 0 1 \n</gg:chrs>", 1),
+		("<gg:chrs>1 1 2 1 0 0 \n</gg:chrs>", 1),
+	] {
+		assert_eq!(xml.matches(part).count(), count, "{part}\n{xml}");
+	}
+}
+
 /// Delete takes a result with its texts and the points only it uses, and a graph with all that is built on it.
 #[test]
 fn a_result_and_a_graph_come_off_the_page_alone() {

@@ -19,18 +19,25 @@ pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 	let open = w.document_titles().len();
 	let path = c.docs.join("graphs-view.tns");
 	let mut doc = Document::new(NewApp::Graphs);
-	doc.apply(Edit::Graphs {
-		pane: PANE,
-		edit: GraphsEdit::SetFunction {
-			name: "f1".into(),
-			expr: nspire_math::parse("sin(x)").map_err(|e| e.to_string())?,
-		},
-	})
-	.map_err(|e| e.to_string())?;
+	for (name, body) in [("f1", "sin(x)"), ("f2", "x^2|x>0"), ("f3", "derivative(x^3,x)|0<x<3")] {
+		let edit = GraphsEdit::SetFunction {
+			name: name.into(),
+			expr: nspire_math::parse(body).map_err(|e| e.to_string())?,
+		};
+		doc.apply(Edit::Graphs { pane: PANE, edit })
+			.map_err(|e| e.to_string())?;
+	}
 	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
 	w.open_computer_document(path.clone());
 	c.wait("opened", || w.document_titles().len() == open + 1)?;
 	let t = tab(c)?;
+	let at = |x: f64| -> Vec<Option<f64>> {
+		let values = t.graphs_view().map(|v| v.values_at(x)).unwrap_or_default();
+		values.into_iter().map(|v| v.2.filter(|y| y.is_finite())).collect()
+	};
+	c.wait("graphs end with their domains", || {
+		at(2.0)[1..] == [Some(4.0), Some(12.0)] && at(-2.0)[1..] == [None, None] && at(4.0)[1..] == [Some(16.0), None]
+	})?;
 	let menu = |cmd: &str| {
 		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
 			.map_err(|e| e.to_string())
@@ -78,7 +85,7 @@ pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 	c.wait("page emptied", || stored().is_ok_and(|g| g.functions.is_empty()))?;
 	check(stored()?.grid == 2, || "Delete all keeps the grid".into())?;
 	w.activate("undo");
-	c.wait("f1 back", || stored().is_ok_and(|g| g.functions.len() == 1))?;
+	c.wait("functions back", || stored().is_ok_and(|g| g.functions.len() == 3))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

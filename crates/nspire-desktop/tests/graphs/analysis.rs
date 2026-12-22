@@ -80,6 +80,9 @@ pub fn editor_graphs_analyze_follow(c: &Ctx) -> Result<(), String> {
 	store("a", VarKind::Number, None, "2");
 	store("g", VarKind::Function, Some("x"), "a*x^2-1");
 	t.apply(function("g(x)")?);
+	c.wait("2x²−1 is drawn", || {
+		view().is_ok_and(|v| v.values_at(3.0).first().is_some_and(|f| f.2 == Some(17.0)))
+	})?;
 	menu("analyze-integral")?;
 	c.wait("lower", || asks("lower bound?"))?;
 	focus_main(c)?;

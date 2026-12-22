@@ -67,6 +67,24 @@ struct Curve {
 	anchor: Option<[f64; 3]>,
 	/// The graph object's id: Trace's Up and Down follow construction order.
 	id: u32,
+	/// The pieces of the last view drawn.
+	drawn: RefCell<Option<(Viewport, Rc<Pieces>)>>,
+}
+
+/// A curve in graph units, without its gaps.
+type Pieces = Vec<Vec<(f64, f64)>>;
+
+impl Curve {
+	/// The curve in view `vp`, kept for the next redraw of the same view.
+	fn pieces(&self, vp: &Viewport) -> Option<Rc<Pieces>> {
+		if let Some((_, s)) = self.drawn.borrow().as_ref().filter(|(at, _)| at == vp) {
+			return Some(s.clone());
+		}
+		let f = self.compiled.as_ref()?;
+		let s = Rc::new(nspire_plot::sample(|x| f.eval(x), &vp.window, vp.width as usize));
+		*self.drawn.borrow_mut() = Some((*vp, s.clone()));
+		Some(s)
+	}
 }
 
 /// A parametric or polar graph as drawn.
@@ -91,6 +109,8 @@ struct ParamCurve {
 	id: u32,
 	/// θ's unit: the document's angle, which the body is compiled in too (TI's Graphing Angle Auto follows it).
 	angle: AngleMode,
+	/// [`ParamCurve::points`] of the last redraw.
+	drawn: RefCell<Option<Rc<Vec<Option<(f64, f64)>>>>>,
 }
 
 impl ParamCurve {
@@ -105,14 +125,20 @@ impl ParamCurve {
 	}
 
 	/// The curve in graph units, 8 samples for each of TI's steps; `None` breaks the line. A document's range can
-	/// be anything: at most 4097 samples, none for NaN.
-	fn points(&self) -> Vec<Option<(f64, f64)>> {
+	/// be anything: at most 4097 samples, none for NaN. Kept until the curve is compiled again.
+	fn points(&self) -> Rc<Vec<Option<(f64, f64)>>> {
 		if self.compiled.iter().any(Option::is_none) {
-			return Vec::new();
+			return Rc::default();
+		}
+		if let Some(p) = self.drawn.borrow().as_ref() {
+			return p.clone();
 		}
 		let [t0, t1, _] = self.range;
 		let n = self.samples();
-		(0..=n).map(|i| self.at(t0 + (t1 - t0) * i as f64 / n as f64)).collect()
+		let points: Vec<_> = (0..=n).map(|i| self.at(t0 + (t1 - t0) * i as f64 / n as f64)).collect();
+		let points = Rc::new(points);
+		*self.drawn.borrow_mut() = Some(points.clone());
+		points
 	}
 
 	/// 8 samples for each of TI's steps, 8 to 4096.
@@ -195,17 +221,14 @@ struct Relation {
 impl Relation {
 	/// `x^2+y^2=9` or `y>x^2`; `None` for anything else.
 	fn parse(r: &nspire_doc::apps::Relation, colour: Option<gdk::RGBA>, angle: AngleMode) -> Option<Relation> {
-		use nspire_math::BinaryOp::{Eq, Ge, Gt, Le, Lt, Sub};
-		let MathNode::Binary { op, lhs, rhs } = nspire_math::parse(&r.expr).ok()? else {
-			return None;
-		};
-		let label = MathView::new(nspire_math::parse(&r.expr).ok().as_ref());
+		let typed = nspire_math::parse(&r.expr).ok()?;
+		let (op, body) = nspire_doc::apps::relation_body(&typed)?;
+		let label = MathView::new(Some(&typed));
 		let rgb = shown_colour(r.colour);
 		if rgb != 0 {
 			label.add_css_class(&format!("graph-{rgb:06x}"));
 		}
-		let body = MathNode::Binary { op: Sub, lhs, rhs };
-		matches!(op, Eq | Lt | Le | Gt | Ge).then(|| Relation {
+		Some(Relation {
 			label,
 			anchor: r.label,
 			name: r.name.clone(),
@@ -690,7 +713,14 @@ pub(super) fn compile(
 	match nspire_math::eval::compile(body, var, &env, settings.angle) {
 		Ok(f) => Some(f),
 		Err(EvalError::NeedsCas) => {
-			let simplified = cas.evaluate(body, settings).ok()?.value;
+			let simplified = match nspire_math::eval::split_domain(body) {
+				Some((f, condition)) => MathNode::Binary {
+					op: nspire_math::BinaryOp::With,
+					lhs: Box::new(cas.evaluate(f, settings).ok()?.value),
+					rhs: Box::new(condition.clone()),
+				},
+				None => cas.evaluate(body, settings).ok()?.value,
+			};
 			let env = Definitions(cas.definitions());
 			nspire_math::eval::compile(&simplified, var, &env, settings.angle).ok()
 		}
@@ -1061,6 +1091,7 @@ impl GraphsView {
 					anchor: f.label,
 					label,
 					id: f.id.unwrap_or(0),
+					drawn: RefCell::default(),
 				})
 			})
 			.collect();
@@ -1115,6 +1146,7 @@ impl GraphsView {
 					label,
 					id: c.id.unwrap_or(0),
 					angle,
+					drawn: RefCell::default(),
 				})
 			})
 			.collect();
@@ -1308,10 +1340,12 @@ impl GraphsView {
 			}
 			for (c, f) in v.curves.borrow_mut().iter_mut().zip(compiled) {
 				c.compiled = f;
+				c.drawn.take();
 			}
 			let mut params = params.into_iter();
 			for c in v.params.borrow_mut().iter_mut() {
 				c.compiled = c.bodies.iter().map(|_| params.next().flatten()).collect();
+				c.drawn.take();
 			}
 			for (r, f) in v.relations.borrow_mut().iter_mut().zip(relations) {
 				if f.is_some() {
@@ -1643,12 +1677,12 @@ impl GraphsView {
 			.enumerate()
 			.filter(|(_, c)| c.visible || hide_show)
 		{
-			let Some(f) = c.compiled.clone() else {
+			let Some(pieces) = c.pieces(&vp) else {
 				continue;
 			};
 			pen(cr, c.weight, c.style, thick(i));
 			set(&colour(c.colour.as_ref(), c.visible));
-			for seg in nspire_plot::sample(|x| f.eval(x), &w, width as usize) {
+			for seg in pieces.iter() {
 				for (i, &(x, y)) in seg.iter().enumerate() {
 					let (px, py) = vp.to_px(x, y);
 					let py = py.clamp(-limit, limit);
@@ -1671,7 +1705,7 @@ impl GraphsView {
 			);
 			set(&colour(c.colour.as_ref(), c.visible));
 			let mut pen = false;
-			for p in c.points() {
+			for &p in c.points().iter() {
 				let Some((x, y)) = p else {
 					pen = false;
 					continue;
@@ -2198,9 +2232,9 @@ impl GraphsView {
 		});
 		let near = |p: &ParamCurve| {
 			p.points()
-				.into_iter()
+				.iter()
 				.flatten()
-				.map(|(x, y)| {
+				.map(|&(x, y)| {
 					let (cx, cy) = vp.to_px(x, y);
 					(cx - px).hypot(cy - py)
 				})

@@ -16,7 +16,7 @@ pub(super) struct Mark {
 	/// The equation beside each line, with the text it shows.
 	equations: Vec<(String, MathView)>,
 	number: Option<gtk::Label>,
-	/// The coordinates beside each point.
+	/// The coordinates beside each point, or the length beside each latus rectum.
 	coordinates: Vec<gtk::Label>,
 }
 
@@ -148,10 +148,11 @@ impl GraphsView {
 			points.insert(0, [along.x, along.y]);
 		}
 		let w = self.window.get();
-		let equations = shapes
-			.lines
-			.iter()
+		let lines = shapes.lines.iter();
+		let lengths = shapes.segments.iter().filter(|_| part == ConicPart::LatusRectum);
+		let equations = lines
 			.map(|l| (conic::equation(*l), conic::on_line(*l, at, [w.xmin, w.xmax])))
+			.chain(lengths.map(|s| conic::length(*s)))
 			.collect();
 		let mark = ConicMark {
 			id: 0,
@@ -185,6 +186,7 @@ impl GraphsView {
 			equations: m
 				.equations
 				.iter()
+				.filter(|_| m.part.is_line())
 				.map(|(text, _)| {
 					let l = MathView::new(nspire_math::parse(text).ok().as_ref());
 					l.add_css_class("graph-0000ff");
@@ -199,7 +201,11 @@ impl GraphsView {
 				self.marks.put(&l, 0.0, 0.0);
 				l
 			}),
-			coordinates: (0..if has_coordinates(m.part) { 2 } else { 0 })
+			coordinates: (0..if has_coordinates(m.part) || m.part == ConicPart::LatusRectum {
+				2
+			} else {
+				0
+			})
 				.map(|_| {
 					let l = gtk::Label::new(None);
 					l.set_visible(false);
@@ -220,23 +226,24 @@ impl GraphsView {
 	}
 
 	pub(super) fn draw_conics(&self, cr: &gtk::cairo::Context, vp: &Viewport) {
+		let fg = self.area.color();
 		for m in self.conics.borrow().iter() {
 			if let Some((_, shapes)) = self.conic_shapes(&m.mark) {
-				draw(cr, vp, &shapes, m.mark.part);
+				draw(cr, vp, &shapes, m.mark.part, &fg);
 			}
 		}
 		// A radius waits for the place of its number.
 		if let (Tool::Conic(part), Some((name, along))) = (self.tool.get(), self.conic_pick.borrow().as_ref())
 			&& let Some(c) = self.conic_of(name)
 		{
-			draw(cr, vp, &conic::shapes(c, part, *along), part);
+			draw(cr, vp, &conic::shapes(c, part, *along), part, &fg);
 		}
 		// The points a click would put, as TI shows them before it.
 		if let (Tool::Conic(part), Some(name)) = (self.tool.get(), self.under.borrow().as_ref())
 			&& has_coordinates(part)
 			&& let Some(c) = self.conic_of(name)
 		{
-			draw(cr, vp, &conic::shapes(c, part, Pt::new(1.0, 0.0)), part);
+			draw(cr, vp, &conic::shapes(c, part, Pt::new(1.0, 0.0)), part, &fg);
 		}
 	}
 
@@ -261,11 +268,16 @@ impl GraphsView {
 				}
 			}
 			for (i, l) in m.coordinates.iter().enumerate() {
-				let at = shapes.as_ref().and_then(|(_, s)| s.points.get(i)).map(|p| [p.x, p.y]);
-				if let Some(at) = at {
-					l.set_label(&point_text(at, &w, self.digits.get()));
+				let point = shapes.as_ref().and_then(|(_, s)| s.points.get(i));
+				let segment = shapes.as_ref().and_then(|(_, s)| s.segments.get(i));
+				let text = match (point, segment) {
+					(Some(p), _) => Some((point_text([p.x, p.y], &w, self.digits.get()), [p.x, p.y])),
+					(None, s) => s.map(|s| conic::length(*s)),
+				};
+				if let Some((text, _)) = &text {
+					l.set_label(text);
 				}
-				self.place_mark(l, at, vp, below);
+				self.place_mark(l, text.map(|t| t.1), vp, below);
 			}
 			if let (Some(l), Some((_, at))) = (&m.number, m.mark.value) {
 				let value = shapes.as_ref().and_then(|(c, _)| conic::value(*c, m.mark.part));
@@ -327,7 +339,7 @@ impl GraphsView {
 	}
 }
 
-fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart) {
+fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart, fg: &gdk::RGBA) {
 	let limit = 4.0 * (vp.width + vp.height);
 	let px = |p: Pt| vp.to_px(p.x, p.y);
 	if part == ConicPart::Radius {
@@ -353,7 +365,7 @@ fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart) {
 	}
 	let _ = cr.stroke();
 	if has_coordinates(part) {
-		cr.set_source_rgb(0.0, 0.0, 0.0);
+		cr.set_source_rgb(fg.red().into(), fg.green().into(), fg.blue().into());
 	} else {
 		cr.set_source_rgb(BLUE.0, BLUE.1, BLUE.2);
 	}

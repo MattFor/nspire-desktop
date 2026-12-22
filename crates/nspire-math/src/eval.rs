@@ -1623,6 +1623,19 @@ impl Compiler<'_> {
 		if op == Pow {
 			return self.pow(lhs, rhs);
 		}
+		if op == With && !is_domain(rhs) {
+			return Err(CAS);
+		}
+		// `0<x<3` is `0<x and x<3`.
+		if is_order(op)
+			&& let MathNode::Binary {
+				op: first, rhs: middle, ..
+			} = lhs
+			&& is_order(*first)
+		{
+			let (a, b) = (self.compile(lhs)?, self.binary(op, middle, rhs)?);
+			return Ok(Box::new(move |x| bool_f(a(x) != 0.0 && b(x) != 0.0)));
+		}
 		let (a, b) = (self.compile(lhs)?, self.compile(rhs)?);
 		Ok(match op {
 			Add => Box::new(move |x| a(x) + b(x)),
@@ -1641,6 +1654,7 @@ impl Compiler<'_> {
 			And => Box::new(move |x| bool_f(a(x) != 0.0 && b(x) != 0.0)),
 			Or => Box::new(move |x| bool_f(a(x) != 0.0 || b(x) != 0.0)),
 			Xor => Box::new(move |x| bool_f((a(x) != 0.0) != (b(x) != 0.0))),
+			With => Box::new(move |x| if b(x) != 0.0 { a(x) } else { f64::NAN }),
 			_ => return Err(CAS),
 		})
 	}
@@ -1805,6 +1819,33 @@ impl Compiler<'_> {
 				})
 			}
 		})
+	}
+}
+
+fn is_order(op: BinaryOp) -> bool {
+	use BinaryOp::*;
+	matches!(op, Lt | Le | Gt | Ge)
+}
+
+/// Whether `cond` limits a domain (`x>0`, `x>0 and x<3`); one with `=` puts a value in.
+fn is_domain(cond: &MathNode) -> bool {
+	use BinaryOp::*;
+	match cond {
+		MathNode::Binary { op: And | Or, lhs, rhs } => is_domain(lhs) && is_domain(rhs),
+		MathNode::Binary { op, .. } => is_order(*op) || *op == Ne,
+		_ => false,
+	}
+}
+
+/// The function and the condition of `x²|x>0`: the CAS answers x² for the whole.
+pub fn split_domain(body: &MathNode) -> Option<(&MathNode, &MathNode)> {
+	match body {
+		MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} if is_domain(rhs) => Some((lhs, rhs)),
+		_ => None,
 	}
 }
 
@@ -2036,6 +2077,12 @@ mod tests {
 		assert!(f("1/x").eval(0.0).is_nan());
 		assert_eq!(f("piecewise(x,x>0,-x,x≤0)").eval(-3.0), 3.0);
 		assert_eq!(f("when(x<2,2*x-3,-2*x+3)").eval(4.0), -5.0);
+		let limited = f("x^2|x>0 and x≤3");
+		assert_eq!((limited.eval(2.0), limited.eval(3.0)), (4.0, 9.0));
+		assert!(limited.eval(-2.0).is_nan() && limited.eval(3.1).is_nan());
+		let between = f("x^2|0<x<3");
+		assert!(between.eval(-1.0).is_nan() && between.eval(4.0).is_nan());
+		assert_eq!((between.eval(1.0), f("piecewise(1,0<x<3,2)").eval(-1.0)), (1.0, 2.0));
 		assert_eq!(f("abs(x)+floor(x)").eval(-1.5), -0.5);
 		assert_eq!(f("log(x,2)").eval(8.0), 3.0);
 		assert_eq!(f("3x").eval(2.0), 6.0);

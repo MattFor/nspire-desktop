@@ -205,17 +205,25 @@ fn take_off(pop: &impl IsA<gtk::Widget>) {
 	pop.unparent();
 }
 
-/// Open `menu` at `(x, y)` of `parent`, as a right click does.
+/// Open `menu` at `(x, y)` of `parent`, as a right click does. The keys go back to where they went before, unless the
+/// chosen item moved them.
 fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 	let pop = gtk::PopoverMenu::from_model(Some(menu));
+	let before = parent.root().and_then(|r| r.focus()).map(|f| f.downgrade());
 	pop.set_parent(parent);
 	pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
 	// Unparent the menu after its action ran; until then the parent lives on, though its list may drop it (GTK warns
 	// of a widget finalized with its menu still inside).
 	let parent = parent.clone();
 	pop.connect_closed(move |p| {
-		let (p, parent) = (p.clone(), parent.clone());
+		let (p, parent, before) = (p.clone(), parent.clone(), before.clone());
 		glib::idle_add_local_once(move || {
+			let now = parent.root().and_then(|r| r.focus());
+			if now.is_none_or(|f| f.is_ancestor(&p))
+				&& let Some(f) = before.and_then(|f| f.upgrade()).filter(|f| f.is_mapped())
+			{
+				f.grab_focus();
+			}
 			take_off(&p);
 			drop(parent);
 		});
