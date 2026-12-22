@@ -64,18 +64,8 @@ impl GiacCas {
 		let Some(names) = names.filter(|_| zeros || name.eq_ignore_ascii_case("solve")) else {
 			return Ok(None);
 		};
-		let equations: Vec<MathNode> = match what {
-			MathNode::List(l) if zeros => l
-				.iter()
-				.map(|f| MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0)))
-				.collect(),
-			MathNode::List(l) => l.clone(),
-			other if !zeros => {
-				let mut parts = Vec::new();
-				split_and(other, &mut parts);
-				parts.into_iter().cloned().collect()
-			}
-			_ => return Ok(None),
+		let Some(equations) = equations_of(zeros, what) else {
+			return Ok(None);
 		};
 		let angled = |c: &MathNode| {
 			matches!(c, MathNode::Call { name, args } if matches!(angle_use(name), Some(AngleUse::Argument))
@@ -100,7 +90,7 @@ impl GiacCas {
 				_ => None,
 			});
 		}
-		if let Some(rows) = self.one_by_one(&equations, unknowns, s)? {
+		if let Some(rows) = self.one_by_one("solve", &equations, unknowns, s)? {
 			return Ok(if !zeros {
 				Some(alternatives(rows, unknowns))
 			} else if rows.is_empty() {
@@ -197,10 +187,37 @@ impl GiacCas {
 		}))
 	}
 
+	/// The answer to a system for which the engine has no closed form (`x^3+x+1=0 and y=1/x`), equation by equation.
+	/// `None` when no equation has one unknown.
+	pub(super) fn system_in_steps(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let MathNode::Call { name, args } = n else {
+			return Ok(None);
+		};
+		let [what, MathNode::List(unknowns)] = args.as_slice() else {
+			return Ok(None);
+		};
+		let lower = name.to_lowercase();
+		let (command, zeros) = match lower.as_str() {
+			"solve" | "zeros" => ("solve", lower == "zeros"),
+			"csolve" | "czeros" => ("cSolve", lower == "czeros"),
+			_ => return Ok(None),
+		};
+		let Some(equations) = equations_of(zeros, what).filter(|e| e.iter().all(is_equation)) else {
+			return Ok(None);
+		};
+		let rows = self.one_by_one(command, &equations, unknowns, s)?;
+		Ok(rows.map(|rows| match zeros {
+			true if rows.is_empty() => MathNode::List(Vec::new()),
+			true => MathNode::Matrix(rows),
+			false => alternatives(rows, unknowns),
+		}))
+	}
+
 	/// The values of the unknowns, one row for each solution, when an equation has one unknown and what it gives
 	/// leaves the next one with one: the engine loses solutions of a whole system. `None` for other systems.
 	fn one_by_one(
 		&mut self,
+		command: &str,
 		equations: &[MathNode],
 		unknowns: &[MathNode],
 		s: &DisplaySettings,
@@ -219,7 +236,7 @@ impl GiacCas {
 		let Some(all) = own.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) else {
 			return Ok(None);
 		};
-		let r = match self.engine_answer(&MathNode::call("solve", vec![all, x.clone()]), s) {
+		let r = match self.symbolic(&MathNode::call(command, vec![all, x.clone()]), s) {
 			Err(e) if e.code() == 180 => return Err(e),
 			Err(_) => return Ok(None),
 			Ok(r) => r,
@@ -248,7 +265,7 @@ impl GiacCas {
 			if periodic::counted(&at) && rest.iter().any(|e| of(e, x) && holds(e, &angled)) {
 				return Ok(None);
 			}
-			let Some(more) = self.one_by_one(&next, &others, s)? else {
+			let Some(more) = self.one_by_one(command, &next, &others, s)? else {
 				return Ok(None);
 			};
 			for mut row in more {
@@ -257,6 +274,24 @@ impl GiacCas {
 			}
 		}
 		Ok(Some(rows))
+	}
+}
+
+/// The equations of a system: a list of them, of its sides equal to 0 (`zeros`), or joined with `and`.
+fn equations_of(zeros: bool, what: &MathNode) -> Option<Vec<MathNode>> {
+	match what {
+		MathNode::List(l) if zeros => Some(
+			l.iter()
+				.map(|f| MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0)))
+				.collect(),
+		),
+		MathNode::List(l) => Some(l.clone()),
+		other if !zeros => {
+			let mut parts = Vec::new();
+			split_and(other, &mut parts);
+			Some(parts.into_iter().cloned().collect())
+		}
+		_ => None,
 	}
 }
 

@@ -154,6 +154,63 @@ fn sizes_of_matrices() {
 	]);
 }
 
+/// A system in which one equation has one unknown is solved equation by equation when the engine has no closed form.
+#[test]
+fn systems_with_a_cubic() {
+	auto(&[
+		("solve(x^3+x+1=0 and y=x^2,{x,y})", "x=−0.682328 and y=0.465571"),
+		("solve(x^3+x+1=0 and y=1/x,{x,y})", "x=−0.682328 and y=−1.46557"),
+		("solve(x^3+x+1=0 and y=abs(x),{x,y})", "x=−0.682328 and y=0.682328"),
+		(
+			"solve(x^3-3*x+1=0 and x*y=1,{x,y})",
+			"x=−1.87939 and y=−0.532089 or x=0.347296 and y=2.87939 or x=1.53209 and y=0.652704",
+		),
+		(
+			"solve(x^3+x+1=0 and y=x and z=1/y,{x,y,z})",
+			"x=−0.682328 and y=−0.682328 and z=−1.46557",
+		),
+		("zeros({x^3+x+1,y-1/x},{x,y})", "[[−0.682328,−1.46557]]"),
+		("solve(x^3+a=0 and y=x^2,{x,y})", "x=(−a)^(1/3) and y=(−a)^(2/3)"),
+		("solve(x^3+x+1=0 and y^2=x,{x,y})", "false"),
+		("solve(x^3+x+1=0 and y=a/x,{x,y})", "x=−0.682328 and y=−1.46557*a"),
+		(
+			"solve(x^3+x+1=0 and x^2+y^2=1,{x,y})",
+			"x=−0.682328 and y=−0.731046 or x=−0.682328 and y=0.731046",
+		),
+	]);
+}
+
+/// A condition holds for each unknown of a system.
+#[test]
+fn systems_with_a_condition() {
+	auto(&[
+		(
+			"solve(x^3-3*x+1=0 and y=1/x,{x,y})|x>0",
+			"x=0.347296 and y=2.87939 or x=1.53209 and y=0.652704",
+		),
+		("solve(x^3-3*x+1=0 and y=1/x,{x,y})|x<0", "x=−1.87939 and y=−0.532089"),
+		(
+			"solve(x^3-3*x+1=0 and y=1/x,{x,y})|x>0 and y>1",
+			"x=0.347296 and y=2.87939",
+		),
+		("solve(x^3-3*x+1=0 and y=x+1,{x,y})|0<x<1", "x=0.347296 and y=1.3473"),
+		("solve(x^3+x+1=0 and y=1/x,{x,y})|x>0", "false"),
+		("solve(x^2=2 and y=1/x,{x,y})|x>0", "x=√(2) and y=√(2)/2"),
+		(
+			"zeros({x^3-3*x+1,y-1/x},{x,y})|x>0",
+			"[[0.347296,2.87939][1.53209,0.652704]]",
+		),
+		("zeros({x^2-4,y-x},{x,y})|x>5", "{}"),
+		("zeros(x^3-3*x+1,x)|x>0", "{0.347296,1.53209}"),
+		(
+			"cSolve(x^3-3*x+1=0 and y=1/x,{x,y})|x>0",
+			"x=0.347296 and y=2.87939 or x=1.53209 and y=0.652704",
+		),
+		// The unknown is the command's own: a value for it counts for nothing, as in TI.
+		("solve(x^2=4 and y=x,{x,y})|x=2", "x=−2 and y=−2 or x=2 and y=2"),
+	]);
+}
+
 /// Functions of numbers wait for the value of a name.
 #[test]
 fn functions_wait_for_their_numbers() {

@@ -1700,9 +1700,14 @@ impl GiacCas {
 			Err(CasError::Unsupported(what)) if what == "engine result rootof" => {
 				let inner = map_children(n, |c| self.solved(c, s))?;
 				if inner == *n {
-					return Err(CasError::Unsupported(what));
+					return self.system_in_steps(n, s)?.ok_or(CasError::Unsupported(what));
 				}
 				self.engine_answer(&inner, s)
+			}
+			Err(e) if e.code() != 180 => self.system_in_steps(n, s)?.ok_or(e),
+			// The engine loses the solutions of x^3+x+1=0 and x^2+y^2=1.
+			Ok(none) if none == MathNode::Constant(Constant::False) || none == MathNode::List(Vec::new()) => {
+				Ok(self.system_in_steps(n, s)?.unwrap_or(none))
 			}
 			r => r,
 		}
@@ -2920,7 +2925,7 @@ impl GiacCas {
 			} => without_point(&n, lhs, rhs, false),
 			_ => n,
 		});
-		let result = self.filter_solutions(result, conds, s);
+		let result = self.filter_solutions(result, body, conds, s);
 		let Some(k) = self.other_end(body, &result, conds, s) else {
 			return Ok(result);
 		};
@@ -3338,11 +3343,17 @@ impl GiacCas {
 			.unwrap_or(MathNode::Constant(Constant::Undef)))
 	}
 
-	/// Drop `x=value` alternatives (or list elements) that violate a condition.
-	fn filter_solutions(&mut self, result: MathNode, conds: &[&MathNode], s: &DisplaySettings) -> MathNode {
-		let holds = |me: &mut Self, var: &str, value: &MathNode| -> bool {
+	/// Drop the alternatives `x=value` and `x=value and y=value`, and the rows of zeros(), that violate a condition.
+	fn filter_solutions(
+		&mut self,
+		result: MathNode,
+		body: &MathNode,
+		conds: &[&MathNode],
+		s: &DisplaySettings,
+	) -> MathNode {
+		let holds = |me: &mut Self, at: &[(&str, &MathNode)]| -> bool {
 			conds.iter().all(|c| {
-				let sub = substitute(c, var, value);
+				let sub = at.iter().fold((*c).clone(), |c, (x, v)| substitute(&c, x, v));
 				let decided = evaluate(&sub, &me.env(), s);
 				match decided {
 					Ok(v) => v != Value::Bool(false),
@@ -3355,26 +3366,64 @@ impl GiacCas {
 			})
 		};
 		match result {
-			MathNode::Binary { op: BinaryOp::Or, .. } | MathNode::Binary { op: BinaryOp::Eq, .. } => {
+			MathNode::Binary {
+				op: BinaryOp::Or | BinaryOp::And | BinaryOp::Eq,
+				..
+			} => {
 				let mut alts = Vec::new();
 				split_or(&result, &mut alts);
 				let kept: Vec<MathNode> = alts
 					.into_iter()
-					.filter(|a| match a {
-						MathNode::Binary {
-							op: BinaryOp::Eq,
-							lhs,
-							rhs,
-						} => match lhs.as_ref() {
-							MathNode::Symbol(v) => holds(self, v, rhs),
-							_ => true,
-						},
-						_ => true,
+					.filter(|a| {
+						let mut parts = Vec::new();
+						split_and(a, &mut parts);
+						let at: Vec<(&str, &MathNode)> = parts
+							.into_iter()
+							.filter_map(|p| match p {
+								MathNode::Binary {
+									op: BinaryOp::Eq,
+									lhs,
+									rhs,
+								} => match lhs.as_ref() {
+									MathNode::Symbol(v) => Some((v.as_str(), rhs.as_ref())),
+									_ => None,
+								},
+								_ => None,
+							})
+							.collect();
+						at.is_empty() || holds(self, &at)
 					})
 					.collect();
 				kept.into_iter()
 					.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 					.unwrap_or(MathNode::Constant(Constant::False))
+			}
+			MathNode::Matrix(mut rows) => {
+				if let MathNode::Call { name, args } = body
+					&& matches!(name.to_lowercase().as_str(), "zeros" | "czeros")
+					&& let Some(MathNode::List(unknowns)) = args.get(1)
+				{
+					rows.retain(|row| {
+						let at = unknowns.iter().zip(row).filter_map(|(x, v)| match x {
+							MathNode::Symbol(x) => Some((x.as_str(), v)),
+							_ => None,
+						});
+						holds(self, &at.collect::<Vec<_>>())
+					});
+					if rows.is_empty() {
+						return MathNode::List(Vec::new());
+					}
+				}
+				MathNode::Matrix(rows)
+			}
+			MathNode::List(mut values) => {
+				if let MathNode::Call { name, args } = body
+					&& matches!(name.to_lowercase().as_str(), "zeros" | "czeros")
+					&& let Some(MathNode::Symbol(x)) = args.get(1)
+				{
+					values.retain(|v| holds(self, &[(x.as_str(), v)]));
+				}
+				MathNode::List(values)
 			}
 			other => other,
 		}
