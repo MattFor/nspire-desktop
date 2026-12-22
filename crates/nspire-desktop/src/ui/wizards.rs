@@ -266,7 +266,10 @@ fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
 fn form_keys(w: &impl IsA<gtk::Widget>) {
 	let keys = super::keypad::controller();
 	keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-	keys.connect_key_pressed(|keys, key, _, _| {
+	keys.connect_key_pressed(|keys, key, _, state| {
+		if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+			return glib::Propagation::Proceed;
+		}
 		let Some(w) = keys.widget() else {
 			return glib::Propagation::Proceed;
 		};

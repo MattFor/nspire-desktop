@@ -69,6 +69,9 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	c.h.focus(&dlg)?;
 	c.h.xdotool(&["key", "s"])?;
 	c.wait("Stats", || method.selected() == 1)?;
+	c.h.xdotool(&["key", "ctrl+d"])?;
+	c.h.pump(200);
+	check(method.selected() == 1, || "Ctrl+D picked Data".into())?;
 	c.h.xdotool(&["key", "d"])?;
 	c.wait("Data", || method.selected() == 0)?;
 	c.h.xdotool(&["key", "Return"])?;
