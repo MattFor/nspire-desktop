@@ -14,7 +14,7 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
   before anything is sent.
 - Calculator, Notes, Graphs, Geometry, Lists & Spreadsheet, Data & Statistics and Program Editor pages with TI's
   menus and dialogs. Giac computes the results, shown in TI's forms.
-- Python pages in a sandboxed MicroPython, and Lua pages and widgets in a confined Lua 5.1.
+- Python pages in a sandboxed MicroPython. Lua pages and widgets, with TI's `physics` library, in a confined Lua 5.1.
 - Question pages that can be answered, and DataQuest pages with recorded, typed or live data.
 - Lossless saving: what you did not edit is written back byte for byte.
 - A GTK 4 window in TI's classic layout that follows the system theme.
@@ -29,7 +29,8 @@ weighted by use. The largest gaps:
 
 - TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.
 - DataQuest reads Vernier's Go! sensors only. This is [experimental](docs/install.md#live-sensors): no real sensor was
-  tested yet. Lua pages have no `physics` library.
+  tested yet.
+- Graphs and Geometry pages have no Link To, Attach or Detach yet.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
 
 The [parity table](crates/nspire-desktop/README.md#parity-with-ti-nspire-cx-cas-student-software-63) counts each
