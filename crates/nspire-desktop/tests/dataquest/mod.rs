@@ -435,7 +435,12 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 		set_fields(
 			c,
 			"Column Options",
-			&[("Name:", "Load"), ("Apply changes to all Data Sets", "")],
+			&[
+				("Name:", "Load"),
+				("Color:", "Red"),
+				("Point Marker:", "Pointer"),
+				("Apply changes to all Data Sets", ""),
+			],
 		)?;
 		c.wait("renamed", || {
 			let w = now();
@@ -443,6 +448,9 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 				.iter()
 				.all(|r| r.columns[2].name == "Load" && r.columns[3].formula.as_deref() == Some("2Load"))
 		})?;
+		// TI's numbers of Red and of Pointer.
+		let load = now().runs[1].columns[2].clone();
+		check((load.colour, load.marker) == (12, 10), || format!("{load:?}"))?;
 		check(v.allows("store"), || "Store Data Set with data".into())?;
 		let columns = || v.table().map(|t| t.columns().n_items());
 		let cells = v.table();

@@ -19,7 +19,7 @@ pub const MAX_DATA_ROWS: usize = 2500;
 /// The longest expression calculated, in bytes: a hostile file must not stop the window at each edit.
 const MAX_FORMULA: usize = 2000;
 /// The markers of a column, numbered from 0 **[TI]**.
-const MARKERS: i32 = 17;
+const MARKERS: i32 = 13;
 
 /// What Column Options sets of a column.
 #[derive(Debug, Clone, PartialEq, Default)]

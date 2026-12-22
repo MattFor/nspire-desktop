@@ -82,94 +82,87 @@ pub enum Tool {
 	Predict(usize),
 }
 
-/// The colours a column's `vst:color` names, in the order of TI's list.
-const COLOURS: [u32; 16] = [
-	0x000000, 0x0000FF, 0x964B00, 0x505050, 0x1E90FF, 0x808080, 0x008C00, 0xC0C0C0, 0xE600E6, 0xA0A0A0, 0x000080,
-	0xFF8000, 0xDC0000, 0xFFFFFF, 0xC8AA00, 0x800080,
+/// The colours of a column in the order of Column Options, each with the number a document stores (`vst:color`)
+/// **[TI]**.
+pub const COLOURS: [(&str, i32, u32); 16] = [
+	("Blue", 2, 0x0000FF),
+	("Brown", 3, 0x993300),
+	("Red", 12, 0xFF0000),
+	("Green", 7, 0x008000),
+	("Navy", 10, 0x000080),
+	("Orange", 11, 0xFF9933),
+	("Dodger Blue", 0, 0x1E90FF),
+	("Magenta", 8, 0xFF00FF),
+	("White", 15, 0xFFFFFF),
+	("Yellow", 14, 0xFFFF00),
+	("Purple", 13, 0x663399),
+	("Black", 1, 0x000000),
+	("Dark Gray", 4, 0x555555),
+	("Medium Gray", 9, 0xC0C0C0),
+	("Gray", 5, 0x888888),
+	("Light Gray", 6, 0xE0E0E0),
 ];
 
-/// The names of [`COLOURS`] **[TI]**.
-pub const COLOUR_NAMES: [&str; 16] = [
-	"Black",
-	"Blue",
-	"Brown",
-	"Dark Gray",
-	"Dodger Blue",
-	"Gray",
-	"Green",
-	"Light Gray",
-	"Magenta",
-	"Medium Gray",
-	"Navy",
-	"Orange",
-	"Red",
-	"White",
-	"Yellow",
-	"Purple",
+/// The markers in the order of Column Options, each with the number a document stores (`vst:PPType`). A column without
+/// one of its own has −1 and shows the first **[TI]**.
+pub const MARKERS: [(&str, i32); 13] = [
+	("Circle", 7),
+	("Pentagon", 0),
+	("Square", 1),
+	("Tilted Square", 6),
+	("Triangle", 9),
+	("Pennant", 2),
+	("Rectangle", 3),
+	("Rotated Rectangle", 8),
+	("Diamond", 11),
+	("Rotated Diamond", 4),
+	("Inverted Triangle", 5),
+	("Pointer", 10),
+	("Double Hash", 12),
 ];
 
-/// The names of the markers **[TI]**; the place is the number a document stores.
-pub const MARKER_NAMES: [&str; 17] = [
-	"Filled Circle",
-	"Square",
-	"Filled Triangle",
-	"Rectangle",
-	"Filled Diamond",
-	"Inverted Triangle",
-	"Circle",
-	"Filled Square",
-	"Triangle",
-	"Filled Rectangle",
-	"Diamond",
-	"Filled Inverted Triangle",
-	"Double Hash",
-	"Tilted Square",
-	"Pennant",
-	"Rotated Rectangle",
-	"Rotated Diamond",
-];
-
-/// The outline of a marker of radius 1 (empty for a circle).
-fn marker(kind: usize) -> Vec<(f64, f64)> {
-	let turned = |corners: &[(f64, f64)], degrees: f64| -> Vec<(f64, f64)> {
-		let (s, c) = degrees.to_radians().sin_cos();
-		corners.iter().map(|&(x, y)| (x * c - y * s, x * s + y * c)).collect()
-	};
-	let square = [(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)];
+/// The outline of a marker of radius 1, y down (empty for a circle).
+fn marker(kind: &str) -> Vec<(f64, f64)> {
+	let turned = |corners: &[(f64, f64)]| -> Vec<(f64, f64)> { corners.iter().map(|&(x, y)| (y, x)).collect() };
 	let triangle = [(0.0, -1.0), (0.95, 0.75), (-0.95, 0.75)];
 	let rectangle = [(-1.0, -0.55), (1.0, -0.55), (1.0, 0.55), (-1.0, 0.55)];
-	let diamond = [(0.0, -1.0), (0.75, 0.0), (0.0, 1.0), (-0.75, 0.0)];
+	let diamond = [(0.0, -1.0), (0.6, 0.0), (0.0, 1.0), (-0.6, 0.0)];
 	match kind {
-		1 | 7 => square.into(),
-		2 | 8 => triangle.into(),
-		3 | 9 => rectangle.into(),
-		4 | 10 => diamond.into(),
-		5 | 11 => turned(&triangle, 180.0),
-		13 => turned(&square, 20.0),
-		14 => vec![(-0.8, -1.0), (1.0, -0.4), (-0.8, 0.2), (-0.8, 1.0)],
-		15 => turned(&rectangle, 45.0),
-		16 => turned(&diamond, 90.0),
+		"Pentagon" => (0..5)
+			.map(|i| (f64::from(i) * std::f64::consts::TAU / 5.0).sin_cos())
+			.map(|(s, c)| (s, -c))
+			.collect(),
+		"Square" => vec![(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)],
+		"Pennant" => vec![(-0.9, -0.65), (1.0, 0.0), (-0.9, 0.65)],
+		"Rectangle" => rectangle.into(),
+		"Rotated Rectangle" => turned(&rectangle),
+		"Diamond" => diamond.into(),
+		"Rotated Diamond" => turned(&diamond),
+		"Triangle" => triangle.into(),
+		"Inverted Triangle" => triangle.iter().map(|&(x, y)| (x, -y)).collect(),
+		"Tilted Square" => vec![(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)],
+		"Pointer" => vec![(-0.6, -1.0), (0.6, -1.0), (0.6, 0.4), (0.0, 1.0), (-0.6, 0.4)],
 		_ => Vec::new(),
 	}
 }
 
-/// Colour number `colour` of a document as the page draws it; black is the text colour `fg`.
+/// Colour number `colour` of a document as the page draws it; black is the text colour `fg`, and a number that TI
+/// does not know too.
 fn set_colour(cr: &cairo::Context, fg: &gdk::RGBA, colour: i32, alpha: f64) {
-	let at = usize::try_from(colour.saturating_sub(1)).unwrap_or(0) % COLOURS.len();
-	if at == 0 {
+	let Some(&(.., rgb @ 1..)) = COLOURS.iter().find(|c| c.1 == colour) else {
 		cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), alpha);
 		return;
-	}
-	let rgb = nspire_plot::page_colour(COLOURS[at], is_dark(fg));
+	};
+	let rgb = nspire_plot::page_colour(rgb, is_dark(fg));
 	let part = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
 	cr.set_source_rgba(part(16), part(8), part(0), alpha);
 }
 
-fn draw_marker(cr: &cairo::Context, kind: i32, x: f64, y: f64, r: f64) {
-	// A column without a marker of its own has −1.
-	let kind = usize::try_from(kind).unwrap_or(0) % MARKER_NAMES.len();
+/// A marker as TI draws it: hollow on the graph, filled in the details **[TI]**.
+fn draw_marker(cr: &cairo::Context, kind: i32, (x, y): (f64, f64), r: f64, filled: bool) {
+	let kind = MARKERS.iter().find(|m| m.1 == kind).map_or(MARKERS[0].0, |m| m.0);
 	cr.new_path();
-	if MARKER_NAMES[kind] == "Double Hash" {
+	if kind == "Double Hash" {
 		for d in [-0.35 * r, 0.35 * r] {
 			cr.move_to(x + d, y - r);
 			cr.line_to(x + d, y + r);
@@ -187,11 +180,7 @@ fn draw_marker(cr: &cairo::Context, kind: i32, x: f64, y: f64, r: f64) {
 		cr.line_to(x + r * dx, y + r * dy);
 	}
 	cr.close_path();
-	let _ = if MARKER_NAMES[kind].starts_with("Filled") {
-		cr.fill()
-	} else {
-		cr.stroke()
-	};
+	let _ = if filled { cr.fill() } else { cr.stroke() };
 }
 
 /// The marker and colour of a column, for the details beside the graph.
@@ -201,7 +190,7 @@ pub fn swatch(column: &DataColumn) -> gtk::DrawingArea {
 	area.set_draw_func(move |a, cr, w, h| {
 		set_colour(cr, &a.color(), colour, 1.0);
 		cr.set_line_width(1.5);
-		draw_marker(cr, kind, f64::from(w) / 2.0, f64::from(h) / 2.0, 5.5);
+		draw_marker(cr, kind, (f64::from(w) / 2.0, f64::from(h) / 2.0), 5.5, true);
 	});
 	area
 }
@@ -442,7 +431,7 @@ impl DataQuestView {
 				_ => (points.len() / 8).max(1),
 			};
 			for &(x, y) in points.iter().step_by(step).filter(|_| step != usize::MAX) {
-				draw_marker(cr, t.y().marker, x, y, 4.5);
+				draw_marker(cr, t.y().marker, (x, y), 4.5, false);
 			}
 		}
 		if let Some(g) = graph {
@@ -769,7 +758,15 @@ pub fn data_span(points: &[(f64, f64)]) -> Option<((f64, f64), (f64, f64))> {
 
 #[cfg(test)]
 mod tests {
-	use super::tick_labels;
+	use super::{MARKERS, marker, tick_labels};
+
+	#[test]
+	fn every_marker_but_the_circle_and_the_hash_has_an_outline() {
+		for (name, _) in MARKERS {
+			let round = ["Circle", "Double Hash"].contains(&name);
+			assert_eq!(marker(name).is_empty(), round, "{name}");
+		}
+	}
 
 	#[test]
 	fn ticks_closer_than_the_digits_of_their_column_get_more() {

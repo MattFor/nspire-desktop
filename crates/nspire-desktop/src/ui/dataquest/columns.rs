@@ -6,7 +6,7 @@ use nspire_doc::apps::{
 
 use super::DataQuestView;
 use super::dialogs::{check, number, pick, plain_entry};
-use super::graph::{COLOUR_NAMES, MARKER_NAMES};
+use super::graph::{COLOURS, MARKERS};
 use crate::ui::dialogs::ask;
 use crate::ui::wizards::{Input, form};
 
@@ -117,20 +117,17 @@ impl DataQuestView {
 				.filter(|c| column.is_none_or(|own| own.id != c.id))
 				.map(|c| c.name.as_str())
 				.collect();
-			let numbered = |names: &[&'static str], first: i32| -> Vec<(&'static str, i32)> {
-				names.iter().copied().zip(first..).collect()
-			};
+			let digits: Vec<(&str, i32)> = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+				.into_iter()
+				.zip(0..)
+				.collect();
 			let mut rows = vec![
 				plain_entry("Name:", &old.name),
 				plain_entry("Short Name:", &old.short),
 				plain_entry("Units:", &old.unit),
-				pick("Color:", &numbered(&COLOUR_NAMES, 1), old.colour),
-				pick("Point Marker:", &numbered(&MARKER_NAMES, 0), old.marker.max(0)),
-				pick(
-					"Displayed Precision:",
-					&numbered(&["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 0),
-					old.precision.min(9) as i32,
-				),
+				pick("Color:", &COLOURS.map(|(name, number, _)| (name, number)), old.colour),
+				pick("Point Marker:", &MARKERS, old.marker),
+				pick("Displayed Precision:", &digits, old.precision.min(9) as i32),
 				pick(
 					"",
 					&[("Decimal Places", 0), ("Significant Figures", 1)],
