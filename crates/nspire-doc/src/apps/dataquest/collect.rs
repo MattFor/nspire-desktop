@@ -263,8 +263,12 @@ pub(super) fn collect(
 		Ok(())
 	})?;
 	store_lists(root, stamp)?;
-	let last = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
-	let lasts = std::iter::once(last(&c.at)).chain(c.sensors.iter().map(|s| last(&s.values)));
+	// TI stores the digits that the meter shows **[TI]**.
+	let last = |values: &[Option<f64>], spec: &ColumnSpec| {
+		let v = values.iter().rev().flatten().next()?;
+		format!("{v:.*}", spec.precision).parse::<f64>().ok()
+	};
+	let lasts = std::iter::once(last(&c.at, &c.base)).chain(c.sensors.iter().map(|s| last(&s.values, &s.spec)));
 	for (name, value) in names.iter().zip(lasts) {
 		store_meter(root, None, name)?;
 		if let Some((name, v)) = variable_name("meter", name).zip(value) {
@@ -463,18 +467,18 @@ mod tests {
 		);
 		assert_eq!((world.sensors.len(), world.sensors[0].column), (1, run.columns[1].id));
 
-		let values = [Some(21.5), None, Some(23.25)];
+		let values = [Some(21.5), None, Some(23.27)];
 		let end = collection(run.id, 4, vec![sensor("USB_TMP", temperature(), &values)]);
 		let (world, _) = edit(&mut root, end).unwrap();
 		let run = &world.runs[1];
 		assert_eq!(world.runs.len(), 2);
 		assert_eq!(run.columns[0].values, [Some(0.0), Some(0.5), Some(1.0), Some(1.5)]);
 		// A lost reading and a missing last one are empty cells.
-		assert_eq!(run.columns[1].values, [Some(21.5), None, Some(23.25), None]);
+		assert_eq!(run.columns[1].values, [Some(21.5), None, Some(23.27), None]);
 		assert!(world.runs[0].columns.iter().all(|c| c.values.is_empty()));
-		assert_eq!(value(&root, "meter.temperature").as_deref(), Some("23.25"));
+		assert_eq!(value(&root, "meter.temperature").as_deref(), Some("23.3"));
 		let list = value(&root, "run2.temperature").unwrap();
-		assert!(list.contains("21.5") && list.contains("23.25"), "{list}");
+		assert!(list.contains("21.5") && list.contains("23.27"), "{list}");
 
 		// The run goes on: its struck reading stays struck. Other readings in its place are not.
 		let (id, rows) = (run.id, vec![0]);
@@ -485,7 +489,7 @@ mod tests {
 		};
 		edit(&mut root, strike).unwrap();
 		for (first, struck) in [(21.5, true), (9.0, false)] {
-			let values = [Some(first), None, Some(23.25), Some(24.0), Some(25.0)];
+			let values = [Some(first), None, Some(23.27), Some(24.0), Some(25.0)];
 			let more = collection(id, 5, vec![sensor("USB_TMP", temperature(), &values)]);
 			let (world, _) = edit(&mut root, more).unwrap();
 			let c = &world.runs[1].columns[1];
