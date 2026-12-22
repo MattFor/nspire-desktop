@@ -11,6 +11,7 @@
 //! Break, timeouts and engine crashes kill the child; the next evaluation starts a new one and replays the
 //! definitions.
 
+use self::calculus::with_free_arguments;
 use self::solve::{high_polynomial, value_of};
 use crate::commands::{self, Host};
 use crate::error::CasError;
@@ -25,14 +26,21 @@ use nspire_math::format::{
 	AngleMode, CalculationMode, CasMode, ComplexFormat, DisplaySettings, format_full, format_result,
 };
 use nspire_math::random::Random;
-use nspire_math::{BinaryOp, Constant, MathNode, PRODUCT, PrefixOp, SUM};
+use nspire_math::{BinaryOp, Constant, MathNode, PRODUCT, PostfixOp, PrefixOp, SUM};
 use std::cell::{Cell, RefCell};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod calculus;
+mod integrals;
 mod inverse;
+mod limits;
 mod ode;
+mod periodic;
 mod solve;
+mod sums;
+pub(crate) use sums::HELD;
 
 /// Default time limit for one engine evaluation.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -80,12 +88,6 @@ pub struct GiacCas {
 	warnings: RefCell<Vec<u16>>,
 	tells: bool,
 }
-
-/// TI 6.3's message for a change to a locked variable (the guide lists code 980 as "Variable is protected").
-const LOCKED: crate::TiError = crate::TiError {
-	code: 980,
-	message: "Variable is locked.",
-};
 
 impl Default for GiacCas {
 	fn default() -> Self {
@@ -1150,6 +1152,13 @@ impl GiacCas {
 	}
 
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match self.prepared(n, s)? {
+			ControlFlow::Break(answer) => Ok(answer),
+			ControlFlow::Continue(n) => self.engine_answer_unchecked(&n, s),
+		}
+	}
+
+	fn engine_answer_unchecked(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		if let Some(Definition::Program { .. }) = called_program(n, &self.vars) {
 			return Err(CasError::ti(580));
 		}
@@ -1232,7 +1241,7 @@ impl GiacCas {
 			&& name == nspire_math::INTEGRAL
 			&& let [f, x @ MathNode::Symbol(_), a, b] = args.as_slice()
 		{
-			let exact = self.symbolic(&MathNode::call("integral", args.clone()), s);
+			let exact = self.engine_answer_unchecked(&MathNode::call("integral", args.clone()), s);
 			match &exact {
 				Ok(r) if !mentions_call(r, "erf") && !mentions_call(r, "erfc") => return exact,
 				Err(CasError::Unsupported(what)) if what.starts_with("engine result") => {}
@@ -1300,25 +1309,14 @@ impl GiacCas {
 		// TI leaves series and taylor of an undefined function unevaluated, with the point: series(f(1/x),x,3,0).
 		if let (Some("series" | "taylor"), MathNode::Call { name, args }) = (top.as_deref(), n)
 			&& (3..=5).contains(&args.len())
+			&& calculus::holds(&args[0], &|c| self.undefined_call(c, s))
 		{
-			let mut undefined = false;
-			visit(&args[0], &mut |c| {
-				if let MathNode::Call { name, args } = c
-					&& self.find(name).is_none()
-					&& t.call(name, args)
-						.is_ok_and(|g| g.starts_with(crate::giac::translate::PREFIX))
-				{
-					undefined = true;
-				}
-			});
-			if undefined {
-				// A fifth argument is the side a condition picked; TI shows the call as entered.
-				let mut args = args[..args.len().min(4)].to_vec();
-				if args.len() == 3 {
-					args.push(MathNode::int(0));
-				}
-				return Ok(MathNode::call(name, args));
+			// A fifth argument is the side a condition picked; TI shows the call as entered.
+			let mut args = args[..args.len().min(4)].to_vec();
+			if args.len() == 3 {
+				args.push(MathNode::int(0));
 			}
+			return Ok(MathNode::call(name, args));
 		}
 		// A stored ODE (`…→ode`, then deSolve(ode and y(0)=0,x,y)) reaches deSolve as written: its y' a derivative.
 		let inlined = self.inline_numeric_with(&self.inline_desolve(n), s);
@@ -2846,18 +2844,7 @@ impl GiacCas {
 				other => map_children(other, |c| Ok(read_texts(c))).unwrap_or_else(|_| other.clone()),
 			}
 		}
-		let body = working_body(&read_texts(body));
-		// Through placeholders, so an argument that names another parameter stays as it is.
-		let hold = |i: usize| format!("\u{1}{i}");
-		let body = params
-			.iter()
-			.enumerate()
-			.fold(body, |b, (i, p)| substitute(&b, p, &MathNode::Symbol(hold(i))));
-		Some(
-			args.iter()
-				.enumerate()
-				.fold(body, |b, (i, a)| substitute(&b, &hold(i), a)),
-		)
+		Some(with_arguments(&working_body(&read_texts(body)), params, args))
 	}
 
 	/// `n` with the stored values of its names put in (one level).
@@ -3182,7 +3169,7 @@ impl Cas for GiacCas {
 		}
 		let key = name_key(name);
 		if self.locked.contains(&key) {
-			return Err(CasError::Ti(LOCKED));
+			return Err(CasError::ti(980));
 		}
 		self.unsent.retain(|(k, _)| *k != key);
 		if let Some(code) = giac_definition(&key, &definition, settings)
@@ -3222,7 +3209,7 @@ impl Cas for GiacCas {
 	fn delete(&mut self, name: &str) -> Result<bool, CasError> {
 		let key = name_key(name);
 		if self.locked.contains(&key) {
-			return Err(CasError::Ti(LOCKED));
+			return Err(CasError::ti(980));
 		}
 		let before = self.vars.len();
 		self.vars.retain(|(k, _)| *k != key);
@@ -3316,7 +3303,7 @@ impl Host for EngineHost<'_> {
 				}
 				let renamed = |k: &str| format!("{}{}", name_key(to), &k[name_key(from).len()..]);
 				if members.iter().any(|k| self.cas.locked.contains(&renamed(k))) {
-					return Err(CasError::Ti(LOCKED));
+					return Err(CasError::ti(980));
 				}
 				for k in members {
 					let Some(def) = self.cas.find(&k).cloned() else {
@@ -3364,7 +3351,7 @@ impl Host for EngineHost<'_> {
 	fn delete_prefixed(&mut self, prefix: &str) -> Result<(), CasError> {
 		let names = self.members(prefix);
 		if names.iter().any(|n| self.cas.locked.contains(n)) {
-			return Err(CasError::Ti(LOCKED));
+			return Err(CasError::ti(980));
 		}
 		for n in names {
 			self.cas.delete(&n)?;
@@ -3500,7 +3487,10 @@ impl Environment for Env<'_> {
 
 /// The Giac statement that mirrors a definition (`None`: not representable, e.g. a program).
 fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<String> {
-	let mut t = Translator::new(s);
+	// In radians: the angle mode may change later, and an entry in another one has the definition written out.
+	let mut s = *s;
+	s.angle = AngleMode::Radian;
+	let mut t = Translator::new(&s);
 	match def {
 		// Without the quote a formula keeps today's values of the names in it.
 		Definition::Value(v) if !free_names(v).is_empty() => {
@@ -3590,6 +3580,7 @@ fn sort_solutions(result: MathNode, s: &DisplaySettings) -> MathNode {
 
 fn tree_mentions(t: &Tree, name: &str) -> bool {
 	match t {
+		Tree::Ident(n) => n == name,
 		Tree::Op(n, args) => n == name || args.iter().any(|a| tree_mentions(a, name)),
 		Tree::Vec(_, items) => items.iter().any(|a| tree_mentions(a, name)),
 		_ => false,
@@ -4083,44 +4074,6 @@ fn counted_variables(n: &MathNode) -> Vec<String> {
 	names
 }
 
-/// The body of a function with its arguments in. A variable of Σ or ∫ in the body is not the same name in an
-/// argument; `None` when an argument that is not a name would become such a variable.
-fn with_free_arguments(body: &MathNode, params: &[String], args: &[MathNode]) -> Option<MathNode> {
-	fn put(n: &MathNode, pairs: &[(String, MathNode)]) -> MathNode {
-		match n {
-			MathNode::Symbol(v) => pairs
-				.iter()
-				.find(|(p, _)| *p == name_key(v))
-				.map_or_else(|| n.clone(), |(_, a)| a.clone()),
-			_ => map_children(n, |c| Ok(put(c, pairs))).unwrap_or_else(|_| n.clone()),
-		}
-	}
-	let mut bound = Vec::new();
-	visit(body, &mut |c| {
-		if let MathNode::Call { args, .. } = c
-			&& let Some(MathNode::Symbol(v)) = args.get(1)
-		{
-			bound.push(name_key(v));
-		}
-	});
-	let mut pairs: Vec<_> = params.iter().map(|p| name_key(p)).zip(args.iter().cloned()).collect();
-	if pairs
-		.iter()
-		.any(|(p, a)| bound.contains(p) && !matches!(a, MathNode::Symbol(_)))
-	{
-		return None;
-	}
-	let mut taken: Vec<String> = args.iter().chain([body]).flat_map(free_names).collect();
-	for v in bound {
-		if args.iter().any(|a| free_names(a).contains(&v)) && !pairs.iter().any(|(p, _)| *p == v) {
-			let fresh = (1..).map(|i| format!("{v}{i}")).find(|f| !taken.contains(f))?;
-			taken.push(fresh.clone());
-			pairs.push((v, MathNode::Symbol(fresh)));
-		}
-	}
-	Some(put(body, &pairs))
-}
-
 /// Whether `value` has the name `v`.
 fn itself(v: &str, value: &MathNode) -> bool {
 	free_names(value).contains(&v.to_lowercase())
@@ -4305,6 +4258,19 @@ pub(crate) fn substitute(n: &MathNode, var: &str, value: &MathNode) -> MathNode 
 		MathNode::Symbol(s) if nspire_math::same_name(s, var) => value.clone(),
 		other => map_children(other, |c| Ok(substitute(c, var, value))).unwrap_or_else(|_| other.clone()),
 	}
+}
+
+/// The body of a function with its arguments in, through placeholders: an argument that names another parameter
+/// stays as it is.
+fn with_arguments(body: &MathNode, params: &[String], args: &[MathNode]) -> MathNode {
+	let hold = |i: usize| format!("\u{1}{i}");
+	let body = params
+		.iter()
+		.enumerate()
+		.fold(body.clone(), |b, (i, p)| substitute(&b, p, &MathNode::Symbol(hold(i))));
+	args.iter()
+		.enumerate()
+		.fold(body, |b, (i, a)| substitute(&b, &hold(i), a))
 }
 
 /// `nDerivative(f,x)|x=a` is `nDerivative(f,x=a)` (the constraint gives the point), and

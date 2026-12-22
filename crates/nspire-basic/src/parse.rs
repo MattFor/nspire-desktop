@@ -793,7 +793,7 @@ mod tests {
 			(Some(0), "Error: Invalid variable name in a Local statement".into())
 		);
 		assert_eq!(message("For k,1"), (Some(0), "Error: Too few arguments".into()));
-		assert_eq!(message("Disp (1"), (Some(0), "Error: Missing )".into()));
+		assert_eq!(message("Disp (1"), (Some(0), "Error: Syntax".into()));
 	}
 
 	#[test]

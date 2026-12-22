@@ -163,7 +163,10 @@ impl Back<'_> {
 
 	fn ident(&self, name: &str) -> Res {
 		if let Some(ti) = demangle(name) {
-			return Ok(MathNode::Symbol(ti));
+			return Ok(match ti.trim_end_matches(crate::engine::HELD) {
+				"∞" => MathNode::Constant(Constant::Infinity),
+				own => MathNode::sym(own),
+			});
 		}
 		Ok(match name {
 			"pi" => MathNode::Constant(Constant::Pi),
@@ -356,11 +359,12 @@ impl Back<'_> {
 				),
 				[Tree::Ident(f), rest] => {
 					let f = demangle(f).ok_or_else(|| odd(f))?;
+					let f = f.trim_end_matches(crate::engine::HELD);
 					let args = match rest {
 						Tree::Vec(1, items) => items.iter().map(conv).collect::<Result<_, _>>()?,
 						other => vec![conv(other)?],
 					};
-					MathNode::call(&f, args)
+					MathNode::call(f, args)
 				}
 				_ => return Err(odd(name)),
 			},

@@ -94,11 +94,11 @@ impl TiError {
 	}
 }
 
-/// TI's error codes and the messages the Calculator shows (reference guide p. 263-270; where the guide adds an
-/// explanation, only the message itself is kept).
+/// TI's error codes and the messages the Calculator shows (reference guide p. 263-270, and TI 6.3 where it says
+/// something else; where there is an explanation, only the message itself is kept).
 pub const CATALOGUE: &[(u16, &str)] = &[
 	(10, "A function did not return a value"),
-	(20, "A test did not resolve to TRUE or FALSE"),
+	(20, "A conditional statement did not resolve to TRUE or FALSE"),
 	(30, "Argument cannot be a folder name"),
 	(40, "Argument error"),
 	(50, "Argument mismatch"),
@@ -123,8 +123,9 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(250, "Divide by zero"),
 	(260, "Domain error"),
 	(270, "Duplicate variable name"),
-	(280, "Else and ElseIf invalid outside of If...EndIf block"),
-	(290, "EndTry is missing the matching Else statement"),
+	(280, "Else invalid outside of blocks: If..Then..EndIf or Try..EndTry"),
+	(285, "ElseIf invalid outside of block: If..Then..EndIf"),
+	(290, "Then invalid outside of block: If..EndIf"),
 	(295, "Excessive iteration"),
 	(300, "Expected 2 or 3-element list or matrix"),
 	(
@@ -146,7 +147,7 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(435, "Invalid guess"),
 	(440, "Invalid implied multiply"),
 	(450, "Invalid in a function or current expression"),
-	(490, "Invalid in Try..EndTry block"),
+	(490, "Invalid in Try..EndTry"),
 	(510, "Invalid list or matrix"),
 	(550, "Invalid outside function or program"),
 	(
@@ -169,13 +170,14 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(672, "Resource exhaustion"),
 	(673, "Resource exhaustion"),
 	(680, "Missing ("),
-	(690, "Missing )"),
+	(690, "Syntax"),
 	(700, "Missing \u{201C}"),
 	(710, "Missing ]"),
 	(720, "Missing }"),
 	(730, "Missing start or end of block syntax"),
-	(740, "Missing Then in the If..EndIf block"),
-	(750, "Name is not a function or program"),
+	(736, "Else missing in block: Try..EndTry"),
+	(740, "Then missing in block: ElseIf.."),
+	(750, "Name is not a function"),
 	(765, "No functions selected"),
 	(780, "No solution found"),
 	(800, "Non-real result"),
@@ -193,8 +195,9 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(955, "Too many undefined variables"),
 	(960, "Variable is not defined"),
 	(965, "Unlicensed OS"),
-	(970, "Variable in use so references or changes are not allowed"),
-	(980, "Variable is protected"),
+	(970, "Variable in use"),
+	(980, "Variable is locked."),
+	(985, "Variable is protected"),
 	(990, "Invalid variable name"),
 	(1000, "Window variables domain"),
 	(1010, "Zoom"),

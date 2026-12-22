@@ -1,0 +1,311 @@
+//! Calculus entries before the engine sees them: user functions written out, sums and integrals checked, and the
+//! engine kept in radians, the only unit in which it integrates and takes limits right.
+
+use super::*;
+
+/// Function bodies are written out this deep at most.
+const DEPTH: u32 = 16;
+
+impl GiacCas {
+	/// The answer to `n`, or `n` in a form that the engine answers right.
+	pub(super) fn prepared(
+		&mut self,
+		n: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<ControlFlow<MathNode, MathNode>, CasError> {
+		let n = self.written_out(n, s.angle, DEPTH);
+		if let Some(answer) = self.with_unknown_functions(&n, s)? {
+			return Ok(ControlFlow::Break(answer));
+		}
+		if let Some(answer) = self.trigonometric(&n, s)? {
+			return Ok(ControlFlow::Break(answer));
+		}
+		let n = self.checked_sums(&n, s)?;
+		let n = self.checked_integrals(&n, s);
+		let n = self.checked_limits(&n, s, true)?;
+		self.in_radians(&n, s)
+	}
+
+	/// `n` with the calls of user functions whose body holds a sum or an integral replaced by that body. Outside
+	/// Radian mode those with an angle in them too, and the stored values with one.
+	fn written_out(&self, n: &MathNode, angle: AngleMode, depth: u32) -> MathNode {
+		let n = map_children(n, |c| Ok(self.written_out(c, angle, depth))).unwrap_or_else(|_| n.clone());
+		match &n {
+			MathNode::Symbol(v) if angle != AngleMode::Radian => match self.find(v) {
+				Some(Definition::Value(value)) if holds(value, &angular) => value.clone(),
+				_ => n,
+			},
+			MathNode::Call { name, args } => match self.find(name) {
+				Some(Definition::Function { params, body })
+					if depth > 0 && params.len() == args.len() && self.to_write_out(body, angle, depth) =>
+				{
+					match with_free_arguments(&working_body(body), params, args) {
+						Some(body) => self.written_out(&body, angle, depth - 1),
+						None => n,
+					}
+				}
+				_ => n,
+			},
+			_ => n,
+		}
+	}
+
+	fn to_write_out(&self, body: &MathNode, angle: AngleMode, depth: u32) -> bool {
+		holds(body, &|c| {
+			sum_or_integral(c)
+				|| angle != AngleMode::Radian && angular(c)
+				|| matches!(c, MathNode::Call { name, .. } if depth > 0
+					&& matches!(self.find(name), Some(Definition::Function { body, .. })
+						if self.to_write_out(body, angle, depth - 1)))
+		})
+	}
+
+	/// In Degree mode the integrals, limits and series of `n` are answered in radians; in Gradian mode, which the
+	/// engine does not have, the whole entry.
+	fn in_radians(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<ControlFlow<MathNode, MathNode>, CasError> {
+		match s.angle {
+			AngleMode::Radian => Ok(ControlFlow::Continue(n.clone())),
+			AngleMode::Gradian => Ok(ControlFlow::Break(self.through_radians(n, s)?)),
+			AngleMode::Degree if calculus(n) => Ok(ControlFlow::Break(self.through_radians(n, s)?)),
+			AngleMode::Degree => Ok(ControlFlow::Continue(self.parts_through_radians(n, s)?)),
+		}
+	}
+
+	fn parts_through_radians(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match n {
+			// The body of a constraint is answered under its assumptions.
+			MathNode::Binary {
+				op: BinaryOp::With,
+				rhs,
+				..
+			} if holds(
+				rhs,
+				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) && *op != BinaryOp::Eq),
+			) =>
+			{
+				Ok(n.clone())
+			}
+			_ if calculus(n) => self.through_radians(n, s),
+			_ => map_children(n, |c| self.parts_through_radians(c, s)),
+		}
+	}
+
+	fn through_radians(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let mut radian = *s;
+		radian.angle = AngleMode::Radian;
+		let unit = half_turn(s.angle);
+		let answer = self.engine_answer(&to_radians(n, &unit), &radian)?;
+		self.in_units(&answer, &unit, &radian)
+	}
+
+	/// An answer in radians, with its angles in units of which `half_turn` make π.
+	fn in_units(&mut self, n: &MathNode, half_turn: &MathNode, radian: &DisplaySettings) -> Result<MathNode, CasError> {
+		if !holds(n, &angular) {
+			return Ok(n.clone());
+		}
+		let mut inverse = false;
+		let turned = self.turned(n, half_turn, radian, &mut inverse)?;
+		if !inverse {
+			return Ok(turned);
+		}
+		// The factor of an inverse function goes into the terms: the engine sees names it does not know.
+		let r = self.engine_answer(&held_angular(&turned), radian);
+		Ok(r.map_or(turned, |r| released(&r)))
+	}
+
+	fn turned(
+		&mut self,
+		n: &MathNode,
+		half_turn: &MathNode,
+		radian: &DisplaySettings,
+		inverse: &mut bool,
+	) -> Result<MathNode, CasError> {
+		let n = map_children(n, |c| self.turned(c, half_turn, radian, inverse))?;
+		let MathNode::Call { name, args } = &n else {
+			return Ok(n);
+		};
+		Ok(match (angle_use(name), args.as_slice()) {
+			(Some(AngleUse::Argument), [arg]) => {
+				let code = format!(
+					"normal({})",
+					Translator::new(radian).expr(&MathNode::binary(
+						BinaryOp::Mul,
+						arg.clone(),
+						per_pi(half_turn.clone())
+					))?
+				);
+				let tree = self.giac(&code, radian)?;
+				let arg = self
+					.read_tree(&tree, radian)
+					.ok_or_else(|| CasError::Unsupported("an angle".into()))?;
+				MathNode::call(name, vec![whole_coefficients(arg)])
+			}
+			(Some(AngleUse::Result), _) => {
+				*inverse = true;
+				MathNode::binary(
+					BinaryOp::Mul,
+					MathNode::binary(BinaryOp::Div, MathNode::Constant(Constant::Pi), half_turn.clone()),
+					n,
+				)
+			}
+			_ => n,
+		})
+	}
+}
+
+/// What makes π in the angle unit.
+pub(super) fn half_turn(angle: AngleMode) -> MathNode {
+	match angle {
+		AngleMode::Radian => MathNode::Constant(Constant::Pi),
+		AngleMode::Degree => MathNode::int(180),
+		AngleMode::Gradian => MathNode::int(200),
+	}
+}
+
+/// Where a function has an angle.
+pub(super) enum AngleUse {
+	Argument,
+	Result,
+}
+
+pub(super) fn angle_use(name: &str) -> Option<AngleUse> {
+	let lower = name.to_lowercase();
+	let circular = |n: &str| matches!(n, "sin" | "cos" | "tan" | "sec" | "csc" | "cot");
+	let base = lower
+		.strip_suffix('\u{F005}')
+		.or_else(|| lower.strip_suffix("⁻¹"))
+		.or_else(|| lower.strip_prefix("arc"));
+	if circular(&lower) {
+		Some(AngleUse::Argument)
+	} else if lower == "angle" || base.is_some_and(circular) {
+		Some(AngleUse::Result)
+	} else {
+		None
+	}
+}
+
+/// Whether the value of `n` itself changes with the angle mode.
+fn angular(n: &MathNode) -> bool {
+	match n {
+		MathNode::Call { name, .. } => angle_use(name).is_some(),
+		MathNode::Postfix { op, .. } => is_angle_mark(*op),
+		MathNode::Binary { op, .. } => *op == BinaryOp::Angle,
+		MathNode::Dms { .. } => true,
+		_ => false,
+	}
+}
+
+fn is_angle_mark(op: PostfixOp) -> bool {
+	matches!(op, PostfixOp::Degree | PostfixOp::Radian | PostfixOp::Gradian)
+}
+
+/// `n` for the engine in radians, with the same value.
+pub(super) fn to_radians(n: &MathNode, half_turn: &MathNode) -> MathNode {
+	let n = map_children(n, |c| Ok(to_radians(c, half_turn))).unwrap_or_else(|_| n.clone());
+	let mul = |a: MathNode, b: MathNode| MathNode::binary(BinaryOp::Mul, a, b);
+	let radians = |a: &MathNode| {
+		let turned = mul(a.clone(), MathNode::Constant(Constant::Pi));
+		MathNode::binary(BinaryOp::Div, turned, half_turn.clone())
+	};
+	let units = |a: &MathNode| mul(a.clone(), per_pi(half_turn.clone()));
+	match &n {
+		MathNode::Call { name, args } => match (angle_use(name), args.as_slice()) {
+			(Some(AngleUse::Argument), [a]) => MathNode::call(name, vec![radians(a)]),
+			(Some(AngleUse::Result), _) => units(&n),
+			_ => n,
+		},
+		MathNode::Postfix { op, .. } if is_angle_mark(*op) => units(&n),
+		MathNode::Dms { .. } => units(&n),
+		MathNode::Binary {
+			op: BinaryOp::Angle,
+			lhs,
+			rhs,
+		} => MathNode::binary(BinaryOp::Angle, lhs.as_ref().clone(), radians(rhs)),
+		_ => n,
+	}
+}
+
+fn per_pi(half_turn: MathNode) -> MathNode {
+	MathNode::binary(BinaryOp::Div, half_turn, MathNode::Constant(Constant::Pi))
+}
+
+/// 2.4999999999998*x as 2.5*x, and 1.*x as x.
+fn whole_coefficients(n: MathNode) -> MathNode {
+	let n = map_children(&n, |c| Ok(whole_coefficients(c.clone()))).unwrap_or(n);
+	let rounded = |d: &nspire_math::Decimal| format!("{:.12e}", d.to_f64()).parse::<f64>().unwrap_or(f64::NAN);
+	match n {
+		MathNode::Number(nspire_math::Number::Float(d)) => commands::float(rounded(&d)),
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} if matches!(lhs.as_ref(), MathNode::Number(nspire_math::Number::Float(d)) if rounded(d) == 1.0) => *rhs,
+		other => other,
+	}
+}
+
+fn held_angular(n: &MathNode) -> MathNode {
+	let n = map_children(n, |c| Ok(held_angular(c))).unwrap_or_else(|_| n.clone());
+	match n {
+		MathNode::Call { name, args } if angle_use(&name).is_some() => MathNode::call(&format!("{name}{HELD}"), args),
+		other => other,
+	}
+}
+
+fn released(n: &MathNode) -> MathNode {
+	let n = map_children(n, |c| Ok(released(c))).unwrap_or_else(|_| n.clone());
+	match n {
+		MathNode::Call { name, args } => MathNode::call(name.trim_end_matches(HELD), args),
+		other => other,
+	}
+}
+
+pub(super) fn holds(n: &MathNode, test: &dyn Fn(&MathNode) -> bool) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| found |= test(c));
+	found
+}
+
+fn sum_or_integral(n: &MathNode) -> bool {
+	matches!(n, MathNode::Call { name, args } if args.len() >= 2 && (sums::sum_or_product(name).is_some() || is_integral(name)))
+}
+
+pub(super) fn is_integral(name: &str) -> bool {
+	name == nspire_math::INTEGRAL || name.eq_ignore_ascii_case("integral")
+}
+
+/// The commands that the engine answers wrong in its degree mode.
+fn calculus(n: &MathNode) -> bool {
+	matches!(n, MathNode::Call { name, .. } if is_integral(name)
+		|| ["limit", "lim", "series", "taylor", "dominantterm", "arclen", "desolve", "tcollect"]
+			.contains(&name.to_lowercase().as_str()))
+}
+
+/// The body of a function with its arguments in. A variable of Σ or ∫ in the body is not the same name in an
+/// argument; `None` when an argument that is not a name would become such a variable.
+pub(super) fn with_free_arguments(body: &MathNode, params: &[String], args: &[MathNode]) -> Option<MathNode> {
+	let mut bound = Vec::new();
+	visit(body, &mut |c| {
+		if let MathNode::Call { args, .. } = c
+			&& let Some(MathNode::Symbol(v)) = args.get(1)
+		{
+			bound.push(name_key(v));
+		}
+	});
+	let is_param = |v: &str| params.iter().any(|p| name_key(p) == v);
+	if params
+		.iter()
+		.zip(args)
+		.any(|(p, a)| !matches!(a, MathNode::Symbol(_)) && bound.contains(&name_key(p)))
+	{
+		return None;
+	}
+	let taken: Vec<String> = args.iter().flat_map(free_names).collect();
+	let body = bound
+		.iter()
+		.filter(|v| !is_param(v) && taken.contains(v))
+		.fold(body.clone(), |body, v| {
+			substitute(&body, v, &MathNode::Symbol(format!("{v}{HELD}")))
+		});
+	Some(with_arguments(&body, params, args))
+}

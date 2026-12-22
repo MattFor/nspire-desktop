@@ -55,7 +55,7 @@ pub(crate) const DRAW_WINDOW: CasError = ti(
 );
 pub(crate) const DRAW_RANGE: CasError = ti(1550, "Parameters must be between -2147483648 and 2147483647");
 
-/// A parse error as TI shows it: its own `Missing …` messages, anything else `Syntax error`.
+/// The error of a parse message: a missing bracket or quote has a code of its own, anything else is `Syntax error`.
 pub(crate) fn syntax(message: &str) -> CasError {
 	let code = match message {
 		"Missing (" => 680,

@@ -555,7 +555,7 @@ fn a_try_block_and_the_ends_of_programs() {
 		&mut c,
 		"Define zp()=Prgm\nTry\nGoto a\nElse\nDisp \"else\"\nEndTry\nEndPrgm",
 	);
-	assert_eq!(enter(&mut c, &mut io, "zp()"), "Error: Invalid in Try..EndTry block");
+	assert_eq!(enter(&mut c, &mut io, "zp()"), "Error: Invalid in Try..EndTry");
 	assert_eq!(io.lines.len(), 2);
 }
 
