@@ -158,6 +158,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 	let first = page.as_ref().and_then(|p| p.plots.first());
 	let curved = first.is_some_and(|p| p.normal_pdf.is_some());
 	let extended = first.is_some_and(|p| p.extended);
+	let summed = first.is_some_and(|p| p.summary.is_some());
 	let residual = page
 		.as_ref()
 		.and_then(|p| p.plots.first())
@@ -220,9 +221,9 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		"shade" => view.map(|v| (label.to_owned(), v.shade_target().is_some())),
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
-		"bin-equal" | "bin-list" | "scale-0" | "scale-1" | "scale-2" => {
-			Some((label.to_owned(), kind == Some(PlotKind::Histogram)))
-		}
+		"bin-equal" | "bin-list" => Some((label.to_owned(), kind == Some(PlotKind::Histogram))),
+		// TI has no scale for the bars of a Summary Plot.
+		"scale-0" | "scale-1" | "scale-2" => Some((label.to_owned(), kind == Some(PlotKind::Histogram) && !summed)),
 		// Run 9: a split page and a pie chart take no second list.
 		"add-x" => Some((
 			label.to_owned(),

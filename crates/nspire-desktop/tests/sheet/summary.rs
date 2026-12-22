@@ -80,6 +80,8 @@ pub fn editor_lists_summary_plot(c: &Ctx) -> Result<(), String> {
 	c.wait("its three bars", || bars(3))?;
 	c.h.pump(200);
 	c.h.shot("lists-summary-split.png")?;
+	// These bars have no other scale, so the one Undo takes the pane back.
+	crate::activate_with(c, "datastats-menu", "scale-1")?;
 	t.undo();
 	c.wait("one undo", || t.pane_count() == 1)?;
 	let v = t.lists_view().ok_or("lists")?;

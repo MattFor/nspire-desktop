@@ -20,7 +20,8 @@ impl DataStatsView {
 	/// Histogram Scale ▸ Frequency, Percent, Density: the axis runs to the highest bar again, and the normal curve
 	/// follows.
 	pub(super) fn set_scale(&self, scale: HistogramScale) {
-		let Some((plot, values)) = self.histogram().filter(|(p, _)| p.scale != scale) else {
+		let other = |p: &Plot| p.scale != scale && p.summary.is_none();
+		let Some((plot, values)) = self.histogram().filter(|(p, _)| other(p)) else {
 			return;
 		};
 		let spec = {
