@@ -1919,7 +1919,6 @@ fn on_screen(at: (f64, f64), d: (f64, f64)) -> Option<(f64, f64)> {
 	(a <= b).then_some((a, b))
 }
 
-/// Paints the shapes in screen pixels on a white background, without smoothing, as the handheld does.
 fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 	let f = f64::from;
 	// Outlines run through pixel centres.
@@ -2017,7 +2016,7 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 						cr.line_to(p(*x), p(*y));
 					}
 				}
-				cr.close_path();
+				// An outline ends at its last point, as TI's does: a program repeats the first one to close it.
 				if matches!(s.op, DrawOp::FillPoly(_)) {
 					cr.fill()?;
 				} else {
@@ -2541,6 +2540,33 @@ mod tests {
 		assert_eq!(pixel(&mut image, 317, 211), (0, 0, 255));
 		assert_eq!(pixel(&mut image, 101, 100), (40, 50, 60));
 		assert_eq!(pixel(&mut image, 0, 0), (255, 255, 255));
+	}
+
+	/// The rows of `w` x `h` pixels from (x, y), `#` where one is painted.
+	fn picture(ops: &[DrawOp], (x, y): (usize, usize), (w, h): (usize, usize)) -> Vec<String> {
+		let mut canvas = Canvas::new();
+		canvas.apply(ops);
+		let mut image = render(&canvas).unwrap();
+		let mut row = |y| {
+			(x..x + w)
+				.map(|x| {
+					if pixel(&mut image, x, y) == (255, 255, 255) {
+						'.'
+					} else {
+						'#'
+					}
+				})
+				.collect()
+		};
+		(y..y + h).map(&mut row).collect()
+	}
+
+	#[test]
+	fn a_polygon_outline_ends_at_its_last_point() {
+		let points = vec![(10, 10), (30, 10), (30, 30)];
+		let row = |op| picture(&[op], (10, 20), (21, 1)).concat();
+		assert_eq!(row(DrawOp::Poly(points.clone())), "....................#");
+		assert_eq!(row(DrawOp::FillPoly(points)).matches('#').count(), 10);
 	}
 
 	#[test]
