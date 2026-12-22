@@ -1256,11 +1256,13 @@ impl DocTab {
 		(d.can_undo(), d.can_redo())
 	}
 
-	/// The page shown calculates again, the others when they show; the document stays as it is.
+	/// The page shown calculates again, the others when they show. Spreadsheets do at once: the document holds their
+	/// values, and new ones are a step.
 	pub fn calculate_again(&self) {
 		self.flush();
 		self.vars_changed.set(true);
 		self.changed(&[Change::Settings], None, true, Follow::Nothing);
+		lists::calculate_again(self);
 	}
 
 	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool, follow: Follow) {

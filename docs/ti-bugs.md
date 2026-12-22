@@ -2,7 +2,7 @@
 
 This page lists faults of TI-Nspire CX CAS Student Software 6.3 that were found while Nspire Desktop was built and compared with it. Nspire Desktop gives the right answer, unless its column says otherwise.
 
-**TI compatibility mode** repeats some of these faults, so that answers match a handheld. It is off by default. Turn it on under File ▸ Settings ▸ Preferences ▸ Advanced. While it is on, the status bar says `TI compatibility mode`, and a click there opens Preferences. The mode is a setting of the app, not of a document. When you change it, the page shown calculates again, as after a change of the document settings. The history of a Calculator stays, and a spreadsheet follows at its next recalculation (Ctrl+R).
+**TI compatibility mode** repeats some of these faults, so that answers match a handheld. It is off by default. Turn it on under File ▸ Settings ▸ Preferences ▸ Advanced. While it is on, the status bar says `TI compatibility mode`, and a click there opens Preferences. The mode is a setting of the app, not of a document. When you change it, the page shown calculates again, as after a change of the document settings, and so do all spreadsheets of the open documents. The history of a Calculator stays.
 
 "Seen" says how a fault was found: **run** means that TI's software showed it, **file** means that a document saved by it holds it. The right values were worked out independently.
 

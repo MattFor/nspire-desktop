@@ -2155,6 +2155,37 @@ pub fn enabled(view: Option<ListsView>) -> impl Iterator<Item = (&'static str, b
 		.into_iter()
 }
 
+/// The spreadsheets of `problem`.
+fn sheets(tab: &DocTab, problem: usize) -> Vec<(PaneId, Spreadsheet)> {
+	let doc = tab.doc.borrow();
+	let Ok(p) = doc.problem(problem) else {
+		return Vec::new();
+	};
+	p.pages()
+		.flat_map(|page| page.panes().collect::<Vec<_>>())
+		.filter_map(|pane| match pane.app() {
+			Ok(App::Lists(sheet)) => Some((pane.id(), sheet)),
+			_ => None,
+		})
+		.collect()
+}
+
+/// Every spreadsheet of the document again, after a setting that its values depend on. Random numbers stay.
+pub fn calculate_again(tab: &DocTab) {
+	use model::Job::{Cell, Column, Follow};
+	if tab.is_read_only() {
+		return;
+	}
+	let problems = 0..tab.doc.borrow().problem_count();
+	for (pane, sheet) in problems.flat_map(|p| sheets(tab, p)) {
+		let mut jobs = model::all_formulas(&sheet);
+		jobs.retain(|j| !matches!(j, Cell(_, _, f) | Column(_, f) | Follow(_, f) if f.to_lowercase().contains("rand")));
+		if !jobs.is_empty() {
+			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+		}
+	}
+}
+
 /// Data Capture on every page of `problem`: with `None` (Ctrl+., TI's key) each Manual column records its variable's
 /// value into its next row; else each Automatic column of a variable in `names`, which moves in the engine and is not
 /// in the document yet (TI runs 6 and 12).
@@ -2162,15 +2193,7 @@ pub fn capture(tab: &DocTab, problem: usize, names: Option<&[String]>) {
 	if tab.is_read_only() {
 		return;
 	}
-	let mut runs = Vec::new();
-	if let Ok(p) = tab.doc.borrow().problem(problem) {
-		for pane in p.pages().flat_map(|page| page.panes().collect::<Vec<_>>()) {
-			if let (id, Ok(App::Lists(sheet))) = (pane.id(), pane.app()) {
-				runs.push((id, sheet));
-			}
-		}
-	}
-	for (pane, sheet) in runs {
+	for (pane, sheet) in sheets(tab, problem) {
 		let jobs = model::captures(&sheet, names);
 		if !jobs.is_empty() {
 			let mut run = model::Run::new(&sheet, jobs, Vec::new());

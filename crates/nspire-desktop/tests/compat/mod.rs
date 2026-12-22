@@ -3,7 +3,55 @@
 use super::*;
 
 /// The case of this file, run after those of `gui.rs`.
-pub(super) const TESTS: &[(&str, Test)] = &[("ti_compatibility_mode", ti_compatibility_mode)];
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("ti_compatibility_mode", ti_compatibility_mode),
+	("ti_compatibility_sheet", ti_compatibility_sheet),
+];
+
+/// A spreadsheet calculates again when the mode changes, on a page that is not shown too, and keeps its random numbers.
+fn ti_compatibility_sheet(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{App, Cell, ListsEdit};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	let pane = PaneId {
+		problem: 0,
+		page: 0,
+		pane: 0,
+	};
+	for (row, formula, data) in [
+		(1, "=poissCdf(100000,99990,100010)", "0.026488"),
+		(2, "=a1+1", "1.026488"),
+		(3, "=randInt(1,6)", "77"),
+	] {
+		let (formula, data) = (formula.to_owned(), data.to_owned());
+		let cell = Cell { row, formula, data };
+		let edit = ListsEdit::SetCell { column: 0, cell };
+		check(t.apply(Edit::Lists { pane, edit }), || format!("cell {row}"))?;
+	}
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let cells = || -> Vec<String> {
+		let doc = t.doc.borrow();
+		match doc.pane(pane).and_then(|p| p.app()) {
+			Ok(App::Lists(s)) => s.columns[0].cells.iter().map(|c| c.data.clone()).collect(),
+			_ => Vec::new(),
+		}
+	};
+	let holds = |want: [&str; 3]| cells().iter().zip(want).all(|(c, w)| c.starts_with(w));
+	let turned = |on: bool, want: [&str; 3]| {
+		w.set_ti_compatibility(on);
+		c.wait("the values", || holds(want))
+			.map_err(|e| format!("{e} with the mode {on}: {:?}", cells()))
+	};
+	let r = turned(true, ["0.0193", "1.0193", "77"]).and_then(|()| turned(false, ["0.026488", "1.026488", "77"]));
+	w.set_ti_compatibility(false);
+	r?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
 
 /// Preferences ▸ Advanced ▸ TI compatibility mode, by the keyboard: off at first, on with a notice in the status bar
 /// that opens Preferences, and the open page calculates again while the document stays unchanged.
