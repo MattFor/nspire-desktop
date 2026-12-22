@@ -20,8 +20,11 @@
 - Graphs and Geometry: the arrow keys and Enter work the tools without a mouse. A click picks one graph to hide, delete
   or colour. Domains such as `x^2|x>0` and relations such as `x>1 and y<2` work.
 - Graphs and Geometry: Attributes has all of TI's rows, with point and label styles, and digits of its own for a
-  measurement. A measurement or result can go into a variable that follows the figure. Label also names lines,
-  segments, rays, vectors and circles.
+  measurement. Label also names lines, segments, rays, vectors, circles, arcs, polygons and conics.
+- Graphs and Geometry: a measurement or result can go into a variable that follows the figure. Link To gives a length or
+  a number the value of a variable.
+- Graphs and Geometry: Attach hangs a text or measurement beside or below another one, and the two move together.
+  Convert to sets whether a text stays in its place or moves with the graph window.
 - Geometry: type the coordinates of a point, use the side of a shape as a segment, and see the name of the object under
   the pointer. A right click on an object opens its menu.
 - Geometry: Show Analytic Window graphs functions in the window, with the Graphs page's own tools. Actions ▸ Redefine
@@ -38,7 +41,7 @@
   vertical axis give dot, bar and pie charts, and numbers there a normal probability plot.
 - Lists & Spreadsheet: Summary Plot, Data Capture from a moving slider, and Draw in the Stat Tests, which shades the P
   value.
-- Lists & Spreadsheet: Variables ▸ Link To shows a list in a column, and Unlink lets it go.
+- Lists & Spreadsheet: Variables ▸ Link To shows a list in a column or a number in a cell, and Unlink lets it go.
 - Lists & Spreadsheet: right-click menus, cut, copy and paste of cells (also from and to other programs), Resize Row
   Height and Select Formula Range.
 - The function table has a cursor and its own menu: Choose, Edit Expression, Delete Column, column widths and `Ask`. It
@@ -134,11 +137,16 @@
 
 #### Results
 
-- `solve` answers equations with decimals, systems in Approximate mode and every root of a cubic or quartic.
+- A number is added to each element of a list that a function gives: `seq(y^i,i,1,3)+5` is `{y+5,y^2+5,y^3+5}`. Before,
+  only the last element got it. This also concerned `zeros`, `polyRoots`, `newList` and integrals of lists.
+- `solve` answers equations with decimals, systems in Approximate mode and every root of a cubic or quartic. A system
+  with solutions that the engine cannot find stays as typed.
 - Trigonometric equations, inequalities and systems have every solution. Strict inequalities leave out their ends, and
   `zeros` leaves out points where the function has no value.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined. A derivative where a function jumps is `undef`.
 - A function follows later changes of the variables that it names. `x^2|x=5` counts when `x` has a stored value.
+- Conditions on one variable are put in order: `x>1 or x<0` is `x<0 or x>1`. A sum of logarithms is one logarithm:
+  `ln(5)+2*ln(10)` is `ln(500)`.
 - Regressions over years and other large x values give the right coefficients. Very small P values keep their digits,
   and so do the finance functions at a small rate.
 - `20!*1.-2432902008176640000` is 0, and the sine of a very large angle is undef. `nInt`, `nfMin` and `nfMax` are right
@@ -164,7 +172,8 @@
 #### Speed and stability
 
 - The app no longer stops when you type on a page and click a tool at once.
-- Large expressions, a text that evaluates itself and `5▶sin(_m)` give an error. Before, they could close the app.
+- Large expressions, a text that evaluates itself and `5▶sin(_m)` give an error. Before, they could close the app, and so
+  could `solve(when(sin(x)>0,1,0)=1,x)`, which has its answer now.
 - A slow script, slow graphs or a long function table no longer block the window.
 - Long Notes pages, long documents and long programs stay quick.
 - Closing a key's popup on the keypad no longer ends the app on GTK 4.14.

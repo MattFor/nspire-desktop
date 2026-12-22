@@ -24,13 +24,12 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-Nspire Desktop covers about 98 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
+Nspire Desktop covers about 99 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
 weighted by use. The largest gaps:
 
 - TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.
 - DataQuest reads Vernier's Go! sensors only. This is [experimental](docs/install.md#live-sensors): no real sensor was
   tested yet.
-- Graphs and Geometry pages have no Link To, Attach or Detach yet.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
 
 The [parity table](crates/nspire-desktop/README.md#parity-with-ti-nspire-cx-cas-student-software-63) counts each
