@@ -749,6 +749,9 @@ impl CalcView {
 
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		use gdk::Key;
+		if self.entry.composes() {
+			return glib::Propagation::Proceed;
+		}
 		let selected = self.selected.get();
 		// A running entry gets Break, and a program that reads keys its getKey().
 		if let Some(run) = self.run()
@@ -773,7 +776,9 @@ impl CalcView {
 			Key::Escape if selected.is_some() => self.select(None),
 			_ => {
 				// Typing goes back to the entry line.
-				if selected.is_some() && (key.to_unicode().is_some() || key == Key::BackSpace) {
+				if selected.is_some()
+					&& (key.to_unicode().is_some() || super::im::typed(key).is_some() || key == Key::BackSpace)
+				{
 					self.select(None);
 				}
 				return glib::Propagation::Proceed;
@@ -982,7 +987,7 @@ impl CalcView {
 				return glib::Propagation::Proceed;
 			}
 			// Typing goes on in the entry line.
-			_ if key.to_unicode().is_some_and(|c| !c.is_control()) => {
+			_ if super::im::typed(key).is_some() => {
 				self.entry.grab_focus();
 				keys.forward(&self.entry);
 			}

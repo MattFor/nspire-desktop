@@ -10,6 +10,7 @@
 mod apps;
 mod calculator;
 mod common;
+mod compose;
 mod dataquest;
 mod datastats;
 mod draw;
@@ -4407,6 +4408,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			datastats::plots::TESTS,
 			hostile::TESTS,
 			kept::TESTS,
+			compose::TESTS,
 			keyboard::TESTS,
 			large::TESTS,
 			lua::TESTS,

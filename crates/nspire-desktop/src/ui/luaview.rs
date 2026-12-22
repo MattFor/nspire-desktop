@@ -1004,7 +1004,12 @@ impl LuaView {
 fn connect_input(st: &Rc<State>, screen: &Screen, over: &gtk::Overlay) {
 	let keys = gtk::EventControllerKey::new();
 	let s = st.clone();
-	keys.connect_key_pressed(move |_, key, _, mods| {
+	let im = super::im::Im::new(screen, &keys, None);
+	keys.connect_key_pressed(move |k, key, _, mods| {
+		let typed = !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+		if typed && im.takes(k) {
+			return glib::Propagation::Stop;
+		}
 		let Some((name, args)) = key_event(key, mods, s.clipping.get()) else {
 			return glib::Propagation::Proceed;
 		};

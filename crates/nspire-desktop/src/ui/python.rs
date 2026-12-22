@@ -1418,20 +1418,21 @@ impl EditorView {
 				v.schedule_flush();
 			}
 		});
-		// An input method that composes a word takes Enter itself.
-		let composing = Rc::new(Cell::new(false));
-		let c = composing.clone();
-		v.view.connect_preedit_changed(move |_, text| c.set(!text.is_empty()));
+		// An input method that composes a word takes Enter and Tab itself.
+		let composing = super::im::composing(&v.view);
 		// Before the text view, which would put a tab character in.
 		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&v.0);
 		keys.connect_key_pressed(move |_, key, _, state| {
+			if composing.get() {
+				return glib::Propagation::Proceed;
+			}
 			let what = match key {
 				gdk::Key::Return | gdk::Key::KP_Enter
 					if !state.intersects(
 						gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK,
-					) && !composing.get() =>
+					) =>
 				{
 					Some("new-line")
 				}
@@ -2269,8 +2270,9 @@ impl ShellView {
 		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let (weak, entry, shell) = (tab.downgrade(), v.entry.downgrade(), Rc::downgrade(&v.0));
+		let composing = super::im::composing(&v.entry);
 		keys.connect_key_pressed(move |_, key, _, state| {
-			let (Some(tab), Some(entry)) = (weak.upgrade(), entry.upgrade()) else {
+			let (Some(tab), Some(entry), false) = (weak.upgrade(), entry.upgrade(), composing.get()) else {
 				return glib::Propagation::Proceed;
 			};
 			if tab.python.running() {

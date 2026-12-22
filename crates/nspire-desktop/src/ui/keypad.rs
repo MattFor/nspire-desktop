@@ -63,7 +63,7 @@ fn type_text(win: &gtk::Window, text: &str) {
 }
 
 /// The key that types `c` (through a value: `Key` has no safe constructor from a keyval).
-fn char_key(c: char) -> gdk::Key {
+pub(super) fn char_key(c: char) -> gdk::Key {
 	gdk::unicode_to_keyval(u32::from(c))
 		.to_value()
 		.get::<gdk::Key>()

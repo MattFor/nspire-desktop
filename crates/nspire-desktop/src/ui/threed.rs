@@ -1199,6 +1199,9 @@ impl SpaceView {
 	/// Handles a key; `on_page`: the drawing has the focus, not the entry line.
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType, on_page: bool) -> bool {
 		use gdk::Key;
+		if self.entries.iter().any(MathEdit::composes) {
+			return false;
+		}
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		if ctrl || state.contains(gdk::ModifierType::ALT_MASK) {
 			if ctrl && matches!(key, Key::g | Key::G) {

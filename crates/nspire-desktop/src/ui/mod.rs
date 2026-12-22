@@ -24,6 +24,7 @@ mod graphs;
 mod graphwindow;
 mod gutter;
 mod help;
+mod im;
 mod info;
 mod keypad;
 pub mod lists;

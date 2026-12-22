@@ -104,8 +104,9 @@ impl DataStatsView {
 		let keys = gtk::EventControllerKey::new();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&self.0);
+		let composing = super::super::im::composing(&view);
 		keys.connect_key_pressed(move |_, key, _, _| match weak.upgrade() {
-			Some(v) if key == gdk::Key::Escape => {
+			Some(v) if key == gdk::Key::Escape && !composing.get() => {
 				let v = DataStatsView(v);
 				v.end_text();
 				v.area.grab_focus();

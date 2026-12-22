@@ -13,6 +13,8 @@ use nspire_math::MathNode;
 use nspire_math::edit::{Caret, Editor, Elem, Kind, Row, Tpl, Wizard};
 use nspire_math::layout::{FontMetrics, Item, Layout, TextExtent, TextStyle};
 
+use super::im::Im;
+
 /// Space around the drawing, in pixels.
 const PAD: f64 = 2.0;
 
@@ -20,7 +22,7 @@ const PAD: f64 = 2.0;
 const SHRUNK_WIDTH: i32 = 48;
 
 mod imp {
-	use std::cell::{Cell, RefCell};
+	use std::cell::{Cell, OnceCell, RefCell};
 	use std::sync::OnceLock;
 
 	use glib::subclass::Signal;
@@ -85,6 +87,8 @@ mod imp {
 		pub icon: Cell<bool>,
 		/// The field look the cached icon layout was made with (`set_faint_fields`).
 		pub faint: Cell<bool>,
+		/// Dead keys, Compose and input methods.
+		pub im: OnceCell<Im>,
 	}
 
 	impl Default for MathEdit {
@@ -98,6 +102,7 @@ mod imp {
 				scroll: Cell::new(0.0),
 				icon: Cell::new(false),
 				faint: Cell::new(false),
+				im: OnceCell::new(),
 			}
 		}
 	}
@@ -178,7 +183,9 @@ mod imp {
 				);
 				return;
 			}
-			let editor = self.editor.borrow();
+			let own = self.editor.borrow();
+			let composed = obj.composed(&own);
+			let editor = composed.as_ref().unwrap_or(&own);
 			let top = baseline_y(obj.upcast_ref(), &l);
 			let (width, height) = (f64::from(obj.width()), f64::from(obj.height()));
 			let caret = l.carets.iter().find(|c| c.at == *editor.caret());
@@ -246,6 +253,26 @@ mod imp {
 					&color,
 					&graphene::Rect::new((x0 + c.x) as f32, (top + c.top) as f32, 1.0, (c.bottom - c.top) as f32),
 				);
+				if let Some(im) = self.im.get() {
+					im.set_place(x0 + c.x, top + c.top, c.bottom - c.top);
+					// The text being composed is underlined, as in a text entry.
+					let from = c.at.pos.checked_sub(im.preedit().chars().count());
+					let start = l
+						.carets
+						.iter()
+						.find(|s| s.at.path == c.at.path && Some(s.at.pos) == from);
+					if let Some(s) = start.filter(|_| composed.is_some()) {
+						snapshot.append_color(
+							&color,
+							&graphene::Rect::new(
+								(x0 + s.x) as f32,
+								(top + c.bottom - 1.0) as f32,
+								(c.x - s.x) as f32,
+								1.0,
+							),
+						);
+					}
+				}
 			}
 			snapshot.pop();
 			if before || after {
@@ -559,9 +586,19 @@ impl MathEdit {
 	fn connect_controllers(&self) {
 		let keys = super::keypad::controller();
 		let weak = self.downgrade();
-		keys.connect_key_pressed(move |_, key, _, state| {
-			weak.upgrade().map_or(glib::Propagation::Proceed, |e| e.key(key, state))
+		keys.connect_key_pressed(move |k, key, _, state| match weak.upgrade() {
+			Some(e) if e.is_editable() && e.imp().im.get().is_some_and(|im| im.takes(k)) => glib::Propagation::Stop,
+			Some(e) => e.key(key, state),
+			None => glib::Propagation::Proceed,
 		});
+		let weak = self.downgrade();
+		let shown = move || {
+			if let Some(e) = weak.upgrade() {
+				e.imp().layout.borrow_mut().take();
+				e.queue_resize();
+			}
+		};
+		let _ = self.imp().im.set(Im::new(self, &keys, Some(Box::new(shown))));
 		self.add_controller(keys);
 		let click = gtk::GestureClick::new();
 		let weak = self.downgrade();
@@ -569,6 +606,7 @@ impl MathEdit {
 			// The text view behind a math box would take the keyboard back.
 			g.set_state(gtk::EventSequenceState::Claimed);
 			if let Some(e) = weak.upgrade() {
+				e.end_composing();
 				e.grab_focus();
 				if n == 3 {
 					e.edit(Editor::select_all);
@@ -622,7 +660,10 @@ impl MathEdit {
 			return l.clone();
 		}
 		let w: &gtk::Widget = self.upcast_ref();
-		let row = self.imp().editor.borrow().row().clone();
+		let row = {
+			let own = self.imp().editor.borrow();
+			self.composed(&own).as_ref().unwrap_or(&own).row().clone()
+		};
 		let l = if self.imp().icon.get() {
 			self.imp().faint.set(faint);
 			// The earlier look: the entry line's faint fields and regular text.
@@ -651,6 +692,25 @@ impl MathEdit {
 		};
 		*self.imp().layout.borrow_mut() = Some(l.clone());
 		l
+	}
+
+	/// `own` with the text that is being composed at its caret, while there is some: what the field shows.
+	fn composed(&self, own: &Editor) -> Option<Editor> {
+		let text = self.imp().im.get().map(Im::preedit).filter(|t| !t.is_empty())?;
+		let mut e = own.clone();
+		e.insert(text.chars().map(Elem::Char).collect());
+		Some(e)
+	}
+
+	/// Whether an input method or a dead key composes text here: the keys then belong to it.
+	pub fn composes(&self) -> bool {
+		self.imp().im.get().is_some_and(Im::composes)
+	}
+
+	fn end_composing(&self) {
+		if let Some(im) = self.imp().im.get() {
+			im.reset();
+		}
 	}
 
 	/// Run an editor operation; an edit ends the loaded text and emits `changed`.
@@ -809,6 +869,7 @@ impl MathEdit {
 
 	/// Replace the contents with linear text (in 2D where it parses), the caret at the end.
 	pub fn set_text(&self, text: &str) {
+		self.end_composing();
 		*self.imp().editor.borrow_mut() = Editor::from_text(text);
 		*self.imp().loaded.borrow_mut() = Some(text.to_owned());
 		self.imp().entered.set(false);

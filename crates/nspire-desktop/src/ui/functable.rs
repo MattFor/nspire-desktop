@@ -286,9 +286,15 @@ impl TableView {
 	fn connect_input(&self) {
 		let keys = super::keypad::controller();
 		let weak = self.weak();
-		keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
-			Some(v) => TableView(v).key(key, state),
-			None => glib::Propagation::Proceed,
+		keys.connect_key_pressed(move |k, key, _, state| {
+			let Some(v) = weak.upgrade().map(TableView) else {
+				return glib::Propagation::Proceed;
+			};
+			let done = v.key(key, state);
+			if v.editing.get() {
+				super::im::hand_over(k, key, &v.entry);
+			}
+			done
 		});
 		self.grid.add_controller(keys);
 		let click = gtk::GestureClick::new();
@@ -350,8 +356,9 @@ impl TableView {
 		let keys = gtk::EventControllerKey::new();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = self.weak();
+		let composing = super::im::composing(&self.entry);
 		keys.connect_key_pressed(move |_, key, _, _| {
-			let Some(v) = weak.upgrade().map(TableView) else {
+			let Some(v) = weak.upgrade().map(TableView).filter(|_| !composing.get()) else {
 				return glib::Propagation::Proceed;
 			};
 			match key {
@@ -833,8 +840,8 @@ impl TableView {
 			Key::Return | Key::KP_Enter => self.enter(),
 			Key::Delete | Key::KP_Delete | Key::BackSpace if typing => self.type_x(""),
 			_ if ctrl || state.contains(gdk::ModifierType::ALT_MASK) => return glib::Propagation::Proceed,
-			_ => match key.to_unicode().filter(|c| !c.is_control()) {
-				Some(c) if typing || at.row == Row::Body => self.begin_edit(Some(c.to_string())),
+			_ => match super::im::typed(key) {
+				Some(text) if typing || at.row == Row::Body => self.begin_edit(Some(text)),
 				Some(_) => {}
 				None => return glib::Propagation::Proceed,
 			},

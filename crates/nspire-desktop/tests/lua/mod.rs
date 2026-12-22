@@ -59,7 +59,7 @@ fn close(c: &Ctx) -> Result<(), String> {
 }
 
 /// Pixels of exactly `rgb` on a screenshot.
-fn count(c: &Ctx, shot: &str, rgb: [u8; 3]) -> Result<usize, String> {
+pub(super) fn count(c: &Ctx, shot: &str, rgb: [u8; 3]) -> Result<usize, String> {
 	let t = gdk::Texture::from_filename(c.h.shot(shot)?).map_err(|e| e.to_string())?;
 	let stride = t.width() as usize * 4;
 	let mut data = vec![0; stride * t.height() as usize];

@@ -324,17 +324,24 @@ impl ListsView {
 	fn connect_input(&self) {
 		let keys = super::keypad::controller();
 		let weak = self.weak();
-		keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
-			Some(v) => ListsView(v).key(key, state),
-			None => glib::Propagation::Proceed,
+		keys.connect_key_pressed(move |k, key, _, state| {
+			let Some(v) = weak.upgrade().map(ListsView) else {
+				return glib::Propagation::Proceed;
+			};
+			let done = v.key(key, state);
+			if v.editing.get().is_some() {
+				super::im::hand_over(k, key, &v.entry);
+			}
+			done
 		});
 		self.grid.add_controller(keys);
 		// Typing into the editor: Enter stores, Escape cancels, Up and Down store and move.
 		let keys = gtk::EventControllerKey::new();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = self.weak();
+		let composing = super::im::composing(&self.entry);
 		keys.connect_key_pressed(move |_, key, _, state| {
-			let Some(v) = weak.upgrade().map(ListsView) else {
+			let Some(v) = weak.upgrade().map(ListsView).filter(|_| !composing.get()) else {
 				return glib::Propagation::Proceed;
 			};
 			if v.picking.get().is_some() {
@@ -934,8 +941,8 @@ impl ListsView {
 				self.begin_edit(Some(String::new()));
 			}
 			_ if ctrl || state.contains(gdk::ModifierType::ALT_MASK) => return glib::Propagation::Proceed,
-			_ => match key.to_unicode().filter(|c| !c.is_control()) {
-				Some(c) => self.begin_edit(Some(c.to_string())),
+			_ => match super::im::typed(key) {
+				Some(text) => self.begin_edit(Some(text)),
 				None => return glib::Propagation::Proceed,
 			},
 		}

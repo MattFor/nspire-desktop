@@ -979,8 +979,9 @@ fn tab_between(from: &gtk::TextView, to: &gtk::TextView) {
 	// Capture, before the text view inserts a tab; a math box inside the column keeps its own Tab.
 	keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 	let (weak_from, to) = (from.downgrade(), to.downgrade());
+	let composing = super::im::composing(from);
 	keys.connect_key_pressed(move |_, key, _, mods| {
-		let own = weak_from.upgrade().is_some_and(|f| f.has_focus());
+		let own = weak_from.upgrade().is_some_and(|f| f.has_focus()) && !composing.get();
 		match to.upgrade() {
 			Some(to) if own && key == gdk::Key::Tab && mods.is_empty() => {
 				let b = to.buffer();
@@ -2196,7 +2197,7 @@ impl NotesView {
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&self.0);
 		keys.connect_key_pressed(move |k, key, _, state| {
-			let Some(e) = k.widget().and_downcast::<MathEdit>() else {
+			let Some(e) = k.widget().and_downcast::<MathEdit>().filter(|e| !e.composes()) else {
 				return glib::Propagation::Proceed;
 			};
 			if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
@@ -2338,8 +2339,9 @@ impl NotesView {
 		let keys = gtk::EventControllerKey::new();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&self.0);
+		let composing = super::im::composing(&self.view);
 		keys.connect_key_pressed(move |_, key, _, state| {
-			let Some(v) = weak.upgrade().map(NotesView) else {
+			let Some(v) = weak.upgrade().map(NotesView).filter(|_| !composing.get()) else {
 				return glib::Propagation::Proceed;
 			};
 			let right = match arrow(key, state) {
@@ -2863,8 +2865,10 @@ impl NotesView {
 		let keys = gtk::EventControllerKey::new();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let (weak, e, a) = (Rc::downgrade(&self.0), entry.clone(), anchor.clone());
+		let composing = super::im::composing(&entry);
 		keys.connect_key_pressed(move |_, key, _, state| {
-			let plain = !state.intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK);
+			let plain =
+				!state.intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK) && !composing.get();
 			let at_end = e.position() == i32::try_from(e.text().chars().count()).unwrap_or(-1);
 			if matches!(key, gdk::Key::Right | gdk::Key::KP_Right)
 				&& plain

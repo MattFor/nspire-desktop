@@ -797,7 +797,12 @@ impl GeometryView {
 			keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		}
 		let weak = Rc::downgrade(&v.0);
-		keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
+		let im = super::im::Im::new(&v.input, &keys, None);
+		keys.connect_key_pressed(move |k, key, _, state| match weak.upgrade() {
+			// Only while a name or a text is typed: a letter is nothing else here.
+			Some(v) if (v.typing.borrow().is_some() || v.placed.get().is_some()) && im.takes(k) => {
+				glib::Propagation::Stop
+			}
 			Some(v) => GeometryView(v).key(key, state),
 			None => glib::Propagation::Proceed,
 		});

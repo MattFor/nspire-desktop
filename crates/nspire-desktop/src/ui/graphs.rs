@@ -1062,7 +1062,7 @@ impl GraphsView {
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&v.0);
 		keys.connect_key_pressed(move |_, key, _, _| {
-			let Some(v) = weak.upgrade().map(GraphsView) else {
+			let Some(v) = weak.upgrade().map(GraphsView).filter(|v| !v.entry2.composes()) else {
 				return glib::Propagation::Proceed;
 			};
 			match key {
@@ -3961,6 +3961,9 @@ impl GraphsView {
 
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		use gdk::Key;
+		if self.entry.composes() {
+			return glib::Propagation::Proceed;
+		}
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		match key {
 			// Shortcuts with Ctrl or Alt (Ctrl+Z, Ctrl+1) pass through a trace.

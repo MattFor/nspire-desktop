@@ -645,8 +645,9 @@ impl ProgramView {
 		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&v.0);
+		let composing = super::im::composing(&v.view);
 		keys.connect_key_pressed(move |_, key, _, state| {
-			let Some(v) = weak.upgrade().map(ProgramView) else {
+			let Some(v) = weak.upgrade().map(ProgramView).filter(|_| !composing.get()) else {
 				return glib::Propagation::Proceed;
 			};
 			v.key(key, state)
