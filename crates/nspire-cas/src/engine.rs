@@ -1100,7 +1100,12 @@ impl GiacCas {
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let mut n = rewrite_constraint(self.resolve(n)?);
-		if self.has_steps(&n) {
+		if self.has_steps(&n)
+			&& !matches!(&n, MathNode::Call { args, .. } if matches!(&args[1], MathNode::Symbol(x) if self.find(x).is_some()))
+		{
+			return Ok(n);
+		}
+		if self.at_an_open_place(&n) {
 			return Ok(n);
 		}
 		let product = match &n {
@@ -1811,6 +1816,10 @@ impl GiacCas {
 					.slope_at_a_place(&n, s)?
 					.unwrap_or(MathNode::Constant(Constant::Undef))),
 				Ok(_) if self.breaks_at_the_place(&n, s) => Ok(MathNode::Constant(Constant::Undef)),
+				Ok(MathNode::List(r)) if r.is_empty() => match by_elements(&self.recall(&n)) {
+					Some(each) if each != MathNode::List(r) => map_children(&each, |c| self.engine_answer(c, s)),
+					_ => Ok(MathNode::List(Vec::new())),
+				},
 				Ok(r) if self.inverts_a_singular_matrix(&n, &r) => Err(CasError::ti(890)),
 				Ok(r) => Ok(self.with_plain_numbers(&n, r, s)),
 			},
@@ -4506,6 +4515,31 @@ fn sort_solutions(result: MathNode, s: &DisplaySettings) -> MathNode {
 		.map(|(_, a)| a)
 		.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 		.unwrap_or(result)
+}
+
+/// `{undef,x}+1` as `{undef+1,x+1}`: the engine drops the elements beside an undef.
+fn by_elements(n: &MathNode) -> Option<MathNode> {
+	use BinaryOp::{Add, Div, Mul, Pow, Sub};
+	match n {
+		MathNode::List(_) | MathNode::Matrix(_) => Some(n.clone()),
+		MathNode::Binary {
+			op: op @ (Add | Sub | Mul | Div | Pow),
+			lhs,
+			rhs,
+		} => {
+			let join = |a: &MathNode, b: &MathNode| MathNode::binary(*op, a.clone(), b.clone());
+			let items = match (by_elements(lhs), by_elements(rhs)) {
+				(Some(MathNode::List(a)), Some(MathNode::List(b))) => {
+					a.iter().zip(&b).map(|(a, b)| join(a, b)).collect()
+				}
+				(Some(MathNode::List(a)), None) => a.iter().map(|a| join(a, rhs)).collect(),
+				(None, Some(MathNode::List(b))) => b.iter().map(|b| join(lhs, b)).collect(),
+				_ => return None,
+			};
+			Some(MathNode::List(items))
+		}
+		_ => None,
+	}
 }
 
 fn tree_mentions(t: &Tree, name: &str) -> bool {

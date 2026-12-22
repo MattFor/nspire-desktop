@@ -7,23 +7,28 @@ use std::sync::atomic::Ordering;
 impl GiacCas {
 	/// Whether `n`, or a function that it calls, has a command of our own or a conversion in it.
 	pub(super) fn calls_own(&self, n: &MathNode) -> bool {
+		self.reaches_part(n, &|c| match c {
+			MathNode::Binary {
+				op: BinaryOp::Convert, ..
+			} => true,
+			MathNode::Call { name, .. } => commands::is_own(&name.to_lowercase()),
+			_ => false,
+		})
+	}
+
+	/// Whether `n`, or a function that it calls, has such a part.
+	fn reaches_part(&self, n: &MathNode, test: &dyn Fn(&MathNode) -> bool) -> bool {
 		let (mut found, mut seen, mut pending) = (false, Vec::new(), vec![n]);
 		while let Some(n) = pending.pop() {
-			visit(n, &mut |c| match c {
-				MathNode::Binary {
-					op: BinaryOp::Convert, ..
-				} => found = true,
-				MathNode::Call { name, .. } => {
-					let key = name_key(name);
-					found |= commands::is_own(&name.to_lowercase());
-					if let Some(Definition::Function { body, .. }) = self.find(&key)
-						&& !seen.contains(&key)
-					{
-						seen.push(key);
-						pending.push(body);
-					}
+			visit(n, &mut |c| {
+				found = found || test(c);
+				if let MathNode::Call { name, .. } = c
+					&& let Some(Definition::Function { body, .. }) = self.find(name)
+					&& !seen.contains(&name_key(name))
+				{
+					seen.push(name_key(name));
+					pending.push(body);
 				}
-				_ => {}
 			});
 		}
 		found
@@ -153,7 +158,7 @@ impl GiacCas {
 			(lower.as_str(), bounds.len()),
 			("seq", 2 | 3) | (SUM | PRODUCT, 2) | ("constructmat", 3)
 		);
-		if !known || !self.calls_own(body) {
+		if !known || !self.calls_own(body) && !self.reaches_part(body, &|c| self.breaks_somewhere(c)) {
 			return Ok(None);
 		}
 		let body = &read_texts(body);

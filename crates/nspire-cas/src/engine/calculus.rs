@@ -37,7 +37,14 @@ impl GiacCas {
 		n: &MathNode,
 		s: &DisplaySettings,
 	) -> Result<ControlFlow<MathNode, MathNode>, CasError> {
+		let entry = n;
 		let n = self.with_free_bodies(&unresolved::constant_expansions(n), s, true)?;
+		if n != *entry && self.points.as_deref().is_some_and(|p| !p.is_empty()) && {
+			let left = self.point_variables(&n);
+			left.is_none_or(|p| p.is_empty())
+		} {
+			return self.at_points(&n, s).map(ControlFlow::Break);
+		}
 		let n = self.written_out(&n, s.angle, &mut Opened::default());
 		if let Some(answer) = self.with_unknown_functions(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
@@ -56,10 +63,31 @@ impl GiacCas {
 			return Ok(ControlFlow::Break(answer));
 		}
 		let n = limits::with_cases(&n);
+		// with_pieces answers the derivative of a free variable on its own.
+		if limits::slope_asked(&n).is_none()
+			&& (limits::derivative_of(&n).is_none_or(|(_, x)| self.find(x).is_some()) || self.has_steps(&n))
+		{
+			match self.checked_slopes(&n, &[], s) {
+				Ok(checked) if checked == n => {}
+				Ok(checked) => return self.at_points(&checked, s).map(ControlFlow::Break),
+				Err(CasError::Unsupported(what)) if what == limits::OPEN_PLACE => {
+					return Ok(ControlFlow::Break(plain_names(&n)));
+				}
+				Err(e) => return Err(e),
+			}
+		}
 		let n = self.checked_sums(&n, s)?;
 		let n = self.checked_integrals(&n, s);
 		let n = self.checked_limits(&n, s, true)?;
 		self.in_radians(&n, s)
+	}
+
+	/// The answer to `n` where the value at a single point counts: the variables of its commands are gone.
+	fn at_points(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let held = self.points.as_mut().map(std::mem::take);
+		let answer = self.engine_answer(n, s);
+		self.points = held;
+		answer
 	}
 
 	/// `n` with its zeros and solve calls of trigonometric functions answered: dim(zeros(sin(x),x)|0≤x≤9). The engine
@@ -90,15 +118,15 @@ impl GiacCas {
 		if params.len() != args.len()
 			|| root && args.iter().all(|a| matches!(a, MathNode::Symbol(_)))
 			|| !binds(body, params)
+			|| holds(body, &|c| self.breaks_somewhere(c))
 		{
 			return Ok(n);
 		}
 		let (params, body) = (params.clone(), body.clone());
-		// Not the plain names: a value may be stored in them.
-		let free: Vec<MathNode> = params.iter().map(|p| MathNode::Symbol(format!("{p}{HELD}"))).collect();
-		match self.inlined(|me| me.engine_answer(&with_arguments(&body, &params, &free), s)) {
+		let (free, names) = own_parameters(&params);
+		match self.inlined(|me| me.engine_answer(&with_arguments(&body, &params, &names), s)) {
 			Err(e) if matches!(e.code(), 180 | 670) => Err(e),
-			Ok(r) if !binds(&r, &params) => Ok(with_arguments(&r, &params, args)),
+			Ok(r) if !binds(&r, &free) => Ok(with_arguments(&r, &free, args)),
 			_ => Ok(n),
 		}
 	}
@@ -107,6 +135,14 @@ impl GiacCas {
 	pub(super) fn with_definitions(&self, n: &MathNode, depth: u32) -> MathNode {
 		self.defined(n, depth, &mut Opened::default())
 	}
+
+	/// The same, but for a value of `x`.
+	pub(super) fn with_definitions_but(&self, n: &MathNode, depth: u32, x: &str) -> MathNode {
+		let mut opened = Opened::default();
+		opened.enter(x);
+		self.defined(n, depth, &mut opened)
+	}
+
 
 	fn defined(&self, n: &MathNode, depth: u32, opened: &mut Opened) -> MathNode {
 		let n = map_children(n, |c| Ok(self.defined(c, depth, opened))).unwrap_or_else(|_| n.clone());
@@ -150,8 +186,23 @@ impl GiacCas {
 						&& self.to_write_out(body, angle, &mut Vec::new())
 						&& opened.enter(name) =>
 				{
-					let body = with_free_arguments(&working_body(body), params, args);
-					let written = body.map(|body| self.written_out(&body, angle, opened));
+					let body = working_body(body);
+					let mut put = with_free_arguments(&body, params, args);
+					if put.is_none() && holds(&body, &|c| self.breaks_somewhere(c)) {
+						// A derivative at a place: d(floor(x),x)|x=2.
+						let values: Vec<_> = args.iter().map(|a| self.recall(a)).collect();
+						if let Some(calls) = for_each_element(name, &values) {
+							opened.leave();
+							return self.written_out(&calls, angle, opened);
+						}
+						let (_, names) = own_parameters(params);
+						let places = (names.iter().zip(args))
+							.map(|(name, a)| MathNode::binary(BinaryOp::Eq, name.clone(), a.clone()))
+							.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+						let body = with_arguments(&body, params, &names);
+						put = places.map(|places| MathNode::binary(BinaryOp::With, body, places));
+					}
+					let written = put.map(|body| self.written_out(&body, angle, opened));
 					opened.leave();
 					written.unwrap_or(n)
 				}
@@ -166,7 +217,7 @@ impl GiacCas {
 	fn to_write_out(&self, body: &MathNode, angle: AngleMode, asked: &mut Vec<String>) -> bool {
 		let (mut found, mut calls) = (false, Vec::new());
 		visit(body, &mut |c| {
-			found = found || sum_or_integral(c) || angle != AngleMode::Radian && angular(c);
+			found = found || sum_or_integral(c) || self.breaks_somewhere(c) || angle != AngleMode::Radian && angular(c);
 			if let MathNode::Call { name, .. } = c {
 				calls.push(name_key(name));
 			}
@@ -401,6 +452,36 @@ fn sum_or_integral(n: &MathNode) -> bool {
 
 pub(super) fn is_integral(name: &str) -> bool {
 	name == nspire_math::INTEGRAL || name.eq_ignore_ascii_case("integral")
+}
+
+/// Names for the parameters of a function that stay free: a value may be stored in the plain ones. The answer keeps
+/// them, so the mark stands in front.
+fn own_parameters(params: &[String]) -> (Vec<String>, Vec<MathNode>) {
+	let free: Vec<_> = params.iter().map(|p| format!("{HELD}{p}")).collect();
+	let names = free.iter().cloned().map(MathNode::Symbol).collect();
+	(free, names)
+}
+
+/// `f({1,2},x)` as `{f(1,x),f(2,x)}`.
+fn for_each_element(name: &str, args: &[MathNode]) -> Option<MathNode> {
+	let lists = args.iter().filter_map(|a| match a {
+		MathNode::List(items) => Some(items.len()),
+		_ => None,
+	});
+	let size = lists.reduce(usize::min)?;
+	let at = |a: &MathNode, i: usize| match a {
+		MathNode::List(items) => items[i].clone(),
+		a => a.clone(),
+	};
+	let calls = (0..size).map(|i| MathNode::call(name, args.iter().map(|a| at(a, i)).collect()));
+	Some(MathNode::List(calls.collect()))
+}
+
+fn plain_names(n: &MathNode) -> MathNode {
+	match n {
+		MathNode::Symbol(v) => MathNode::sym(v.trim_matches(HELD)),
+		n => map_children(n, |c| Ok(plain_names(c))).unwrap_or_else(|_| n.clone()),
+	}
 }
 
 /// Whether a derivative, limit, integral or sum in `body` runs over one of the names.

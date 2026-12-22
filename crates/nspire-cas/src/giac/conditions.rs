@@ -149,7 +149,15 @@ pub(crate) fn undecided(t: Tree) -> Tree {
 			[Tree::Ident(f), Tree::Vec(1, parts)] if name == "of" && f == "wu__" && parts.len() == 4 => {
 				undecided(parts[3].clone())
 			}
-			_ => Tree::Op(name, args.into_iter().map(undecided).collect()),
+			_ => {
+				let args: Vec<_> = args.into_iter().map(undecided).collect();
+				// Where a piecewise has no value, a sum with it has none.
+				let none = Tree::Ident("no__".into());
+				if ["+", "-", "*", "/", "^"].contains(&name.as_str()) && args.contains(&none) {
+					return none;
+				}
+				Tree::Op(name, args)
+			}
 		},
 		Tree::Vec(kind, items) => Tree::Vec(kind, items.into_iter().map(undecided).collect()),
 		t => t,

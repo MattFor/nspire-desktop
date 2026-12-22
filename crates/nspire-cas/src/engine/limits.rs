@@ -223,6 +223,9 @@ fn unaliased(n: &MathNode, aliases: &[Alias]) -> MathNode {
 	n
 }
 
+/// The entry with such a derivative in it stays as typed.
+pub(super) const OPEN_PLACE: &str = "a derivative at an open place";
+
 impl GiacCas {
 	/// The derivative at a place where the engine finds none: it puts 0 into x/(2*√(x))+√(x), and only the simplified
 	/// 3*√(x)/2 has a value there. `None` unless the slopes from the place to its sides come to that value.
@@ -301,21 +304,33 @@ impl GiacCas {
 		let Some((f, x, to)) = slope_asked(n) else {
 			return false;
 		};
-		let f = self.with_definitions(f, DEPTH);
-		holds(
-			&f,
-			&|c| matches!(c, MathNode::Call { name, .. } if CORNERS.contains(&name.to_lowercase().as_str())),
-		) && self
-			.number(to, s)
-			.filter(|at| at.is_finite())
-			.is_some_and(|at| self.slopes_agree(&f, x, at, None, s) == Some(false))
+		let f = self.along(f, x);
+		let Some(at) = self.number(to, s).filter(|at| at.is_finite()) else {
+			return false;
+		};
+		// Of a derivative in a derivative, the inner function breaks.
+		let mut asked = vec![&f];
+		while let Some((inner, _)) = asked.last().and_then(|f| derivative_of(f)) {
+			asked.push(inner);
+		}
+		asked.into_iter().any(|f| {
+			holds(
+				f,
+				&|c| matches!(c, MathNode::Call { name, .. } if CORNERS.contains(&name.to_lowercase().as_str())),
+			) && self.slopes_agree(f, x, at, None, s) == Some(false)
+		})
+	}
+
+	/// `f` with the definitions in it, but for a value of its variable `x`.
+	fn along(&self, f: &MathNode, x: &str) -> MathNode {
+		self.with_definitions_but(f, DEPTH, x)
 	}
 
 	/// Whether `n` is the derivative of a function with steps. TI leaves it as typed; the engine says 0, also at a step.
 	pub(super) fn has_steps(&self, n: &MathNode) -> bool {
-		const STEPS: [&str; 5] = ["floor", "int", "ceiling", "round", "sign"];
+		const STEPS: [&str; 6] = ["floor", "int", "ipart", "ceiling", "round", "sign"];
 		derivative_of(n).is_some_and(|(f, x)| {
-			holds(&self.with_definitions(f, DEPTH), &|c| match c {
+			holds(&self.along(f, x), &|c| match c {
 				MathNode::Call { name, args } => {
 					STEPS.contains(&name.to_lowercase().as_str())
 						&& args.iter().any(|a| free_names(a).contains(&name_key(x)))
@@ -323,6 +338,114 @@ impl GiacCas {
 				_ => false,
 			})
 		})
+	}
+
+	/// Whether `n` is the derivative of a function with steps or pieces: the engine loses where it has no value.
+	pub(super) fn breaks_somewhere(&self, n: &MathNode) -> bool {
+		const PIECES: [&str; 8] = ["when", "piecewise", "max", "min", "fpart", "mod", "remain", "intdiv"];
+		self.has_steps(n)
+			|| derivative_of(n).is_some_and(|(f, x)| {
+				holds(
+					&self.along(f, x),
+					&|c| matches!(c, MathNode::Call { name, .. } if PIECES.contains(&name.to_lowercase().as_str())),
+				)
+			})
+	}
+
+	/// Whether `n` is a derivative with steps at a place where other names decide whether it is on a step:
+	/// `d(floor(x*y),x)|x=2`.
+	pub(super) fn at_an_open_place(&self, n: &MathNode) -> bool {
+		let (Some((f, x, _)), MathNode::Binary { lhs, .. }) = (slope_asked(n), n) else {
+			return false;
+		};
+		self.has_steps(lhs) && free_names(&self.along(f, x)).iter().any(|v| *v != name_key(x))
+	}
+
+	/// `n` with each such derivative in it answered apart: at a place its value there, else by its pieces or as typed.
+	/// `at` holds the values of the conditions around it.
+	pub(super) fn checked_slopes(
+		&mut self,
+		n: &MathNode,
+		at: &[(String, MathNode)],
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		if !holds(n, &|c| derivative_of(c).is_some()) {
+			return Ok(n.clone());
+		}
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = n
+		{
+			let mut conds = Vec::new();
+			split_and(rhs, &mut conds);
+			let values = conds.iter().filter_map(|c| condition(c));
+			let mut all: Vec<_> = values
+				.map(|(v, value)| {
+					let put = at.iter().fold(value.clone(), |n, (k, value)| substitute(&n, k, value));
+					(name_key(v), put)
+				})
+				.collect();
+			all.extend_from_slice(at);
+			let left = self.checked_slopes(lhs, &all, s)?;
+			return Ok(if left == MathNode::Constant(Constant::Undef) {
+				left
+			} else {
+				MathNode::binary(BinaryOp::With, left, rhs.as_ref().clone())
+			});
+		}
+		let MathNode::Call { name, args } = n else {
+			return map_children(n, |c| self.checked_slopes(c, at, s));
+		};
+		if let Some((_, x)) = derivative_of(n)
+			&& self.breaks_somewhere(n)
+		{
+			let key = name_key(x);
+			let place = match at.iter().find(|(v, _)| *v == key) {
+				Some((_, value)) => Some(value.clone()),
+				None => match self.find(x) {
+					Some(Definition::Value(value)) => Some(value.clone()),
+					_ => None,
+				},
+			};
+			if let Some(place) = place.filter(|p| self.number(p, s).is_some()) {
+				let mut parts = args.clone();
+				parts[0] =
+					(at.iter().filter(|(v, _)| *v != key)).fold(args[0].clone(), |f, (v, a)| substitute(&f, v, a));
+				let there = MathNode::binary(BinaryOp::Eq, args[1].clone(), place);
+				let there = MathNode::binary(BinaryOp::With, MathNode::call(name, parts), there);
+				if self.at_an_open_place(&there) {
+					return Err(CasError::Unsupported(OPEN_PLACE.into()));
+				}
+				let old = self.swap(&key, None, s);
+				let value = self.expression(&there, s);
+				self.swap(&key, old, s);
+				return value;
+			}
+			if let Some(pieces) = self.with_pieces(n, s)? {
+				return Ok(pieces);
+			}
+			if self.has_steps(n) {
+				return Ok(MathNode::call(
+					&format!("{}{HELD}", nspire_math::DERIVATIVE),
+					args.clone(),
+				));
+			}
+			return Ok(n.clone());
+		}
+		// The variable of a limit or an integral has no place.
+		let vars: Vec<String> = args
+			.iter()
+			.skip(1)
+			.take(variable_arguments(name))
+			.flat_map(free_names)
+			.collect();
+		if vars.is_empty() {
+			map_children(n, |c| self.checked_slopes(c, at, s))
+		} else {
+			Ok(n.clone())
+		}
 	}
 
 	/// Whether the slopes from a place to both of its sides come to `v`, or without one to each other. At the end of a
@@ -407,18 +530,21 @@ pub(super) fn with_cases(n: &MathNode) -> MathNode {
 	fn in_cases(n: &MathNode) -> MathNode {
 		let n = map_children(n, |c| Ok(in_cases(c))).unwrap_or_else(|_| n.clone());
 		let MathNode::Call { name, args } = &n else { return n };
-		let (Some(op), [a, b]) = (
-			match name.to_lowercase().as_str() {
-				"max" => Some(BinaryOp::Ge),
-				"min" => Some(BinaryOp::Le),
-				_ => None,
-			},
-			args.as_slice(),
-		) else {
-			return n;
+		let op = match name.to_lowercase().as_str() {
+			"max" => BinaryOp::Ge,
+			"min" => BinaryOp::Le,
+			_ => return n,
 		};
-		let first = MathNode::binary(op, a.clone(), b.clone());
-		MathNode::call("when", vec![first, a.clone(), b.clone()])
+		let items = match args.as_slice() {
+			[MathNode::List(items)] => items,
+			[_, _] => args,
+			_ => return n,
+		};
+		let larger = |a: MathNode, b: MathNode| {
+			let first = MathNode::binary(op, a.clone(), b.clone());
+			MathNode::call("when", vec![first, a, b])
+		};
+		items.iter().cloned().reduce(larger).unwrap_or(n)
 	}
 	match n {
 		MathNode::Binary {
@@ -431,7 +557,7 @@ pub(super) fn with_cases(n: &MathNode) -> MathNode {
 }
 
 /// The function, the variable and the place of `d(f,x)|x=a`, `tangentLine(f,x,a)`, `normalLine(f,x=a)`.
-fn slope_asked(n: &MathNode) -> Option<(&MathNode, &str, &MathNode)> {
+pub(super) fn slope_asked(n: &MathNode) -> Option<(&MathNode, &str, &MathNode)> {
 	let place = |n: &MathNode| matches!(n, MathNode::Binary { op: BinaryOp::Eq, .. });
 	match n {
 		MathNode::Binary {
@@ -440,14 +566,11 @@ fn slope_asked(n: &MathNode) -> Option<(&MathNode, &str, &MathNode)> {
 			rhs: condition,
 		} => {
 			let (f, x) = derivative_of(whole)?;
-			let MathNode::Call { args, .. } = whole.as_ref() else {
-				return None;
-			};
 			let MathNode::Binary { lhs, rhs, .. } = condition.as_ref() else {
 				return None;
 			};
 			let here = place(condition) && matches!(lhs.as_ref(), MathNode::Symbol(v) if name_key(v) == name_key(x));
-			(here && args.len() == 2).then_some((f, x, rhs))
+			here.then_some((f, x, rhs))
 		}
 		MathNode::Call { name, args } if matches!(name.to_lowercase().as_str(), "tangentline" | "normalline") => {
 			match args.as_slice() {
@@ -464,7 +587,7 @@ fn slope_asked(n: &MathNode) -> Option<(&MathNode, &str, &MathNode)> {
 }
 
 /// The body and the variable of a derivative.
-fn derivative_of(n: &MathNode) -> Option<(&MathNode, &str)> {
+pub(super) fn derivative_of(n: &MathNode) -> Option<(&MathNode, &str)> {
 	match n {
 		MathNode::Call { name, args }
 			if name == nspire_math::DERIVATIVE || matches!(name.to_lowercase().as_str(), "derivative" | "d") =>

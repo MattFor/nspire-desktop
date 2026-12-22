@@ -772,6 +772,70 @@ fn complex_roots_eigenvectors_and_counts_that_were_refused() {
 }
 
 #[test]
+fn slopes_inside_entries_and_of_stored_places() {
+	auto(&[
+		("g1(x):=d(floor(x),x)", "Done"),
+		("g1(2)", "undef"),
+		("g1(5/2)", "0"),
+		("g1(t)", "d(floor(t),t)"),
+		("2*g1(2)+1", "undef"),
+		("2*g1(5/2)+1", "1"),
+		("g1({1,2,5/2})", "{undef,undef,0}"),
+		("seq(g1(k/2),k,1,3)", "{0,undef,0}"),
+		("g2(x):=g1(x)+1", "Done"),
+		("g2(2)", "undef"),
+		("g2(3/2)", "1"),
+		("2+d(sign(x),x)", "d(sign(x),x)+2"),
+		("(2+d(sign(x),x))|x=0", "undef"),
+		("(2+d(sign(x),x))|x=1", "2"),
+		("d(floor(x),x,2)|x=2", "undef"),
+		("d(d(floor(x),x),x)|x=2", "undef"),
+		("d(d(floor(x),x),x)|x=5/2", "0"),
+		("d(floor(x*z),x)|x=2", "d(floor(x*z),x)|x=2"),
+		("d(floor(x*z),x)|x=2 and z=3", "undef"),
+		("d(floor(x*z),x)|x=2 and z=1/3", "0"),
+		("h(x):=2+d(when(x>2,1,2),x)", "Done"),
+		("h({1,2,3})", "{2,undef,2}"),
+		("m(x):=d(max(x,2),x)", "Done"),
+		("m({1,2,3})", "{0,undef,1}"),
+		("r(x):=d(mod(x,2),x)", "Done"),
+		("r({1,2})", "{1,undef}"),
+		("x:=2", "2"),
+		("d(floor(x),x)", "undef"),
+		("d(max(x,2),x)", "undef"),
+		("2+d(when(x>2,1,2),x)", "undef"),
+		("x:=5/2", "5/2"),
+		("d(floor(x),x)", "0"),
+		("d(max(x,2),x)", "1"),
+		("2+d(when(x>2,1,2),x)", "2"),
+	]);
+}
+
+#[test]
+fn conditions_that_fail_at_points_keep_them_in_a_derivative() {
+	auto(&[
+		("d(when(x^2>0,x,2),x)", "piecewise(1,x≠0)"),
+		("d(when(x^2>0,x,2),x)|x=0", "undef"),
+		("d(when(x^2>0,x,2),x)|x=1", "1"),
+		("d(when(x^2>0,x,0),x)", "1"),
+		("d(when((x-1)^2>0,x,2),x)", "piecewise(1,x≠1)"),
+		("d(when(x^2≤0,2,x),x)", "piecewise(1,x≠0)"),
+		("d(when(x^4>0,x^2,2),x)", "piecewise(2*x,x≠0)"),
+		("d(when(x^2>2,x,2),x)", "piecewise(1,x<−√(2) or x>√(2),0,−√(2)<x<√(2))"),
+	]);
+}
+
+#[test]
+fn undef_in_a_list_leaves_the_other_elements() {
+	auto(&[
+		("{undef,x}", "{undef,x}"),
+		("{undef,x}+1", "{undef,x+1}"),
+		("{undef,x}|x=3", "{undef,3}"),
+		("{limit(sin(1/x),x,0),y}", "{undef,y}"),
+	]);
+}
+
+#[test]
 fn systems_where_each_equation_has_all_unknowns() {
 	auto(&[
 		("solve(x*y=a and x+y^2=1,{x,y})|a=−3", "x=−1.79458 and y=1.6717"),

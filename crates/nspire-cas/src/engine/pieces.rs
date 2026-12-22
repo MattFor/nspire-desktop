@@ -73,7 +73,30 @@ impl GiacCas {
 		} else {
 			self.expression(f, s)?
 		};
-		Ok(first_piecewise(&f).and_then(|node| Pieces::of(&node, x).map(|p| (f, node, p))))
+		let Some(node) = first_piecewise(&f) else {
+			return Ok(None);
+		};
+		if let Some(p) = Pieces::of(&node, x) {
+			return Ok(Some((f, node, p)));
+		}
+		// x^2>0 is x≠0
+		let solved = self.solved_conditions(&node, x, s)?;
+		let f = replaced(&f, &node, &solved);
+		Ok(Pieces::of(&solved, x).map(|p| (f, solved, p)))
+	}
+
+	/// A `piecewise` with its conditions on `x` alone solved for it.
+	fn solved_conditions(&mut self, node: &MathNode, x: &str, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let MathNode::Call { name, args } = node else {
+			return Ok(node.clone());
+		};
+		let mut parts = args.clone();
+		for [_, c] in parts.as_chunks_mut::<2>().0 {
+			if free_names(c) == [name_key(x)] {
+				*c = self.expression(&MathNode::call("solve", vec![c.clone(), MathNode::sym(x)]), s)?;
+			}
+		}
+		Ok(MathNode::call(name, parts))
 	}
 
 	/// Whether two values are equal at `x=point`, or go to the same value there: sin(x)/x and 1 at 0.
