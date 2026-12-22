@@ -775,6 +775,30 @@ mod tests {
 		assert!(matches!(&edits[1], Edit::DeleteVariable { name, .. } if name == "A"));
 	}
 
+	/// Only integers, decimals and fractions are numbers in TI's files; its dialogs list these.
+	#[test]
+	fn expressions_have_their_own_type() {
+		let kind = |value: &str| variable_of("a", &Definition::Value(nspire_math::parse(value).unwrap()), None).kind;
+		for number in ["12", "1/3", "−1/3", "2.5", "−7", "1.5\u{F000}20", "1.5\u{F000}−7"] {
+			assert_eq!(kind(number), VarKind::Number, "{number}");
+		}
+		for other in [
+			"x+1",
+			"x",
+			"√(2)",
+			"π",
+			"\u{F02F}+3",
+			"y=2*x",
+			"true",
+			"3.*_m",
+			"∞",
+			"undef",
+		] {
+			assert_eq!(kind(other), VarKind::Expression, "{other}");
+		}
+		assert_eq!(VarKind::from_code(VarKind::Expression.code()), VarKind::Expression);
+	}
+
 	#[test]
 	fn library_access_is_stored() {
 		use nspire_math::LibraryAccess::{Private, Public};
