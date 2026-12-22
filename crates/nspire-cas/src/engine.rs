@@ -2015,7 +2015,8 @@ impl GiacCas {
 
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let r = self.whole_answer(n, s)?;
-		Ok(self.between_ends(n, &r, s).unwrap_or(r))
+		let r = self.between_ends(n, &r, s).unwrap_or(r);
+		Ok(self.checked_waves(n, &r, s).unwrap_or(r))
 	}
 
 	fn whole_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
@@ -2649,6 +2650,7 @@ impl GiacCas {
 			}
 			keyed.sort_by(|((a, x), _), ((b, y), _)| a.cmp(b).then(x.total_cmp(y)));
 			let mut items: Vec<_> = keyed.into_iter().map(|(_, i)| i).collect();
+			items.dedup();
 			for k in 1..items.len() {
 				let below = |n: &MathNode| {
 					let part = |i: u64| match evaluate(&imaginary_as(n, i), &nspire_math::eval::NoEnvironment, &approx)
@@ -3285,7 +3287,10 @@ impl GiacCas {
 				if lower == "dominantterm" {
 					return self.dominant_term(&args[0], &args[1], Some(&point), dir, s);
 				}
-				let mut a = args[..3].to_vec();
+				let Some(three) = args.get(..3) else {
+					return Err(CasError::ti(930));
+				};
+				let mut a = three.to_vec();
 				let d = MathNode::int(1);
 				a.extend([point, if dir > 0 { d } else { MathNode::negate(d) }]);
 				return self.symbolic(&MathNode::call(name, a), s);

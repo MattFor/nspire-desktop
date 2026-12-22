@@ -146,8 +146,8 @@
   only the last element got it. This also concerned `zeros`, `polyRoots`, `newList` and integrals of lists.
 - `solve` answers equations with decimals, systems in Approximate mode and every root of a cubic or quartic. A system
   with solutions that the engine cannot find stays as typed.
-- Trigonometric equations, inequalities and systems have every solution. Strict inequalities leave out their ends, and
-  `zeros` leaves out points where the function has no value.
+- Trigonometric equations, inequalities and systems have every solution, also with `abs`: `solve(abs(sin(x))=1,x)` was
+  `false`. Strict inequalities leave out their ends, and `zeros` leaves out points where the function has no value.
 - An equation that holds on a whole stretch says so: `solve(abs(x-1)+abs(x)=1,x)` is `0≤x≤1`. `solve` takes `max`,
   `min`, `floor` and `ceiling`. A system with a letter also has the solutions for special values of the letter.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined. A derivative where a function jumps is `undef`.

@@ -184,6 +184,12 @@ impl GiacCas {
 			};
 		}
 		if !angled().any(|p| holds(p, &unequal)) {
+			if conds.is_empty()
+				&& self.assumed.is_empty()
+				&& let Some(r) = self.abs_of_waves(what, x, s)?
+			{
+				return Ok(Some(r));
+			}
 			if lower.is_some() == upper.is_some() {
 				return Ok(None);
 			}
@@ -425,6 +431,226 @@ impl GiacCas {
 			return Ok(None);
 		};
 		self.every_period(places, &period, x, s).map(Some)
+	}
+
+	/// The answer `r` of a trigonometric equation without the solutions at which the entry has no value or another one,
+	/// as x=2*@n1*π+π of sin(x)+√(cos(x))=1. The entry as typed in place of `false` where it has a solution.
+	pub(super) fn checked_waves(&self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let MathNode::Call { name, args } = n else { return None };
+		let [what, x @ MathNode::Symbol(v)] = args.as_slice() else {
+			return None;
+		};
+		let none = *r == MathNode::Constant(Constant::False);
+		if !name.eq_ignore_ascii_case("solve")
+			|| !self.assumed.is_empty()
+			|| !(none || counted(r))
+			|| !self.asks_for_angles(n)
+		{
+			return None;
+		}
+		let what = self.with_definitions(what, DEPTH);
+		let MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} = &what
+		else {
+			return None;
+		};
+		if free_names(&what).iter().any(|f| *f != name_key(v)) {
+			return None;
+		}
+		let env = self.env();
+		let side = |n: &MathNode| nspire_math::eval::compile(n, v, &env, s.angle).ok();
+		let (left, right) = (side(lhs)?, side(rhs)?);
+		// How far the sides are apart, beside their size.
+		let apart = |t: f64| {
+			let (a, b) = (left.eval(t), right.eval(t));
+			(a - b) / (1.0 + a.abs().max(b.abs()))
+		};
+		if none {
+			let turn = 2.0 * self.number(&half_turn(s.angle), s)?;
+			return has_root(&apart, -2.0 * turn, 2.0 * turn).then(|| unsolved(n));
+		}
+		let mut alts = Vec::new();
+		split_or(r, &mut alts);
+		let all = alts.len();
+		alts.retain(|a| {
+			let (Some(at), Some(count)) = (equal_to(a.clone(), x), count_in(a)) else {
+				return true;
+			};
+			let mut places = (0..7).filter_map(|k| {
+				let k = MathNode::binary(BinaryOp::Sub, MathNode::int(k), MathNode::int(3));
+				self.number(&substitute(&at, &count, &k), s)
+			});
+			let first = places.next();
+			first.is_none() || first.into_iter().chain(places).any(|t| apart(t).abs() < 1e-6)
+		});
+		if alts.len() == all {
+			return None;
+		}
+		let left = alts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+		Some(left.unwrap_or_else(|| unsolved(n)))
+	}
+
+	/// abs(sin(x))=1: the engine says false. Each choice of signs is an equation without `abs`; the places are those of
+	/// one period at which the entry holds. An entry with a choice that has no such answer stays as typed.
+	fn abs_of_waves(
+		&mut self,
+		what: &MathNode,
+		x: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let MathNode::Symbol(v) = x else { return Ok(None) };
+		// √((sin(x))^2) is an abs too.
+		let root = |c: &MathNode| matches!(c, MathNode::Call { name, .. } if name == nspire_math::SQRT);
+		let what = &if holds(what, &root) {
+			self.engine_answer(what, s)?
+		} else {
+			what.clone()
+		};
+		let abs = |c: &MathNode| match c {
+			MathNode::Call { name, args } if name.eq_ignore_ascii_case("abs") && args.len() == 1 => {
+				free_names(&args[0]).contains(&name_key(v)).then(|| args[0].clone())
+			}
+			_ => None,
+		};
+		let mut inner: Vec<(MathNode, MathNode)> = Vec::new();
+		visit(what, &mut |c| {
+			if let Some(u) = abs(c)
+				&& !inner.iter().any(|(_, o)| *o == u)
+			{
+				inner.push((c.clone(), u));
+			}
+		});
+		if inner.is_empty() || !is_equation(what) {
+			return Ok(None);
+		}
+		let typed = unsolved(&MathNode::call("solve", vec![what.clone(), x.clone()]));
+		if inner.len() > 4 {
+			return Ok(Some(typed));
+		}
+		let numbered = self.constants;
+		let whole = self.period(what, v, s);
+		let turn = whole.as_ref().map_or(0.0, |p| p.1);
+		let mut found = Vec::new();
+		let mut places: Vec<(MathNode, f64)> = Vec::new();
+		let mut everywhere = Vec::new();
+		for signs in 0..1u32 << inner.len() {
+			let signed = |k: usize, u: &MathNode| match signs >> k & 1 {
+				0 => u.clone(),
+				_ => MathNode::negate(u.clone()),
+			};
+			let mut part = what.clone();
+			for (k, (node, u)) in inner.iter().enumerate() {
+				part = pieces::replaced(&part, node, &signed(k, u));
+			}
+			let r = self.engine_answer(&MathNode::call("solve", vec![part, x.clone()]), s)?;
+			match r {
+				MathNode::Constant(Constant::False) => {}
+				MathNode::Constant(Constant::True) => everywhere.push(signs),
+				r if whole.is_none() => split_or(&r, &mut found),
+				r => match self.places(v, &r, turn, s) {
+					Some(more) => places.extend(more),
+					None => return Ok(Some(typed)),
+				},
+			}
+		}
+		self.constants = numbered;
+		let near_equal = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs().max(b.abs()));
+		let env = self.env();
+		let Some(holds_at) = compared(what, v, &env, s.angle, near_equal) else {
+			return Ok(Some(typed));
+		};
+		let Some((period, _)) = whole else {
+			let general = found.iter().any(counted);
+			return Ok(general.then(|| self.common_form(found, x, &holds_at, s).unwrap_or(typed)));
+		};
+		places.retain(|(_, at)| holds_at(*at));
+		places.sort_by(|a, b| a.1.total_cmp(&b.1));
+		places.dedup_by(|a, b| (a.1 - b.1).abs() < 1e-9 * turn);
+		// abs(sin(x))=sin(x) holds where sin(x)≥0.
+		if let [signs] = everywhere[..]
+			&& let [(_, u)] = &inner[..]
+		{
+			let op = if signs == 0 { BinaryOp::Ge } else { BinaryOp::Le };
+			let stretch = MathNode::binary(op, u.clone(), MathNode::int(0));
+			let Some(within) = compared(&stretch, v, &env, s.angle, near_equal) else {
+				return Ok(Some(typed));
+			};
+			if places.iter().all(|p| within(p.1)) {
+				return self
+					.engine_answer(&MathNode::call("solve", vec![stretch, x.clone()]), s)
+					.map(Some);
+			}
+		}
+		if !everywhere.is_empty() {
+			return Ok(Some(typed));
+		}
+		// ±π/2 beside 2*@n1*π are π/2 beside @n1*π.
+		let near = 1e-9 * turn;
+		let repeats = |m: usize| {
+			places.iter().all(|(_, p)| {
+				let next = p + turn / m as f64;
+				places.iter().any(|(_, q)| {
+					let d = (next - q).rem_euclid(turn);
+					d < near || turn - d < near
+				})
+			})
+		};
+		let shorter = (2..=places.len())
+			.rev()
+			.find(|m| places.len().is_multiple_of(*m) && repeats(*m))
+			.unwrap_or(1);
+		let half = 0.5 * turn / shorter as f64;
+		places.retain(|(_, p)| *p > near - half && *p < half + near);
+		let period = MathNode::binary(BinaryOp::Div, period, MathNode::int(shorter as u64));
+		let period = self.engine_answer(&period, s)?;
+		self.every_period(places.into_iter().map(|p| p.0).collect(), &period, x, s)
+			.map(Some)
+	}
+
+	/// The solutions `found` of an equation without a period, abs(sin(x))*(x-1)=0, at which the entry holds; `None` when
+	/// a family holds in part.
+	fn common_form(
+		&self,
+		found: Vec<MathNode>,
+		x: &MathNode,
+		holds_at: &dyn Fn(f64) -> bool,
+		s: &DisplaySettings,
+	) -> Option<MathNode> {
+		let mut kept: Vec<(MathNode, Vec<f64>)> = Vec::new();
+		for a in found {
+			let at = equal_to(a.clone(), x)?;
+			let values: Vec<f64> = match count_in(&at) {
+				None => vec![self.number(&at, s)?],
+				Some(count) => (0..7)
+					.map(|k| {
+						let k = MathNode::binary(BinaryOp::Sub, MathNode::int(k), MathNode::int(3));
+						self.number(&substitute(&at, &count, &k), s)
+					})
+					.collect::<Option<_>>()?,
+			};
+			let right = values.iter().filter(|t| holds_at(**t)).count();
+			if right == 0 {
+				continue;
+			}
+			if right < values.len() {
+				return None;
+			}
+			let known = |o: &[f64]| {
+				o.len() == values.len()
+					&& o.iter()
+						.zip(&values)
+						.all(|(a, b)| (a - b).abs() < 1e-9 * (1.0 + a.abs()))
+			};
+			if !kept.iter().any(|(_, o)| known(o)) {
+				kept.push((a, values));
+			}
+		}
+		let all = kept.into_iter().map(|k| k.0);
+		let all = all.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+		Some(all.unwrap_or(MathNode::Constant(Constant::False)))
 	}
 
 	/// `x=at` for each place, and a whole number of periods beside it.
@@ -1256,6 +1482,34 @@ fn small_ratio(r: f64) -> Option<(u64, u64)> {
 	(1..=60u64).find_map(|q| {
 		let p = r * q as f64;
 		((p - p.round()).abs() < 1e-9 * p.max(1.0) && p.round() >= 1.0 && p < 1e6).then(|| (p.round() as u64, q))
+	})
+}
+
+/// Whether `f` crosses or touches 0 between `a` and `b`.
+fn has_root(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> bool {
+	const STEPS: u32 = 2000;
+	let at = |k: u32| a + (b - a) * (f64::from(k) + 0.37) / f64::from(STEPS);
+	(1..STEPS - 1).any(|k| {
+		let (mut lo, mut hi) = (at(k - 1), at(k + 1));
+		let (l, m, h) = (f(lo), f(at(k)), f(hi));
+		if !(l.is_finite() && m.is_finite() && h.is_finite()) {
+			return false;
+		}
+		if l * m <= 0.0 {
+			hi = at(k);
+			for _ in 0..80 {
+				let mid = 0.5 * (lo + hi);
+				if f(mid) * l > 0.0 { lo = mid } else { hi = mid }
+			}
+		} else if m.abs() <= l.abs() && m.abs() <= h.abs() {
+			for _ in 0..120 {
+				let (p, q) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+				if f(p).abs() < f(q).abs() { hi = q } else { lo = p }
+			}
+		} else {
+			return false;
+		}
+		f(lo).abs().min(f(hi).abs()) < 1e-12
 	})
 }
 

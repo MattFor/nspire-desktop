@@ -1560,3 +1560,43 @@ fn nint_of_a_derivative() {
 		("x", "7"),
 	]);
 }
+
+/// `n` in an answer here is an arbitrary integer.
+#[test]
+fn equations_with_abs_of_a_wave() {
+	let rows = [
+		("solve(abs(sin(x))=1,x)", "x=n1*π+π/2"),
+		("solve(abs(sin(x))+abs(cos(x))=1,x)", "x=n2*π/2"),
+		("solve(abs(cos(π*x))=1,x)", "x=n3"),
+		("solve(abs(sin(x))=1/2,x)", "x=n4*π-π/6 or x=n4*π+π/6"),
+		("solve(abs(sin(x))=2,x)", "false"),
+		("solve(abs(sin(x))=1,x)|0≤x≤4", "x=π/2"),
+		("zeros(abs(sin(x))-1,x)|0≤x≤4", "{π/2}"),
+		("zeros(abs(sin(x))-1,x)", "{n6*π+π/2}"),
+		("solve(√((sin(x))^2)=1,x)", "x=n7*π+π/2"),
+		("solve(abs(sin(x))*(x-1)=0,x)", "x=n8*π or x=1"),
+		// Known in part only: as typed, never false.
+		("solve(abs(sin(x))=a,x)", "abs(sin(x))=a"),
+		("solve(sin(abs(x))=1,x)", "sin(abs(x))=1"),
+		// √(cos(x)) is not real at π.
+		("solve(sin(x)+√(cos(x))=1,x)", "x=2*n9*π or x=(4*n10*π+π)/2"),
+	];
+	let named = |t: &str| {
+		let mut out = String::new();
+		let mut chars = t.chars().peekable();
+		while let Some(c) = chars.next() {
+			let count = c == 'n' && chars.peek().is_some_and(char::is_ascii_digit);
+			out.push(if count { nspire_math::chars::ARB_INT } else { c });
+		}
+		out
+	};
+	let rows: Vec<_> = rows.iter().map(|(e, w)| (*e, named(w))).collect();
+	auto(&rows.iter().map(|(e, w)| (*e, w.as_str())).collect::<Vec<_>>());
+	// How many numbers an inequality takes depends on the version of Giac.
+	auto(&[("inString(string(solve(abs(sin(x))=sin(x),x)),\"≤x≤\")>0", "true")]);
+	let degree = DisplaySettings {
+		angle: nspire_math::format::AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(&degree, &[("solve(abs(sin(x))=1,x)|0≤x≤360", "x=90 or x=270")]);
+}

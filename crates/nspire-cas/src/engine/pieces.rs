@@ -584,7 +584,7 @@ fn in_pieces(eq: &MathNode, x: &str) -> MathNode {
 	written(eq, &|n| of_x(n, &["max", "min"]) || abs > 1 && of_x(n, &["abs"]))
 }
 
-fn replaced(n: &MathNode, node: &MathNode, value: &MathNode) -> MathNode {
+pub(super) fn replaced(n: &MathNode, node: &MathNode, value: &MathNode) -> MathNode {
 	if n == node {
 		return value.clone();
 	}
