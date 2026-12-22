@@ -683,3 +683,42 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 	drop((m, b, v, t));
 	focus::close(c)
 }
+
+/// A Python program that stores a variable in a loop: the program does not wait for the math boxes, and they have the
+/// last value in the end.
+pub(super) fn editor_notes_box_follows_python(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if !giac("editor_notes_box_follows_python") {
+		return Ok(());
+	}
+	let open = w.document_titles().len();
+	let doc = nspire_doc::Document::new(NewApp::PythonShell);
+	w.open_computer_document(with_boxes(c, "Loop.tns", doc, &["b:=a+1".to_owned()])?);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("Shell page", || !t.shell_views().is_empty())?;
+	let shell = t.shell_views().first().cloned().ok_or("shell")?;
+	let start = std::time::Instant::now();
+	for line in [
+		"from ti_system import *",
+		"n = [store_value('a', i) for i in range(1, 301)]",
+		"print('stored', len(n))",
+	] {
+		c.h.wait(line, 60, || !t.python.running())?;
+		shell.entry.set_text(line);
+		shell.entry.emit_activate();
+	}
+	c.h.wait("the program", 60, || t.python.transcript().ends_with("stored 300\n"))?;
+	let program = start.elapsed();
+	c.wait("the box has the last value", || {
+		value_of(&t, "b").as_deref() == Some("301")
+	})
+	.map_err(|e| format!("{e}: {:?}", value_of(&t, "b")))?;
+	eprintln!(
+		"300 stores: the program {program:?}, the box after {:?}",
+		start.elapsed()
+	);
+	drop((shell, t));
+	focus::close(c)
+}
