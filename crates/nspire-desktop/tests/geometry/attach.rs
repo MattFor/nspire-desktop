@@ -124,6 +124,24 @@ pub fn editor_geometry_attach(c: &Ctx) -> Result<(), String> {
 	c.wait("the group gone", || {
 		["first", "second", "10 cm"].iter().all(|words| text(words).is_err())
 	})?;
+	// Convert to analytic: the text goes to the analytic window, and shows with it.
+	let (at, words) = ([44.0, 48.0], "axes".to_owned());
+	edit(GeometryEdit::AddText { at, text: words })?;
+	let shows = || view().is_ok_and(|v| v.mark_texts().iter().any(|t| t == "axes"));
+	c.wait("the text", shows)?;
+	c.h.pump(200);
+	pick("axes")?;
+	w.activate_with("geometry-menu", "picked-convert");
+	c.wait("the text on the axes", || {
+		text("axes").is_ok_and(|o| o.constructor == "an_text_")
+	})?;
+	check(!shows() && view()?.selected().is_none(), || {
+		"the text is still here".into()
+	})?;
+	w.activate_with("geometry-menu", "analytic-window");
+	c.wait("the text in the analytic window", shows)?;
+	c.h.pump(200);
+	c.h.shot("geometry-text-on-axes.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

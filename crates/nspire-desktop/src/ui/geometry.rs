@@ -918,11 +918,13 @@ impl GeometryView {
 		*self.of_plane.borrow_mut() = page.as_ref().map(Geometry::of_plane).unwrap_or_default();
 		*self.page.borrow_mut() = page;
 		let labels = self.labels.borrow();
-		let text = |id: u32| labels.iter().any(|(_, l)| *l == Some(id));
+		// Convert to analytic takes a text from the page.
+		let of_graphs = self.of_graphs.borrow();
+		let text = |id: u32| !of_graphs.contains(&id) && labels.iter().any(|(_, l)| *l == Some(id));
 		self.selected
 			.borrow_mut()
 			.retain(|&s| self.fig_id(s).is_some() || text(s));
-		drop(labels);
+		drop((labels, of_graphs));
 		self.place_marks();
 		self.area.queue_draw();
 	}

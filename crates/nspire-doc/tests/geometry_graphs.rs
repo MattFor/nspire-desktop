@@ -86,6 +86,10 @@ fn a_text_is_converted_to_geometric_and_back() {
 	assert!(near([o.param("px").expect("x"), o.param("py").expect("y")], there));
 	window(&mut doc, right(4.0));
 	assert!(near(shown(&doc), at(&doc, there[0], there[1])), "{:?}", shown(&doc));
+	let seen = shown(&doc);
+	edit(&mut doc, GeometryEdit::Convert { id });
+	assert!(near(shown(&doc), seen), "{:?} is not {seen:?}", shown(&doc));
+	edit(&mut doc, GeometryEdit::Convert { id });
 	// A graph's label is no text of its own.
 	graph(&mut doc, "f1", "x");
 	let label = page(&doc).objects.iter().find(|o| o.class == "label").map(|o| o.id);
@@ -93,6 +97,36 @@ fn a_text_is_converted_to_geometric_and_back() {
 		id: label.expect("a label"),
 	};
 	assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+}
+
+/// TI's numbers for a text at (38, 57) of a new Geometry page: its place on the axes of the analytic window.
+#[test]
+fn a_text_of_a_geometry_page_goes_to_the_axes_and_back() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let (at, text) = ([38.0, 57.0], "first".to_owned());
+	let id = edit(&mut doc, GeometryEdit::AddText { at, text });
+	let before = object(&doc, id);
+	edit(&mut doc, GeometryEdit::Convert { id });
+	let o = object(&doc, id);
+	assert_eq!((o.constructor.as_str(), &o.parents[..]), ("an_text_", &[1][..]));
+	assert_eq!(o.at, Some(at));
+	for (k, ti) in [("px", -9.921_383_647_798_7), ("py", 17.685_515_704_383_7)] {
+		let v = o.param(k).expect(k);
+		assert!((v - ti).abs() < 1e-9, "{k} {v}");
+	}
+	// The page shows it with the analytic window.
+	assert!(page(&doc).of_graphs().contains(&id));
+	edit(&mut doc, GeometryEdit::AnalyticWindow(true));
+	assert!(!page(&doc).of_graphs().contains(&id));
+	edit(&mut doc, GeometryEdit::Convert { id });
+	edit(&mut doc, GeometryEdit::AnalyticWindow(false));
+	assert!(!page(&doc).of_graphs().contains(&id));
+	let back = object(&doc, id);
+	assert_eq!(
+		(&back.constructor, &back.parents),
+		(&before.constructor, &before.parents)
+	);
+	assert!(near(back.at.expect("a place"), at));
 }
 
 fn object(doc: &Document, id: u32) -> FigObject {

@@ -62,7 +62,7 @@ fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 		"geometry-trace" => class == "point" || Takes::Lined.fits(class),
 		"calculate" => page.variables(o.id).is_some(),
 		"store-var" => stored_by(o, page).is_some(),
-		"convert" => page.graphing && is_free(o),
+		"convert" => is_free(o),
 		"unlink" => stored_by(o, page).is_some_and(|n| page.stored_to(n).is_some()),
 		_ => true,
 	}

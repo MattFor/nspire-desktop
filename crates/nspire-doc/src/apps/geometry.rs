@@ -1304,9 +1304,10 @@ impl Geometry {
 			if !is_text(&o.constructor) && o.constructor != "equa_l" {
 				continue;
 			}
-			// A free text on a page in graph units goes with its place there.
+			// A free text on a page in graph units, or on the axes of the analytic window, goes with its place there.
 			if analytic::is_free_text(o) {
-				if let Some((at, text)) = self.kept_place(o).filter(|_| self.graphing).zip(o.text.clone()) {
+				let kept = self.kept_place(o).filter(|_| self.graphing || !o.parents.is_empty());
+				if let Some((at, text)) = kept.zip(o.text.clone()) {
 					out.insert(o.id, (text, at, false));
 				}
 				continue;
@@ -1904,8 +1905,8 @@ pub enum GeometryEdit {
 		/// The variable's name.
 		name: String,
 	},
-	/// Convert to geometric, or back to analytic: free text `id` of a Graphs page stays on the page when the window
-	/// moves, or goes with the axes.
+	/// Convert to geometric, or to analytic: free text `id` stays on the page when the window moves, or goes with the
+	/// axes. A Geometry page shows a text of the axes only with its analytic window.
 	Convert {
 		/// The text.
 		id: u32,
@@ -3461,9 +3462,9 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 		}
 		GeometryEdit::Store { id, name } => store::name(w, ns, &page, (id, next), &name, (&vars, settings)),
 		GeometryEdit::Convert { id } => {
-			let free = |o: &&FigObject| o.id == id && page.graphing && analytic::is_free_text(o);
+			let free = |o: &&FigObject| o.id == id && analytic::is_free_text(o);
 			let o = page.objects.iter().find(free);
-			let o = o.ok_or_else(|| invalid("only a text of a page with graphs is converted"))?;
+			let o = o.ok_or_else(|| invalid("only a text on no object is converted"))?;
 			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
 			let (form, _) = ns.find(e, &o.constructor).ok_or_else(|| structure("text"))?;
 			let Some(c) = e.children[form].as_element_mut() else {
@@ -3475,6 +3476,11 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 					.retain(|n| !(n.as_element()).is_some_and(|c| matches!(c.local_name(), "px" | "py")));
 				if let Some((par, _)) = ns.find(e, "par") {
 					e.children.remove(par);
+				}
+				// The window can have moved since the text was stored.
+				if let Some(at) = page.kept_place(o) {
+					set_number(e, ns, "x", at.x);
+					set_number(e, ns, "y", at.y);
 				}
 				return Ok(());
 			}
