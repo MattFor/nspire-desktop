@@ -3015,6 +3015,10 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   Color fills the category that was clicked, or all points and bars of a numeric list. In the app a scatter plot takes
   the colour of the list on x, and a list has its colour on every page of the problem; TI was not seen doing either.
 - **Set Caption** opens the lists beside the caption. The app keeps the chosen caption when a list is plotted.
+- **Insert ▸ Image...** puts a picture behind the plot, as large as the page takes. **Actions ▸ Select Image** selects it:
+  a drag moves it, a drag of its lower right corner resizes it, Delete removes it. The item reads Deselect Image
+  meanwhile; Escape does the same. The file has `dg:wdgt type="Image"` before the page's other `dg:wdgt`, with the
+  fields of a Graphs page's picture but without `icmode`. No file of TI with such a page was seen.
 - **Settings...** opens `Data & Statistics Settings`: `Display Digits:` (`Auto`, `Float`, `Float 1`, and more) and
   `Diagnostics`. The document keeps both (`ds_dispdig`, `ds_diagnostics`). The labels of fits, movable lines and
   plotted values follow Display Digits at once; those of Graph Trace, bins and box plots do not. The `r²` or `R²` line

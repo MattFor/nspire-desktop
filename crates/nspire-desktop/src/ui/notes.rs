@@ -3810,6 +3810,8 @@ pub async fn insert_image_dialog(tab: DocTab) {
 				v.insert_image(image);
 			} else if let Some(v) = tab.geometry_view() {
 				v.insert_image(image);
+			} else if let Some(v) = tab.datastats_view() {
+				v.insert_image(image);
 			}
 		}
 		Err(msg) => dialogs::error(&w.win, &msg).await,

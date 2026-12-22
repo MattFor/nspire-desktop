@@ -1379,6 +1379,7 @@ pub fn summary_plot(columns: &[Column], on: [Option<&str>; 2], list: &str, kind:
 		split: None,
 		attributes: Vec::new(),
 		axes: Vec::new(),
+		images: Vec::new(),
 	};
 	let list = summary(columns, &page)?.name.clone();
 	let plot = page_spec(columns, &page)?;
@@ -2831,6 +2832,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let s = spec(&cols, Some("u"), Some("v"), PlotKind::Scatter).expect("scatter");
 		assert_eq!(
@@ -2878,6 +2880,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let start = nspire_test::CpuInstant::now();
 		let case = layout(&cols, Some(&page(None, None, 5)), &[], None, 636.0, 424.0);
@@ -2950,6 +2953,7 @@ mod tests {
 			split: None,
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 			plots: vec![nspire_doc::apps::Plot {
 				plot_type: Some(kind.galileo()),
 				..Default::default()
@@ -2998,6 +3002,7 @@ mod tests {
 			split: None,
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 			plots: vec![nspire_doc::apps::Plot {
 				plot_type: Some(PlotKind::BarChart.galileo()),
 				list_colours: vec![
@@ -3069,6 +3074,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		page.axes = vec![
 			nspire_doc::apps::Axis {
@@ -3282,6 +3288,7 @@ mod tests {
 					range: spec.y_range,
 				},
 			],
+			images: Vec::new(),
 		};
 		let fit = Selected::Fit(Regression::LinearMx);
 		let scene = layout(&cols, Some(&page), &fits[..1], Some(&fit), 636.0, 424.0);
@@ -3379,6 +3386,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		// The handheld page: 1 px a handheld pixel; the plot is 20 to 318 by 0 to 171.
 		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
@@ -3429,6 +3437,7 @@ mod tests {
 			split: None,
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let draw = |page: &DataStats| layout(&cols, Some(page), &[], None, 318.0, 212.0);
 		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
@@ -3538,6 +3547,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
 		let s = layout(&cols, Some(&page("a1", "b1", 2)), &[], None, 318.0, 212.0);
@@ -3594,6 +3604,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let lists = columns(&[
 			list("a1", "{1,2,2,3,3,3,4,5,10}"),
@@ -3691,6 +3702,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let s = layout(&lists, Some(&page), &[], None, 1000.0, 700.0);
 		assert_eq!((s.rects.len(), s.turned.len()), (2500, 0));
@@ -3720,6 +3732,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let drawn = |lists: &[Column], p: &DataStats| {
 			let s = layout(lists, Some(p), &[], None, 318.0, 212.0);
@@ -3882,6 +3895,7 @@ mod tests {
 						.collect(),
 					attributes: Vec::new(),
 					axes: Vec::new(),
+					images: Vec::new(),
 				};
 				let s = layout(&columns, Some(&page), &[], None, 640.0, 436.0);
 				assert!(s.texts.iter().all(|t| t.0.len() < 400), "{read:?} {plot_type:?}");
@@ -3957,6 +3971,7 @@ mod tests {
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let s = layout(&cols, Some(&page(3)), &[], None, 636.0, 424.0);
 		assert_eq!((s.rects.len(), s.dots.len()), (1, 0), "one box, no outliers");
@@ -3987,6 +4002,7 @@ mod tests {
 			plots: Vec::new(),
 			attributes: Vec::new(),
 			axes: Vec::new(),
+			images: Vec::new(),
 		};
 		let s = layout(&cols, Some(&page(Some("num2"), None)), &[], None, 636.0, 424.0);
 		assert_eq!(s.dots.len(), 8);
@@ -4082,6 +4098,7 @@ mod tests {
 					range: Some([0.0, 0.5]),
 				},
 			],
+			images: Vec::new(),
 		};
 		let f = |n: &str, v: &str| Variable::new(n, VarKind::Function, v);
 		let vars = [f("zzz_p1", "-∞"), f("zzz_p3", "0"), f("zzz_p4", "1")];

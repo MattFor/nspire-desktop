@@ -3449,7 +3449,10 @@ impl Window {
 			("notes-activate-all", editable && is(nspire_doc::AppKind::Notes)),
 			(
 				"insert-image",
-				editable && (is(nspire_doc::AppKind::Notes) || is(nspire_doc::AppKind::Graphs)),
+				editable
+					&& (is(nspire_doc::AppKind::Notes)
+						|| is(nspire_doc::AppKind::Graphs)
+						|| is(nspire_doc::AppKind::DataStats)),
 			),
 			("notes-bold", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-italic", editable && is(nspire_doc::AppKind::Notes)),

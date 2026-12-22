@@ -1,4 +1,4 @@
-//! Pictures behind a Graphs or Geometry page: `gg:wdgt type="Image"`, with the picture in an attachment.
+//! Pictures behind a page: `gg:wdgt type="Image"` on Graphs and Geometry, `dg:wdgt` on Data & Statistics, with the picture in an attachment.
 
 use super::{Error, Ns, append, fields, invalid, parse_number, set_text, structure};
 use crate::xml::Element;
@@ -24,7 +24,7 @@ fn is_image(e: &Element, ns: &Ns) -> bool {
 	ns.is(e, "wdgt") && e.attr("type").as_deref() == Some("Image")
 }
 
-pub(super) fn images_of(w: &Element, ns: &Ns) -> Vec<PageImage> {
+pub(crate) fn images_of(w: &Element, ns: &Ns) -> Vec<PageImage> {
 	w.elements().filter_map(|e| image_of(e, ns)).collect()
 }
 
@@ -47,7 +47,7 @@ fn six(v: f64) -> String {
 }
 
 /// A new picture of `size` pixels, before the page's other widgets, where TI has it.
-pub(super) fn add_image(w: &mut Element, ns: &Ns, name: &str, size: (u32, u32), at: [f64; 4]) -> Result<(), Error> {
+pub(crate) fn add_image(w: &mut Element, ns: &Ns, name: &str, size: (u32, u32), at: [f64; 4]) -> Result<(), Error> {
 	if !usable(at) || size.0 == 0 || size.1 == 0 {
 		return Err(invalid("not a place for a picture"));
 	}
@@ -127,7 +127,7 @@ fn position(w: &Element, ns: &Ns, index: usize) -> Result<usize, Error> {
 }
 
 /// Moves and resizes the picture `index`; TI keeps the size of the picture itself.
-pub(super) fn place_image(w: &mut Element, ns: &Ns, index: usize, at: [f64; 4]) -> Result<(), Error> {
+pub(crate) fn place_image(w: &mut Element, ns: &Ns, index: usize, at: [f64; 4]) -> Result<(), Error> {
 	if !usable(at) {
 		return Err(invalid("not a place for a picture"));
 	}
@@ -147,7 +147,7 @@ pub(super) fn place_image(w: &mut Element, ns: &Ns, index: usize, at: [f64; 4]) 
 	Ok(())
 }
 
-pub(super) fn remove_image(w: &mut Element, ns: &Ns, index: usize) -> Result<(), Error> {
+pub(crate) fn remove_image(w: &mut Element, ns: &Ns, index: usize) -> Result<(), Error> {
 	let i = position(w, ns, index)?;
 	w.children.remove(i);
 	Ok(())

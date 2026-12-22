@@ -33,7 +33,7 @@ pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, So
 pub(crate) use elsewhere::redefine;
 pub use equation::relation_label;
 pub use image::PageImage;
-pub(crate) use image::set_place as set_picture_place;
+pub(crate) use image::{add_image, images_of, place_image, remove_image, set_place as set_picture_place};
 pub use pin::graph_pinned;
 pub use relation::relation_body;
 pub use scale::{Scale, shown as scale_text};

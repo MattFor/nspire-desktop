@@ -383,6 +383,34 @@ fn colours_are_shared_and_captions_stay() {
 			.expect("edit");
 	};
 	assert_eq!(page(&doc).caption(), Some("zcat"));
+	// A picture lies first among the page's widgets; its attachment comes and goes with it.
+	let image = nspire_doc::image::Image {
+		width: 2,
+		height: 1,
+		rgba: vec![255; 8],
+	};
+	let name = doc.next_image_name(&image).expect("encodes");
+	doc.apply(Edit::AddImage { image }).expect("added");
+	let (size, at) = ((2, 1), [0.25, 0.0, 0.5, 0.5]);
+	let add = DataStatsEdit::AddImage {
+		name: name.clone(),
+		size,
+		at,
+	};
+	edit(&mut doc, add);
+	let xml = doc.problem(0).expect("problem").element().to_xml();
+	let first = xml.split_once("</dg:value>").expect("page").1;
+	assert!(
+		first.starts_with("<dg:wdgt type=\"Image\"><dg:path></dg:path>"),
+		"{first}"
+	);
+	let index = 0;
+	let at = [0.0, 0.5, 0.5, 0.5];
+	edit(&mut doc, DataStatsEdit::PlaceImage { index, at });
+	assert_eq!(page(&doc).images[0].at, at);
+	edit(&mut doc, DataStatsEdit::RemoveImage(index));
+	assert!(page(&doc).images.is_empty() && doc.file(&name).is_none());
+
 	edit(&mut doc, DataStatsEdit::Caption("num2".into()));
 	let kind = PlotKind::Box;
 	plot(&mut doc, PlotSpec { kind, ..dot() });

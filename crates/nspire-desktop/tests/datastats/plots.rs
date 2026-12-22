@@ -24,6 +24,7 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_settings", editor_datastats_settings),
 	("editor_datastats_context_menu", editor_datastats_context_menu),
 	("editor_datastats_names_on_y", editor_datastats_names_on_y),
+	("editor_datastats_image", editor_datastats_image),
 	("editor_datastats_colour", editor_datastats_colour),
 	("editor_datastats_caption", editor_datastats_caption),
 	("editor_datastats_vertical_line", editor_datastats_vertical_line),
@@ -860,6 +861,62 @@ pub fn editor_datastats_context_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("the Menu key", || has(&plot, &["Histogram", axis[1]]))?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu closes", || p.context().is_none())?;
+	p.close()
+}
+
+/// Insert ▸ Image puts a picture behind the plot. Select Image moves, resizes and deletes it; Escape leaves it.
+pub fn editor_datastats_image(c: &Ctx) -> Result<(), String> {
+	let p = Page::new(c, &[("a1", "{1,2,2,3,10}")], Some("a1"), None)?;
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	check(c.w.action_enabled("insert-image"), || "Insert ▸ Image is off".into())?;
+	check(!p.on().iter().any(|l| l == "Select Image"), || {
+		"Select Image without a picture".into()
+	})?;
+	let (width, height) = (159, 106);
+	let tile = |i: u32| {
+		if (i % width / 20 + i / width / 20).is_multiple_of(2) {
+			[200, 60, 40, 255]
+		} else {
+			[240, 220, 120, 255]
+		}
+	};
+	let rgba = (0..width * height).flat_map(tile).collect();
+	let image = nspire_doc::image::Image { width, height, rgba };
+	check(p.view()?.insert_image(image), || "not inserted".into())?;
+	let place = || p.view().ok().and_then(|v| v.pictures().0.first().copied());
+	c.wait("drawn", || place() == Some([0.0, 0.0, 1.0, 1.0]))?;
+	check(p.view()?.pictures().1 == Some(0), || "not selected".into())?;
+	p.has_item("Deselect Image")?;
+	c.h.shot("datastats-image.png")?;
+	let v = p.view()?;
+	let (w, h) = (f64::from(v.area.width()), f64::from(v.area.height()));
+	let near = |want: [f64; 4]| {
+		c.wait(&format!("{want:?}"), || {
+			place().is_some_and(|p| p.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02))
+		})
+		.map_err(|e| format!("{e}: {:?}", place()))
+	};
+	p.drag((w * 0.99, h * 0.99), (w * 0.49, h * 0.49))?;
+	near([0.0, 0.0, 0.5, 0.5])?;
+	p.drag((w * 0.25, h * 0.25), (w * 0.5, h * 0.4))?;
+	near([0.25, 0.15, 0.5, 0.5])?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("let go", || p.view().is_ok_and(|v| v.pictures().1.is_none()))?;
+	c.h.shot("datastats-image-moved.png")?;
+	c.h.xdotool(&["key", "Delete"])?;
+	c.h.pump(100);
+	check(place().is_some(), || "Delete without a selection".into())?;
+	p.menu("select-image")?;
+	c.wait("selected", || p.view().is_ok_and(|v| v.pictures().1 == Some(0)))?;
+	c.h.xdotool(&["key", "Delete"])?;
+	c.wait("removed", || p.page().is_ok_and(|d| d.images.is_empty()))?;
+	c.wait("no Select Image", || {
+		!p.on()
+			.iter()
+			.any(|l| l.ends_with("select Image") || l == "Select Image")
+	})?;
+	c.w.activate("undo");
+	c.wait("back", || place().is_some())?;
 	p.close()
 }
 

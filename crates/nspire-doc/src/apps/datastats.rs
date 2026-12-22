@@ -14,7 +14,7 @@ pub use texts::{UserText, new_text_id};
 use nspire_math::format::{DisplayDigits, DisplaySettings};
 
 use super::check_text;
-use super::graphs::object_colour;
+use super::graphs::{self, PageImage, object_colour};
 use super::readonly::all_named;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
@@ -36,6 +36,8 @@ pub struct DataStats {
 	pub nominal: [bool; 2],
 	/// The list that splits the categories of a dot chart or bar chart (`AddAttr`).
 	pub split: Option<String>,
+	/// The pictures behind the plot, the lowest first.
+	pub images: Vec<PageImage>,
 }
 
 impl DataStats {
@@ -713,6 +715,25 @@ pub enum DataStatsEdit {
 	},
 	/// Set Caption on the case plot: the list whose values label the cases.
 	Caption(String),
+	/// Puts a picture behind the plot ([`crate::Edit::AddImage`] adds its attachment).
+	// The place in the file follows TI's Graphs pages; no Data & Statistics page of TI with a picture was seen.
+	AddImage {
+		/// The attachment's name.
+		name: String,
+		/// Its width and height in pixels.
+		size: (u32, u32),
+		/// x, y, width and height as parts of the page.
+		at: [f64; 4],
+	},
+	/// Moves or resizes a picture.
+	PlaceImage {
+		/// Its index in [`DataStats::images`].
+		index: usize,
+		/// x, y, width and height as parts of the page.
+		at: [f64; 4],
+	},
+	/// Takes a picture off the page.
+	RemoveImage(usize),
 	/// Actions ▸ Insert Text, Hide Text and Show Text (`Some`), or Remove: the text with this number.
 	Text(u32, Option<UserText>),
 	/// Actions ▸ Sort: the order, and the categories in it as places in alphabetical order.
@@ -1389,6 +1410,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 		plots,
 		attributes: attrs.into_iter().map(Element::text).collect(),
 		axes,
+		images: graphs::images_of(w, ns),
 	}
 }
 
@@ -1961,6 +1983,9 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::BinList(list, edge) => return set_bin_list(w, ns, &list, edge),
 		DataStatsEdit::NormalPdf(pdf) => return set_normal_pdf(w, ns, pdf.as_ref()),
 		DataStatsEdit::Colour { of, name } => return colour::set(w, ns, &of, &name),
+		DataStatsEdit::AddImage { name, size, at } => return graphs::add_image(w, ns, &name, size, at),
+		DataStatsEdit::PlaceImage { index, at } => return graphs::place_image(w, ns, index, at),
+		DataStatsEdit::RemoveImage(index) => return graphs::remove_image(w, ns, index),
 		DataStatsEdit::Caption(list) => {
 			if !crate::sym::valid_name(&list) {
 				return Err(invalid("a caption is the name of a list"));

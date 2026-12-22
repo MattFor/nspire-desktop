@@ -906,6 +906,10 @@ impl Document {
 			Edit::DataStats { pane, edit } => {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::DataStats)?;
+				if matches!(edit, DataStatsEdit::RemoveImage(_)) {
+					let named = self.files_named_in(self.pane(pane)?.element());
+					self.journal.sweep.extend(named);
+				}
 				self.mutate_problem(pane.problem, |root| {
 					if let DataStatsEdit::Colour {
 						of: apps::Coloured::List(list, category),

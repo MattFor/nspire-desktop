@@ -21,6 +21,7 @@ mod categories;
 mod colour;
 mod context;
 mod dialog;
+mod image;
 mod select;
 mod shade;
 mod texts;
@@ -28,6 +29,7 @@ mod window;
 
 use self::dialog::{Field, ask};
 use super::editor::{DocTab, WeakTab};
+use super::pictures::Pictures;
 use crate::model::calcmenu::Item;
 use crate::model::datastats::{self as model, Column, Scene};
 
@@ -144,7 +146,12 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		.and_then(|p| p.plots.first())
 		.is_some_and(|p| !p.curves.is_empty())
 	{
-		grey(&menu);
+		patch(&menu, &|command, label| {
+			Some(match view.filter(|_| command == "select-image") {
+				Some(v) => v.image_item(),
+				None => (label.to_owned(), false),
+			})
+		});
 		return menu;
 	}
 	let kind = page.as_ref().and_then(DataStats::kind);
@@ -224,6 +231,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 	patch(&menu, &|command, label| match command {
 		"remove" => Some(remove.clone()),
 		"hide-text" => view.map(DataStatsView::hide_item),
+		"select-image" => Some(view.map_or((label.to_owned(), false), DataStatsView::image_item)),
 		"shade" => view.map(|v| (label.to_owned(), v.shade_target().is_some())),
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
@@ -364,23 +372,6 @@ fn patch(menu: &gio::Menu, patch: Relabel) {
 	}
 }
 
-/// Greys every item of `menu`, its sections and submenus, keeping their labels.
-fn grey(menu: &gio::Menu) {
-	for i in 0..menu.n_items() {
-		for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
-			if let Some(sub) = menu.item_link(i, link).and_downcast::<gio::Menu>() {
-				grey(&sub);
-			}
-		}
-		if menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_ACTION, None).is_some() {
-			let item = gio::MenuItem::from_model(menu, i);
-			item.set_action_and_target_value(Some("win.unavailable"), None);
-			menu.remove(i);
-			menu.insert_item(i, &item);
-		}
-	}
-}
-
 /// The fits a scatter or X-Y line plot shows, and its lists.
 fn fits_of(page: &DataStats) -> Option<(Vec<Regression>, String, String)> {
 	let fits = page.plots.first()?.regressions.clone();
@@ -454,6 +445,7 @@ pub struct Inner {
 	pub entry: gtk::Entry,
 	tab: WeakTab,
 	pane: PaneId,
+	pictures: Rc<Pictures>,
 	state: RefCell<State>,
 }
 
@@ -510,6 +502,8 @@ struct State {
 	entering: Option<(String, bool)>,
 	/// The case last clicked: Color takes its category.
 	row: Option<usize>,
+	/// Select Image is on, and where the pointer pressed.
+	imaging: Option<(f64, f64)>,
 }
 
 /// A movable line being dragged: its place among the page's lines, the line before the drag, how it was taken,
@@ -710,6 +704,7 @@ impl DataStatsView {
 			entry,
 			tab: tab.downgrade(),
 			pane,
+			pictures: Rc::default(),
 			state: RefCell::new(State::default()),
 		}));
 		let weak = Rc::downgrade(&v.0);
@@ -810,6 +805,9 @@ impl DataStatsView {
 				gdk::Key::Right => 1,
 				gdk::Key::Escape => 0,
 				gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::Delete | gdk::Key::BackSpace => {
+					if weak.upgrade().is_some_and(|v| DataStatsView(v).picture_key(key)) {
+						return glib::Propagation::Stop;
+					}
 					let Some(v) = weak
 						.upgrade()
 						.map(DataStatsView)
@@ -828,7 +826,7 @@ impl DataStatsView {
 			};
 			if step == 0
 				&& let Some(v) = weak.upgrade().map(DataStatsView)
-				&& (v.set_zoom(None) || v.end_shade())
+				&& (v.set_zoom(None) || v.end_shade() || v.end_image())
 			{
 				return glib::Propagation::Stop;
 			}
@@ -880,6 +878,8 @@ impl DataStatsView {
 			}
 			(page, columns, curve)
 		};
+		self.pictures
+			.load(page.as_ref().map_or(&[][..], |p| &p.images), &tab, &self.area);
 		let fits = page.as_ref().and_then(fits_of);
 		let plotted = page
 			.as_ref()
@@ -1233,6 +1233,8 @@ impl DataStatsView {
 			}
 			paint(from..lines.len(), 0);
 		};
+		self.pictures
+			.draw(cr, self.area.width().into(), self.area.height().into());
 		// TI's grey bands and grid (#E0E0E0 on white) as a faint shade of the text colour.
 		ink(0.12);
 		for &(x, y, w, h) in &s.scene.bands {
@@ -1543,10 +1545,14 @@ impl DataStatsView {
 		if command == "insert-slider" {
 			return self.sliders.insert();
 		}
+		if command == "select-image" {
+			return self.select_image();
+		}
 		if self.state.borrow().curve.is_some() {
 			return;
 		}
 		self.set_zoom(None);
+		self.end_image();
 		match command {
 			"add-x" | "pick-x" => return self.pick(true),
 			"add-y" | "pick-y" => return self.pick(false),
@@ -1950,7 +1956,7 @@ impl DataStatsView {
 			self.state.borrow_mut().rubber = Some([(x, y); 2]);
 			return true;
 		}
-		if self.press_shade(x, y) || self.press_text(x, y) {
+		if self.press_picture(x, y) || self.press_shade(x, y) || self.press_text(x, y) {
 			return true;
 		}
 		self.area.grab_focus();
@@ -2165,7 +2171,7 @@ impl DataStatsView {
 
 	/// The pointer of a drag is at `(x, y)`: the line or point follows it.
 	fn update_drag(&self, x: f64, y: f64) {
-		if self.drag_text(x, y) {
+		if self.drag_picture(x, y) || self.drag_text(x, y) {
 			return;
 		}
 		if self.state.borrow().shading.is_some() {
@@ -2202,7 +2208,7 @@ impl DataStatsView {
 
 	/// The drag ends: the line and its function, or the point's lists, change as one undo step.
 	fn end_drag(&self) {
-		if self.drop_text() || self.drop_edge() {
+		if self.drop_picture() || self.drop_text() || self.drop_edge() {
 			return;
 		}
 		let rubber = self.state.borrow_mut().rubber.take();

@@ -3,7 +3,7 @@
 
 use nspire_doc::apps::PlotKind;
 
-use super::calcmenu::Item::{self, Insert, Off, Separator, Sub};
+use super::calcmenu::Item::{self, Insert, Separator, Sub};
 use super::datastats::Selected;
 
 const DOT: Item = Insert("Dot Plot", "dot-plot");
@@ -189,7 +189,7 @@ pub const MENU: &[Item] = &[
 			Insert("Insert Text", "insert-text"),
 			Insert("Insert Slider", "insert-slider"),
 			Insert("Select All Points", "select-all"),
-			Off("Select Image"),
+			Insert("Select Image", "select-image"),
 			SORT,
 		],
 	),
