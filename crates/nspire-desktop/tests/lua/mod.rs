@@ -595,6 +595,12 @@ fn lua_editor(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["type", "2"])?;
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("line 2", || b.iter_at_mark(&b.get_insert()).line() == 1)?;
+	let place = |t: &str| shows(e.win.upcast_ref(), t);
+	check(place("2 : 1"), || "the status bar is not on line 2".into())?;
+	b.insert_at_cursor("--\n");
+	check(place("3 : 1"), || "the status bar does not follow a paste".into())?;
+	b.undo();
+	check(place("2 : 1"), || "the status bar does not follow Undo".into())?;
 
 	let first = PaneId {
 		problem: 0,
@@ -681,8 +687,15 @@ fn lua_password(c: &Ctx) -> Result<(), String> {
 				.ok_or_else(|| format!("no {l:?} in {text}"))?
 				.set_active(true);
 		}
-		for (e, word) in all::<gtk::PasswordEntry>(d.upcast_ref()).iter().zip(words) {
+		let entries = all::<gtk::PasswordEntry>(d.upcast_ref());
+		for (e, word) in entries.iter().zip(words) {
 			e.set_text(word);
+		}
+		// After a refused password the keyboard is in its field.
+		if title == "Set Permissions" && words.is_empty() && choice.is_empty() {
+			c.wait("the password field", || {
+				GtkWindowExt::focus(&d).is_some_and(|f| f.is_ancestor(&entries[0]))
+			})?;
 		}
 		if title == "Set Permissions" && words.len() == 2 {
 			c.h.shot("lua-permissions.png")?;

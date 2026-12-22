@@ -1150,10 +1150,10 @@ fn connect(ed: &ScriptEditor) {
 	ed.win.add_controller(keys);
 	let changed = weakly(ed, ScriptEditor::text_changed);
 	ed.view.buffer().connect_changed(move |_| changed());
-	let moved = weakly(ed, |e| {
-		e.caret_moved();
-		e.refresh();
-	});
+	// An insertion moves the caret without a `mark-set`.
+	let place = weakly(ed, ScriptEditor::caret_moved);
+	ed.view.buffer().connect_cursor_position_notify(move |_| place());
+	let moved = weakly(ed, ScriptEditor::refresh);
 	ed.view.buffer().connect_mark_set(move |b, _, m| {
 		if *m == b.get_insert() || *m == b.selection_bound() {
 			moved();

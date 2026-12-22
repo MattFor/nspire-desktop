@@ -43,6 +43,7 @@ impl ScriptEditor {
 		};
 		let Some((_, _, before)) = script(self) else { return };
 		let mut access = before.access;
+		let mut refused = false;
 		let password = loop {
 			let choices = [
 				(ScriptAccess::Run, RUN),
@@ -69,6 +70,9 @@ impl ScriptEditor {
 				.label("Warning: Passwords are not recoverable.")
 				.xalign(0.0)
 				.build();
+			if refused {
+				first.connect_map(|f| _ = f.grab_focus());
+			}
 			let mut rows = vec![heading("Permissions Level")];
 			rows.extend(buttons.iter().map(|(_, b)| b.clone().upcast()));
 			rows.extend([heading("Security"), first_row, again_row, warning.upcast()]);
@@ -91,6 +95,7 @@ impl ScriptEditor {
 				break digest(&one);
 			};
 			dialogs::error(&self.win, fault).await;
+			refused = true;
 		};
 		let Some((tab, pane, now)) = script(self) else { return };
 		if (now.access, now.password.as_deref().unwrap_or_default()) != (access, &password) {
