@@ -24,7 +24,7 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-Nspire Desktop covers about 95 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
+Nspire Desktop covers about 98 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
 weighted by use. The largest gaps:
 
 - TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.
