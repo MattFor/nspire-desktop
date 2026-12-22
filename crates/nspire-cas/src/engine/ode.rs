@@ -5,7 +5,7 @@ use super::*;
 impl GiacCas {
 	/// `deSolve(ode and y(a)=b,x,y)` of the first order, exact after a factor μ(x) or μ(y): ∫μ·N dy = −∫μ·M dx from
 	/// the initial point, for M+N*y'=0; and `deSolve(y''=g(y) and y(a)=b and y'(a)=c,x,y)`: ∫dy/√(2∫g dy+c²) = x−a,
-	/// with the root negative where y falls.
+	/// with the root negative where y falls. For y''=g(y)*y' the slope is ∫g dy+c.
 	pub(super) fn implicit_ode(
 		&mut self,
 		args: &[MathNode],
@@ -54,8 +54,28 @@ impl GiacCas {
 		if matches!(lhs.as_ref(), MathNode::Symbol(p) if name_key(p) == second) {
 			let names = free_names(rhs);
 			let Some((a2, c)) = given(&first) else { return Ok(None) };
-			if start.len() != 2 || a2 != a || names.contains(&name_key(xv)) || names.contains(&first) {
+			if start.len() != 2 || a2 != a || names.contains(&name_key(xv)) {
 				return Ok(None);
+			}
+			if names.contains(&first) {
+				let p = MathNode::Symbol("slope_".into());
+				let g = bin(BinaryOp::Div, substitute(rhs, &first, &p), p);
+				let g = self.symbolic(&g, s)?;
+				if free_names(&g).contains(&"slope_".to_owned()) {
+					return Ok(None);
+				}
+				if solve::value_of(&c, s) == Some(0.0) {
+					return Ok(Some(bin(BinaryOp::Eq, y.clone(), b)));
+				}
+				let Some(g) = integral(self, g, y, &b)? else {
+					return Ok(None);
+				};
+				let speed = self.symbolic(&bin(BinaryOp::Add, g, c), s)?;
+				let Some(time) = integral(self, bin(BinaryOp::Div, int(1), speed), y, &b)? else {
+					return Ok(None);
+				};
+				let right = self.symbolic(&bin(BinaryOp::Sub, x.clone(), a), s)?;
+				return Ok(Some(bin(BinaryOp::Eq, time, right)));
 			}
 			// From rest y goes where g(b) pushes it; a g without a value there (1/√y at 0) is taken as a push up.
 			let falls = match solve::value_of(&c, s) {

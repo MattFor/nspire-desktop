@@ -3,7 +3,7 @@
 
 use super::convert::{rotate_bits, shift_bits, wrap64};
 use super::{Host, done, exact_integer, int_arg, integer};
-use crate::engine::substitute;
+use crate::engine::{free_names, substitute};
 use crate::error::CasError;
 use nspire_math::eval::{NoEnvironment, Num, Value, evaluate};
 use nspire_math::format::DisplaySettings;
@@ -65,13 +65,24 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 				Some(host.evaluate(criterion)?)
 			};
 			// Compared at TI's 14 digits.
-			let shown = |n: &MathNode| number(n).map(|x| Value::Number(Num::Approx(x)).to_node());
-			let value = target.as_ref().and_then(shown);
+			let shown = |host: &mut dyn Host, n: &MathNode| {
+				let value = number(n).or_else(|| match n {
+					MathNode::Str(_) => None,
+					// π and √(2) too.
+					n if !free_names(n).is_empty() => None,
+					n => match host.concrete(n) {
+						Ok(Value::Number(v)) => Some(v.to_f64()),
+						_ => None,
+					},
+				});
+				value.map(|x| Value::Number(Num::Approx(x)).to_node())
+			};
+			let value = target.as_ref().and_then(|t| shown(host, t));
 			let mut hits = Vec::new();
 			for (item, s) in items.iter().zip(&sums) {
 				let ok = match &target {
 					// 3 and 3. are the same number.
-					Some(t) => item == t || value.is_some() && shown(item) == value,
+					Some(t) => item == t || value.is_some() && shown(host, item) == value,
 					None => {
 						let test = substitute(criterion, "?", item);
 						matches!(host.evaluate(&test), Ok(MathNode::Constant(Constant::True)))

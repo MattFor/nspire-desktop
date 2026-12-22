@@ -59,6 +59,114 @@ impl GiacCas {
 		None
 	}
 
+	/// cSolve(u^k=c,x) with more than x in u, by the roots t of t^k=c and then u=t; and cSolve(p=0 and real(x)=0,x),
+	/// the roots of the polynomial that meet the other conditions. `None`: another equation, or a condition that no
+	/// number decides.
+	pub(super) fn complex_by_parts(
+		&mut self,
+		eq: &MathNode,
+		x: &MathNode,
+		v: &str,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let equation = |l: &MathNode, r: &MathNode| MathNode::binary(BinaryOp::Eq, l.clone(), r.clone());
+		let roots = |me: &mut Self, eq: MathNode| {
+			let mut found = Vec::new();
+			split_or(
+				&me.symbolic(&MathNode::call("cSolve", vec![eq, x.clone()]), s)?,
+				&mut found,
+			);
+			found.retain(|r| *r != MathNode::Constant(Constant::False));
+			let value = |r: &MathNode| match r {
+				MathNode::Binary { lhs, rhs, .. } if is_equation(r) && lhs.as_ref() == x => Some(rhs.as_ref().clone()),
+				_ => None,
+			};
+			Ok::<_, CasError>(found.iter().map(value).collect::<Option<Vec<_>>>())
+		};
+		let moved = match eq {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} if **rhs == MathNode::int(0) => match lhs.as_ref() {
+				MathNode::Binary {
+					op: BinaryOp::Sub,
+					lhs,
+					rhs,
+				} => Some(equation(lhs, rhs)),
+				_ => None,
+			},
+			_ => None,
+		};
+		let mut found = Vec::new();
+		match moved.as_ref().unwrap_or(eq) {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs: power,
+				rhs: c,
+			} => {
+				let MathNode::Binary {
+					op: BinaryOp::Pow,
+					lhs: u,
+					rhs: k,
+				} = power.as_ref()
+				else {
+					return Ok(None);
+				};
+				let key = name_key(v);
+				let whole = matches!(k.as_ref(), MathNode::Number(nspire_math::Number::Integer(_)));
+				if !whole
+					|| u.as_ref() == x
+					|| !free_names(u).contains(&key)
+					|| free_names(c).contains(&key)
+					|| !is_polynomial(u, v)
+				{
+					return Ok(None);
+				}
+				let power = MathNode::binary(BinaryOp::Pow, x.clone(), k.as_ref().clone());
+				let Some(inner) = roots(self, equation(&power, c))? else {
+					return Ok(None);
+				};
+				for t in inner {
+					let Some(outer) = roots(self, equation(u, &t))? else {
+						return Ok(None);
+					};
+					found.extend(outer);
+				}
+			}
+			MathNode::Binary { op: BinaryOp::And, .. } => {
+				let mut parts = Vec::new();
+				split_and(eq, &mut parts);
+				let (eqs, conds): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| is_polynomial_equation(p, v));
+				let [eq] = eqs.as_slice() else { return Ok(None) };
+				let Some(all) = roots(self, (*eq).clone())? else {
+					return Ok(None);
+				};
+				for value in all {
+					let mut meets = true;
+					for c in &conds {
+						meets &= match self.expression(&substitute(c, v, &value), s) {
+							Ok(MathNode::Constant(c)) => c == Constant::True,
+							Err(e) if e.code() == 180 => return Err(e),
+							// 2𝒊>0
+							_ if has_imaginary(&value) => false,
+							_ => return Ok(None),
+						};
+					}
+					if meets {
+						found.push(value);
+					}
+				}
+			}
+			_ => return Ok(None),
+		}
+		Ok(Some(
+			(found.iter().map(|value| equation(x, value)))
+				.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+				.unwrap_or(MathNode::Constant(Constant::False)),
+		))
+	}
+
 	/// The equation as typed in place of `false` when it holds a letter and is of a kind for which the engine finds no
 	/// roots (`x^3+a*x+1=0 and y=x`).
 	pub(super) fn unless_lost(&self, n: &MathNode, r: MathNode) -> MathNode {

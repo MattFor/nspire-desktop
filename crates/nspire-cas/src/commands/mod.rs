@@ -454,8 +454,25 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				Some(v) => Ok(Some(MathNode::Matrix(
 					v.iter().map(|r| r.iter().map(|x| float(*x)).collect()).collect(),
 				))),
-				// Other sizes, and complex eigenvalues, go to Giac.
-				None => Ok(None),
+				// Other sizes, and complex eigenvalues, go to Giac; it refuses a matrix with too few eigenvectors.
+				None => {
+					let values = host.concrete(&MathNode::call("eigVl", vec![m.clone()]));
+					let (Some(cells), Ok(Value::List(values))) = (cells, values) else {
+						return Ok(None);
+					};
+					let values: Option<Vec<f64>> = values
+						.iter()
+						.map(|v| match v {
+							Value::Number(x) => Some(x.to_f64()),
+							_ => None,
+						})
+						.collect();
+					let vectors = values.and_then(|v| repeated_eigenvectors(&cells, v));
+					Ok(vectors.map(|columns| {
+						let row = |i: usize| columns.iter().map(|c| float(c[i])).collect();
+						MathNode::Matrix((0..rows.len()).map(row).collect())
+					}))
+				}
 			}
 		}
 		"getlockinfo" => {
@@ -1038,6 +1055,67 @@ pub(crate) fn known(host: &mut dyn Host, n: &MathNode) -> Result<Option<Value>, 
 		Err(e) if e.code() == 1060 => Ok(None),
 		r => r.map(Some),
 	}
+}
+
+/// Unit eigenvectors of a square matrix with these real eigenvalues, when one of them comes twice: a basis of each
+/// null space, its last vector again where it is too small, as TI has it. `None` when all differ.
+fn repeated_eigenvectors(m: &[f64], mut values: Vec<f64>) -> Option<Vec<Vec<f64>>> {
+	let n = values.len();
+	let size = m.iter().fold(0.0, |a: f64, x| a.max(x.abs()));
+	values.sort_by(f64::total_cmp);
+	// The two halves of a double eigenvalue lie about √ε apart.
+	let same = |a: f64, b: f64| (a - b).abs() <= 1e-5 * size;
+	if n * n != m.len() || !values.windows(2).any(|w| same(w[0], w[1])) {
+		return None;
+	}
+	let mut out = Vec::new();
+	for group in values.chunk_by(|a, b| same(*a, *b)) {
+		let value = group.iter().sum::<f64>() / group.len() as f64;
+		let shifted = (0..n * n).map(|k| m[k] - if k % (n + 1) == 0 { value } else { 0.0 });
+		let basis = null_space(shifted.collect(), n, 1e-7 * size);
+		let last = basis.last()?.clone();
+		out.extend(basis.into_iter().chain(std::iter::repeat(last)).take(group.len()));
+	}
+	Some(out)
+}
+
+/// A basis of unit vectors x with m·x=0, by elimination; what is below `tiny` counts as 0.
+fn null_space(mut m: Vec<f64>, n: usize, tiny: f64) -> Vec<Vec<f64>> {
+	let mut pivots = Vec::new();
+	for column in 0..n {
+		let row = pivots.len();
+		let Some(best) = (row..n).max_by(|a, b| m[a * n + column].abs().total_cmp(&m[b * n + column].abs())) else {
+			break;
+		};
+		if m[best * n + column].abs() <= tiny {
+			continue;
+		}
+		for k in 0..n {
+			m.swap(row * n + k, best * n + k);
+		}
+		let pivot = m[row * n + column];
+		for k in 0..n {
+			m[row * n + k] /= pivot;
+		}
+		for other in (0..n).filter(|r| *r != row) {
+			let f = m[other * n + column];
+			for k in 0..n {
+				m[other * n + k] -= f * m[row * n + k];
+			}
+		}
+		pivots.push(column);
+	}
+	let free = (0..n).filter(|c| !pivots.contains(c));
+	free.map(|c| {
+		let mut v = vec![0.0; n];
+		v[c] = 1.0;
+		for (row, p) in pivots.iter().enumerate() {
+			v[*p] = -m[row * n + c];
+		}
+		let length = v.iter().fold(0.0, |a: f64, x| a.hypot(*x));
+		v.iter().map(|x| if *x == 0.0 { 0.0 } else { x / length }).collect()
+	})
+	.collect()
 }
 
 pub(crate) fn arity(args: &[MathNode], want: usize) -> CasError {

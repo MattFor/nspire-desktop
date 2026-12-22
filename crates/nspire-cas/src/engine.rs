@@ -1703,6 +1703,13 @@ impl GiacCas {
 					));
 				}
 			}
+			if let ("csolve", [eq @ MathNode::Binary { op: BinaryOp::And, .. }, x @ MathNode::Symbol(v)]) =
+				(lower.as_str(), args.as_slice())
+				&& self.find(v).is_none()
+				&& let Some(r) = self.complex_by_parts(eq, x, v, s)?
+			{
+				return Ok(r);
+			}
 			if let ("csolve" | "czeros", [eq, x @ MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())
 				&& self.find(v).is_none()
 				&& let Some(f) = high_polynomial(eq, v)
@@ -1710,6 +1717,19 @@ impl GiacCas {
 				let whole = self.engine_answer(n, s);
 				if free_names(&f).iter().any(|k| *k != name_key(v)) || s.calculation == CalculationMode::Exact {
 					return whole.map(|r| self.unless_lost(n, r));
+				}
+				// (2*x+1)^4=3
+				if matches!(&whole, Err(e) if e.code() != 180) {
+					let equation = match eq {
+						MathNode::Binary { op: BinaryOp::Eq, .. } => eq.clone(),
+						f => MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0)),
+					};
+					if let Some(r) = self.complex_by_parts(&equation, x, v, s)? {
+						return Ok(match lower.as_str() {
+							"czeros" => periodic::values_of(&r, x).unwrap_or(r),
+							_ => r,
+						});
+					}
 				}
 				return self.all_roots(&lower, &f, x, whole, s);
 			}

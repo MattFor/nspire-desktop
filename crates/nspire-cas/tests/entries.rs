@@ -742,6 +742,24 @@ fn small_forms_of_elements_bounds_and_units() {
 }
 
 #[test]
+fn complex_roots_eigenvectors_and_counts_that_were_refused() {
+	auto(&[
+		(
+			"cSolve((2*x+1)^4=3,x)",
+			"x=−1/2+3^(1/4)/2*𝒊 or x=−1/2-3^(1/4)/2*𝒊 or x=−3^(1/4)/2-1/2 or x=3^(1/4)/2-1/2",
+		),
+		("cSolve(x^4=5 and real(x)=0,x)", "x=5^(1/4)*𝒊 or x=−5^(1/4)*𝒊"),
+		("cSolve(x^2=−4 and imag(x)>0,x)", "x=2*𝒊"),
+		("eigVc([[3,−1][1,1]])", "[[0.707107,0.707107][0.707107,0.707107]]"),
+		("eigVc([[1,1,0][0,1,1][0,0,1]])", "[[1.,1.,1.][0.,0.,0.][0.,0.,0.]]"),
+		("eigVc([[2,0,0][0,2,0][0,0,5]])", "[[1.,0.,0.][0.,1.,0.][0.,0.,1.]]"),
+		("deSolve(y''=2*y*y' and y(0)=1 and y'(0)=1,x,y)", "1-1/y=x"),
+		("countIf({π,3.1415926535898,3.14159},π)", "2"),
+		("√(1000003*2)*√(1000003)", "1000003*√(2)"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

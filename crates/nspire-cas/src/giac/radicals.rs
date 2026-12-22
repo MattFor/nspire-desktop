@@ -24,12 +24,15 @@ const MAX_POWER: i128 = 64;
 /// The largest index of a root: every sum of such exponents fits an `i128`.
 const MAX_INDEX: i128 = 64;
 
+/// Prime factors are looked for up to here.
+const MAX_PRIME: u64 = 100_000;
+
 /// The prime factors of `n`, the largest first; `None` when a factor is too large to split.
 fn primes(n: &BigInt) -> Option<Vec<(u64, i128)>> {
 	let mut n = n.to_u64().filter(|n| *n > 0)?;
 	let mut out = Vec::new();
 	let mut p = 2;
-	while p <= 1000 && p * p <= n {
+	while p <= MAX_PRIME && p * p <= n {
 		let mut k = 0;
 		while n % p == 0 {
 			n /= p;
@@ -41,8 +44,8 @@ fn primes(n: &BigInt) -> Option<Vec<(u64, i128)>> {
 		p += 1;
 	}
 	if n > 1 {
-		// No factor up to 1000: a prime below its square.
-		if n > 1_000_000 {
+		// No factor up to there: a prime below its square.
+		if n > MAX_PRIME * MAX_PRIME {
 			return None;
 		}
 		out.push((n, 1));
