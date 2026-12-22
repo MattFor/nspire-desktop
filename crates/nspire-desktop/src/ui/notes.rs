@@ -815,7 +815,7 @@ fn to_page(px: u32) -> i32 {
 
 /// The page size of an image shown at `w` × `h` handheld pixels: at most four text areas (305 × 212) each way, its
 /// shape kept. A foreign document can ask for 2^32; what is stored stays as it is.
-fn image_size(w: u32, h: u32) -> (i32, i32) {
+pub(super) fn image_size(w: u32, h: u32) -> (i32, i32) {
 	let k = (1220.0 / f64::from(w.max(1))).min(848.0 / f64::from(h.max(1))).min(1.0);
 	let fit = |v: u32| to_page((f64::from(v) * k).round().max(1.0) as u32);
 	(fit(w), fit(h))

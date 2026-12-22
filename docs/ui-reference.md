@@ -3422,6 +3422,10 @@ Observed 2026-12-12 in 6.3.0.119 on crafted documents (Handheld page size); menu
 one choice, check boxes for several, a white box with a blue border for typed answers. Tab moves from the
 question to the answer area, Down moves between choices, Enter selects one.
 
+**Pictures in the text [files].** The question's r2dtotree holds a picture as a Notes page does: `leaf` `1widgetNode`
+with `baseWidth` and `baseHeight`, in a `1para` of its own. The app shows each under its line, not wider than the page.
+`Insert ▸ Image...` is grey on a Question page: the answer of a student is stored as plain text.
+
 **Menu [TI].**
 
 | Menu          | Items                      |

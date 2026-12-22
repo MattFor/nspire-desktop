@@ -9,7 +9,7 @@
 use nspire_math::eval::{self, NoEnvironment, Value};
 use nspire_math::format::{CalculationMode, DisplaySettings};
 
-use super::notes::r2d_plain_text;
+use super::notes::{ImageRef, r2d_pictures, r2d_plain_text};
 use crate::sym::{FLAG_HIDDEN, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, structure};
@@ -27,6 +27,8 @@ pub struct Question {
 	pub kind: QuestionKind,
 	/// The question text.
 	pub prompt: String,
+	/// The pictures in the text, each with its line.
+	pub pictures: Vec<(usize, ImageRef)>,
 	/// The choices of a multiple-choice question.
 	pub choices: Vec<Choice>,
 	/// The boxes of a question answered in boxes: expression, number, equation, points and lists.
@@ -437,6 +439,16 @@ pub fn answer_text(runs: &[AnswerRun]) -> String {
 	text.collect()
 }
 
+/// The pictures of an r2dtotree held in an element, as [`r2d_text`].
+fn pictures(e: &Element) -> Vec<(usize, ImageRef)> {
+	if e.elements().next().is_some() {
+		return r2d_pictures(e);
+	}
+	crate::xml::parse(&e.text())
+		.map(|d| r2d_pictures(&d.root))
+		.unwrap_or_default()
+}
+
 /// The plain text of an r2dtotree held in an element, either as escaped text (as TI writes it) or as elements.
 pub(crate) fn r2d_text(e: &Element) -> String {
 	if e.elements().next().is_some() {
@@ -616,6 +628,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 	};
 	Question {
 		template: ques.and_then(|q| q.attr("tmpl")).map(|t| t.into_owned()),
+		pictures: body.and_then(|b| ns.child(b, "mtxt")).map(pictures).unwrap_or_default(),
 		prompt: prompt
 			.or_else(|| Some(r2d_text(ns.child(body?, "mtxt")?)))
 			.unwrap_or_default(),
@@ -994,6 +1007,34 @@ mod tests {
 
 	/// TI 6.3 saved `choice(2)` in `frsp`, a `vinfo` naming `q<GUID 15>.q<8 hex>_mcl`, and `{2}` in that hidden
 	/// list (zzq-a, 2026-12-12); a multiple response `choices({1,3})`, an open response `text("green")` in a string.
+	/// A picture between two lines of the text, as in TI's activities.
+	#[test]
+	fn a_picture_in_the_text_is_not_text() {
+		let line = |leaves: &str| format!("<node name=\"1para\"><node name=\"1rtline\">{leaves}</node></node>");
+		let word = |t: &str| line(&format!("<leaf name=\"1word\">{t}</leaf>"));
+		let picture = line(
+			"<leaf name=\"1word\" np=\"1\"/><leaf name=\"1widgetNode\" widgetType=\"1\" baseWidth=\"115\" \
+			 baseHeight=\"113\"><wdgt type=\"Image\"><path>C:\\</path><name>A.BMP</name><width>433</width>\
+			 <height>424</height></wdgt></leaf>",
+		);
+		let tree = format!(
+			"<r2dtotree><node name=\"1doc\">{}{picture}{}</node></r2dtotree>",
+			word("Look"),
+			word("Pick")
+		);
+		for held in [tree.clone(), tree.replace('<', "&lt;").replace('>', "&gt;")] {
+			let root = problem(&format!("<qn:mltc><qn:mtxt>{held}</qn:mtxt></qn:mltc>"), "");
+			let q = read(root.element(&PATH).unwrap(), &ns());
+			assert_eq!(q.prompt, "Look\n\nPick");
+			let pictures: Vec<_> = q
+				.pictures
+				.iter()
+				.map(|(l, i)| (*l, i.name.as_str(), i.shown_size()))
+				.collect();
+			assert_eq!(pictures, [(1, "A.BMP", (115, 113))]);
+		}
+	}
+
 	#[test]
 	fn answers_are_stored_as_ti_saves_them() {
 		let body = format!(

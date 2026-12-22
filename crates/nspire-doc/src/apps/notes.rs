@@ -1568,7 +1568,9 @@ pub fn r2d_plain_text(e: &Element) -> String {
 			match c {
 				Node::Text(t) => out.push_str(&xml::unescape(t)),
 				Node::CData(t) => out.push_str(t),
-				Node::Element(c) if !matches!(c.name.as_str(), "mbox" | "formatManager" | "cursor") => text_of(c, out),
+				Node::Element(c) if !matches!(c.name.as_str(), "mbox" | "formatManager" | "cursor" | "wdgt") => {
+					text_of(c, out)
+				}
 				Node::Element(_) => {}
 			}
 		}
@@ -1576,6 +1578,26 @@ pub fn r2d_plain_text(e: &Element) -> String {
 	let mut lines = Vec::new();
 	walk(e, &mut lines);
 	lines.join("\n")
+}
+
+/// The pictures in an r2dtotree, each with its line of [`r2d_plain_text`].
+pub(crate) fn r2d_pictures(e: &Element) -> Vec<(usize, ImageRef)> {
+	fn walk(e: &Element, line: &mut usize, out: &mut Vec<(usize, ImageRef)>) {
+		for c in e.elements() {
+			if named(c, "leaf", "1widgetNode") {
+				let picture = ImageRef::read(c);
+				if !picture.name.is_empty() {
+					out.push((line.saturating_sub(1), picture));
+				}
+			} else {
+				*line += usize::from(named(c, "node", "1para"));
+				walk(c, line, out);
+			}
+		}
+	}
+	let mut out = Vec::new();
+	walk(e, &mut 0, &mut out);
+	out
 }
 
 #[cfg(test)]

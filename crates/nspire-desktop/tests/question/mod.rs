@@ -14,6 +14,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("question_open_boxes", question_open_boxes),
 	("question_drop_points", question_drop_points),
 	("question_image", question_image),
+	("question_text_picture", question_text_picture),
 ];
 
 /// The picture of the image questions.
@@ -166,6 +167,58 @@ fn image_question(page: usize, rfmtid: u32) -> String {
 		 </leaf></node></node></node></r2dtotree>\\000\"\ns[\"DropZone\"]={{}}\ns[\"DropZone\"][\"vScreen\"]={{}}\n\
 		 {places}return s]]></sc:state><sc:wdgt type=\"Image\"><sc:name>{PICTURE}</sc:name></sc:wdgt></qn:wdgt>"
 	)
+}
+
+/// Pictures in the question's text stand between its lines, not wider than the page; a missing one shows its name.
+fn question_text_picture(c: &Ctx) -> Result<(), String> {
+	let word = |t: &str| format!("<leaf name=\"1word\">{t}</leaf>");
+	let picture = |name: &str, w: u32, h: u32| {
+		format!(
+			"<leaf name=\"1widgetNode\" widgetType=\"1\" baseWidth=\"{w}\" baseHeight=\"{h}\"><wdgt type=\"Image\">\
+			 <path>C:\\</path><name>{name}</name><width>40</width><height>40</height></wdgt></leaf>"
+		)
+	};
+	let lines = [
+		word("Question 0"),
+		picture(PICTURE, 80, 60),
+		word("Which part is blue?"),
+		picture(PICTURE, 900, 90),
+		picture("GONE.BMP", 80, 60),
+	];
+	let lines = lines.map(|l| format!("<node name=\"1para\"><node name=\"1rtline\">{l}</node></node>"));
+	let body = format!(
+		"<qn:mltc type=\"1\"><qn:mtxt><r2dtotree><node name=\"1doc\">{}</node></r2dtotree></qn:mtxt>\
+		 <qn:rlbl idnt=\"1\" crct=\"true\">{}</qn:rlbl><qn:rlbl idnt=\"2\">{}</qn:rlbl></qn:mltc>",
+		lines.concat(),
+		r2d("Left"),
+		r2d("Right")
+	);
+	on_questions(c, "zzquestion-picture.tns", &[body], |t, show| {
+		let v = show(0)?;
+		let band = v.prompt.parent().ok_or("no band")?;
+		let mut parts = Vec::new();
+		let mut next = band.first_child();
+		while let Some(w) = next {
+			next = w.next_sibling();
+			parts.push(w);
+		}
+		let text = |i: usize| parts[i].downcast_ref::<gtk::Label>().map(|l| l.text().to_string());
+		check(parts.len() == 5, || format!("{} parts", parts.len()))?;
+		check(text(2).as_deref() == Some("Which part is blue?"), || {
+			format!("{:?}", text(2))
+		})?;
+		check(text(4).as_deref() == Some("[GONE.BMP]"), || format!("{:?}", text(4)))?;
+		c.wait("the layout", || parts[1].width() > 0)?;
+		let size = |i: usize| parts[i].first_child().map_or((0, 0), |p| (p.width(), p.height()));
+		check(size(1) == (120, 90), || format!("{:?}", size(1)))?;
+		let wide = size(3);
+		check(wide.0 <= band.width() && wide.0 > 9 * wide.1, || format!("{wide:?}"))?;
+		c.h.shot("question-text-picture.png")?;
+		v.choices[0].set_active(true);
+		c.wait("an answer", || {
+			stored(&t.doc.borrow(), 0).is_some_and(|q| q.answer() == Some(Answer::Choices(vec![1])))
+		})
+	})
 }
 
 /// An image question: labels typed beside their letters, one point, several points, each where the teacher put it.

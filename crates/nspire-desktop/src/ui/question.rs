@@ -27,6 +27,7 @@ use crate::model::calcmenu::Item::{self, Insert, Off, Sub};
 use crate::model::mathbox::chem_text;
 
 mod image;
+mod prompt;
 
 const CLEAR: Item = Sub(
 	"Clear Answers",
@@ -246,14 +247,8 @@ impl QuestionView {
 		add_css();
 		let editable = !tab.is_read_only();
 		let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-		let prompt = gtk::Label::builder()
-			.label(&q.prompt)
-			.wrap(true)
-			.xalign(0.0)
-			.selectable(true)
-			.css_classes(["question-prompt"])
-			.build();
-		body.append(&prompt);
+		let (band, prompt) = prompt::build(tab, q);
+		body.append(&band);
 		let answer = gtk::Box::new(gtk::Orientation::Vertical, 8);
 		answer.add_css_class("question-answer");
 		body.append(&answer);
@@ -324,7 +319,7 @@ impl QuestionView {
 		}
 		if let Some(image) = &q.image {
 			let picture = image::build(tab, image, editable);
-			body.insert_child_after(&picture.root, Some(&prompt));
+			body.insert_child_after(&picture.root, Some(&band));
 			(choices, labels) = (picture.choices, picture.labels);
 		}
 		let shown = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
