@@ -35,6 +35,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod calculus;
+mod calls;
 mod inequalities;
 mod integrals;
 mod inverse;
@@ -54,6 +55,15 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Definition code longer than this goes to the engine only when an evaluation needs it.
 const LONG_VALUE: usize = 64 * 1024;
+
+/// Stack that functions run here may take before TI's `Low Memory`: a test thread has 2 MiB in all.
+const INLINE_STACK: usize = 1 << 20;
+
+/// Address of a local: how far the stack reaches now.
+fn stack_here() -> usize {
+	let x = 0u8;
+	std::hint::black_box(&x) as *const u8 as usize
+}
 
 /// TI-Nspire CAS semantics on top of a Giac child process. One instance per problem.
 pub struct GiacCas {
@@ -85,6 +95,8 @@ pub struct GiacCas {
 	/// entry (bounds a doubly recursive one, which never reaches the engine's time limit).
 	inlining: u32,
 	inlined: u32,
+	/// Where the stack was when the entry started.
+	stack: usize,
 	/// The same for the texts that `expr` evaluates (`s:="expr(s)"`). Apart, or a function that calls itself through
 	/// `expr` would count twice.
 	text_depth: u32,
@@ -142,6 +154,7 @@ impl GiacCas {
 			timeout: DEFAULT_TIMEOUT,
 			started: Instant::now(),
 			inlining: 0,
+			stack: 0,
 			inlined: 0,
 			text_depth: 0,
 			texts: 0,
@@ -1032,10 +1045,16 @@ impl GiacCas {
 				self.expression(rhs, s)?,
 			));
 		}
-		if let Some(body) = self.expr_body(&n) {
+		if let Some(body) = self.own_body(&n, s)? {
 			return self.inlined(|me| me.expression(&body, s));
 		}
+		if let Some(branch) = self.picked(&n, s)? {
+			return self.expression(&branch, s);
+		}
 		if let Some(v) = self.integral(&n, s)? {
+			return Ok(v);
+		}
+		if let Some(v) = self.counted(&n, s)? {
 			return Ok(v);
 		}
 		// An own command at the root is the whole answer; below the root its value feeds the rest.
@@ -3316,22 +3335,15 @@ impl GiacCas {
 			spine.push((*op, rhs.as_ref()));
 			cur = lhs;
 		}
-		// In a function run here, when() takes only the branch its condition picks, as TI does (recursion ends).
-		let mut acc = if self.inlining > 0
-			&& let MathNode::Call { name, args } = cur
-			&& name.eq_ignore_ascii_case("when")
-			&& (2..=4).contains(&args.len())
-			&& let Ok(Value::Bool(c)) = evaluate(&args[0], &self.env(), s)
-		{
-			match args.get(if c { 1 } else { 2 }) {
-				Some(branch) => self.pre_evaluate(branch, s)?,
-				None => MathNode::Constant(Constant::Undef),
-			}
+		let mut acc = if let Some(branch) = self.picked(cur, s)? {
+			self.pre_evaluate(&branch, s)?
 		} else if let Some(v) = self.integral(cur, s)? {
+			v
+		} else if let Some(v) = self.counted(cur, s)? {
 			v
 		} else {
 			let cur = map_children(cur, |c| self.pre_evaluate(c, s))?;
-			if let Some(body) = self.expr_body(&cur) {
+			if let Some(body) = self.own_body(&cur, s)? {
 				self.inlined(|me| me.pre_evaluate(&body, s))?
 			} else {
 				let mut host = EngineHost { cas: self, settings: s };
@@ -3342,40 +3354,6 @@ impl GiacCas {
 			acc = MathNode::binary(op, acc, self.pre_evaluate(rhs, s)?);
 		}
 		Ok(acc)
-	}
-
-	/// The body of a call to a user function that calls expr(), its arguments put in. Such a function runs here, not
-	/// in Giac: Giac's expr reads Giac code, ours TI's.
-	fn expr_body(&self, n: &MathNode) -> Option<MathNode> {
-		let MathNode::Call { name, args } = n else { return None };
-		let Some(Definition::Function { params, body }) = self.find(name) else {
-			return None;
-		};
-		let mut calls_expr = false;
-		visit(
-			body,
-			&mut |c| calls_expr |= matches!(c, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("expr")),
-		);
-		if !calls_expr || params.len() != args.len() {
-			return None;
-		}
-		// expr of a text written in the body reads that text with the parameters bound (t(n-1) in
-		// expr("t(n-1)")); TI syntax, as the own expr command reads it.
-		fn read_texts(n: &MathNode) -> MathNode {
-			match n {
-				MathNode::Call { name, args } if name.eq_ignore_ascii_case("expr") => match args.as_slice() {
-					[MathNode::Str(text)] => match nspire_math::parse(text) {
-						Ok(MathNode::Statements(_) | MathNode::Define { .. } | MathNode::Command { .. }) | Err(_) => {
-							n.clone()
-						}
-						Ok(tree) => tree,
-					},
-					_ => n.clone(),
-				},
-				other => map_children(other, |c| Ok(read_texts(c))).unwrap_or_else(|_| other.clone()),
-			}
-		}
-		Some(with_arguments(&working_body(&read_texts(body)), params, args))
 	}
 
 	/// `n` with the stored values of its names put in (one level).
@@ -3630,7 +3608,8 @@ impl GiacCas {
 
 	/// Runs an inlined function body, with a bound on the nesting (a recursive function).
 	fn inlined(&mut self, run: impl FnOnce(&mut Self) -> Result<MathNode, CasError>) -> Result<MathNode, CasError> {
-		if self.inlining >= 32 || self.inlined >= 2000 {
+		let deep = self.stack.abs_diff(stack_here()) > INLINE_STACK;
+		if deep || self.inlining >= 255 || self.inlined >= 2000 {
 			return Err(CasError::ti(670));
 		}
 		self.inlining += 1;
@@ -3684,6 +3663,7 @@ impl Cas for GiacCas {
 		self.brk.clear();
 		self.started = Instant::now();
 		self.inlined = 0;
+		self.stack = stack_here();
 		self.texts = 0;
 		self.warnings.take();
 		self.read_decimals(settings);

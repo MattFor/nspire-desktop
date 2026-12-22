@@ -879,6 +879,56 @@ fn undefined_calls_and_expr_in_functions() {
 	);
 }
 
+/// The value of a counter or an argument goes into the body before a command such as `string` works on it.
+#[test]
+fn commands_in_sequences_sums_and_functions() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("seq(string(k),k,1,3)", "{\"1\",\"2\",\"3\"}"),
+			("seq(\"a\"&string(n),n,3,1,-1)", "{\"a3\",\"a2\",\"a1\"}"),
+			("seq(string(k/2+x),k,1,2)", "{\"x+1/2\",\"x+1\"}"),
+			("seq(binomPdf(5,0.5,k),k,0,2)", "{0.03125,0.15625,0.3125}"),
+			("seq(k\u{25B6}Base16,k,9,10)", "{0h9,0hA}"),
+			("seq(expr(\"k^2\"),k,1,3)", "{1,4,9}"),
+			("seq(seq(string(k),k,1,2),k,5,6)", "[[\"1\",\"2\"][\"1\",\"2\"]]"),
+			("seq(string(k),k,1,n)", "Error: Argument error"),
+			("Σ(dim(string(k)),k,9,11)", "5"),
+			("Σ(dim(string(k)),k,12,8)", "-5"),
+			("Σ(dim(string(k)),k,3,2)", "0"),
+			("∏(dim(string(k)),k,9,11)", "4"),
+			(
+				"constructMat(string(i)&string(j),i,j,2,2)",
+				"[[\"11\",\"12\"][\"21\",\"22\"]]",
+			),
+			// A stored value of the counter does not count.
+			("k:=7", "7"),
+			("seq(string(k),k,1,3)", "{\"1\",\"2\",\"3\"}"),
+			("p(x):=binomPdf(5,0.5,x)", "Done"),
+			("p(2)", "0.3125"),
+			("p({0,1})", "{0.03125,0.15625}"),
+			("sum(seq(p(k),k,0,5))", "1."),
+			("f(x):=string(x)", "Done"),
+			("f({1,2})", "\"{1,2}\""),
+			("f(x^2)", "\"x^2\""),
+			("m(l,n):=rotate(l,n)", "Done"),
+			("m({1,2,3},1)", "{2,3,1}"),
+			// The variable of a command in the body is not the t of the argument.
+			("i(x):=nInt(x*t,t,0,1)", "Done"),
+			("i(2)", "1."),
+			// Only the branch that counts is worked out, so this one ends.
+			("g(n):=when(n=0,\"\",g(n-1)&string(n))", "Done"),
+			("g(0)", "\"\""),
+			("dim(g(40))", "71"),
+			("h(x):=piecewise(eff(5,x),x>0,0)", "Done"),
+			("h(-1)", "0"),
+		],
+	);
+}
+
 #[test]
 fn factor_substitution_and_permutations() {
 	if !giac() {

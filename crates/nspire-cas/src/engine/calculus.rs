@@ -429,10 +429,12 @@ fn calculus(n: &MathNode) -> bool {
 pub(super) fn with_free_arguments(body: &MathNode, params: &[String], args: &[MathNode]) -> Option<MathNode> {
 	let mut bound = Vec::new();
 	visit(body, &mut |c| {
-		if let MathNode::Call { args, .. } = c
-			&& let Some(MathNode::Symbol(v)) = args.get(1)
-		{
-			bound.push(name_key(v));
+		if let MathNode::Call { name, args } = c {
+			for a in args.iter().skip(1).take(variable_arguments(name)) {
+				if let MathNode::Symbol(v) = a {
+					bound.push(name_key(v));
+				}
+			}
 		}
 	});
 	let is_param = |v: &str| params.iter().any(|p| name_key(p) == v);
