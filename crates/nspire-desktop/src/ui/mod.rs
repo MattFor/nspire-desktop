@@ -121,7 +121,8 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .page-header { padding: 2px 4px; background-color: alpha(currentColor, 0.10);
 	border-bottom: 1px solid alpha(currentColor, 0.15); }
 .page-number { font-weight: bold; padding: 0 6px; }
-.page-thumb { background-color: @theme_base_color; color: @theme_text_color; }
+.page-thumb, .tool-hint { background-color: @theme_base_color; color: @theme_text_color; }
+.tool-hint { padding: 0 3px; }
 .calc-entry { border-radius: 0; }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }

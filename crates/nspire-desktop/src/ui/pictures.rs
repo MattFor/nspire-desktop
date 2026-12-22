@@ -52,12 +52,17 @@ fn argb(image: &Image) -> Option<(Vec<u8>, i32)> {
 	Some((out, stride))
 }
 
-/// Where a new picture of `w` × `h` pixels goes: in the middle at its own size, or as large as the page takes.
+/// Where a new picture of `w` × `h` pixels goes: in the middle, as large as the page takes, in whole pixels, as TI
+/// has it.
 fn first_place(w: u32, h: u32) -> [f64; 4] {
-	let (w, h) = (f64::from(w) / 318.0, f64::from(h) / 212.0);
-	let fit = (1.0 / w.max(h)).min(1.0);
-	let (w, h) = (w * fit, h * fit);
-	[(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
+	const PAGE: (f64, f64) = (318.0, 212.0);
+	let (w, h) = (f64::from(w), f64::from(h));
+	let fit = (PAGE.0 / w).min(PAGE.1 / h);
+	// The small part keeps 318 from becoming 317.
+	let side = |v: f64| (v * fit + 1e-6).floor().max(1.0);
+	let (w, h) = (side(w), side(h));
+	let edge = |page: f64, v: f64| ((page - v) / 2.0).floor() / page;
+	[edge(PAGE.0, w), edge(PAGE.1, h), w / PAGE.0, h / PAGE.1]
 }
 
 /// Insert ▸ Image on a page with pictures behind it: the attachment, and the edit that `place` makes of its name, its
@@ -250,11 +255,13 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn a_new_picture_fits_the_page() {
-		assert_eq!(first_place(159, 106), [0.25, 0.25, 0.5, 0.5]);
-		let [x, y, w, h] = first_place(636, 212);
-		assert_eq!((x, w), (0.0, 1.0));
-		assert!((h - 0.5).abs() < 1e-12 && (y - 0.25).abs() < 1e-12);
+	fn a_new_picture_fills_the_page() {
+		assert_eq!(first_place(240, 160), [0.0, 0.0, 1.0, 1.0]);
+		assert_eq!(first_place(636, 212), [0.0, 0.25, 1.0, 0.5]);
+		// What TI writes for a picture of 160 × 120.
+		let six = first_place(160, 120).map(|v| format!("{v:.6}"));
+		assert_eq!(six, ["0.056604", "0.000000", "0.886792", "1.000000"]);
+		assert!(first_place(1, 60_000).iter().all(|v| (0.0..=1.0).contains(v)));
 	}
 
 	#[test]

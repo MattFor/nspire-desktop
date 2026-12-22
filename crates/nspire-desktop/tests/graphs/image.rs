@@ -73,10 +73,9 @@ fn image_on(c: &Ctx, name: &str, app: NewApp) -> Result<(), String> {
 	check(inserted, || "not inserted".into())?;
 	c.wait("drawn", || pictures().0.len() == 1)?;
 	let place = || pictures().0.first().copied();
-	check(
-		place() == Some([0.25, 0.25, 0.5, 0.5]) && pictures().1 == Some(0),
-		|| format!("{:?}", pictures()),
-	)?;
+	check(place() == Some([0.0, 0.0, 1.0, 1.0]) && pictures().1 == Some(0), || {
+		format!("{:?}", pictures())
+	})?;
 	c.wait("Select Image", || enabled("graphs-select-image"))?;
 	c.h.pump(100);
 	c.h.shot(&format!("{name}-image.png"))?;
@@ -112,7 +111,9 @@ fn image_on(c: &Ctx, name: &str, app: NewApp) -> Result<(), String> {
 		})
 		.map_err(|e| format!("{e}: {:?}", place()))
 	};
-	drag((0.5, 0.5), (0.4, 0.6))?;
+	drag((0.99, 0.99), (0.49, 0.49))?;
+	near([0.0, 0.0, 0.5, 0.5])?;
+	drag((0.25, 0.25), (0.4, 0.6))?;
 	near([0.15, 0.35, 0.5, 0.5])?;
 	drag((0.645, 0.845), (0.845, 0.945))?;
 	near([0.15, 0.35, 0.7, 0.6])?;

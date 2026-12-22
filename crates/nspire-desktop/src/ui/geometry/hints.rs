@@ -7,7 +7,7 @@ pub(super) fn label() -> gtk::Label {
 	let l = gtk::Label::builder()
 		.halign(gtk::Align::Start)
 		.valign(gtk::Align::Start)
-		.margin_start(6)
+		.margin_start(3)
 		.margin_top(4)
 		.xalign(0.0)
 		.wrap(true)
@@ -15,6 +15,8 @@ pub(super) fn label() -> gtk::Label {
 		.visible(false)
 		.build();
 	l.set_widget_name("geometry-hint");
+	// A picture can be behind it.
+	l.add_css_class("tool-hint");
 	l
 }
 
