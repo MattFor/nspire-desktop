@@ -2017,6 +2017,11 @@ impl ListsView {
 		}
 	}
 
+	/// Whether a cell of the page or of its table is open in the editor.
+	pub(super) fn is_typing(&self) -> bool {
+		self.editing.get().is_some() || self.table().is_some_and(|t| t.entry.is_mapped())
+	}
+
 	/// Whether the page is shown by another view now.
 	pub(super) fn is_detached(&self) -> bool {
 		self.detached.get()

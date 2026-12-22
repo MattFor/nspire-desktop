@@ -1062,11 +1062,14 @@ impl DocTab {
 		self.changed(&changes, None, true, false);
 	}
 
-	/// Undo the last step.
+	/// Undo the last step; with a cell open in the editor, only what is typed there.
 	pub fn undo(&self) {
+		super::sheetstore::settle(self);
+		let typing = (self.views.borrow().iter()).any(|v| matches!(v, View::Lists(l) if l.is_typing()));
+		let steps = self.steps.borrow().clone();
 		self.flush_views(false);
 		super::sheetstore::settle(self);
-		if calc::undo_run(self) {
+		if (typing && *self.steps.borrow() == steps) || calc::undo_run(self) {
 			return;
 		}
 		let changes = self.doc.borrow_mut().undo();

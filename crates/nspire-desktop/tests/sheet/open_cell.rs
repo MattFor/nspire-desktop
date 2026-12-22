@@ -105,5 +105,20 @@ pub fn editor_lists_open_cell(c: &Ctx) -> Result<(), String> {
 	t.redo();
 	c.wait("the cell again", || a1(&t.doc.borrow()) == "=6*7=42")
 		.map_err(|e| format!("{e}: {}", a1(&t.doc.borrow())))?;
+	// The finished cell stays when the next one is open, with or without a change; then Undo takes it.
+	for typed in [Some("8".to_owned()), None] {
+		// Undo of a change draws the page again.
+		let v = t.lists_view().ok_or("lists")?;
+		v.select(Selection::at(Pos::new(0, 1 + i32::from(typed.is_some()))));
+		v.begin_edit(typed);
+		c.wait("an open cell", || v.entry.is_mapped())?;
+		t.undo();
+		c.wait("the typing ended", || !v.entry.is_mapped())?;
+		check(a1(&t.doc.borrow()) == "=6*7=42", || {
+			"Undo took the finished cell".into()
+		})?;
+	}
+	t.undo();
+	c.wait("the finished cell taken back", || a1(&t.doc.borrow()).is_empty())?;
 	close_unsaved(c)
 }

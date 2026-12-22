@@ -100,7 +100,7 @@ pub fn layout_after_delete(layout: Layout, panes: usize) -> Option<Layout> {
 
 /// Tracks whether a document differs from its saved state across undo and redo: each applied step gets an id,
 /// and the document is clean when the newest step that is not undone is the one it was saved at.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Steps {
 	undo: Vec<u64>,
 	redo: Vec<u64>,
