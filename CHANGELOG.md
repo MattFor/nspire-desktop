@@ -25,6 +25,8 @@
   Show Residual Plot.
 - Data & Statistics: histogram scales, bins of variable width, Show Normal PDF, Extend Box Plot Whiskers, Sort, Split
   Categories by Variable, and Force Categorical for a list of numbers.
+- Data & Statistics: Shade Under Function, texts, vertical movable lines, Select All Points, right-click menus, and
+  Graph Trace on every plot. Lists of exact values such as √2 plot too.
 - Lists & Spreadsheet: cut, copy and paste cells, also from and to other programs. Resize Row Height and Select Formula
   Range work.
 - The function table has a cursor and its own menu: Choose, Edit Expression, Delete Column, column widths, and `Ask` in
@@ -32,6 +34,7 @@
 - Program Editor: TI's whole menu, with Open, Import, View and Create Copy, the Draw commands and the TI-Innovator Hub
   commands. Programs draw on a screen over the page. Hub commands run as with no hub connected.
 - An error in a program opens TI's Error dialog, where View and Edit go to the line.
+- `CopyVar`, `Lock`, `UnLock` and `DelVar` take a whole group of variables, such as `stat.`
 - Insert ▸ Vernier DataQuest adds a page. You can type data, compute columns, strike readings, play a recorded run back
   and send the lists to a new page. The page collects no data yet.
 - Question pages take expressions, numbers, equations, points, lists and chemistry, and Check Answer marks them.
@@ -77,6 +80,8 @@
   page.
 - Logging out and shutting down ask about unsaved documents, as closing the window does. The Flatpak cannot ask when
   you log out of XFCE. Script text that is not set yet counts as unsaved.
+- `stat.Σx` and `stat.σx` keep their own values. Before, the saved document kept only one of the two.
+- A condition such as `x^2|x=5` counts when `x` has a stored value. Before, the stored value won.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
 - `solve` answers equations with decimals, and systems in Approximate mode. Before, it gave `false` or zeros. It also
   finds every root of a cubic or quartic.

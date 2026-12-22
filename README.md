@@ -29,7 +29,7 @@ weighted by use. The largest gaps:
 
 - Graphs and Geometry: no 3D graphs.
 - TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.
-- Data & Statistics: no summary lists, text or shading under a function.
+- Data & Statistics: no summary lists.
 - DataQuest works on recorded and typed data, not on sensors. Lua pages are partial.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
 
