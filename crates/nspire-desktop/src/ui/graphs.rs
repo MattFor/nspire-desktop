@@ -549,6 +549,8 @@ pub struct Inner {
 	trace_x: gtk::Entry,
 	/// Analyze Graph's question (`graph?`, `lower bound?`) or its message, at the bottom left.
 	ask: gtk::Label,
+	/// The last message of [`GraphsView::tell_blank`].
+	blank: RefCell<String>,
 	/// `graph f1` beside the pointer while Analyze Graph asks for a graph.
 	graph_tip: gtk::Label,
 	/// The curve under the pointer, drawn thick while Analyze Graph asks for a graph.
@@ -734,8 +736,15 @@ impl Environment for Definitions {
 		}
 	}
 
-	fn real(&self, name: &str, args: usize) -> Option<nspire_math::eval::RealFunction> {
-		crate::model::realfn::real(name, args)
+	fn real(&self, name: &str, args: usize, angle: AngleMode) -> Option<nspire_math::eval::RealFunction> {
+		let program = self.0.iter().any(|(k, d)| {
+			k == name
+				&& matches!(d, Definition::Program { kind: nspire_math::BlockKind::Func, params, .. } if params.len() == args)
+		});
+		if program {
+			return Some(crate::model::func::program(name, &self.0, angle));
+		}
+		nspire_cas::realfn::real(name, args)
 	}
 }
 
@@ -948,6 +957,7 @@ impl GraphsView {
 			trace_entry,
 			trace_x,
 			ask,
+			blank: RefCell::default(),
 			graph_tip,
 			hover: Cell::new(None),
 			picked: RefCell::new(None),
@@ -1435,6 +1445,7 @@ impl GraphsView {
 					r.compiled = f;
 				}
 			}
+			v.tell_blank();
 			v.place_marks();
 			v.area.queue_draw();
 			// A table beside the page shows the new graphs.
@@ -1443,6 +1454,34 @@ impl GraphsView {
 				v.follow(&tab);
 			}
 		});
+	}
+
+	/// Says once which graphs have no numbers to draw: a name without a value, a function that only the Calculator
+	/// works out.
+	fn tell_blank(&self) {
+		let mut names = Vec::new();
+		for c in self.curves.borrow().iter() {
+			if c.visible && c.compiled.is_none() {
+				names.push(format!("{}(x)", c.name));
+			}
+		}
+		for c in self.params.borrow().iter() {
+			let bodies = c.names.iter().zip(&c.compiled);
+			names.extend(
+				bodies
+					.filter(|(_, f)| c.visible && f.is_none())
+					.map(|(n, _)| format!("{n}({})", c.var)),
+			);
+		}
+		let message = if names.is_empty() {
+			String::new()
+		} else {
+			format!("Cannot draw {}", names.join(", "))
+		};
+		if self.blank.replace(message.clone()) != message && self.tool.get().prompt().is_none() {
+			self.ask.set_visible(!message.is_empty());
+			self.ask.set_label(&message);
+		}
 	}
 
 	/// A View item as one undo step; the page draws again when the document answers.

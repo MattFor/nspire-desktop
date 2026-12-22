@@ -831,6 +831,9 @@ impl GiacCas {
 		if let Some(body) = self.expr_body(&n) {
 			return self.inlined(|me| me.expression(&body, s));
 		}
+		if let Some(v) = self.integral(&n, s)? {
+			return Ok(v);
+		}
 		// An own command at the root is the whole answer; below the root its value feeds the rest.
 		let n = match &n {
 			MathNode::Call { .. } | MathNode::Binary { .. } | MathNode::Prefix { .. } | MathNode::Matrix(_) => {
@@ -868,7 +871,45 @@ impl GiacCas {
 			}
 		}
 		let n = self.drawn(n, s)?;
+		if let MathNode::Call { name, args } = &n
+			&& name.eq_ignore_ascii_case("nInt")
+			&& args.len() == 4
+			&& !free_names(&n).is_empty()
+		{
+			return Ok(n);
+		}
 		self.symbolic(&n, s)
+	}
+
+	/// The number of an `nInt`, before anything else works on its function: `normPdf(x)` alone is an error, and Giac
+	/// gives a number for an integral over a pole. `None` for another entry, and with a name left.
+	fn integral(&self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = n
+			&& let Some(v) = given(lhs, rhs)
+		{
+			return self.integral(&v, s);
+		}
+		let MathNode::Call { name, args } = n else {
+			return Ok(None);
+		};
+		if !name.eq_ignore_ascii_case("nInt") {
+			return Ok(None);
+		}
+		if args.len() != 4 {
+			return Err(CasError::ti(if args.len() < 4 { 930 } else { 940 }));
+		}
+		if !matches!(args[1], MathNode::Symbol(_)) {
+			return Err(CasError::ti(140));
+		}
+		match evaluate(n, &self.env(), s) {
+			Ok(v) => Ok(Some(v.to_node())),
+			Err(EvalError::Ti { code, .. }) => Err(CasError::ti(code)),
+			Err(EvalError::NeedsCas) => Ok(None),
+		}
 	}
 
 	/// `n` with the numbers of its `rand()`, `randInt(1,6)`, …: Giac knows no TI sequence.
@@ -889,13 +930,40 @@ impl GiacCas {
 			MathNode::Call { name, args } if name.eq_ignore_ascii_case("randPoly") => {
 				return self.random_poly(&args, s);
 			}
+			// A sample of things that are no numbers is one of their places.
+			MathNode::Call { name, mut args }
+				if name.eq_ignore_ascii_case("randSamp") && matches!(args.first(), Some(MathNode::List(_))) =>
+			{
+				let MathNode::List(items) = args.remove(0) else {
+					unreachable!("guarded")
+				};
+				let places = (1..=items.len() as u64).map(MathNode::int).collect();
+				args.insert(0, MathNode::List(places));
+				let picked = match evaluate(&MathNode::Call { name, args }, &self.env(), s) {
+					Ok(Value::List(v)) => v,
+					Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
+					_ => return Err(CasError::ti(210)),
+				};
+				let item = |v: &Value| match v {
+					Value::Number(n) => items.get(n.to_f64() as usize - 1).cloned(),
+					_ => None,
+				};
+				return Ok(MathNode::List(picked.iter().filter_map(item).collect()));
+			}
 			n => n,
 		};
-		match evaluate(&n, &self.env(), s) {
-			Ok(v) => Ok(v.to_node()),
-			Err(EvalError::Ti { code, .. }) => Err(CasError::ti(code)),
-			Err(EvalError::NeedsCas) => map_children(&n, |c| self.drawn(c.clone(), s)),
+		// The largest part that is a number goes at once: that keeps the order of the draws.
+		let own = matches!(&n, MathNode::Call { name, .. } if is_random(name));
+		if own || !needs_engine(&n) {
+			match evaluate(&n, &self.env(), s) {
+				Ok(v) => return Ok(v.to_node()),
+				Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
+				// rand(x): a name is no number.
+				Err(EvalError::NeedsCas) if own => return Err(CasError::ti(260)),
+				Err(EvalError::NeedsCas) => {}
+			}
 		}
+		map_children(&n, |c| self.drawn(c.clone(), s))
 	}
 
 	/// `randPoly(x,n)`: coefficients from −9 to 9, drawn from the constant up. The first one is not 0.
@@ -1146,10 +1214,11 @@ impl GiacCas {
 				Err(_) => return exact,
 			}
 			if free_names(&MathNode::List(vec![a.clone(), b.clone()])).is_empty() {
-				return self.symbolic(
-					&MathNode::call("nInt", vec![f.clone(), x.clone(), a.clone(), b.clone()]),
-					s,
-				);
+				let n = MathNode::call("nInt", vec![f.clone(), x.clone(), a.clone(), b.clone()]);
+				return match evaluate(&n, &self.env(), s) {
+					Ok(v @ Value::Number(_)) => Ok(v.to_node()),
+					_ => self.symbolic(&n, s),
+				};
 			}
 			return Ok(n.clone());
 		}
@@ -2678,6 +2747,8 @@ impl GiacCas {
 				Some(branch) => self.pre_evaluate(branch, s)?,
 				None => MathNode::Constant(Constant::Undef),
 			}
+		} else if let Some(v) = self.integral(cur, s)? {
+			v
 		} else {
 			let cur = map_children(cur, |c| self.pre_evaluate(c, s))?;
 			if let Some(body) = self.expr_body(&cur) {
@@ -3322,6 +3393,10 @@ impl Environment for Stored<'_> {
 impl Environment for Env<'_> {
 	fn random(&self) -> Option<&Random> {
 		Some(self.random)
+	}
+
+	fn real(&self, name: &str, args: usize, _: AngleMode) -> Option<nspire_math::eval::RealFunction> {
+		crate::realfn::real(name, args)
 	}
 
 	fn variable(&self, name: &str) -> Option<Value> {
@@ -4286,7 +4361,29 @@ fn check_name(name: &str) -> Result<(), CasError> {
 	Ok(())
 }
 
-/// Whether the entry is certainly symbolic work (skip the fast path).
+/// `n|x=1 and y=2` with the numbers put in; `None` for another condition, and one on the variable of an integral.
+fn given(n: &MathNode, condition: &MathNode) -> Option<MathNode> {
+	match condition {
+		MathNode::Binary {
+			op: BinaryOp::And,
+			lhs,
+			rhs,
+		} => given(&given(n, lhs)?, rhs),
+		MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} => match (n, &**lhs) {
+			(MathNode::Call { args, .. }, MathNode::Symbol(x)) => {
+				let bound = matches!(args.get(1), Some(MathNode::Symbol(v)) if v.eq_ignore_ascii_case(x));
+				(!bound && free_names(rhs).is_empty()).then(|| substitute(n, x, rhs))
+			}
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
 /// `rand`, `randInt` and the like, which the fast path answers.
 fn is_random(name: &str) -> bool {
 	[
@@ -4295,6 +4392,7 @@ fn is_random(name: &str) -> bool {
 	.contains(&name.to_lowercase().as_str())
 }
 
+/// Whether the entry is certainly symbolic work (skip the fast path).
 fn needs_engine(n: &MathNode) -> bool {
 	let mut found = matches!(n, MathNode::Binary { op: BinaryOp::With, .. });
 	// The fast path ignores the start/end arguments of sum(list,a,b) and product(list,a,b).
@@ -4707,7 +4805,9 @@ pub(crate) fn free_names(n: &MathNode) -> Vec<String> {
 	let mut bound = Vec::new();
 	visit(n, &mut |c| match c {
 		MathNode::Symbol(s) => names.push(name_key(s)),
-		MathNode::Call { name, args } if name == nspire_math::INTEGRAL && args.len() == 4 => {
+		MathNode::Call { name, args }
+			if (name == nspire_math::INTEGRAL || name.eq_ignore_ascii_case("nInt")) && args.len() == 4 =>
+		{
 			if let MathNode::Symbol(v) = &args[1] {
 				bound.push(name_key(v));
 			}

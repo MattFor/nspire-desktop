@@ -830,7 +830,7 @@ impl DataStatsView {
 				.map(|p| p.variables())
 				.unwrap_or_default();
 			let curve = page.as_ref().and_then(|p| model::curve(p, &vars));
-			let mut columns = model::columns(&vars);
+			let mut columns = model::columns_in(&vars, doc.display_settings().angle);
 			if let Some(p) = &page {
 				columns = model::as_read(columns, p);
 			}

@@ -404,7 +404,7 @@ fn break_timeout_and_crash_recover_with_definitions() {
 		brk.trigger();
 	});
 	let start = Instant::now();
-	let slow = parse("nInt(nInt(h(x)/√(x^2-y^2),y,-x,x),x,0,1)").expect("parses");
+	let slow = parse("nInt(nInt(nInt(h(x)/√(x^2-y^2),y,-x,x),x,0,z),z,0,1)").expect("parses");
 	let r = cas.evaluate(&slow, &s);
 	let _ = t.join();
 	assert_eq!(r.map_err(|e| e.code()), Err(180));

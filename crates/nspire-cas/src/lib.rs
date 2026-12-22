@@ -27,6 +27,7 @@ pub mod commands;
 mod engine;
 pub mod error;
 mod giac;
+pub mod realfn;
 
 pub use engine::GiacCas;
 pub use error::{CasError, TiError};

@@ -10,6 +10,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("numbers_python_keeps_values", numbers_python_keeps_values),
 	("numbers_exact_lists_plot", numbers_exact_lists_plot),
 	("numbers_graphs_without_formula", numbers_graphs_without_formula),
+	("numbers_blank_graph_tells", numbers_blank_graph_tells),
 ];
 
 const PANE: PaneId = PaneId {
@@ -118,15 +119,25 @@ fn numbers_graphs_of_graphs(c: &Ctx) -> Result<(), String> {
 /// Functions without a formula that a graph could draw: probabilities, and integrals up to x.
 fn numbers_graphs_without_formula(c: &Ctx) -> Result<(), String> {
 	// The values at 1, from mpmath.
-	const CASES: [(&str, f64); 6] = [
+	const CASES: [(&str, f64); 7] = [
 		("normPdf(x,0,1)", 0.241_970_724_519_143),
 		("normCdf(0,x,0,1)", 0.341_344_746_068_543),
 		("∫(ℯ^(−t^2),t,0,x)", 0.746_824_132_812_427),
 		("nInt(t^2,t,0,x)", 1.0 / 3.0),
 		("binomPdf(10,0.3,x)", 0.121_060_821),
 		("nDerivative(x^3,x)", 3.0),
+		("steps(x)", 4.0),
 	];
-	let t = graphs_doc(c, "numbers-without-formula.tns", Vec::new(), &CASES.map(|(e, _)| e))?;
+	let lines = ["If x<0 Then", "Return −x", "EndIf", "Return int(x)+3"].map(str::to_owned);
+	let steps = Variable {
+		params: Some("x".into()),
+		..Variable::new(
+			"steps",
+			VarKind::Program,
+			&nspire_doc::sym::block_value(nspire_math::BlockKind::Func, &lines),
+		)
+	};
+	let t = graphs_doc(c, "numbers-without-formula.tns", vec![steps], &CASES.map(|(e, _)| e))?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	c.h.pump(3000);
 	c.h.shot("numbers-without-formula.png")?;
@@ -138,6 +149,27 @@ fn numbers_graphs_without_formula(c: &Ctx) -> Result<(), String> {
 		.map(|(f, (e, want))| format!("{e} at 1: {:?}, not {want}", f.2))
 		.collect();
 	check(wrong.is_empty(), || wrong.join("; "))?;
+	check(v.analyze_prompt().is_none(), || {
+		format!("message: {:?}", v.analyze_prompt())
+	})?;
+	close(c)
+}
+
+/// A graph that has no numbers says so.
+fn numbers_blank_graph_tells(c: &Ctx) -> Result<(), String> {
+	let t = graphs_doc(
+		c,
+		"numbers-blank.tns",
+		Vec::new(),
+		&["x^2", "zz*x", "nInt(nInt(t*u,u,0,t),t,0,x)"],
+	)?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	c.wait("message", || {
+		v.analyze_prompt().as_deref() == Some("Cannot draw f2(x), f3(x)")
+	})
+	.map_err(|e| format!("{e}: {:?}", v.analyze_prompt()))?;
+	c.h.pump(300);
+	c.h.shot("numbers-blank.png")?;
 	close(c)
 }
 

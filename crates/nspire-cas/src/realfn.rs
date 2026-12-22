@@ -1,7 +1,7 @@
-//! The probability functions as plain functions of numbers, for graphs: `normPdf(x,0,1)` has no formula that a graph
-//! could draw.
+//! The probability functions as plain functions of numbers, for graphs and `nInt`: `normPdf(x,0,1)` has no formula
+//! that they could work out.
 
-use nspire_cas::commands::distributions as d;
+use crate::commands::distributions as d;
 use nspire_math::eval::RealFunction;
 
 /// The function `name` (in lower case) for `n` arguments; `None` for a name or a number of arguments it does not

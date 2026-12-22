@@ -1,12 +1,13 @@
 //! TI's random numbers: after `RandSeed n` the sequence of a handheld.
 //!
-//! L'Ecuyer's combined generator (Communications of the ACM 31, 1988) with the start values TI makes of the seed.
-//! Checked against the reference guide (`RandSeed 1147` gives 0.158206) and recorded answers of TI's software.
+//! L'Ecuyer's combined generator (Communications of the ACM 31, 1988). The start values and the scale are those that
+//! give the answers of TI's software for eight seeds, and of the reference guide (`RandSeed 1147`: 0.158206).
 
 use std::cell::Cell;
 
 const M1: i64 = 2_147_483_563;
 const M2: i64 = 2_147_483_399;
+const SCALE: f64 = 4.656_613_059_555e-10;
 
 /// A sequence of random numbers.
 #[derive(Debug)]
@@ -25,12 +26,13 @@ impl Default for Random {
 }
 
 impl Random {
-	/// `RandSeed n`; 0 gives the sequence of a handheld after a reset.
+	/// `RandSeed n`: −5 is as 5, and 0 gives the sequence of a handheld after a reset.
 	pub fn seed(&self, n: i64) {
+		let n = n.saturating_abs();
 		self.0.set(if n == 0 {
 			(12_345, 67_890)
 		} else {
-			((40_014 * (n % M1)).rem_euclid(M1), n.rem_euclid(M2))
+			(40_014 * (n % M1) % M1, n % M2)
 		});
 	}
 
@@ -39,8 +41,8 @@ impl Random {
 		let (a, b) = self.0.get();
 		let (a, b) = (a * 40_014 % M1, b * 40_692 % M2);
 		self.0.set((a, b));
-		let r = (a - b) as f64 / M1 as f64;
-		if r < 0.0 { r + 1.0 } else { r }
+		let z = if a > b { a - b } else { a - b + M1 - 1 };
+		z as f64 * SCALE
 	}
 
 	/// Where the sequence stands, for [`Random::back`].
@@ -74,22 +76,35 @@ impl Random {
 mod tests {
 	use super::*;
 
-	/// What TI's software and the reference guide give.
+	/// What TI's software gives.
 	#[test]
 	fn the_sequence_of_ti() {
 		let r = Random::default();
-		let six = |x: f64| (x * 1e6).round() / 1e6;
-		r.seed(1147);
-		assert_eq!(six(r.draw()), 0.158_206);
+		let near = |x: f64, want: f64| assert!((x - want).abs() < 1e-14, "{x}, not {want}");
+		for (seed, want) in [
+			(1147, 0.158_205_971_403_67),
+			(0, 0.943_597_402_492_13),
+			(5, 0.727_803_862_462_47),
+			(-5, 0.727_803_862_462_47),
+			(2, 0.491_121_545_077_9),
+		] {
+			r.seed(seed);
+			near(r.draw(), want);
+		}
 		r.seed(1);
-		let first: Vec<f64> = (0..8).map(|_| six(r.draw())).collect();
-		assert_eq!(
-			first,
-			[
-				0.745_561, 0.855_901, 0.225_36, 0.469_229, 0.686_69, 0.084_924, 0.080_063, 0.621_908
-			]
-		);
-		for n in [0, -5, i64::MAX, i64::MIN, M1, M2] {
+		for want in [
+			0.745_560_772_771_22,
+			0.855_900_597_109_18,
+			0.225_360_061_684_82,
+			0.469_229_187_980_57,
+			0.686_690_213_649_4,
+			0.084_924_133_635_719,
+			0.080_063_066_857_51,
+			0.621_907_917_541_73,
+		] {
+			near(r.draw(), want);
+		}
+		for n in [0, i64::MAX, i64::MIN, M1, M2] {
 			r.seed(n);
 			assert!((0..100).all(|_| (0.0..1.0).contains(&r.draw())), "{n}");
 		}

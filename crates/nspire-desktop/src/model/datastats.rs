@@ -3166,12 +3166,12 @@ mod tests {
 	/// Roots, π and functions have a place on an axis; an item without a value is a void and the others stay.
 	#[test]
 	fn exact_lists_are_numbers() {
-		let list = |v: &str| items(v).expect(v);
+		let list = |v: &str| items(v, AngleMode::Radian).expect(v);
 		assert!(matches!(list("{1,√(2),2}")[1], Item::Num(v) if (v - 2f64.sqrt()).abs() < 1e-9));
 		assert!(matches!(list("{0,π/6}")[1], Item::Num(v) if (v - std::f64::consts::FRAC_PI_6).abs() < 1e-9));
 		assert!(matches!(list("{sin(1),0}")[0], Item::Num(_)));
 		assert_eq!(list("{1,nothere,3}"), [Item::Num(1.0), Item::Void, Item::Num(3.0)]);
-		assert_eq!(items("{nothere}"), None);
+		assert_eq!(items("{nothere}", AngleMode::Radian), None);
 		assert!(number("√(4)/3").is_some_and(|v| (v - 2.0 / 3.0).abs() < 1e-9));
 	}
 
