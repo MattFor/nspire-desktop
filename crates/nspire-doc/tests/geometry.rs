@@ -11,6 +11,7 @@ use nspire_doc::apps::{
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
 use nspire_geo::{Conic, Pt, Shape};
+use nspire_math::format::DisplayDigits;
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -2317,11 +2318,12 @@ fn measurements_follow_display_digits_and_geometry_angle() {
 			.collect()
 	};
 	assert_eq!(shown(&doc), [("7.211 cm".to_owned(), 4), ("56.31\u{b0}".to_owned(), 4)]);
-	doc.apply(Edit::Geometry {
+	let (float, fix) = (DisplayDigits::FloatN, DisplayDigits::Fix);
+	let settings = |digits: DisplayDigits, angle: u8| Edit::Geometry {
 		pane: PANE,
-		edit: GeometryEdit::Settings { digits: 6, angle: 3 },
-	})
-	.expect("applies");
+		edit: GeometryEdit::Settings { digits, angle },
+	};
+	doc.apply(settings(float(6), 3)).expect("applies");
 	for (name, value) in [("gg_ddig", "7"), ("gg_geomang", "3")] {
 		doc.apply(Edit::SetSetting {
 			name: name.into(),
@@ -2329,7 +2331,7 @@ fn measurements_follow_display_digits_and_geometry_angle() {
 		})
 		.expect("sets");
 	}
-	assert_eq!((page(&doc).digits, page(&doc).angle), (6, 3));
+	assert_eq!((page(&doc).digits, page(&doc).angle), (float(6), 3));
 	assert_eq!(
 		shown(&doc),
 		[("7.2111 cm".to_owned(), 6), ("62.5666 grad".to_owned(), 6)]
@@ -2348,19 +2350,31 @@ fn measurements_follow_display_digits_and_geometry_angle() {
 	measure(&mut doc, Measurement::Length, vec![s]);
 	assert_eq!(shown(&doc).last(), Some(&("8 cm".to_owned(), 6)));
 	// Geometry Angle alone keeps each number's digits.
-	doc.apply(Edit::Geometry {
-		pane: PANE,
-		edit: GeometryEdit::Settings { digits: 6, angle: 2 },
+	doc.apply(settings(float(6), 2)).expect("applies");
+	doc.apply(Edit::SetSetting {
+		name: "gg_geomang".into(),
+		value: "2".into(),
 	})
-	.expect("applies");
+	.expect("sets");
 	assert_eq!(shown(&doc)[1], ("63.4349\u{b0}".to_owned(), 6));
-	assert!(
-		doc.apply(Edit::Geometry {
-			pane: PANE,
-			edit: GeometryEdit::Settings { digits: 13, angle: 2 },
-		})
-		.is_err()
-	);
+	for bad in [float(0), float(13), fix(13)] {
+		assert!(doc.apply(settings(bad, 2)).is_err(), "{bad:?}");
+	}
+	// Fix 2 shows two decimals, also in a file whose numbers still have their significant digits.
+	let fix2 = Edit::SetSetting {
+		name: "gg_ddig".into(),
+		value: "16".into(),
+	};
+	let mut old = doc.clone();
+	old.apply(fix2.clone()).expect("sets");
+	edit(&mut old, GeometryEdit::Move(vec![(c, [44.0, 38.5])]));
+	assert_eq!(shown(&old)[0].0, "9.39 cm");
+	doc.apply(settings(fix(2), 2)).expect("applies");
+	doc.apply(fix2).expect("sets");
+	let wanted = [("8.94 cm", 2), ("63.43\u{b0}", 2), ("8.00 cm", 2)].map(|(t, d)| (t.to_owned(), d));
+	assert_eq!(shown(&doc), wanted);
+	edit(&mut doc, GeometryEdit::Move(vec![(c, [44.0, 38.5])]));
+	assert_eq!(shown(&doc)[0].0, "9.39 cm");
 	keep(&doc, "geometry-settings");
 }
 

@@ -3191,12 +3191,12 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 - Construction ▸ Measurement transfer takes a value's text, then a ray. The new point lies that many units along
   the ray from its start and follows the value (`point` `meastr_r`, run 6). This app transfers onto rays only.
 - Settings ▸ Settings... opens `Graphs & Geometry Settings` (12.15). `Display Digits` lists `Auto`, `Float`,
-  `Float 1` to `Float 12` and more; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8). OK
+  `Float 1` to `Float 12`, `Fix 0` to `Fix 12`; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8). OK
   changes every measurement's digits at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`; an angle in gradians
   shows `50 grad` (TI stores it in gradians, `apre` the digits; `gg_ddig` 7 and `gg_geomang` 3 in the document).
-  This app offers the same choices, but a measurement shows four significant digits at any Fix n. It converts angles
-  already on the page to the new unit (TI changed the unit on an empty page only). A rotation's typed angle stays in
-  degrees.
+  Fix 2 shows `2.00 cm`; TI writes a file's numbers with the document's digits as soon as it opens it (run 22). This
+  app converts angles already on the page to the new unit (TI changed the unit on an empty page only). A rotation's
+  typed angle stays in degrees.
 - Locus takes the point whose path it is, then the point on a circle or segment that drives it (run 3). TI saves
   40 places (`nmpt`). This app draws loci of points on graphs, circles and segments only.
 - Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the

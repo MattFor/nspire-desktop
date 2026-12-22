@@ -896,7 +896,7 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 		.emit_clicked();
 	c.wait("six digits", || {
 		figure(&t.doc.borrow()).is_ok_and(|g| {
-			g.digits == 6
+			g.digits == nspire_math::format::DisplayDigits::FloatN(6)
 				&& g.angle == 3
 				&& g.objects
 					.iter()

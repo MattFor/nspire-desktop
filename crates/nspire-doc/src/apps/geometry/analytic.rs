@@ -251,7 +251,7 @@ impl Geometry {
 				return None;
 			};
 			let [vx, vy] = self.near_zero([vx, vy]);
-			(format!("({}, {})", float(vx, 4), float(vy, 4)), *q)
+			(format!("({}, {})", float(vx, self.digits), float(vy, self.digits)), *q)
 		};
 		let at = if o.detached {
 			self.kept_place(o)?
@@ -405,8 +405,9 @@ pub(super) fn coordinates_xml(
 	let t = tail(p);
 	let value = shown.map(|q| page.near_zero(page.to_graph([q.x, q.y])));
 	let mut body = String::new();
+	let digits = super::stored_digits(page.digits);
 	for ty in 0..2u32 {
-		let (v, digits, colour) = value.map_or((0.0, 1, 0), |v| (v[ty as usize], 4, super::POINT_COLOUR));
+		let (v, digits, colour) = value.map_or((0.0, 1, 0), |v| (v[ty as usize], digits, super::POINT_COLOUR));
 		body += &format!(
 			"<{p}:number><{p}:id>{id}</{p}:id><{p}:par>{of} {axes} </{p}:par><{p}:coord_p><{p}:ty>{ty}</{p}:ty></{p}:coord_p>\
 			<{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>{digits}</{p}:apre><{p}:aloc>0</{p}:aloc>\
@@ -418,7 +419,7 @@ pub(super) fn coordinates_xml(
 		);
 	}
 	let text = value.map_or("(, )".to_owned(), |[x, y]| {
-		format!("({}, {})", float(x, 4), float(y, 4))
+		format!("({}, {})", float(x, page.digits), float(y, page.digits))
 	});
 	let corner = shown.map_or(Pt::new(0.0, 0.0), |q| page.inside(q + d, &text));
 	// A page in graph units keeps the text's place in them too.

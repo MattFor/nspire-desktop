@@ -38,7 +38,7 @@ pub(crate) use automatic::apply;
 pub(crate) use conditions::follow_conditions;
 pub use conditions::{CONDITION_COLOURS, Conditions, Met};
 use nspire_geo::{Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
-use nspire_math::format::AngleMode;
+use nspire_math::format::{AngleMode, DisplayDigits};
 
 /// A Geometry page's figure.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,8 +56,8 @@ pub struct Geometry {
 	pub analytic: bool,
 	/// The construction in file order, the analytic window's objects included.
 	pub objects: Vec<FigObject>,
-	/// Settings ▸ Display Digits for new measurements: significant digits (Float 4 unless the document says).
-	pub digits: u8,
+	/// Settings ▸ Display Digits of measurements: Float n or Fix n (Float 4 unless the document says).
+	pub digits: DisplayDigits,
 	/// Settings ▸ Geometry Angle: 1 radian, 2 degree (unless the document says), 3 gradian.
 	pub angle: u8,
 	/// View ▸ Graphing shows the page (`mode` 1): lengths and new points are in graph units.
@@ -78,7 +78,7 @@ impl Default for Geometry {
 			scale_bar: false,
 			analytic: false,
 			objects: Vec::new(),
-			digits: 4,
+			digits: FLOAT_4,
 			angle: 2,
 			graphing: false,
 			frame: Page::new(None, None),
@@ -90,8 +90,8 @@ impl Default for Geometry {
 /// The document's settings a figure follows.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Settings {
-	/// Graphs & Geometry Settings ▸ Display Digits as significant digits.
-	digits: u8,
+	/// Graphs & Geometry Settings ▸ Display Digits.
+	digits: DisplayDigits,
 	/// Graphs & Geometry Settings ▸ Geometry Angle: 1 radian, 2 degree, 3 gradian.
 	angle: u8,
 	/// Graphs & Geometry Settings ▸ Graphing Angle, for functions' graphs and the angles measured on a Graphs page.
@@ -102,20 +102,22 @@ pub(crate) struct Settings {
 	whole: bool,
 }
 
-/// The document's Graphs & Geometry Settings that measurements follow: Display Digits as significant digits (Float n
-/// is `gg_ddig` n + 1, run 8; Auto, 0, takes the document's) and Geometry Angle (`gg_geomang` 1 radian, 2 degree,
-/// 3 gradian; Auto, 0, takes the document's Angle). `ddig` and `geomang` stand in for the stored values.
-/// Measurements hold significant digits only, so Fix n gives 4 of them.
-pub fn measurement_settings(doc: &crate::Document, ddig: Option<u8>, geomang: Option<u8>) -> (u8, u8) {
+const FLOAT_4: DisplayDigits = DisplayDigits::FloatN(4);
+
+/// The document's Graphs & Geometry Settings that measurements follow: Display Digits (Float n is `gg_ddig` n + 1,
+/// run 8, and Fix n is n + 14, run 22; Auto, 0, takes the document's) and Geometry Angle (`gg_geomang` 1 radian,
+/// 2 degree, 3 gradian; Auto, 0, takes the document's Angle). `ddig` and `geomang` stand in for the stored values.
+pub fn measurement_settings(doc: &crate::Document, ddig: Option<u8>, geomang: Option<u8>) -> (DisplayDigits, u8) {
 	let n = |k: &str| doc.setting(k).and_then(|v| v.trim().parse::<u8>().ok());
 	let digits = match ddig.or_else(|| n("gg_ddig")) {
 		Some(0) => n("ddig"),
 		d => d,
 	};
 	let digits = match digits {
-		Some(1) => 12,
-		Some(d @ 2..=13) => d - 1,
-		_ => 4,
+		Some(1) => DisplayDigits::FloatN(12),
+		Some(d @ 2..=13) => DisplayDigits::FloatN(d - 1),
+		Some(d @ 14..=26) => DisplayDigits::Fix(d - 14),
+		_ => FLOAT_4,
 	};
 	let unit = |a: Option<u8>| a.filter(|a| (1..=3).contains(a));
 	let angle = unit(geomang.or_else(|| n("gg_geomang"))).or_else(|| unit(n("angf")));
@@ -173,7 +175,7 @@ pub struct FigObject {
 	pub style: u8,
 	/// A measurement's value (`num`).
 	pub value: Option<f64>,
-	/// A number's significant digits (`apre`, 1 to 12).
+	/// A number's digits (`apre`, 0 to 12), significant ones or decimals as [`Geometry::digits`] is.
 	pub precision: Option<u8>,
 }
 
@@ -215,7 +217,27 @@ pub(crate) fn number(s: &str) -> Option<f64> {
 impl Geometry {
 	/// A coordinate as the page shows it.
 	pub fn coordinate(v: f64) -> String {
-		float(v, 4)
+		float(v, FLOAT_4)
+	}
+
+	/// The digits number `o` shows: under Fix n all have n decimals, as TI writes them when it opens the file (run
+	/// 22); under Float n each has its own.
+	fn digits_of(&self, o: &FigObject) -> DisplayDigits {
+		match self.digits {
+			DisplayDigits::Fix(_) => self.digits,
+			_ => DisplayDigits::FloatN(o.precision.unwrap_or(4)),
+		}
+	}
+
+	/// Whether `shown` is what `text` writes with the digits of number `o`; a file can hold them as significant digits
+	/// or as decimals.
+	fn is_live(o: &FigObject, shown: Option<&&str>, text: impl Fn(f64, DisplayDigits) -> String) -> bool {
+		let own = o.precision.unwrap_or(4);
+		o.value.zip(shown).is_some_and(|(v, shown)| {
+			[DisplayDigits::FloatN(own), DisplayDigits::Fix(own)]
+				.into_iter()
+				.any(|d| text(v, d) == **shown)
+		})
 	}
 
 	/// The figure of a Graphs & Geometry pane, whichever view it shows.
@@ -288,7 +310,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		scale_bar,
 		analytic: f("mode") == Some(0.0),
 		objects,
-		digits: 4,
+		digits: FLOAT_4,
 		angle: 2,
 		graphing,
 		frame,
@@ -331,7 +353,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 		value: num("num"),
 		precision: text("apre")
 			.and_then(|t| t.trim().parse().ok())
-			.filter(|d| (1..=12).contains(d)),
+			.filter(|d| (0..=12).contains(d)),
 	}
 }
 
@@ -690,9 +712,9 @@ impl Measurement {
 		v.is_finite().then_some(v)
 	}
 
-	/// The text TI shows: `digits` significant digits (`apre`) and the unit; an angle in Geometry Angle `angle`'s
-	/// unit (run 8: `50 grad`).
-	fn text(self, v: f64, unit: &str, digits: u8, angle: u8) -> String {
+	/// The text TI shows: the value with `digits` and the unit; an angle in Geometry Angle `angle`'s unit (run 8:
+	/// `50 grad`).
+	fn text(self, v: f64, unit: &str, digits: DisplayDigits, angle: u8) -> String {
 		let s = float(v, digits);
 		match (self, angle) {
 			(Measurement::Length, _) => format!("{s} {unit}"),
@@ -780,11 +802,25 @@ impl Measurement {
 	}
 }
 
-/// A value as TI shows a measurement: `digits` significant digits (`apre`, Float 4 by default), TI's minus sign.
-fn float(v: f64, digits: u8) -> String {
+/// The number of digits as a number object holds it (`apre`).
+fn stored_digits(digits: DisplayDigits) -> u8 {
+	match digits {
+		DisplayDigits::Float => 12,
+		DisplayDigits::FloatN(d) | DisplayDigits::Fix(d) => d,
+	}
+}
+
+/// A value as TI shows a measurement: Float n without the zeros at its end, Fix n with them (run 22), TI's minus sign.
+fn float(v: f64, digits: DisplayDigits) -> String {
 	let mag = if v == 0.0 { 0 } else { v.abs().log10().floor() as i32 };
-	let raw = format!("{:.*}", (i32::from(digits.clamp(1, 12)) - 1 - mag).max(0) as usize, v);
-	let trimmed = if raw.contains('.') {
+	let n = i32::from(stored_digits(digits).min(12));
+	let fixed = matches!(digits, DisplayDigits::Fix(_));
+	let decimals = if fixed { n } else { (n.max(1) - 1 - mag).max(0) };
+	let raw = format!("{v:.*}", decimals as usize);
+	if fixed && v.is_sign_negative() && raw.bytes().all(|b| matches!(b, b'-' | b'0' | b'.')) {
+		return raw[1..].to_owned();
+	}
+	let trimmed = if raw.contains('.') && !fixed {
 		raw.trim_end_matches('0').trim_end_matches('.')
 	} else {
 		raw.as_str()
@@ -939,7 +975,7 @@ fn calculate_finds_the_variables_in_order() {
 	] {
 		assert_eq!(calculate(refused, &[]), None, "{refused}");
 	}
-	assert_eq!(float(19.320754716981, 4), "19.32");
+	assert_eq!(float(19.320754716981, FLOAT_4), "19.32");
 	// The work limit lets a page evaluate WORK / 1000 results: each of the longest must stay quick.
 	let long = format!("{}a", "sin(a)^2.5+".repeat(90));
 	let start = nspire_test::CpuInstant::now();
@@ -1015,7 +1051,7 @@ impl Geometry {
 				else {
 					continue;
 				};
-				if o.value.map(|v| float(v, o.precision.unwrap_or(4))).as_deref() != shown.get(&o.id).copied() {
+				if !Self::is_live(o, shown.get(&o.id), float) {
 					continue;
 				}
 				// A parse and an evaluation each: at most a few thousand results stay live.
@@ -1033,7 +1069,7 @@ impl Geometry {
 				if let Some((names, Some(value))) = values.and_then(|v| calculate(expr, &v))
 					&& names.len() == vars.len()
 				{
-					let text = float(value, o.precision.unwrap_or(4));
+					let text = float(value, self.digits_of(o));
 					out.insert(
 						o.id,
 						Measured {
@@ -1054,8 +1090,7 @@ impl Geometry {
 			if classes.and_then(|c| kind.ctor(&c)) != Some(o.constructor.as_str()) {
 				continue;
 			}
-			let digits = o.precision.unwrap_or(4);
-			if o.value.map(|v| kind.text(v, &self.unit, digits, self.angle)).as_deref() != shown.get(&o.id).copied() {
+			if !Self::is_live(o, shown.get(&o.id), |v, d| kind.text(v, &self.unit, d, self.angle)) {
 				continue;
 			}
 			let Some(parents) = o
@@ -1079,7 +1114,7 @@ impl Geometry {
 					Measured {
 						kind: Some(kind),
 						value,
-						text: kind.text(value, &self.unit, digits, self.angle),
+						text: kind.text(value, &self.unit, self.digits_of(o), self.angle),
 						parents: o.parents.clone(),
 						ellipse,
 					},
@@ -1687,12 +1722,12 @@ pub enum GeometryEdit {
 		/// 0 to 2.
 		style: u8,
 	},
-	/// Settings: Display Digits and Geometry Angle become `digits` (1 to 12) and `angle` (1 radian, 2 degree,
-	/// 3 gradian) for every measurement and Calculate result on the page, as TI changes them (run 8). Apply it
+	/// Settings: Display Digits and Geometry Angle become `digits` and `angle` (1 radian, 2 degree, 3 gradian) for
+	/// every measurement and Calculate result on the page, as TI changes them (run 8). Apply it
 	/// before the document's `gg_ddig` and `gg_geomang` change: the values are converted from the old unit.
 	Settings {
-		/// Significant digits.
-		digits: u8,
+		/// Float n with n from 1 to 12, or Fix n with n up to 12.
+		digits: DisplayDigits,
 		/// Angle unit.
 		angle: u8,
 	},
@@ -1945,15 +1980,24 @@ fn measurement_texts_have_four_significant_digits() {
 		(Measurement::Slope, -0.000_012_344, "\u{2212}0.00001234"),
 		(Measurement::Slope, 12345.6, "12346"),
 	] {
-		assert_eq!(kind.text(v, "cm", 4, 2), text, "{v}");
+		assert_eq!(kind.text(v, "cm", FLOAT_4, 2), text, "{v}");
 	}
 	// Run 8: Float 6 and Float 2, an angle in gradians.
-	assert_eq!(Measurement::Length.text(9.6603773584906, "cm", 6, 2), "9.66038 cm");
-	assert_eq!(Measurement::Length.text(9.6603773584906, "cm", 2, 2), "9.7 cm");
+	let (float, fix) = (DisplayDigits::FloatN, DisplayDigits::Fix);
 	assert_eq!(
-		Measurement::Angle.text(Measurement::Angle.in_unit(45.0, 3), "cm", 6, 3),
+		Measurement::Length.text(9.6603773584906, "cm", float(6), 2),
+		"9.66038 cm"
+	);
+	assert_eq!(Measurement::Length.text(9.6603773584906, "cm", float(2), 2), "9.7 cm");
+	assert_eq!(
+		Measurement::Angle.text(Measurement::Angle.in_unit(45.0, 3), "cm", float(6), 3),
 		"50 grad"
 	);
+	// Run 22: Fix 2 and Fix 3 keep the zeros.
+	assert_eq!(Measurement::Length.text(2.0, "cm", fix(2), 2), "2.00 cm");
+	assert_eq!(Measurement::Length.text(2.0, "cm", fix(3), 2), "2.000 cm");
+	assert_eq!(Measurement::Slope.text(-0.001, "cm", fix(2), 2), "0.00");
+	assert_eq!(Measurement::Slope.text(-1.26, "cm", fix(0), 2), "\u{2212}1");
 }
 
 /// The width TI gives a measurement's text, from the widths of 40 texts it stored; it measures its own font when it
@@ -2713,7 +2757,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
 				<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
 				par = par_xml(&p, &of),
-				d = page.digits,
+				d = stored_digits(page.digits),
 				v = n(value),
 				id = next + 1,
 				dx = n(d.x),
@@ -3032,7 +3076,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				vars = xml::escape(&names.iter().map(|n| format!("{n} ")).collect::<String>()),
 				types = each("0 "),
 				iobj = each("1 "),
-				d = page.digits,
+				d = stored_digits(page.digits),
 				v = n(value),
 				chrs = xml::escape(&format!("1 1 1 0 0 1 {shown}\n")),
 				x = n(at.x),
@@ -3044,8 +3088,11 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::Settings { digits, angle } => {
-			if !(1..=12).contains(&digits) || !(1..=3).contains(&angle) {
-				return Err(invalid("Display Digits is 1 to 12, Geometry Angle 1 to 3"));
+			let least = u8::from(!matches!(digits, DisplayDigits::Fix(_)));
+			if !(least..=12).contains(&stored_digits(digits)) || !(1..=3).contains(&angle) {
+				return Err(invalid(
+					"Display Digits is Float 1 to 12 or Fix 0 to 12, Geometry Angle 1 to 3",
+				));
 			}
 			// Angles on a Graphs page do not follow Geometry Angle.
 			let angle = if page.graphing { page.angle } else { angle };
@@ -3053,6 +3100,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let live = page.measured(&shapes, &ti);
 			let mut after = page.clone();
 			after.angle = angle;
+			after.digits = digits;
 			let texts: HashMap<u32, u32> = page
 				.objects
 				.iter()
@@ -3069,9 +3117,12 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				let v = kind.map_or(v, |k| k.in_unit(v / k.in_unit(1.0, page.angle), angle));
 				o.value = Some(v);
 				if new_digits {
-					o.precision = Some(digits);
+					o.precision = Some(stored_digits(digits));
 				}
-				let d = o.precision.unwrap_or(4);
+				let d = match digits {
+					DisplayDigits::Fix(_) => digits,
+					_ => DisplayDigits::FloatN(o.precision.unwrap_or(4)),
+				};
 				let text = kind.map_or_else(|| float(v, d), |k| k.text(v, &page.unit, d, angle));
 				if let Some(&t) = texts.get(&o.id) {
 					new_texts.insert(t, text);
@@ -3085,7 +3136,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let objs = objs_mut(w, ns)?;
 			for id in live.keys().filter(|_| new_digits) {
 				if let Some(e) = object_mut(objs, ns, *id) {
-					set_text(e, ns, "apre", &digits.to_string());
+					set_text(e, ns, "apre", &stored_digits(digits).to_string());
 				}
 			}
 			write_positions(objs, ns, &after, &fig, &ti);
@@ -3324,7 +3375,8 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 			set_number(e, ns, "num", c.unwrap_or(0.0));
 			// A crossing's number that is not used has one digit and no colour.
 			if c.is_some() != (o.precision != Some(1)) {
-				set_text(e, ns, "apre", if c.is_some() { "4" } else { "1" });
+				let digits = if c.is_some() { stored_digits(page.digits) } else { 1 };
+				set_text(e, ns, "apre", &digits.to_string());
 				let colour = if c.is_some() { POINT_COLOUR } else { 0 };
 				set_text(e, ns, "acol", &colour.to_string());
 			}
@@ -3419,7 +3471,7 @@ fn ids_at_the_top_of_their_range_refuse_new_objects() {
 	append(objs_mut(page, &ns).expect("objects"), &ns, &point).expect("appends");
 	let add = GeometryEdit::AddPoint { at: [0.0, 0.0] };
 	let settings = Settings {
-		digits: 4,
+		digits: FLOAT_4,
 		angle: 2,
 		mode: AngleMode::Radian,
 		name: false,
