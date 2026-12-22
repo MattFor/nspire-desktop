@@ -3589,7 +3589,8 @@ impl Window {
 				.show(&format!("{} Install it with:", setup::NO_GIAC), Some(cmd)),
 			None => self.notice.show(
 				&format!(
-					"{} Install the program giac from the packages of your distribution.",
+					"{} Install the program giac from the packages of your distribution, or build it when there is \
+					 no package.",
 					setup::NO_GIAC
 				),
 				None,
