@@ -56,11 +56,15 @@ pub struct ProgramIo {
 }
 
 impl ProgramIo {
-	/// A run on `cas` whose dialogs go to `dialogs`; its Break flag and keys start clear. Without a `screen` the
-	/// drawing commands are refused.
-	pub fn new(dialogs: async_channel::Sender<Dialog>, cas: &CasWorker, screen: Option<Arc<DrawScreen>>) -> ProgramIo {
-		let (stop, keys) = (cas.stop_flag(), cas.keys());
-		stop.store(false, Ordering::Relaxed);
+	/// A run on `cas` that ends once `stop` is set, with its dialogs in `dialogs`; its keys start clear. Without a
+	/// `screen` the drawing commands are refused.
+	pub fn new(
+		dialogs: async_channel::Sender<Dialog>,
+		cas: &CasWorker,
+		stop: Arc<AtomicBool>,
+		screen: Option<Arc<DrawScreen>>,
+	) -> ProgramIo {
+		let keys = cas.keys();
 		keys.asked.store(false, Ordering::Relaxed);
 		if let Ok(mut q) = keys.queue.lock() {
 			q.clear();
@@ -96,11 +100,11 @@ fn key_name(key: gdk::Key) -> Option<String> {
 /// A key in the Calculator while an entry runs: F12 is TI's Break on a computer, and Esc too until a program asks
 /// for a key. Once it has, keys with a TI name go to `getKey()` and the others do nothing (an arrow would move the
 /// focus away). `Proceed` leaves the rest to the Calculator: typing before that, shortcuts.
-pub fn key(cas: &CasWorker, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
-	let keys = cas.keys();
+pub fn key(run: &super::calc::Run, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+	let keys = run.engine().keys();
 	let asked = keys.asked.load(Ordering::Relaxed);
 	if key == gdk::Key::F12 || key == gdk::Key::Escape && !asked {
-		cas.interrupt();
+		run.stop();
 		return glib::Propagation::Stop;
 	}
 	if !asked || state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {

@@ -2901,6 +2901,12 @@ at the 256th active call of one function, by TI's code, which counts them for ea
 way. A stack budget of its own gives the same error for calls inside very tall expressions.
 A run keeps all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 1000.
 
+**Long entries (app).** An entry that runs longer than 0.4 s shows `Calculating…` and a `Break` button above the
+entry line. Its time limit is a day. What is typed meanwhile stays, and Enter does nothing until the result is there.
+The entry goes on when its page is left, and its Calculator gets the result. The other pages of the problem wait for
+it; F12 is Break there too. The entry stops when the Calculator is deleted or the document closes. Math boxes and
+spreadsheets still stop after 30 s with `Error: Break`.
+
 **Keys while a program runs (app).** F12 is Break, and Esc too until the program calls `getKey()`; after that Esc
 is its `"esc"`. `getKey()` gets TI's desktop names from the reference guide: `"esc"`, `"tab"`, `"down"`,
 `"enter"`, and a character as itself; other keys give nothing.

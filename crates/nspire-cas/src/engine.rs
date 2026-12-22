@@ -113,9 +113,9 @@ impl GiacCas {
 	}
 
 	/// Change the per-evaluation time limit (after it the engine is restarted and the entry fails with
-	/// [`CasError::Timeout`]).
-	pub fn set_timeout(&mut self, timeout: Duration) {
-		self.timeout = timeout;
+	/// [`CasError::Timeout`]). Gives the limit it replaces.
+	pub fn set_timeout(&mut self, timeout: Duration) -> Duration {
+		std::mem::replace(&mut self.timeout, timeout)
 	}
 
 	/// Replace `Ans` before an evaluation: TI keeps one per Calculator, and several share a problem's engine.

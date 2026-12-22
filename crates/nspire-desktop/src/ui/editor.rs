@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{App, AppKind, NewApp};
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip};
 
@@ -177,6 +177,8 @@ pub struct TabInner {
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,
+	/// The Calculator entries that run.
+	pub(super) runs: RefCell<Vec<calc::Run>>,
 	/// Set once a variable changed: math box results stored before may be out of date.
 	pub vars_changed: Cell<bool>,
 	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
@@ -305,6 +307,7 @@ impl DocTab {
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
+			runs: RefCell::default(),
 			vars_changed: Cell::new(false),
 			entry_lines: RefCell::default(),
 			program_back: RefCell::default(),
@@ -365,6 +368,21 @@ impl DocTab {
 			}
 		});
 		t.root.add_controller(click);
+		// Every page of the problem waits for an entry that runs, so Break works from each.
+		let keys = super::keypad::controller();
+		let weak = t.downgrade();
+		keys.connect_key_pressed(move |_, key, _, _| {
+			let runs = weak
+				.upgrade()
+				.filter(|_| key == gdk::Key::F12)
+				.map(|t| t.runs.borrow().clone());
+			let Some(runs) = runs.filter(|r| !r.is_empty()) else {
+				return glib::Propagation::Proceed;
+			};
+			runs.iter().for_each(calc::Run::stop);
+			glib::Propagation::Stop
+		});
+		t.root.add_controller(keys);
 		t.render();
 		t
 	}
@@ -870,6 +888,7 @@ impl DocTab {
 			// Pane ids may now name other panes.
 			if matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_)) {
 				self.entry_lines.borrow_mut().clear();
+				self.runs.borrow_mut().iter_mut().for_each(|r| r.follow(self));
 			}
 			match c {
 				Change::Problems => {
@@ -1673,6 +1692,18 @@ impl DocTab {
 		views.collect()
 	}
 
+	/// Stop every calculation of this document, which closes.
+	pub(super) fn end_engines(&self) {
+		let engines = self.cas.take();
+		// An entry can run on an engine that a change replaced.
+		let runs = self.runs.take();
+		runs.iter().for_each(calc::Run::stop);
+		engines
+			.values()
+			.chain(runs.iter().map(calc::Run::engine))
+			.for_each(CasWorker::end);
+	}
+
 	/// The views of the current page that show Notes math boxes re-evaluate them, Graphs redraw (variables
 	/// changed).
 	pub fn refresh_math(&self) {
@@ -1820,6 +1851,14 @@ impl DocTab {
 			Some(View::Calc(v)) => Some(v.clone()),
 			_ => None,
 		}
+	}
+
+	/// The Calculator view that shows `pane` now.
+	pub(super) fn calc_at(&self, pane: PaneId) -> Option<calc::CalcView> {
+		self.views.borrow().iter().find_map(|v| match v {
+			View::Calc(v) if v.pane() == pane => Some(v.clone()),
+			_ => None,
+		})
 	}
 
 	/// The Notes view of the active pane.

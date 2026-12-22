@@ -1,12 +1,17 @@
 //! GUI cases for the Calculator page.
 
+use std::sync::mpsc;
+use std::time::Duration;
+
 use gtk::prelude::*;
-use nspire_doc::{NewApp, PageId};
+use nspire_doc::{Edit, NewApp, PageId};
 
 use super::{Ctx, DocTab, Test, calc_keys, calc_type, check, find_button, find_named, focus_main};
 
 pub const TESTS: &[(&str, Test)] = &[
 	("calculator_wide_items", calculator_wide_items),
+	("calculator_long_entry", calculator_long_entry),
+	("calculator_left_entry", calculator_left_entry),
 	("keypad_screens", keypad_screens),
 ];
 
@@ -266,6 +271,194 @@ fn keypad_screens(c: &Ctx) -> Result<(), String> {
 		h.close();
 	}
 	drop((v, s));
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// An entry that runs long says so and can be stopped; what is typed meanwhile stays, and closing the document ends it.
+fn calculator_long_entry(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let before = giacs();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	let stop = find_button(v.root.upcast_ref(), "Break").ok_or("no Break")?;
+	let cas = t.cas(0);
+	let (gate, held) = mpsc::channel::<()>();
+	let engine = cas.clone();
+	gtk::glib::spawn_future_local(async move {
+		engine
+			.call(move |_| {
+				let _ = held.recv_timeout(Duration::from_secs(20));
+			})
+			.await;
+	});
+	v.entry.set_text("123+4");
+	v.entry.emit_activate();
+	check(!stop.is_mapped(), || "a short entry shows Break".into())?;
+	c.wait("Break", || stop.is_mapped())?;
+	c.h.shot("calculator-long-entry.png")?;
+	v.entry.set_text("12+30");
+	v.entry.emit_activate();
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the result", || v.rows() == [("123+4".to_owned(), "127".to_owned())])?;
+	check(!stop.is_mapped() && v.entry.text() == "12+30", || v.entry.text())?;
+	v.entry.emit_activate();
+	c.wait("the next entry", || v.rows().len() == 2 && v.entry.text().is_empty())?;
+	calc_type(c, "Define spin()=Prgm:Loop:EndLoop:EndPrgm", false)?;
+	let endless = || {
+		v.entry.set_text("spin()");
+		v.entry.emit_activate();
+		c.wait("Break again", || stop.is_mapped())
+	};
+	endless()?;
+	stop.emit_clicked();
+	c.wait("stopped", || v.rows().last().is_some_and(|r| r.1 == "Error: Break"))?;
+	c.h.answer("Error", "Cancel")?;
+	// Break ends Giac too: its process goes.
+	let long = || {
+		v.entry.set_text("factor(2^293-1)");
+		v.entry.emit_activate();
+		c.wait("Break for Giac", || stop.is_mapped() && giacs().len() > before.len())
+	};
+	long()?;
+	stop.emit_clicked();
+	c.wait("Giac stopped", || {
+		v.rows()
+			.last()
+			.is_some_and(|r| r.0.contains("293") && r.1 == "Error: Break")
+	})?;
+	check(giacs() == before, || {
+		format!("Giac runs on: {:?}, before {before:?}", giacs())
+	})?;
+	v.entry.set_text("");
+	long()?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	check(giacs() == before, || {
+		format!("Giac runs on: {:?}, before {before:?}", giacs())
+	})?;
+	let ended = std::rc::Rc::new(std::cell::Cell::new(false));
+	let done = ended.clone();
+	gtk::glib::spawn_future_local(async move {
+		cas.call(|_| ()).await;
+		done.set(true);
+	});
+	c.wait("the engine is free", || ended.get())
+}
+
+/// The Giac processes that this process started.
+fn giacs() -> Vec<String> {
+	let id = std::process::id().to_string();
+	let out = std::process::Command::new("pgrep").args(["-P", &id, "giac"]).output();
+	out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect())
+		.unwrap_or_default()
+}
+
+/// An entry goes on when its page is left. Its Calculator gets the result, also when pages moved meanwhile.
+fn calculator_left_entry(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	let page = |page| PageId { problem: 0, page };
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	// The engine is held while the pages change.
+	let run = |text: &str| {
+		let (gate, held) = mpsc::channel::<()>();
+		let engine = t.cas(0);
+		gtk::glib::spawn_future_local(async move {
+			engine
+				.call(move |_| {
+					let _ = held.recv_timeout(Duration::from_secs(20));
+				})
+				.await;
+		});
+		let v = t.calc_view().ok_or("no Calculator")?;
+		v.entry.set_text(text);
+		v.entry.emit_activate();
+		Ok::<_, String>(gate)
+	};
+	let rows = || t.calc_view().map(|v| v.rows()).unwrap_or_default();
+	let row = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+	// Left and shown again: it still runs there, and what is typed there stays.
+	let gate = run("123+4")?;
+	t.insert_app(NewApp::Calculator);
+	c.wait("the second page", || t.page() == page(1) && t.calc_view().is_some())?;
+	check(t.calc_view().is_some_and(|v| !v.busy()), || {
+		"the other page runs".into()
+	})?;
+	t.go_to(page(0));
+	let v = t.calc_view().ok_or("no Calculator")?;
+	let stop = find_button(v.root.upcast_ref(), "Break").ok_or("no Break")?;
+	c.wait("Break on the page shown again", || v.busy() && stop.is_mapped())?;
+	v.entry.set_text("12+");
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the result", || rows() == [row("123+4", "127")])?;
+	check(!stop.is_mapped() && !v.busy() && v.entry.text() == "12+", || {
+		v.entry.text()
+	})?;
+	v.entry.set_text("");
+	// The page before it goes: the result follows the Calculator.
+	t.go_to(page(1));
+	let gate = run("20+3")?;
+	t.apply(Edit::DeletePage { page: page(0) });
+	c.wait("one page", || {
+		t.page() == page(0) && t.calc_view().is_some_and(|v| v.busy())
+	})?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the result after the move", || rows() == [row("20+3", "23")])?;
+	check(t.calc_view().is_some_and(|v| v.entry.text().is_empty()), || {
+		"the entry line keeps the entry".into()
+	})?;
+	// Not on the page shown: the result waits there.
+	let gate = run("30+3")?;
+	t.insert_app(NewApp::Calculator);
+	c.wait("a new page", || t.page() == page(1))?;
+	gate.send(()).map_err(|e| e.to_string())?;
+
+	c.wait("the engine is done", || t.settled())?;
+	c.h.pump(100);
+	check(rows().is_empty(), || format!("on the wrong page: {:?}", rows()))?;
+	t.go_to(page(0));
+	check(rows() == [row("20+3", "23"), row("30+3", "33")], || {
+		format!("{:?}", rows())
+	})?;
+	// Break before the engine is free: the entry does not start.
+	let gate = run("factor(2^293-1)")?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	let stop = find_button(v.root.upcast_ref(), "Break").ok_or("no Break")?;
+	c.wait("Break for the waiting entry", || stop.is_mapped())?;
+	stop.emit_clicked();
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("it did not start", || {
+		v.rows()
+			.last()
+			.is_some_and(|r| r.0.contains("293") && r.1 == "Error: Break")
+	})?;
+	// F12 on another page is Break too.
+	let gate = run("factor(2^293-1)")?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	t.go_to(page(1));
+	focus_main(c)?;
+	t.focus_page();
+	c.h.pump(100);
+	check(!t.settled(), || "nothing runs".into())?;
+	c.h.xdotool(&["key", "F12"])?;
+	c.wait("Break from the other page", || t.settled())?;
+	t.go_to(page(0));
+	c.wait("its result", || rows().len() == 4 && rows()[3].1 == "Error: Break")?;
+	// Its Calculator goes: the entry stops.
+	let gate = run("factor(2^293-1)")?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	t.apply(Edit::DeletePage { page: page(0) });
+	c.wait("stopped", || t.settled())?;
+	c.h.pump(100);
+	check(rows().is_empty(), || format!("in another Calculator: {:?}", rows()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

@@ -2335,6 +2335,8 @@ impl Window {
 			if w.closing.get() || !w.unsaved() {
 				// Widgets emit signals while they are torn down; the handlers check this.
 				w.closing.set(true);
+				let scratchpad = w.scratchpad.borrow().clone();
+				w.tabs().iter().chain(&scratchpad).for_each(DocTab::end_engines);
 				w.save_layout();
 				w.captures.window().destroy();
 				return glib::Propagation::Proceed;
@@ -3702,6 +3704,10 @@ impl Window {
 	pub async fn close_tab(&self, tab: &DocTab) -> bool {
 		if !ops::confirm_close(self, tab, true).await {
 			return false;
+		}
+		// The Scratchpad goes on without its tab.
+		if !self.is_scratchpad(tab) {
+			tab.end_engines();
 		}
 		self.release_focus(tab.root.upcast_ref());
 		self.tiles.remove(self, tab);

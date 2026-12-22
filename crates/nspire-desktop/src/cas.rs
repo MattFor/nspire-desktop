@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use nspire_cas::{BreakHandle, Cas, Definition, GiacCas};
 
@@ -15,10 +16,8 @@ type Job = Box<dyn FnOnce(&mut GiacCas) + Send>;
 pub struct CasWorker {
 	jobs: mpsc::Sender<Job>,
 	brk: BreakHandle,
-	/// Break for a running TI-Basic program, checked between its statements.
-	stop: Arc<AtomicBool>,
 	keys: Arc<Keys>,
-	/// Set when a job panicked and the thread ended.
+	/// Set when a job panicked or the document closed: the thread ends.
 	dead: Arc<AtomicBool>,
 	open: Arc<OpenJobs>,
 }
@@ -56,6 +55,9 @@ impl CasWorker {
 					let _ = cas.define(&name, def, &settings);
 				}
 				while let Ok(job) = rx.recv() {
+					if ended.load(Ordering::Relaxed) {
+						break;
+					}
 					// The engine's state after a panic is unknown: end it, and the next call starts a fresh one.
 					if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut cas))).is_err() {
 						ended.store(true, Ordering::Relaxed);
@@ -69,14 +71,13 @@ impl CasWorker {
 		CasWorker {
 			jobs,
 			brk,
-			stop: Arc::default(),
 			keys: Arc::default(),
 			dead,
 			open: Arc::default(),
 		}
 	}
 
-	/// Whether the engine still runs: false after a job panicked.
+	/// Whether the engine still runs: false after a job panicked and after [`CasWorker::end`].
 	pub fn alive(&self) -> bool {
 		!self.dead.load(Ordering::Relaxed)
 	}
@@ -100,13 +101,19 @@ impl CasWorker {
 
 	/// TI's Break: the running evaluation stops with `Error: Break`.
 	pub fn interrupt(&self) {
-		self.stop.store(true, Ordering::Relaxed);
 		self.brk.trigger();
 	}
 
-	/// The Break flag of TI-Basic runs on this engine.
-	pub fn stop_flag(&self) -> Arc<AtomicBool> {
-		self.stop.clone()
+	/// Stop what runs and drop what waits, because the document closes. Returns when that is done, or after a second:
+	/// a busy Giac would run on without the app.
+	pub fn end(&self) {
+		self.dead.store(true, Ordering::Relaxed);
+		let start = Instant::now();
+		while !self.idle() && start.elapsed() < Duration::from_secs(1) {
+			// Again each time: an evaluation that just starts clears the flag.
+			self.interrupt();
+			thread::sleep(Duration::from_millis(5));
+		}
 	}
 
 	/// The keys of TI-Basic runs on this engine.

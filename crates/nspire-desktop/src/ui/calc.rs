@@ -8,6 +8,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
@@ -21,8 +23,74 @@ use nspire_math::format::CalculationMode;
 use super::drawscreen::DrawScreen;
 use super::editor::{DocTab, WeakTab};
 use super::mathview::{MathEdit, MathView};
+use crate::cas::CasWorker;
 use crate::model::doc as model;
 use crate::model::{calcmenu, catalog, wizards};
+
+/// The longest time of one entry: as good as none, since Break ends it.
+const ENTRY_LIMIT: Duration = Duration::from_secs(24 * 3600);
+/// How long an entry runs before the page says so.
+const BUSY_DELAY: Duration = Duration::from_millis(400);
+
+/// An entry that runs. It goes on when its page is left, and the Calculator that shows then gets the result.
+#[derive(Clone)]
+pub struct Run {
+	/// The Calculator it belongs to; `None` once that is gone.
+	pane: Option<PaneId>,
+	/// The view it started in.
+	view: CalcView,
+	text: String,
+	engine: CasWorker,
+	stopped: Arc<AtomicBool>,
+}
+
+impl Run {
+	pub fn engine(&self) -> &CasWorker {
+		&self.engine
+	}
+
+	/// TI's Break. An entry that still waits for the engine does not start, and what it waits for stops too.
+	pub fn stop(&self) {
+		self.stopped.store(true, Ordering::Relaxed);
+		self.engine.interrupt();
+	}
+
+	/// Pages of `tab` moved: find the Calculator again by its history and its entry line. The entry stops when it is
+	/// gone.
+	pub fn follow(&mut self, tab: &DocTab) {
+		let Some(pane) = self.pane else { return };
+		let doc = tab.doc.borrow();
+		// Not whole entries: the document adds the modes to the one it stores.
+		let history = tab.calc_at(pane).as_ref().unwrap_or(&self.view).rows();
+		let same = |c: &Calculator| {
+			let rows = c.entries.iter().map(|e| (&e.input, &e.display));
+			rows.eq(history.iter().map(|(input, display)| (input, display)))
+		};
+		let mut found = None;
+		for problem in doc.problems() {
+			for page in problem.pages() {
+				for p in page.panes() {
+					if let Ok(App::Calculator(c)) = p.app()
+						&& same(&c)
+					{
+						found = found.max(Some((entry_line(&c) == self.text, p.id() == pane, p.id())));
+					}
+				}
+			}
+		}
+		self.pane = found.map(|(_, _, id)| id);
+		if found.is_none() {
+			self.stop();
+		}
+	}
+}
+
+/// The text of the entry line that the document has.
+fn entry_line(c: &Calculator) -> String {
+	c.entry_line_expr()
+		.map(|n| nspire_math::to_linear(&n).trim().to_owned())
+		.unwrap_or_default()
+}
 
 /// A Calculator pane. Clones share it.
 #[derive(Clone)]
@@ -43,7 +111,8 @@ pub struct Inner {
 	cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
 	tab: WeakTab,
 	pane: PaneId,
-	busy: Cell<bool>,
+	/// `Calculating…` and a Break button, over the entry line while an entry runs long.
+	running: gtk::Box,
 	/// The selected history item: 2n is entry n, 2n + 1 its result.
 	selected: Cell<Option<usize>>,
 	/// The entry line as the document has it.
@@ -560,10 +629,7 @@ impl CalcView {
 			.hscrollbar_policy(gtk::PolicyType::Never)
 			.overlay_scrolling(false)
 			.build();
-		let stored = calc
-			.entry_line_expr()
-			.map(|n| nspire_math::to_linear(&n).trim().to_owned())
-			.unwrap_or_default();
+		let stored = entry_line(calc);
 		let entry = MathEdit::new();
 		entry.set_text(&stored);
 		entry.set_editable(!tab.is_read_only());
@@ -571,7 +637,18 @@ impl CalcView {
 		entry.add_css_class("calc-entry");
 		entry.update_property(&[gtk::accessible::Property::Label("Entry line")]);
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		let running = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+		running.set_visible(false);
+		running.set_halign(gtk::Align::End);
+		running.append(&gtk::Label::new(Some("Calculating…")));
+		let stop = gtk::Button::builder()
+			.label("Break")
+			.tooltip_text("Stop the calculation (F12)")
+			.focus_on_click(false)
+			.build();
+		running.append(&stop);
 		root.append(&scroll);
+		root.append(&running);
 		root.append(&entry);
 		let vars = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
 		vars.set_position(gtk::PositionType::Top);
@@ -585,13 +662,20 @@ impl CalcView {
 			cells: RefCell::default(),
 			tab: tab.downgrade(),
 			pane,
-			busy: Cell::new(false),
+			running,
 			selected: Cell::new(None),
 			stored: RefCell::new(stored),
 			detached: Cell::new(false),
 		}));
 		v.list.set_factory(Some(&v.factory()));
 		v.scroll_to_end();
+		v.show_run();
+		let weak = Rc::downgrade(&v.0);
+		stop.connect_clicked(move |_| {
+			if let Some(run) = weak.upgrade().and_then(|v| CalcView(v).run()) {
+				run.stop();
+			}
+		});
 		let weak = Rc::downgrade(&v.0);
 		v.entry.connect_activate(move |e| {
 			if let Some(v) = weak.upgrade() {
@@ -615,9 +699,8 @@ impl CalcView {
 		use gdk::Key;
 		let selected = self.selected.get();
 		// A running entry gets Break, and a program that reads keys its getKey().
-		if self.busy.get()
-			&& let Some(t) = self.tab.upgrade()
-			&& super::program::key(&t.cas(self.pane.problem), key, state) == glib::Propagation::Stop
+		if let Some(run) = self.run()
+			&& super::program::key(&run, key, state) == glib::Propagation::Stop
 		{
 			return glib::Propagation::Stop;
 		}
@@ -667,9 +750,26 @@ impl CalcView {
 		self.cells().filter(|c| c.child().is_some()).count()
 	}
 
+	/// The Calculator it shows.
+	pub fn pane(&self) -> PaneId {
+		self.pane
+	}
+
+	/// The entry that runs.
+	fn run(&self) -> Option<Run> {
+		let tab = self.tab.upgrade()?;
+		let runs = tab.runs.borrow();
+		runs.iter().find(|r| r.pane == Some(self.pane)).cloned()
+	}
+
 	/// Whether an entry is being evaluated.
 	pub fn busy(&self) -> bool {
-		self.busy.get()
+		self.run().is_some()
+	}
+
+	/// Show or hide `Calculating…` and Break. A drawing screen over the page hides them too.
+	fn show_run(&self) {
+		self.running.set_visible(self.busy() && self.entry.is_visible());
 	}
 
 	/// The selected history item: 2n is the n-th entry, 2n + 1 its result.
@@ -1012,7 +1112,7 @@ impl CalcView {
 	/// Evaluate an entry (Enter; `approx` for Ctrl+Enter) and add it to the history.
 	pub fn evaluate(&self, text: &str, approx: bool) {
 		let text = text.trim().to_owned();
-		if text.is_empty() || self.busy.get() {
+		if text.is_empty() || self.busy() {
 			return;
 		}
 		let Some(tab) = self.tab.upgrade() else { return };
@@ -1028,12 +1128,25 @@ impl CalcView {
 			Ok(n) => n,
 			Err(e) => {
 				let entry = model::history_entry(&text, None, &Err(format!("Error: {}", e.message)));
-				self.commit(&tab, entry, &[], &[]);
+				self.commit(&tab, self.pane, &text, entry, &[], &[]);
 				return;
 			}
 		};
-		self.busy.set(true);
 		let cas = tab.cas(self.pane.problem);
+		let stopped = Arc::<AtomicBool>::default();
+		tab.runs.borrow_mut().push(Run {
+			pane: Some(self.pane),
+			view: self.clone(),
+			text: text.clone(),
+			engine: cas.clone(),
+			stopped: stopped.clone(),
+		});
+		let weak = Rc::downgrade(&self.0);
+		glib::timeout_add_local_once(BUSY_DELAY, move || {
+			if let Some(v) = weak.upgrade() {
+				CalcView(v).show_run();
+			}
+		});
 		let ans = self.answer(&tab);
 		let v = self.clone();
 		// Programs run on the engine's thread; their dialogs come back here.
@@ -1048,20 +1161,36 @@ impl CalcView {
 		}
 		// TI draws on the handheld and in the handheld view only.
 		let screen = (tab.preview() == PageSize::Handheld).then(Arc::<DrawScreen>::default);
-		let mut io = super::program::ProgramIo::new(dialogs, &cas, screen.clone());
+		let mut io = super::program::ProgramIo::new(dialogs, &cas, stopped.clone(), screen.clone());
 		glib::spawn_future_local(async move {
 			let n = node.clone();
 			let result = cas
 				.call(move |c| {
 					c.set_ans(ans);
 					let before = c.definitions();
+					// Break while it waited.
+					if stopped.load(Ordering::Relaxed) {
+						let r = Err(model::error_text(&nspire_cas::CasError::ti(180)));
+						return (r, None, before.clone(), before, io.lines);
+					}
+					let limit = c.set_timeout(ENTRY_LIMIT);
 					let r = nspire_basic::run_entry(c, &n, &settings, &mut io);
+					c.set_timeout(limit);
 					let at = r.as_ref().err().and_then(|e| e.program.clone().zip(e.line));
 					let r = r.map_err(|e| model::error_text(&e.error));
 					(r, at, before, c.definitions(), io.lines)
 				})
 				.await;
-			v.busy.set(false);
+			if let Some(s) = screen {
+				s.finish(result.as_ref().is_none_or(|r| r.0.is_err()));
+			}
+			let Some(tab) = v.tab.upgrade() else { return };
+			let run = tab.runs.borrow().iter().position(|r| Rc::ptr_eq(&r.view.0, &v.0));
+			// The document closed, or its Calculator is gone.
+			let Some(pane) = run.and_then(|i| tab.runs.borrow_mut().remove(i).pane) else {
+				return;
+			};
+			let v = tab.calc_at(pane).unwrap_or(v);
 			let (r, at, before, after, lines) = result.unwrap_or_else(|| {
 				(
 					Err("Error: Internal error".to_owned()),
@@ -1071,17 +1200,13 @@ impl CalcView {
 					nspire_basic::Shown::default(),
 				)
 			});
-			if let Some(s) = screen {
-				s.finish(r.is_err());
-			}
-			let Some(tab) = v.tab.upgrade() else { return };
 			let mut entry = model::history_entry(&text, Some(&node), &r);
 			// What a program showed (Disp, Text), saved with the entry as TI does.
 			entry.left = lines.left();
 			entry.output = nspire_basic::output_tree(&lines.into_lines(), entry.left);
-			v.commit(&tab, entry, &before, &after);
+			v.commit(&tab, pane, &text, entry, &before, &after);
 			if let (Some((name, line)), Err(text)) = (at, r) {
-				super::progactions::failed(&tab, v.pane, &name, line, &text);
+				super::progactions::failed(&tab, pane, &name, line, &text);
 			}
 		});
 	}
@@ -1096,13 +1221,12 @@ impl CalcView {
 			&self.root,
 			screen,
 			move |key, state| {
-				let tab = keys.upgrade().and_then(|v| Some((v.tab.upgrade()?, v.pane.problem)));
-				tab.map_or(glib::Propagation::Proceed, |(t, problem)| {
-					super::program::key(&t.cas(problem), key, state)
-				})
+				let run = keys.upgrade().and_then(|v| CalcView(v).run());
+				run.map_or(glib::Propagation::Proceed, |r| super::program::key(&r, key, state))
 			},
 			move || {
 				if let Some(v) = back.upgrade().map(CalcView) {
+					v.show_run();
 					v.scroll_to_end();
 					v.entry.grab_focus();
 				}
@@ -1110,39 +1234,67 @@ impl CalcView {
 		);
 	}
 
+	/// Add `entry` to the history of `pane`. The entry line empties when it still holds `ran`, the text of the entry.
 	fn commit(
 		&self,
 		tab: &DocTab,
+		pane: PaneId,
+		ran: &str,
 		entry: HistoryEntry,
 		before: &[(String, nspire_cas::Definition)],
 		after: &[(String, nspire_cas::Definition)],
 	) {
+		// Focus stays where somebody went while a long entry ran.
+		let away = self.running.is_visible() && self.root.focus_child().is_none();
+		self.show_run();
 		let vars = tab
 			.doc
 			.borrow()
-			.problem(self.pane.problem)
+			.problem(pane.problem)
 			.map(|p| p.variables())
 			.unwrap_or_default();
 		let mut edits = vec![Edit::Calculator {
-			pane: self.pane,
+			pane,
 			edit: CalculatorEdit::Push(entry.clone()),
 		}];
+		let empties = self.entry.text().trim() == ran;
+		// What the document has: a view that was left does not know what a later one stored.
+		let line = if self.detached.get() {
+			let doc = tab.doc.borrow();
+			doc.pane(pane).and_then(|p| p.app()).map_or_else(
+				|_| String::new(),
+				|a| {
+					if let App::Calculator(c) = a {
+						entry_line(&c)
+					} else {
+						String::new()
+					}
+				},
+			)
+		} else {
+			self.stored.borrow().clone()
+		};
+		let stale = line == ran || empties && !line.is_empty() && !self.detached.get();
 		// The stored entry line empties in the same step, so Undo takes back both.
-		if !self.stored.borrow().is_empty() {
+		if stale {
 			edits.push(Edit::Calculator {
-				pane: self.pane,
+				pane,
 				edit: CalculatorEdit::SetEntryLine(None),
 			});
 		}
-		edits.extend(model::variable_edits(self.pane.problem, &vars, before, after));
-		if tab.transaction("Calculate", edits, Some(self.pane), true) {
+		edits.extend(model::variable_edits(pane.problem, &vars, before, after));
+		if tab.transaction("Calculate", edits, Some(pane), true) {
 			self.history.append(&glib::BoxedAnyObject::new(entry));
-			self.entry.set_text("");
-			self.stored.borrow_mut().clear();
+			if empties {
+				self.entry.set_text("");
+			}
+			if stale {
+				self.stored.borrow_mut().clear();
+			}
 			self.scroll_to_end();
 		}
 		// A drawing screen over the page keeps the keys.
-		if self.entry.is_visible() {
+		if self.entry.is_visible() && !away {
 			self.entry.grab_focus();
 		}
 	}
