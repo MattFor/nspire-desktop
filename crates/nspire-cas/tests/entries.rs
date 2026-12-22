@@ -687,6 +687,19 @@ fn roots_of_opposite_sides_stay_apart() {
 }
 
 #[test]
+fn minus_infinity_keeps_its_sign_as_a_decimal() {
+	auto(&[
+		("approx(−∞)", "−∞"),
+		("−∞*1.", "−∞"),
+		("−2.*∞", "−∞"),
+		("a:=−∞", "−∞"),
+		("approx({a,∞,1})", "{−∞,∞,1.}"),
+		("limit(1./x,x,0,−1)", "−∞"),
+		("approx(sinh⁻¹(2))", "1.44364"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
