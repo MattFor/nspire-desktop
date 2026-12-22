@@ -1181,6 +1181,8 @@ pub struct Scene {
 	pub bands: Vec<(f64, f64, f64, f64)>,
 	/// Grid lines at the ticks: `(x0, y0, x1, y1)`.
 	pub grid: Vec<(f64, f64, f64, f64)>,
+	/// The line at 0 of each axis that has it inside its range.
+	pub zeros: Vec<(f64, f64, f64, f64)>,
 	/// Axis lines and tick marks.
 	pub axes: Vec<(f64, f64, f64, f64)>,
 	/// Whiskers, joins and thin fitted lines.
@@ -1638,8 +1640,6 @@ pub fn layout(
 		let px = |z: f64| left + (z - lo) / (hi - lo) * (width - left);
 		let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
 		quantiles(&mut s, y, &|v, z| (px(z), py(v)));
-		let zero = px(0.0).round() + 0.5;
-		s.grid.push((zero, 0.0, zero, bottom));
 		s.fits.push((px(lo), py(mean + sd * lo), px(hi), py(mean + sd * hi)));
 		// TI's text box is 164 to 318 by 125 to 146.
 		let label = format!("y = {}\u{B7}x+{}", significant(sd), significant(mean)).replace("+\u{2212}", "\u{2212}");
@@ -1887,8 +1887,6 @@ pub fn layout(
 				return s;
 			};
 			quantiles(&mut s, x, &|v, z| (px(v), py(z)));
-			let zero = py(0.0).round() + 0.5;
-			s.grid.push((left, zero, width, zero));
 			s.fits
 				.push((px(lo), py((lo - mean) / sd), px(hi), py((hi - mean) / sd)));
 			// TI's label of the line, in its text box (TextLeft 189, TextTop 93 to TextBottom 139).
@@ -2100,8 +2098,12 @@ fn horizontal_axis(
 	scale: Option<HistogramScale>,
 ) {
 	s.axes.push((left, bottom + 0.5, width, bottom + 0.5));
+	let px = |t: f64| (left + (t - lo) / (hi - lo) * (width - left)).round() + 0.5;
+	if lo < 0.0 && hi > 0.0 {
+		s.zeros.push((px(0.0), 0.0, px(0.0), bottom));
+	}
 	for (t, text) in scale_marks([lo, hi], (width - left) / unit, true, scale) {
-		let x = (left + (t - lo) / (hi - lo) * (width - left)).round() + 0.5;
+		let x = px(t);
 		let long = !text.is_empty();
 		if long {
 			s.grid.push((x, 0.0, x, bottom));
@@ -2158,8 +2160,12 @@ fn vertical_axis(
 	scale: Option<HistogramScale>,
 ) {
 	s.axes.push((left - 0.5, top, left - 0.5, bottom));
+	let py = |t: f64| (bottom - (t - lo) / (hi - lo) * (bottom - top)).round() + 0.5;
+	if lo < 0.0 && hi > 0.0 {
+		s.zeros.push((left, py(0.0), width, py(0.0)));
+	}
 	for (t, text) in scale_marks([lo, hi], (bottom - top) / unit, false, scale) {
-		let y = (bottom - (t - lo) / (hi - lo) * (bottom - top)).round() + 0.5;
+		let y = py(t);
 		let long = !text.is_empty();
 		if long {
 			s.grid.push((left, y, width, y));
@@ -2812,6 +2818,39 @@ mod tests {
 		let one = spec(&cols, Some("a1"), None, PlotKind::Scatter).map(|s| s.kind);
 		let split = spec(&cols, Some("a1"), Some("c"), PlotKind::XyLine).map(|s| s.kind);
 		assert_eq!((one, split), (Some(PlotKind::Dot), Some(PlotKind::Dot)));
+	}
+
+	/// Each axis of numbers has a line at 0 inside its range; one that starts at 0, as the cases do, has none.
+	#[test]
+	fn zero_has_a_line() {
+		let cols = columns(&[
+			Variable::new("a1", VarKind::List, "{\u{2212}2,0,3}"),
+			Variable::new("b1", VarKind::List, "{1,2,3}"),
+		]);
+		let zeros = |x: &str, y: Option<&str>, kind: PlotKind| {
+			let page = DataStats {
+				x: Some(x.into()),
+				y: y.map(str::to_owned),
+				plots: vec![nspire_doc::apps::Plot {
+					plot_type: Some(kind.galileo()),
+					..Default::default()
+				}],
+				nominal: [false; 2],
+				split: None,
+				attributes: Vec::new(),
+				axes: Vec::new(),
+				images: Vec::new(),
+			};
+			let s = layout(&cols, Some(&page), &[], None, 318.0, 212.0);
+			s.zeros.iter().map(|l| (l.0 == l.2, l.1 == l.3)).collect::<Vec<_>>()
+		};
+		let (across, up) = ((false, true), (true, false));
+		assert_eq!(zeros("b1", Some("a1"), PlotKind::Scatter), [across]);
+		assert_eq!(zeros("a1", Some("a1"), PlotKind::Scatter), [up, across]);
+		assert_eq!(zeros("a1", None, PlotKind::Dot), [up]);
+		assert_eq!(zeros("a1", None, PlotKind::Histogram), [up]);
+		assert_eq!(zeros("b1", None, PlotKind::NormalProbability), [across]);
+		assert!(zeros("b1", None, PlotKind::Histogram).is_empty());
 	}
 
 	/// Lists of different lengths pair case by case; a void on either side leaves the case out.

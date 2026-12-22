@@ -1259,17 +1259,15 @@ impl DataStatsView {
 		}
 		let _ = cr.fill();
 		cr.set_line_width(1.0);
-		for &(x0, y0, x1, y1) in &s.scene.grid {
-			cr.move_to(x0, y0);
-			cr.line_to(x1, y1);
+		// On the grid the line at 0 becomes TI's #7D7D7D.
+		for (shade, lines) in [(0.12, &s.scene.grid), (0.45, &s.scene.zeros), (1.0, &s.scene.axes)] {
+			ink(shade);
+			for &(x0, y0, x1, y1) in lines {
+				cr.move_to(x0, y0);
+				cr.line_to(x1, y1);
+			}
+			let _ = cr.stroke();
 		}
-		let _ = cr.stroke();
-		ink(1.0);
-		for &(x0, y0, x1, y1) in &s.scene.axes {
-			cr.move_to(x0, y0);
-			cr.line_to(x1, y1);
-		}
-		let _ = cr.stroke();
 		let _ = cr.save();
 		if let Some([_, _, _, _, left, right, bottom]) = s.scene.frame {
 			cr.rectangle(left, 0.0, right - left, bottom);
