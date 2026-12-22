@@ -553,13 +553,14 @@ fn editor_python_choices(c: &Ctx) -> Result<(), String> {
 	c.wait("axes", || s.entry.text() == "plt.axes(\"axes\")")
 		.map_err(|e| format!("{e}: {:?}", s.entry.text()))?;
 	// A snippet in place of a selection, and in place of the field that one leaves selected.
-	for _ in 0..3 {
+	// Tab closes the list as Escape does.
+	for close in ["Escape", "Tab", "Escape"] {
 		s.entry.select_region(0, -1);
 		activate_with(c, "python-menu", "set_pen(\"\u{E05E}\",\"\u{E056}\")\r")?;
 		c.h.pump(400);
 		c.h.xdotool(&["key", "Down", "Return"])?;
 		c.h.pump(400);
-		c.h.xdotool(&["key", "Escape"])?;
+		c.h.xdotool(&["key", close])?;
 		c.h.pump(200);
 		c.h.xdotool(&["type", "x"])?;
 		c.wait("the second field typed over", || {

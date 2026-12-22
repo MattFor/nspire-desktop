@@ -1354,7 +1354,7 @@ fn a_copied_python_page_gets_a_program_of_its_own() {
 		other => panic!("{other:?}"),
 	};
 	let names = |doc: &Document| [0, 1, 2].map(|at| editor(doc, at).0);
-	assert_eq!(names(&doc), ["aa.py", "aa_1.py", "aa_2.py"]);
+	assert_eq!(names(&doc), ["aa.py", "aa1.py", "aa2.py"]);
 	// The copy is not the original: an edit changes one of them.
 	let pane = PaneId {
 		problem: 0,
@@ -1367,7 +1367,7 @@ fn a_copied_python_page_gets_a_program_of_its_own() {
 	})
 	.unwrap();
 	let back = reopen(&doc);
-	assert_eq!(names(&back), ["aa.py", "aa_1.py", "aa_2.py"]);
+	assert_eq!(names(&back), ["aa.py", "aa1.py", "aa2.py"]);
 	assert_eq!(
 		[0, 1, 2].map(|at| editor(&back, at).1.unwrap()),
 		["x=1\n", "x=2\n", "x=1\n"]
@@ -1375,7 +1375,7 @@ fn a_copied_python_page_gets_a_program_of_its_own() {
 	// One step back takes a copy and its file.
 	doc.undo().unwrap();
 	doc.undo().unwrap();
-	assert!(doc.file("aa_2.py").is_none() && doc.file("aa_1.py").is_some());
+	assert!(doc.file("aa2.py").is_none() && doc.file("aa1.py").is_some());
 	// The copies of two programs keep apart from each other too, each with its own source.
 	doc.apply(Edit::Python {
 		pane,
@@ -1409,7 +1409,7 @@ fn a_copied_python_page_gets_a_program_of_its_own() {
 		.into();
 	assert_eq!(
 		copies,
-		[("aa_2.py".into(), "x=1\n".into()), ("aa_1.py".into(), "x=2\n".into())]
+		[("aa2.py".into(), "x=1\n".into()), ("aa1.py".into(), "x=2\n".into())]
 	);
 	// A page that only names the program in its text brings none.
 	let mut notes = Document::new(NewApp::Notes);
@@ -1580,7 +1580,7 @@ fn copied_problems_paste_with_pages_variables_and_attachments() {
 	// Into the same document: the program's file name is taken, so the copy gets one of its own.
 	let before = doc.save().unwrap();
 	doc.apply(Edit::PasteProblem { at: 1, problem: clip }).unwrap();
-	assert_eq!(reopen(&doc).file("prog_1.py").unwrap().data, b"1\n");
+	assert_eq!(reopen(&doc).file("prog1.py").unwrap().data, b"1\n");
 	doc.undo().unwrap();
 	assert_eq!(doc.save().unwrap(), before);
 	// Without a program: the copy's application gets a fresh GUID.

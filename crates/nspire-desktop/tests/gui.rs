@@ -3067,6 +3067,13 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 	check(c.h.window("Error").is_none(), || {
 		"a valid program reported an error".into()
 	})?;
+	b.place_cursor(&b.start_iter());
+	check(header() == named, || format!("after the cursor moved: {:?}", header()))?;
+	b.place_cursor(&b.end_iter());
+	w.activate("python-check");
+	c.wait("saved again", || {
+		header().as_deref() == Some("tools.py saved successfully")
+	})?;
 	b.insert_at_cursor("\n");
 	check(header() == named, || format!("{:?}", header()))?;
 	w.activate("python-go-shell");

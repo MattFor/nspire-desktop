@@ -1409,7 +1409,8 @@ impl Document {
 		for name in &programs {
 			if taken(self, name) && !renamed.iter().any(|(old, _)| old == name) {
 				let stem = name.strip_suffix(".py").unwrap_or(name);
-				let free = (1..).map(|n| format!("{stem}_{n}.py")).find(|n| {
+				// TI's names: aa1.py, aa2.py.
+				let free = (1..).map(|n| format!("{stem}{n}.py")).find(|n| {
 					!taken(self, n)
 						&& !programs.contains(n)
 						&& !renamed.iter().any(|(_, new)| new == n)

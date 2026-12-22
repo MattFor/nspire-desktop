@@ -596,6 +596,20 @@ fn list_over(
 		.build();
 	let pop = gtk::Popover::builder().child(&scroll).has_arrow(false).build();
 	pop.set_parent(parent);
+	// Tab closes the list and leaves the field as it is, as Escape does.
+	let keys = gtk::EventControllerKey::new();
+	keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+	keys.connect_key_pressed(|k, key, _, _| {
+		let pop = k.widget().and_downcast::<gtk::Popover>();
+		match (pop, key) {
+			(Some(p), gdk::Key::Tab | gdk::Key::ISO_Left_Tab) => {
+				p.popdown();
+				glib::Propagation::Stop
+			}
+			_ => glib::Propagation::Proceed,
+		}
+	});
+	pop.add_controller(keys);
 	list.connect_row_activated(move |l, row| {
 		let value = row.child().map(|c| c.widget_name().to_string()).unwrap_or_default();
 		if let Some(p) = l.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
@@ -1469,6 +1483,12 @@ impl EditorView {
 				v.schedule_flush();
 			}
 		});
+		let weak = Rc::downgrade(&v.0);
+		v.buffer.connect_cursor_position_notify(move |_| {
+			if let Some(v) = weak.upgrade().filter(|v| v.header.label() != v.name) {
+				v.header.set_label(&v.name);
+			}
+		});
 		// An input method that composes a word takes Enter and Tab itself.
 		let composing = super::im::composing(&v.view);
 		// Before the text view, which would put a tab character in.
@@ -1889,7 +1909,7 @@ impl EditorView {
 	}
 
 	/// Run ▸ Check Syntax & Save (Ctrl+B): store the program and compile it without running it. The header says that it
-	/// is saved until the text changes; a syntax error is reported with its line, and the cursor goes to that line.
+	/// is saved until the text changes or the cursor moves; a syntax error is reported with its line, and the cursor goes to that line.
 	pub fn check_syntax(&self) {
 		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
 			return;
