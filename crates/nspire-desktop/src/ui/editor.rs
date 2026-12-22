@@ -962,9 +962,11 @@ impl DocTab {
 			return true;
 		}
 		// A spreadsheet's values go to a page by its number.
-		if edits.iter().any(moves_panes) {
-			super::sheetstore::settle(self);
-		}
+		let drawn = if edits.iter().any(moves_panes) {
+			super::sheetstore::settle_pages(self)
+		} else {
+			Vec::new()
+		};
 		let result = {
 			let mut doc = self.doc.borrow_mut();
 			doc.begin(label);
@@ -984,7 +986,7 @@ impl DocTab {
 				Ok(()) => Ok((all, doc.commit())),
 			}
 		};
-		match result {
+		let stored = match result {
 			Ok((changes, recorded)) => {
 				// A step that the document does not have would make the next Undo take back the wrong one.
 				if recorded {
@@ -999,7 +1001,9 @@ impl DocTab {
 				}
 				false
 			}
-		}
+		};
+		drawn.into_iter().for_each(|d| d.place(self));
+		stored
 	}
 
 	/// One Undo takes back the newest step and step `with`, when that is the one before it.

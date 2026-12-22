@@ -8,8 +8,8 @@ use async_channel::{Receiver, TryRecvError};
 use gtk::glib;
 use gtk::prelude::*;
 use nspire_cas::{GiacCas, Variable};
-use nspire_doc::PaneId;
 use nspire_doc::apps::{App, Cell, ListsEdit, Spreadsheet};
+use nspire_doc::{Edit, PageId, PaneId, PaneRef};
 
 use super::dialogs;
 use super::editor::DocTab;
@@ -117,29 +117,89 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		let Some(tab) = tab.upgrade() else { return };
 		tab.stores.borrow_mut().retain(|s| !Rc::ptr_eq(s, &store));
 		if let Ok(answer) = answer {
-			store.finish(&tab, answer);
+			store.finish(&tab, answer, false);
 		}
 	});
 }
 
-/// Before Save, Close, Undo, Redo and an edit that moves pages: the stores under way go into the document. One whose values take longer than
-/// [`WAIT`] goes in without them; they follow as a step of their own, and nothing waits for that one again.
+/// Before Save, Close, Undo and Redo: the stores under way go into the document, those they start too. One whose values
+/// take longer than [`WAIT`] goes in without them; they follow as a step of their own, and nothing waits for that one
+/// again.
 pub(super) fn settle(tab: &DocTab) {
+	take_all(tab, false);
+}
+
+/// The same before an edit that moves pages. A drawn test can add a page, which the edit does not count: it is for
+/// [`Held::place`] after the edit.
+pub(super) fn settle_pages(tab: &DocTab) -> Vec<Held> {
+	take_all(tab, true)
+}
+
+fn take_all(tab: &DocTab, hold: bool) -> Vec<Held> {
 	let end = Instant::now() + WAIT;
-	let stores = tab.stores.borrow().clone();
-	for store in stores {
+	let first = tab.stores.borrow().clone();
+	let (mut held, mut next) = (Vec::new(), 0);
+	loop {
+		let store = tab.stores.borrow().get(next).cloned();
+		let Some(store) = store else { return held };
+		if Instant::now() >= end && !first.iter().any(|s| Rc::ptr_eq(s, &store)) {
+			return held;
+		}
 		let bare = store.waiting.borrow().as_ref().is_some_and(|w| w.stored.is_some());
 		loop {
 			match store.answer.try_recv() {
-				Ok(answer) => store.finish(tab, answer),
+				Ok(answer) => {
+					tab.stores.borrow_mut().retain(|s| !Rc::ptr_eq(s, &store));
+					held.extend(store.finish(tab, answer, hold));
+				}
 				Err(TryRecvError::Empty) if !bare && Instant::now() < end => {
 					std::thread::sleep(Duration::from_millis(2));
 					continue;
 				}
-				Err(TryRecvError::Empty) => store.store_bare(tab),
-				Err(TryRecvError::Closed) => {}
+				Err(TryRecvError::Empty) => {
+					store.store_bare(tab);
+					next += 1;
+				}
+				Err(TryRecvError::Closed) => next += 1,
 			}
 			break;
+		}
+	}
+}
+
+/// What Draw adds beside the cell of `test`, whose arguments are `values`; and the page to show when that is a new one.
+fn drawing(tab: &DocTab, pane: PaneId, test: &DrawnTest, values: &[String]) -> (Vec<Edit>, Option<PageId>) {
+	model::draw(test, values, first_free(tab, pane.problem))
+		.map(|d| pane_edits(tab, pane, test.column, test.row, d))
+		.unwrap_or_default()
+}
+
+/// A drawn test that waits for an edit of the pages.
+pub(super) struct Held {
+	pane: PaneId,
+	sheet: Spreadsheet,
+	test: DrawnTest,
+	values: Vec<String>,
+}
+
+impl Held {
+	/// Draws beside the spreadsheet, which can have another number now, or be gone.
+	pub(super) fn place(self, tab: &DocTab) {
+		let same = |p: &PaneRef<'_>| matches!(p.app(), Ok(App::Lists(s)) if s == self.sheet);
+		let pane = {
+			let doc = tab.doc.borrow();
+			let own = doc.pane(self.pane).ok().filter(same).map(|p| p.id());
+			own.or_else(|| {
+				doc.problems()
+					.find_map(|p| p.pages().find_map(|p| p.panes().find(same).map(|p| p.id())))
+			})
+		};
+		let Some(pane) = pane else { return };
+		let (later, show) = drawing(tab, pane, &self.test, &self.values);
+		if commit(tab, pane, None, "Edit Spreadsheet", Vec::new(), Vec::new(), later)
+			&& let Some(page) = show
+		{
+			tab.go_to(page);
 		}
 	}
 }
@@ -172,20 +232,19 @@ impl Pending {
 		}
 	}
 
-	fn finish(&self, tab: &DocTab, answer: Answer) {
-		let Some(w) = self.waiting.take() else { return };
+	/// With `hold`, a drawn test comes back instead of its curve in the document.
+	fn finish(&self, tab: &DocTab, answer: Answer, hold: bool) -> Option<Held> {
+		let w = self.waiting.take()?;
 		let pane = self.pane;
 		// The page can be gone since.
-		let Some(now) = self.sheet(tab) else { return };
+		let now = self.sheet(tab)?;
 		if w.stored.as_ref().is_some_and(|stored| !stands(&now, stored)) {
-			return;
+			return None;
 		}
 		let (mut edits, mut later, mut show) = (w.edits, Vec::new(), None);
-		if let (Some((t, held)), Ok(_)) = (answer.test, &answer.result) {
-			let first = first_free(tab, pane.problem);
-			if let Some(d) = model::draw(&t, &held, first) {
-				(later, show) = pane_edits(tab, pane, t.column, t.row, d);
-			}
+		let mut test = answer.test.filter(|_| answer.result.is_ok());
+		if let Some((test, values)) = test.take_if(|_| !hold) {
+			(later, show) = drawing(tab, pane, &test, &values);
 		}
 		let variables = {
 			let doc = tab.doc.borrow();
@@ -233,6 +292,13 @@ impl Pending {
 				}
 			}
 		}
+		let (test, values) = test?;
+		Some(Held {
+			pane,
+			sheet: self.sheet(tab)?,
+			test,
+			values,
+		})
 	}
 
 	/// The typed text goes into the document now, its values later.

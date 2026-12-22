@@ -2,6 +2,7 @@
 
 use super::*;
 use nspire_desktop::model::lists::FORMULA_ROW;
+use nspire_doc::apps::{NotesEdit, Paragraph};
 
 /// A saved document with a Lists page, and `text` typed in A1 without Enter.
 fn type_in_cell(c: &Ctx, name: &str, text: &str) -> Result<DocTab, String> {
@@ -107,6 +108,105 @@ pub fn editor_lists_page_moves(c: &Ctx) -> Result<(), String> {
 	check(on(first).is_empty() && on(second) == "5=5", || {
 		format!("moved: {:?} and {:?}", on(first), on(second))
 	})?;
+	close_unsaved(c)
+}
+
+/// A test with Draw on a full page adds a page: Delete Page on another page meanwhile takes that page.
+pub fn editor_lists_drawn_page_moves(c: &Ctx) -> Result<(), String> {
+	for ms in [1, 15, 45] {
+		drawn_page_moves(c, ms).map_err(|e| format!("after {ms} ms: {e}"))?;
+	}
+	Ok(())
+}
+
+fn drawn_page_moves(c: &Ctx, ms: u64) -> Result<(), String> {
+	let mut doc = Document::new(NewApp::Lists);
+	let mut run = |e: Edit| doc.apply(e).map(|_| ()).map_err(|e| e.to_string());
+	for row in 1..=3u32 {
+		let cell = Cell {
+			row,
+			formula: row.to_string(),
+			data: row.to_string(),
+		};
+		run(Edit::Lists {
+			pane: PANE,
+			edit: ListsEdit::SetCell { column: 0, cell },
+		})?;
+	}
+	for pane in 1..4 {
+		run(Edit::InsertApp {
+			pane: PaneId { pane, ..PANE },
+			app: NewApp::Calculator,
+		})?;
+	}
+	for (page, text) in [(1, "pageone"), (2, "pagetwo")] {
+		let at = PageId { problem: 0, page };
+		run(Edit::AddPage {
+			at,
+			app: Some(NewApp::Notes),
+		})?;
+		run(Edit::Notes {
+			pane: PaneId { page, ..PANE },
+			edit: NotesEdit::InsertParagraph {
+				index: 0,
+				paragraph: Paragraph::text(text),
+			},
+		})?;
+	}
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	open_timed(c, &format!("drawn-page-{ms}.tns"), &bytes, |t| t.lists_view().is_some())?;
+	let t = tab(c)?;
+	t.lists_view().ok_or("lists")?.select(Selection::at(Pos::new(0, 1)));
+	activate_with(c, "lists-menu", "stat:tTest")?;
+	let ok = |w: &gtk::Window| {
+		find_button(w.upcast_ref(), "OK")
+			.map(|b| b.emit_clicked())
+			.ok_or("no OK")
+	};
+	let named = |w: &gtk::Window, name: &str| find_named(w.upcast_ref(), name);
+	ok(&c.h.dialog("t Test", 10)?.0)?;
+	c.wait("the form", || {
+		c.h.dialog("t Test", 1).is_ok_and(|(d, _)| named(&d, "Draw:").is_some())
+	})?;
+	let (form, _) = c.h.dialog("t Test", 10)?;
+	let field = named(&form, "μ0:").ok_or("no μ0")?;
+	let entry = field.clone().downcast::<gtk::Entry>().ok();
+	entry
+		.or_else(|| field.first_child().and_downcast())
+		.ok_or("no entry")?
+		.set_text("1");
+	named(&form, "Draw:")
+		.and_downcast::<gtk::CheckButton>()
+		.ok_or("no Draw")?
+		.set_active(true);
+	c.h.pump(100);
+	ok(&form)?;
+	c.h.pump(ms);
+	// The page of `text`, and whether one has the curve.
+	let page = |text: &str| -> Option<usize> {
+		let doc = t.doc.borrow();
+		let problem = doc.problem(0).ok()?;
+		problem.pages().position(|p| {
+			p.panes().any(|p| match p.app() {
+				Ok(App::Notes(n)) => n.paragraphs.iter().any(|p| p.plain_text() == text),
+				Ok(App::DataStats(_)) => text == "curve",
+				_ => false,
+			})
+		})
+	};
+	t.go_to(PageId {
+		problem: 0,
+		page: page("pagetwo").ok_or("no second page")?,
+	});
+	c.w.activate("delete-page");
+	c.wait("the page is gone", || page("pagetwo").is_none())
+		.map_err(|e| format!("{e}; pageone is {:?}", page("pageone")))?;
+	c.wait("the curve", || page("curve").is_some())?;
+	c.h.pump(300);
+	check(
+		page("pageone").is_some() && page("pagetwo").is_none() && c.h.window("Error").is_none(),
+		|| format!("pageone {:?}, pagetwo {:?}", page("pageone"), page("pagetwo")),
+	)?;
 	close_unsaved(c)
 }
 

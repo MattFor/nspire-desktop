@@ -27,6 +27,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_shade_p_value", pvalue::editor_lists_shade_p_value),
 	("editor_lists_open_cell", open_cell::editor_lists_open_cell),
 	("editor_lists_page_moves", open_cell::editor_lists_page_moves),
+	(
+		"editor_lists_drawn_page_moves",
+		open_cell::editor_lists_drawn_page_moves,
+	),
 	("editor_lists_reads_itself", open_cell::editor_lists_reads_itself),
 	("editor_lists_private_letters", open_cell::editor_lists_private_letters),
 	("editor_lists_context_menu", context::editor_lists_context_menu),
