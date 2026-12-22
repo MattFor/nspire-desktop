@@ -1002,7 +1002,9 @@ impl GeometryView {
 				} else {
 					colour_of(o.colour, &fg)
 				};
-				let selected = self.selected.borrow().contains(&o.id) || self.under.get() == Some(o.id);
+				let selected = self.selected.borrow().contains(&o.id)
+					|| self.taken.borrow().contains(&o.id)
+					|| self.under.get() == Some(o.id);
 				let alpha = if o.shown { 1.0 } else { 0.35 };
 				// An angle's mark keeps its line: its `apst` is no line style.
 				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
