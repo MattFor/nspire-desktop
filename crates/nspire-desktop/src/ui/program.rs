@@ -614,6 +614,20 @@ impl ProgramView {
 			});
 		}
 		v.params.add_controller(focus);
+		// A click under the last line goes on at the end of the program.
+		let click = gtk::GestureClick::new();
+		let weak = Rc::downgrade(&v.0);
+		click.connect_pressed(move |g, _, x, y| {
+			let (Some(v), Some(page)) = (weak.upgrade(), g.widget()) else {
+				return;
+			};
+			let at = page.pick(x, y, gtk::PickFlags::DEFAULT);
+			if at.is_some_and(|w| w == page || w == v.block[1]) {
+				v.buffer.place_cursor(&v.buffer.end_iter());
+				v.view.grab_focus();
+			}
+		});
+		page.add_controller(click);
 		let weak = Rc::downgrade(&v.0);
 		v.buffer.connect_mark_set(move |_, _, mark| {
 			if mark.name().as_deref() == Some("insert")

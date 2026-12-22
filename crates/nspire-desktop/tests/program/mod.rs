@@ -309,6 +309,18 @@ pub fn editor_program_actions(c: &Ctx) -> Result<(), String> {
 	let b = v.buffer();
 	b.set_text("Disp 1\nDISP 2\nLocal a\nDisp 3");
 	b.place_cursor(&b.start_iter());
+	// A click on the empty part under EndPrgm types at the end of the program.
+	focus_main(c)?;
+	gtk::prelude::GtkWindowExt::set_focus(&w.win, None::<&gtk::Widget>);
+	let at = gtk::graphene::Point::new(200.0, v.root.height() as f32 - 20.0);
+	let p = v.root.compute_point(&w.win, &at).ok_or("the page's place")?;
+	let (x, y) = (p.x().round().to_string(), p.y().round().to_string());
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1", "key", "4"])?;
+	c.wait("4 typed at the end", || {
+		b.text(&b.start_iter(), &b.end_iter(), false).ends_with("Disp 34")
+	})?;
+	b.set_text("Disp 1\nDISP 2\nLocal a\nDisp 3");
+	b.place_cursor(&b.start_iter());
 	let selected = |b: &gtk::TextBuffer| {
 		b.selection_bounds()
 			.map(|(s, e)| (s.line(), s.line_offset(), b.text(&s, &e, false).to_string()))
