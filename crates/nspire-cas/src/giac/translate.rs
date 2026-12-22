@@ -415,6 +415,16 @@ impl<'a> Translator<'a> {
 					.collect::<Result<Vec<_>, CasError>>()?;
 				format!("{{{}}}", parts.join(","))
 			}
+			// {−8,8}^(1/3) item by item: see the principal value below.
+			Pow if !self.real_roots && self.settings.complex != ComplexFormat::Real && is_root_of_numbers(lhs, rhs) => {
+				let MathNode::List(items) = lhs else {
+					return Err(CasError::ti(40));
+				};
+				let roots: Vec<MathNode> = (items.iter())
+					.map(|i| MathNode::binary(Pow, i.clone(), rhs.clone()))
+					.collect();
+				format!("{{{}}}", self.list(&roots)?)
+			}
 			Mul => format!("(({l})*({r}))"),
 			// A list divisor divides element by element (Giac's `/` would invert the list).
 			Div if matches!(rhs, MathNode::List(_)) => format!("(({l})./({r}))"),
@@ -1576,6 +1586,12 @@ fn numbers_only(n: &MathNode) -> bool {
 		}
 		_ => false,
 	}
+}
+
+/// Whether `x^k` is a list of numbers to the power of a fraction.
+fn is_root_of_numbers(x: &MathNode, k: &MathNode) -> bool {
+	let fraction = numbers_only(k) && !matches!(k, MathNode::Number(_) | MathNode::Prefix { .. });
+	fraction && matches!(x, MathNode::List(items) if !items.is_empty() && items.iter().all(numbers_only))
 }
 
 /// Whether a name appears in `n`.

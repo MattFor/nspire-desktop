@@ -88,7 +88,8 @@
 - A number is added to each element of a list that a function gives: `seq(y^i,i,1,3)+5` is `{y+5,y^2+5,y^3+5}`. Before,
   only the last element got it.
 - Trigonometric equations, inequalities and systems have every solution, also with `abs`: `solve(abs(sin(x))=1,x)` was
-  `false`. A system whose solutions the engine cannot find stays as typed.
+  `false`. A system whose solutions the engine cannot find stays as typed. With Giac 1.9 (Debian, Ubuntu 24.04),
+  `solve(x^2*y=x and x*y^2=y,{x,y})` left out `y=1/x`.
 - `solve` answers equations with decimals, every root of a cubic or quartic, and equations with `max`, `min`, `floor`
   and `ceiling`. An equation that holds on a stretch says so: `solve(abs(x-1)+abs(x)=1,x)` is `0≤x≤1`.
 - `solve` searches for decimals where there is no closed form, also between bounds: `solve(√(x)=cos(x),x)` was an error.

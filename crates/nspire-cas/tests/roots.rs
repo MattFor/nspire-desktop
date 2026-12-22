@@ -3,7 +3,7 @@
 
 use nspire_cas::{Cas, GiacCas, locate_giac};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
-use nspire_math::format::{CalculationMode, DisplaySettings};
+use nspire_math::format::{CalculationMode, ComplexFormat, DisplaySettings};
 use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp, SQRT, parse, to_linear};
 
 type C = (f64, f64);
@@ -336,4 +336,31 @@ fn everyday_equations_and_the_numeric_commands_after_them() {
 		}
 	}
 	assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Giac 1.9 drops the curve x*y=1 beside the point (0,0), and ends in an error on the root of a list with −8.
+#[test]
+fn a_shared_factor_and_a_list_of_roots() {
+	if locate_giac().is_none() {
+		return;
+	}
+	let mut cas = GiacCas::new();
+	let s = settings(CalculationMode::Auto);
+	for entry in [
+		"solve(x^2*y=x and x*y^2=y,{x,y})",
+		"solve(x^2*y=x and x*y^2=y and z=x,{x,y,z})",
+		"cSolve(x^2*y=x and x*y^2=y,{x,y})",
+	] {
+		let text = to_linear(&run(&mut cas, entry, &s));
+		let parts: Vec<&str> = text.split(" or ").collect();
+		let point = parts.iter().filter(|p| p.starts_with("x=0 and y=0")).count();
+		let curve = parts.iter().filter(|p| p.contains("1/")).count();
+		assert_eq!((parts.len(), point, curve), (2, 1, 1), "{entry}: {text}");
+	}
+	let s = DisplaySettings {
+		complex: ComplexFormat::Rectangular,
+		..s
+	};
+	let text = to_linear(&run(&mut cas, "{−8,8}^(1/3)", &s));
+	assert_eq!(text, "{1+√(3)*\u{F02F},2}");
 }

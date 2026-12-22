@@ -260,13 +260,7 @@ impl GiacCas {
 		let Some(equations) = equations_of(zeros, what).filter(|e| e.iter().all(is_equation)) else {
 			return Ok(r);
 		};
-		let side = |e: &MathNode| match e {
-			MathNode::Binary { lhs, rhs, .. } => {
-				MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone())
-			}
-			e => e.clone(),
-		};
-		let sides: Vec<MathNode> = equations.iter().map(|e| self.recall(&side(e))).collect();
+		let sides: Vec<MathNode> = equations.iter().map(|e| self.recall(&side_of(e))).collect();
 		let curved = |c: &MathNode| {
 			matches!(c, MathNode::Binary { op: BinaryOp::Pow | BinaryOp::Mul, lhs, rhs }
 				if !free_names(lhs).is_empty() && **rhs != MathNode::int(1))
@@ -299,20 +293,66 @@ impl GiacCas {
 				true
 			}
 		});
-		if points.is_empty() {
-			return Ok(r);
+		Ok(with_rows(r, points, zeros, unknowns))
+	}
+
+	/// The answer `r` to a system of polynomials with the solutions of each factor that two of them have: Giac 1.9
+	/// drops x*y=1 from x^2*y=x and x*y^2=y.
+	pub(super) fn with_shared_factors(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
+		let MathNode::Call { name, args } = n else { return r };
+		let (command, zeros) = match name.to_lowercase().as_str() {
+			"solve" => ("solve", false),
+			"zeros" => ("solve", true),
+			"csolve" => ("cSolve", false),
+			"czeros" => ("cSolve", true),
+			_ => return r,
+		};
+		let [what, MathNode::List(unknowns)] = args.as_slice() else {
+			return r;
+		};
+		let Some(equations) = equations_of(zeros, what).filter(|e| e.iter().all(is_equation)) else {
+			return r;
+		};
+		let sides: Vec<MathNode> = equations.iter().map(|e| self.recall(&side_of(e))).collect();
+		if unknowns.len() < 2 || !(2..=6).contains(&sides.len()) || !sides.iter().all(|d| rational_in(d, unknowns)) {
+			return r;
 		}
-		Ok(match r {
-			MathNode::Matrix(mut rows) => {
-				rows.extend(points);
-				MathNode::Matrix(rows)
+		// Not one that stays as typed.
+		if rows_of(&r, unknowns).is_none() {
+			return r;
+		}
+		// The answer is there: a search for more must not end it.
+		let limit = self.set_timeout(self.timeout.min(std::time::Duration::from_secs(5)));
+		let mut r = r;
+		for i in 0..sides.len() {
+			for j in i + 1..sides.len() {
+				let factor = MathNode::call("polyGcd", vec![sides[i].clone(), sides[j].clone()]);
+				let Some(factor) = (self.symbolic(&factor, s).ok()).filter(|f| !free_names(f).is_empty()) else {
+					continue;
+				};
+				let others = (0..sides.len()).filter(|k| ![i, j].contains(k)).map(|k| &sides[k]);
+				let system = (others.fold(vec![factor], |mut all, d| {
+					all.push(d.clone());
+					all
+				}))
+				.into_iter()
+				.map(|d| MathNode::binary(BinaryOp::Eq, d, MathNode::int(0)))
+				.collect();
+				let entry = vec![MathNode::List(system), MathNode::List(unknowns.clone())];
+				let numbered = self.constants;
+				let found = self.symbolic(&MathNode::call(command, entry), s);
+				let mut rows = (found.ok())
+					.and_then(|found| rows_of(&found, unknowns))
+					.unwrap_or_default();
+				rows.retain(|p| !self.has_solution(&r, unknowns, p, s));
+				if rows.is_empty() {
+					self.constants = numbered;
+				}
+				r = with_rows(r, rows, zeros, unknowns);
 			}
-			_ if zeros => MathNode::Matrix(points),
-			_ if nothing => alternatives(points, unknowns),
-			r => (points.into_iter()).fold(r, |r, p| {
-				MathNode::binary(BinaryOp::Or, r, alternatives(vec![p], unknowns))
-			}),
-		})
+		}
+		self.set_timeout(limit);
+		r
 	}
 
 	/// The points where a polynomial and all its slopes are 0. A real point beside complex ones alone is one of them.
@@ -650,6 +690,34 @@ pub(super) fn rational_in(n: &MathNode, unknowns: &[MathNode]) -> bool {
 			rhs,
 		} => rational_in(lhs, unknowns) && rational_in(rhs, unknowns),
 		_ => false,
+	}
+}
+
+/// `a-b` of the equation a=b.
+fn side_of(e: &MathNode) -> MathNode {
+	match e {
+		MathNode::Binary { lhs, rhs, .. } => {
+			MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone())
+		}
+		e => e.clone(),
+	}
+}
+
+/// The answer `r` of a system with more solutions.
+fn with_rows(r: MathNode, more: Vec<Vec<MathNode>>, zeros: bool, unknowns: &[MathNode]) -> MathNode {
+	if more.is_empty() {
+		return r;
+	}
+	match r {
+		MathNode::Matrix(mut rows) => {
+			rows.extend(more);
+			MathNode::Matrix(rows)
+		}
+		_ if zeros => MathNode::Matrix(more),
+		MathNode::Constant(Constant::False) => alternatives(more, unknowns),
+		r => (more.into_iter()).fold(r, |r, p| {
+			MathNode::binary(BinaryOp::Or, r, alternatives(vec![p], unknowns))
+		}),
 	}
 }
 
