@@ -1593,7 +1593,7 @@ fn menu_labels(menu: &gtk::gio::MenuModel) -> (Vec<String>, Vec<String>) {
 }
 
 /// While the analytic window shows, the page's menu is TI's Graphs menu with its 8:Geometry, the item reads Hide
-/// Analytic Window and the scale bar is gone (run 11). Hide Axes End Values, Hide Axes and the grid change the window
+/// Analytic Window and the scale bar stays (run 18). Hide Axes End Values, Hide Axes and the grid change the window
 /// as on a Graphs page, one undo step each, and a save keeps them. Hide Scale reads Show Scale while the bar is hidden.
 pub fn editor_geometry_analytic_view(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
@@ -1638,7 +1638,9 @@ pub fn editor_geometry_analytic_view(c: &Ctx) -> Result<(), String> {
 		|| format!("{top:?} {items:?}"),
 	)?;
 	let v = t.geometry_view().ok_or("no Geometry view")?;
-	check(!v.scale_shown(), || "the scale shows with the window".into())?;
+	check(v.scale_shown(), || "the scale is gone".into())?;
+	let units = crate::texts(t.root.upcast_ref());
+	check(!has(&units, "DEG"), || format!("the header has a unit: {units:?}"))?;
 	let marks = || t.geometry_view().map(|v| v.mark_texts()).unwrap_or_default();
 	c.wait("end values", || has(&marks(), "6.67") && has(&marks(), "2"))?;
 	let view = || match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {

@@ -427,7 +427,7 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.h.shot("geometry-context-menu.png")?;
 	// GTK can keep the label of an earlier tooltip after the items.
 	check(
-		items().starts_with(&["Attributes", "Hide", "Set Conditions", "Delete"].map(str::to_owned)),
+		items().starts_with(&["Attributes", "Hide", "Delete", "Conditions"].map(str::to_owned)),
 		|| format!("{:?}", items()),
 	)?;
 	c.h.xdotool(&["key", "Down", "Return"])?;
@@ -443,7 +443,7 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("the triangle selected", || v.selected().is_some())?;
 	c.h.xdotool(&["key", "Menu"])?;
 	c.wait("the triangle's menu", || items().contains(&"Delete".to_owned()))?;
-	c.h.xdotool(&["key", "Down", "Down", "Down", "Return"])?;
+	c.h.xdotool(&["key", "Down", "Down", "Return"])?;
 	c.wait("the triangle deleted", || {
 		count("triangle_ppp") == 0 && count("side_pol") == 0
 	})

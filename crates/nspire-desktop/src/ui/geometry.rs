@@ -421,6 +421,10 @@ fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], map: Map) {
 	}
 }
 
+fn axes_shown(page: &Geometry) -> bool {
+	page.objects.iter().any(|o| o.class == "axes_system" && o.shown)
+}
+
 /// The ends of what is drawn of straight object `s` through `a` and `b`: a line or a ray leaves the widget, which lies
 /// about page point `c` and is less than `reach` wide.
 fn ends(s: &Shape, a: Pt, b: Pt, c: Pt, reach: f64) -> (Pt, Pt) {
@@ -805,8 +809,8 @@ impl GeometryView {
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
 		if let Some(p) = &page {
-			// TI hides the scale while the analytic window shows (run 11).
-			self.scale.set_visible(p.scale_bar && !p.analytic && !p.graphing);
+			// With the analytic window it lies under the entry line, as TI's does.
+			self.scale.set_visible(p.scale_bar && !p.graphing);
 			self.bar
 				.set_content_width((K * p.scale).round().clamp(1.0, 1000.0) as i32);
 			self.unit
@@ -958,7 +962,8 @@ impl GeometryView {
 		// Geometry Trace's copies, under the figure: points filled, the rest as thin outlines.
 		set(&fg, 1.0);
 		cr.set_line_width(hh);
-		if let Some((x, y, w, h)) = self.window_px() {
+		// TI's Hide Axes takes the frame too.
+		if let Some((x, y, w, h)) = self.window_px().filter(|_| axes_shown(page)) {
 			cr.rectangle(x, y, w, h);
 			let _ = cr.stroke();
 		}
@@ -1429,10 +1434,9 @@ impl GeometryView {
 		if !self.of_graphs.borrow().contains(&ti) {
 			return true;
 		}
-		let axes = || page.objects.iter().any(|o| o.class == "axes_system" && o.shown);
 		(page.graphing || page.analytic)
 			&& self.object(page, ti).is_some_and(|o| match o.class.as_str() {
-				"axis" => axes(),
+				"axis" => axes_shown(page),
 				class => class == "graph" || class == "point",
 			})
 	}
@@ -1466,8 +1470,13 @@ impl GeometryView {
 	fn transact(&self, label: &str, edit: GeometryEdit) -> bool {
 		let Some(tab) = self.tab.upgrade() else { return false };
 		let edits = vec![Edit::Geometry { pane: self.pane, edit }];
+		let unit = self.angle_text();
 		let ok = tab.transaction(label, edits, Some(self.pane), true);
 		self.reload();
+		// The transaction showed the unit of the page as it was before.
+		if self.angle_text() != unit {
+			tab.refresh_window();
+		}
 		ok
 	}
 

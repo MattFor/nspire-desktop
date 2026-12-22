@@ -3050,8 +3050,10 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 - Zoom and a drag of the page move the objects with the graphs.
 
 **Views [TI].** View ▸ Plane Geometry on a Graphs page hides the axes, the entry line and every graph, and shows the
-scale and Geometry's menu. The graph stays in the document. View ▸ Graphing brings the first view back. Each view shows
-only the objects that were made in it. Nothing asks first, and Undo goes back.
+scale and Geometry's menu. The graph stays in the document. View ▸ Graphing brings the first view back. Plane Geometry
+shows only the objects that were made in it. Graphing shows them too, faint, with their texts in full. With the analytic
+window the scale stays, and the header shows no angle unit. Hide Axes takes the window's frame too (run 19). Nothing
+asks first, and Undo goes back (run 18).
 
 **Object selection guides [TI].** The object under the pointer draws thick, with its name beside the pointer: `point`,
 `point Q`, `graph f2`, `axis x`, `text`. A point tool over a path shows `point on`. Where several objects lie at the
@@ -3072,14 +3074,15 @@ dotted line marks x. The arrow keys step, a number goes to its value. Path Setup
 Path (off) and Show Point Coordinates (on). At most 4 graphs plot at once.
 
 **A right click [TI]** on the empty Geometry page opens a menu: `Recent`, `Hide/Show`, `Select`, `Window / Zoom`, `Text`,
-`Delete all`, `Erase Geometry Trace`, `Pin`.
+`Delete all`, `Erase Geometry Trace`, `Pin`. On an object: `Recent`, `Label`, `Attributes`, `Hide`, `Delete`, `Redefine`,
+`Coordinates and Equations` (both grey on a segment), `Measurement`, `Geometry Trace`, `Pin`, `Color`, `Conditions`.
 
 This app differs:
 
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
-- Perpendicular Bisector and Midpoint also take a polygon's side or two points. TI's answer was not seen.
-- The right-click menu has no `Recent`, `Window / Zoom` and `Pin`. On an object it has Attributes, Hide, Set Conditions,
-  Redefine and Delete; TI's items there were not seen.
+- The right-click menu has no `Recent`, `Window / Zoom` and `Pin`. On an object it has Attributes, Hide, Delete, Redefine
+  and Conditions.
+- Graphing draws the objects made in Plane Geometry in full, not faint.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
   the pointer rests on it.
 - Path Plot steps every 0.1 s; TI's pace was not measured.

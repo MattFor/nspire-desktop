@@ -95,11 +95,11 @@ impl GeometryView {
 				menu.append(Some("Attributes"), Some("figure.attributes"));
 			}
 			menu.append(Some("Hide"), Some("figure.hide"));
-			menu.append(Some("Set Conditions"), Some("figure.conditions"));
+			menu.append(Some("Delete"), Some("figure.delete"));
 			if nspire_doc::apps::POINTS.contains(&o.constructor.as_str()) {
 				menu.append(Some("Redefine"), Some("figure.redefine"));
 			}
-			menu.append(Some("Delete"), Some("figure.delete"));
+			menu.append(Some("Conditions"), Some("figure.conditions"));
 		} else if self.host.is_some() || self.graphs().is_some() {
 			return false;
 		} else {
