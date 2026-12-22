@@ -14,6 +14,7 @@ mod datastats;
 mod draw;
 mod explorer;
 mod files;
+mod focus;
 mod frame;
 mod geometry;
 mod graphs;
@@ -4355,6 +4356,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			ux::TESTS,
 			window::TESTS,
 			explorer::TESTS,
+			focus::TESTS,
 			slider::TESTS,
 			// The last one closes the window.
 			&[

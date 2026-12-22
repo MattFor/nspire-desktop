@@ -1,0 +1,239 @@
+//! The keyboard focus leaves a view whose text is stored then, and what is drawn anew may be the widget clicked on.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nspire_doc::apps::App;
+
+use super::frame::find_type;
+use super::*;
+
+/// The cases of this file, run after those of `gui.rs`.
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("focus_guard", focus_guard),
+	("focus_leaves_program", focus_leaves_program),
+	("focus_tool_at_once", focus_tool_at_once),
+];
+
+/// The item `label` of Document Tools, with its group open and the others closed.
+fn tool(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+	if let Some(b) = w.downcast_ref::<gtk::Button>() {
+		return texts(w).iter().any(|t| t.contains(label)).then(|| b.clone());
+	}
+	let inner = w.downcast_ref::<gtk::Expander>().and_then(gtk::Expander::child);
+	let found = inner
+		.into_iter()
+		.chain(std::iter::successors(w.first_child(), WidgetExt::next_sibling))
+		.filter_map(|c| tool(&c, label))
+		.next();
+	if let Some(e) = w.downcast_ref::<gtk::Expander>() {
+		e.set_expanded(found.is_some());
+	}
+	found
+}
+
+/// Typing, then at once a click on a tool: the text is stored in one step, and the tool does its work.
+fn focus_tool_at_once(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let new_program = |action: &str, name: &str| -> Result<(), String> {
+		w.activate(action);
+		let (dlg, _) = c.h.dialog("New", 10)?;
+		find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text(name);
+		common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+		Ok(())
+	};
+	for (kind, label) in [
+		("Notes", "Chem Box"),
+		("Program", "Go to Line"),
+		("Python", "Go to Line"),
+		("Question", "Current Question"),
+	] {
+		close_documents(c, &[]);
+		if kind == "Question" {
+			let path = c.docs.join("zzfocus.tns");
+			std::fs::write(&path, apps::question_doc()).map_err(|e| e.to_string())?;
+			w.open_computer_document(path);
+			c.wait("the questions", || tab(c).is_ok_and(|t| t.question_view().is_some()))?;
+			tab(c)?.go_to(PageId { problem: 0, page: 2 });
+		} else {
+			w.new_document();
+		}
+		let t = tab(c)?;
+		match kind {
+			"Notes" => t.insert_app(NewApp::Notes),
+			"Program" => new_program("insert-program", "once")?,
+			"Python" => new_program("insert-python", "once")?,
+			_ => c.wait("the text box", || t.question_view().is_some_and(|v| v.text.is_some()))?,
+		}
+		c.wait(kind, || t.pane_count() >= 1)?;
+		w.show_toolbox("tools");
+		focus_main(c)?;
+		let list = || find_css(w.win.upcast_ref(), "doc-tools");
+		c.wait("the tools", || list().and_then(|l| tool(&l, label)).is_some())?;
+		c.h.pump(300);
+		let button = list().and_then(|l| tool(&l, label)).ok_or("no tool")?;
+		let b = button.compute_bounds(&w.win).ok_or("not in the window")?;
+		let (x, y) = ((b.x() + 40.0).to_string(), (b.y() + b.height() / 2.0).to_string());
+		match t.question_view().and_then(|v| v.text.clone()) {
+			Some(text) => {
+				text.grab_focus();
+			}
+			None => t.focus_page(),
+		}
+		c.h.pump(200);
+		let xml = || format!("{:?}", t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()));
+		let before = xml();
+		check(!before.contains("zebra"), || before.clone())?;
+		c.h.xdotool(&["key", "z", "e", "b", "r", "a", "mousemove", &x, &y, "click", "1"])?;
+		if kind == "Question" {
+			// The answer was stored, then the tool took it off: two steps.
+			c.wait("the answer stored and cleared", || {
+				t.doc.borrow().undo_label().is_some() && !xml().contains("zebra")
+			})?;
+			c.h.pump(900);
+			w.activate("undo");
+			c.wait("the answer is back", || xml().contains("zebra"))?;
+			w.activate("undo");
+			c.wait("no answer", || xml() == before)?;
+			continue;
+		}
+		if kind == "Notes" {
+			c.wait("a chem box", || {
+				t.notes_view().is_some_and(|v| v.chem_boxes().len() == 1)
+			})?;
+		} else {
+			let (dlg, _) = c.h.dialog("Go to Line", 10)?;
+			dlg.close();
+			c.wait("no dialog", || c.h.window("Go to Line").is_none())?;
+		}
+		c.wait("the text", || xml().contains("zebra"))?;
+		check(button.is_ancestor(&w.win), || {
+			format!("{kind}: the tools were filled anew")
+		})?;
+		c.h.pump(900);
+		w.activate("undo");
+		c.wait("one step back", || xml() == before)?;
+	}
+	w.show_toolbox("explorer");
+	Ok(())
+}
+
+fn find_css(w: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
+	if w.has_css_class(class) {
+		return Some(w.clone());
+	}
+	std::iter::successors(w.first_child(), WidgetExt::next_sibling).find_map(|c| find_css(&c, class))
+}
+
+/// The first group of Document Tools.
+fn tools_group(w: &gtk::Widget) -> Option<gtk::Widget> {
+	find_css(w, "doc-tools").and_then(|l| find_type(&l, "GtkExpander"))
+}
+
+/// A handler of `on_leave` may take the old and the new focus widget out of the window.
+fn focus_guard(c: &Ctx) -> Result<(), String> {
+	for take_old in [true, false] {
+		let (old, new) = (gtk::Entry::new(), gtk::Button::with_label("new"));
+		let (left, right) = (
+			gtk::Box::new(gtk::Orientation::Vertical, 0),
+			gtk::Box::new(gtk::Orientation::Vertical, 0),
+		);
+		left.append(&old);
+		right.append(&new);
+		let both = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		both.append(&left);
+		both.append(&right);
+		let calls = Rc::new(Cell::new(0));
+		let gone = if take_old { left } else { right };
+		let (root, taken) = (both.clone(), gone.clone());
+		// As in the app, before the window is shown: a controller added later does not know that the focus is there.
+		nspire_desktop::ui::on_leave(&old, Rc::downgrade(&calls), move |n| {
+			n.set(n.get() + 1);
+			if taken.parent().is_some() {
+				root.remove(&taken);
+			}
+		});
+		let win = gtk::Window::builder().title("Focus").child(&both).build();
+		win.present();
+		c.wait("the window", || win.is_mapped())?;
+		old.grab_focus();
+		new.grab_focus();
+		check(calls.get() == 0, || "called inside the signal".into())?;
+		c.wait("the call", || calls.get() == 1 && gone.parent().is_none())?;
+		c.h.pump(200);
+		win.destroy();
+	}
+	Ok(())
+}
+
+/// Text typed in the Program Editor is stored once, whatever is clicked next.
+fn focus_leaves_program(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	w.activate("insert-program");
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("leaves");
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("Program Editor", || t.program_view().0.is_some())?;
+	let page = t.active_pane();
+	let stored = || -> Vec<String> {
+		match t.doc.borrow().pane(page).and_then(|p| p.app()) {
+			Ok(App::Program(p)) => p.body,
+			_ => Vec::new(),
+		}
+	};
+	let program = PageId {
+		problem: page.problem,
+		page: page.page,
+	};
+	w.show_toolbox("sorter");
+	c.h.pump(300);
+	let before = stored();
+	type Leave<'a> = (&'a str, Box<dyn Fn() -> Result<(), String> + 'a>);
+	let ways: [Leave; 3] = [
+		(
+			"a row of the Page Sorter",
+			Box::new(|| {
+				let row = find_named(w.sorter.upcast_ref(), "page:0:0").ok_or("no row")?;
+				row.grab_focus();
+				Ok(())
+			}),
+		),
+		(
+			"Document Tools",
+			Box::new(|| {
+				w.show_toolbox("tools");
+				let group = tools_group(w.win.upcast_ref()).ok_or("no group")?;
+				check(group.grab_focus(), || "the group takes no focus".into())
+			}),
+		),
+		(
+			"another page at once",
+			Box::new(|| {
+				// The view that holds the text goes before the call comes.
+				t.go_to(PageId { problem: 0, page: 0 });
+				Ok(())
+			}),
+		),
+	];
+	for (n, (name, leave)) in ways.iter().enumerate() {
+		t.go_to(program);
+		c.wait("the program", || t.program_view().0.is_some())?;
+		focus_main(c)?;
+		let v = t.program_view().0.ok_or("program")?;
+		v.view.grab_focus();
+		c.wait("the keyboard in the program", || v.view.has_focus())?;
+		let line = format!("Disp {n}");
+		v.buffer().set_text(&line);
+		leave()?;
+		c.wait(name, || stored() == [line.clone()])?;
+		c.h.pump(900);
+		check(stored() == [line.clone()], || format!("{name}: {:?}", stored()))?;
+		w.activate("undo");
+		c.wait("one step back", || stored() == before)?;
+	}
+	w.show_toolbox("explorer");
+	Ok(())
+}

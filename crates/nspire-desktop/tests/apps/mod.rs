@@ -50,7 +50,7 @@ fn choices(kind: u32, prompt: &str, list: &[(&str, bool)]) -> String {
 
 /// A self-check document as TI 6.3 saves one (zzq-a, 2026-12-12): one choice, several choices, open response.
 /// The second page has no GUID, as in a document from older software.
-fn question_doc() -> Vec<u8> {
+pub fn question_doc() -> Vec<u8> {
 	let mut pkg = nspire_tns::Package::read(&nspire_tns::notes("", "x").unwrap()).unwrap();
 	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
 	let open = format!(

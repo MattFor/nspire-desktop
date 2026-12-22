@@ -642,13 +642,8 @@ impl ProgramView {
 				ProgramView(v).refresh_header();
 			}
 		});
-		let weak = Rc::downgrade(&v.0);
-		focus.connect_leave(move |_| {
-			if let Some(v) = weak.upgrade() {
-				ProgramView(v).flush();
-			}
-		});
 		v.root.add_controller(focus);
+		super::on_leave(&v.root, Rc::downgrade(&v.0), |v| ProgramView(v).flush());
 		v
 	}
 

@@ -381,6 +381,15 @@ fn child(tests: Tests) -> ExitCode {
 		eprintln!("test child: one case ran for {limit} s; its last step: {last}");
 		std::process::abort();
 	});
+	// GTK prints this without end when a handler takes a widget out of the window while the focus leaves or enters it.
+	glib::log_set_default_handler(|domain, level, text| {
+		if text.contains("GTK_IS_WIDGET") {
+			let last = STEP.lock().map(|s| s.clone()).unwrap_or_default();
+			eprintln!("test child: {text}; its last step: {last}");
+			std::process::abort();
+		}
+		glib::log_default_handler(domain, level, Some(text));
+	});
 	gtk::init().expect("GTK on the private display");
 	nspire_desktop::ui::setup_display();
 	let app = gtk::Application::builder()

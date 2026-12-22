@@ -277,14 +277,7 @@ impl QuestionView {
 		let boxes = v.fields.iter().map(|f| f.upcast_ref::<gtk::Widget>());
 		let boxes = boxes.chain(v.text.iter().map(|t| t.upcast_ref()));
 		for b in boxes.chain(v.chem.iter().map(|e| e.upcast_ref())) {
-			let focus = gtk::EventControllerFocus::new();
-			let weak = Rc::downgrade(&v.0);
-			focus.connect_leave(move |_| {
-				if let Some(v) = weak.upgrade() {
-					QuestionView(v).flush();
-				}
-			});
-			b.add_controller(focus);
+			super::on_leave(b, Rc::downgrade(&v.0), |v| QuestionView(v).flush());
 		}
 		for f in &v.fields {
 			let weak = Rc::downgrade(&v.0);

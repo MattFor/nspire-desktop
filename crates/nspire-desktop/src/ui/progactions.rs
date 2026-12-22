@@ -289,7 +289,7 @@ fn open_list(tab: &DocTab) {
 	pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(w / 2, h / 3, 1, 1)));
 	pop.connect_closed(|p| {
 		let p = p.clone();
-		gtk::glib::idle_add_local_once(move || p.unparent());
+		gtk::glib::idle_add_local_once(move || super::take_off(&p));
 	});
 	let weak = tab.downgrade();
 	list.connect_row_activated(move |l, r| {

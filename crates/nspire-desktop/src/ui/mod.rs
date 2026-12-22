@@ -55,7 +55,7 @@ pub mod wizards;
 mod zoom;
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use gtk::prelude::*;
@@ -196,6 +196,27 @@ fn hold_focus(win: &gtk::Window) {
 		let old = held.replace(GtkWindowExt::focus(w));
 		glib::idle_add_local_once(move || drop(old));
 	});
+}
+
+/// Call `f` with `view` once the keyboard focus has left `widget`: right after the signal, never inside it. While GTK
+/// sends the signal it walks from the old and from the new focus widget up to their common parent, and that walk never
+/// ends when `f` takes one of them out of the window. Storing a text is enough for that: a tool or a page row that is
+/// drawn anew may be the new focus widget.
+pub fn on_leave<T: 'static>(widget: &impl IsA<gtk::Widget>, view: Weak<T>, f: impl Fn(Rc<T>) + 'static) {
+	let f = Rc::new(f);
+	let focus = gtk::EventControllerFocus::new();
+	focus.connect_leave(move |_| {
+		let Some(view) = view.upgrade() else { return };
+		let mut call = Some((f.clone(), view));
+		// Before the next event, so that no key or click finds the text not stored.
+		glib::idle_add_local_full(glib::Priority::HIGH, move || {
+			if let Some((f, view)) = call.take() {
+				f(view);
+			}
+			glib::ControlFlow::Break
+		});
+	});
+	widget.add_controller(focus);
 }
 
 /// Take a closed popover off its parent. Insensitive, it gives up the pointer first: GTK 4.14 crashes when it

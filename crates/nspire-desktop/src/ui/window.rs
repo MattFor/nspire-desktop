@@ -98,6 +98,8 @@ pub struct Inner {
 	toolbox: gtk::Stack,
 	toolbox_tabs: Vec<(&'static str, gtk::ToggleButton)>,
 	tools: gtk::Box,
+	/// The application and the menu that `tools` shows.
+	tools_shown: RefCell<Option<(nspire_doc::AppKind, String)>>,
 	/// The Keypad tab.
 	pub keypad: super::keypad::Keypad,
 	/// The Page Sorter list.
@@ -822,6 +824,7 @@ impl Window {
 			toolbox,
 			toolbox_tabs,
 			tools,
+			tools_shown: RefCell::default(),
 			keypad,
 			sorter,
 			filling_sorter: Cell::new(false),
@@ -925,7 +928,6 @@ impl Window {
 		])
 	}
 
-	/// Edit ▸ Page Layout: TI's eight layouts (TI's menu shows them as pictures), then TI's other items.
 	/// The keypad's `doc` popup: TI's Documents menu, made of the menu bar's File, Edit, View and Insert, the
 	/// Page Layout menu and Document Settings.
 	pub(super) fn doc_menu(&self) -> gio::Menu {
@@ -948,6 +950,7 @@ impl Window {
 		m
 	}
 
+	/// Edit ▸ Page Layout: TI's eight layouts (TI's menu shows them as pictures), then TI's other items.
 	fn layout_menu() -> gio::Menu {
 		let select = gio::Menu::new();
 		let layouts: Vec<gio::MenuItem> = LAYOUTS
@@ -3761,17 +3764,7 @@ impl Window {
 		for p in &self.status.doc_parts {
 			p.set_visible(tab.is_some());
 		}
-		// The Calculator's and the Python editor's menus stay as they are (expanders open or closed) while that
-		// application is active; they do not change with the document.
-		let fixed = match tab.as_ref().and_then(DocTab::active_kind) {
-			Some(nspire_doc::AppKind::Calculator) => Some("calc-tools"),
-			Some(nspire_doc::AppKind::PythonEditor) => Some("pyed-tools"),
-			_ => None,
-		};
-		let keep = fixed.is_some_and(|n| self.tools.first_child().is_some_and(|c| c.widget_name() == n));
-		while let Some(c) = self.tools.first_child().filter(|_| !keep) {
-			self.tools.remove(&c);
-		}
+		self.fill_tools(tab.as_ref());
 		// Refilling removes the focused row; GTK must not keep it as the focus widget (see release_focus).
 		let in_sorter = rows
 			&& GtkWindowExt::focus(&self.win)
@@ -3800,23 +3793,11 @@ impl Window {
 				if rows && self.toolbox_page().as_deref() == Some("sorter") {
 					t.fill_sorter(&self.sorter);
 				}
-				match t.tools_menu() {
-					_ if keep => {}
-					Some(m) => {
-						let view = tools_view(&m);
-						if let Some(n) = fixed {
-							view.set_widget_name(n);
-						}
-						self.tools.append(&view);
-					}
-					None => self.tools.append(&empty_tools()),
-				}
 			}
 			None => {
 				while let Some(c) = self.sorter.first_child() {
 					self.sorter.remove(&c);
 				}
-				self.tools.append(&empty_tools());
 			}
 		}
 		self.filling_sorter.set(false);
@@ -3826,6 +3807,33 @@ impl Window {
 		self.rebuild_docs_menu();
 		self.zoom_shown();
 		self.update_actions();
+	}
+
+	/// Fill Document Tools with the menu of the active application. The same menu stays as it is, and one that
+	/// changed keeps the groups that the user opened and closed.
+	fn fill_tools(&self, tab: Option<&DocTab>) {
+		let menu = tab.and_then(|t| Some((t.active_kind()?, t.tools_menu()?)));
+		let shown = menu.as_ref().map(|(kind, m)| (kind.clone(), menu_text(m.upcast_ref())));
+		let before = self.tools_shown.replace(shown.clone());
+		if before == shown && self.tools.first_child().is_some() {
+			return;
+		}
+		let mut groups = HashMap::new();
+		while let Some(c) = self.tools.first_child() {
+			if before.as_ref().map(|b| &b.0) == shown.as_ref().map(|s| &s.0) {
+				read_groups(&c, "", &mut groups);
+			}
+			self.tools.remove(&c);
+		}
+		match menu {
+			Some((_, m)) => {
+				let view = gtk::Box::new(gtk::Orientation::Vertical, 2);
+				view.add_css_class("doc-tools");
+				add_tools(&view, m.upcast_ref(), "", &groups);
+				self.tools.append(&view);
+			}
+			None => self.tools.append(&empty_tools()),
+		}
 	}
 
 	/// The status bar's Zoom: the current document's magnification, insensitive outside the Handheld preview.
@@ -3909,23 +3917,61 @@ impl Window {
 	}
 }
 
-/// The Document Tools tab: the active application's menus, each a heading with its items.
-fn tools_view(menu: &gio::Menu) -> gtk::Widget {
-	let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
-	b.add_css_class("doc-tools");
-	fill_tools(&b, menu.upcast_ref(), 0);
-	b.upcast()
+/// All that a menu says, for telling two menus apart.
+fn menu_text(menu: &gio::MenuModel) -> String {
+	let mut out = String::new();
+	for i in 0..menu.n_items() {
+		out.push('(');
+		for name in [
+			gio::MENU_ATTRIBUTE_LABEL,
+			"key",
+			gio::MENU_ATTRIBUTE_ACTION,
+			gio::MENU_ATTRIBUTE_TARGET,
+		] {
+			if let Some(v) = menu.item_attribute_value(i, name, None) {
+				out.push_str(&v.print(false));
+			}
+			out.push(',');
+		}
+		for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
+			if let Some(m) = menu.item_link(i, link) {
+				out.push_str(&menu_text(&m));
+			}
+			out.push(';');
+		}
+		out.push(')');
+	}
+	out
 }
 
-/// Add a menu's items to `b`: submenus as expanders (open at the top level), sections inside a submenu with a
-/// separator between them, labels led by their `key` attribute (`1:Define`).
-fn fill_tools(b: &gtk::Box, menu: &gio::MenuModel, depth: usize) {
+/// Which groups of Document Tools below `w` are open, by their labels from the top one down.
+fn read_groups(w: &gtk::Widget, path: &str, groups: &mut HashMap<String, bool>) {
+	let Some(e) = w.downcast_ref::<gtk::Expander>() else {
+		let mut child = w.first_child();
+		while let Some(c) = child {
+			read_groups(&c, path, groups);
+			child = c.next_sibling();
+		}
+		return;
+	};
+	let path = format!("{path}/{}", e.label().unwrap_or_default());
+	if let Some(items) = e.child() {
+		read_groups(&items, &path, groups);
+	}
+	groups.insert(path, e.is_expanded());
+}
+
+/// Add a menu's items to `b`, which is the group `path` of Document Tools: submenus as expanders (as `groups` has
+/// them, else open at the top level), sections inside a submenu with a separator between them, labels led by their
+/// `key` attribute (`1:Define`).
+fn add_tools(b: &gtk::Box, menu: &gio::MenuModel, path: &str, groups: &HashMap<String, bool>) {
+	let top = path.is_empty();
 	for i in 0..menu.n_items() {
 		if let Some(section) = menu.item_link(i, gio::MENU_LINK_SECTION) {
-			if i > 0 && depth > 0 {
+			if i > 0 && !top {
 				b.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 			}
-			fill_tools(b, &section, depth);
+			add_tools(b, &section, path, groups);
 			continue;
 		}
 		let attr = |name: &str| {
@@ -3938,12 +3984,13 @@ fn fill_tools(b: &gtk::Box, menu: &gio::MenuModel, depth: usize) {
 		}
 		if let Some(sub) = menu.item_link(i, gio::MENU_LINK_SUBMENU) {
 			let items = gtk::Box::new(gtk::Orientation::Vertical, 0);
-			items.set_margin_start(if depth > 0 { 12 } else { 0 });
-			fill_tools(&items, &sub, depth + 1);
+			items.set_margin_start(if top { 0 } else { 12 });
+			let path = format!("{path}/{label}");
+			add_tools(&items, &sub, &path, groups);
 			let e = gtk::Expander::builder()
 				.label(&label)
 				.child(&items)
-				.expanded(depth == 0)
+				.expanded(groups.get(&path).copied().unwrap_or(top))
 				.build();
 			b.append(&e);
 			continue;
@@ -3953,6 +4000,8 @@ fn fill_tools(b: &gtk::Box, menu: &gio::MenuModel, depth: usize) {
 			.child(&l)
 			.action_name(attr(gio::MENU_ATTRIBUTE_ACTION).unwrap_or_default().as_str())
 			.css_classes(["flat"])
+			// A click leaves the keyboard on the page.
+			.focus_on_click(false)
 			.build();
 		button.set_action_target_value(menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_TARGET, None).as_ref());
 		b.append(&button);
