@@ -45,7 +45,11 @@ fn link_to(menu: &gio::Menu, names: &[String]) {
 /// Whether TI's menu offers `command` for object `o` of `page`.
 fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 	let class = o.class.as_str();
+	let in_group = || page.group(o.id).len() > 1;
 	match command {
+		"calculate" | "convert" | "pin" if in_group() => false,
+		"attach" => !o.is_name(),
+		"detach" => in_group(),
 		"label" => o.takes_label(),
 		"attributes" => {
 			class == "point" || Takes::Lined.fits(class) || o.parents.first().is_some_and(|&n| page.takes_digits(n))
@@ -108,13 +112,14 @@ impl GeometryView {
 		self.input.grab_focus();
 		let mut items = if let Some(id) = id {
 			self.set_tool(Tool::Pointer);
+			let group = self.with_group(id);
 			let mut selected = self.selected.borrow_mut();
 			// The menu is about the object under the pointer; Delete takes the other selected ones too.
 			if !selected.contains(&id) {
 				selected.clear();
 			}
-			selected.retain(|&s| s != id);
-			selected.push(id);
+			selected.retain(|s| !group.contains(s));
+			selected.extend(group);
 			drop(selected);
 			self.selection_changed();
 			OBJECT_CONTEXT
@@ -146,6 +151,7 @@ impl GeometryView {
 		}
 		let action = |command: &str| {
 			let on = match (object, command.strip_prefix("picked-")) {
+				(Some(o), Some("attach")) if !self.can_hang(page, o.id) => false,
 				(Some(o), Some(command)) => offered(command, o, page),
 				// Without graphs the window has nothing to show.
 				_ if command.starts_with("zoom-") || command == "window-settings" => self.graphs().is_some(),
@@ -266,6 +272,10 @@ impl GeometryView {
 			}
 			"convert" => {
 				self.apply("Convert", GeometryEdit::Convert { id });
+			}
+			"attach" => self.attach(id),
+			"detach" => {
+				self.apply("Detach", GeometryEdit::Detach { id });
 			}
 			"delete" => self.delete_selected(),
 			"hide" => {

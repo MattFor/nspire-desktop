@@ -44,6 +44,7 @@ fn words(tool: Tool) -> Option<[&'static str; 2]> {
 			"Calculate",
 			"click the expression, then each value it asks for, then the place",
 		],
+		Tool::Attach => ["Attach", "click a handle beside or below the text that holds this one"],
 		Tool::Attributes => ["Attributes", "click the object"],
 		Tool::Point => ["Point", "click its place"],
 		Tool::PointOn => ["Point On", "click the object, then the place on it"],

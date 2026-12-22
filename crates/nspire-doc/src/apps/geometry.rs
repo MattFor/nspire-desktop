@@ -1263,7 +1263,17 @@ impl Geometry {
 				(id, (text, at))
 			})
 			.collect();
-		self.hang(&mut places);
+		// A point's name is no text of the figure.
+		let named = |o: &FigObject| {
+			let point = o.parents.first().filter(|_| o.constructor == "lbl_p")?;
+			let i = ti.iter().position(|t| t == point)?;
+			let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
+			match shapes.get(i)? {
+				Some(Shape::Point(p)) => Some(*p + d),
+				_ => None,
+			}
+		};
+		self.hang(&mut places, named);
 		places
 	}
 
@@ -1898,6 +1908,20 @@ pub enum GeometryEdit {
 	/// moves, or goes with the axes.
 	Convert {
 		/// The text.
+		id: u32,
+	},
+	/// Attach: the group of text `text` hangs at `side` of text `on` from now on and goes with it.
+	Attach {
+		/// A text of the group.
+		text: u32,
+		/// The text it hangs on; [`Geometry::handles`] has those that can hold it.
+		on: u32,
+		/// The side.
+		side: Side,
+	},
+	/// Detach: the texts of the group of text `id` are on their own again, where they are.
+	Detach {
+		/// A text of the group.
 		id: u32,
 	},
 	/// Links number `id`, or a free text that is one, to a number of the problem: it takes the value of the variable
@@ -3465,6 +3489,9 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				.extend([field("px", &n(place[0])), field("py", &n(place[1]))]);
 			e.children.insert(form, field("par", &format!("{axes} ")));
 			Ok(())
+		}
+		edit @ (GeometryEdit::Attach { .. } | GeometryEdit::Detach { .. }) => {
+			attach::change(root, path, ns, edit, settings)
 		}
 		GeometryEdit::Link { id, name } => store::link(root, path, ns, (id, next), &name, settings),
 		GeometryEdit::Pin { id: Some(id), on } => pin::pin_object(w, ns, id, on),

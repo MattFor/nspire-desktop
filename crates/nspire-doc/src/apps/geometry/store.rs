@@ -46,7 +46,7 @@ impl FigObject {
 }
 
 impl Geometry {
-	fn object(&self, id: u32) -> Option<&FigObject> {
+	pub(super) fn object(&self, id: u32) -> Option<&FigObject> {
 		self.objects.iter().find(|o| o.id == id)
 	}
 

@@ -22,6 +22,7 @@ use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces
 use super::editor::{DocTab, WeakTab};
 use super::pictures::Pictures;
 
+mod attach;
 mod contextmenu;
 mod coordinates;
 pub mod guides;
@@ -140,6 +141,8 @@ pub enum Tool {
 	Transfer,
 	/// Actions ▸ Calculate: a free text that is an expression, a value's text for each variable, then the place.
 	Calculate,
+	/// Attach in a text's menu: a handle of another text, at which this one hangs from then on.
+	Attach,
 }
 
 impl Tool {
@@ -1216,19 +1219,17 @@ impl GeometryView {
 			.iter()
 			.filter(|(_, id)| id.is_some_and(|id| selected.contains(&id)))
 		{
-			let (x, y) = self.marks.child_position(l);
+			let (x, y, w, h) = attach::frame(l, self.marks.child_position(l));
 			set(&fg, 0.6);
 			cr.set_line_width(hh);
 			cr.set_dash(&[], 0.0);
-			cr.rectangle(
-				x - 2.5,
-				y - 0.5,
-				f64::from(l.width()) + 5.0,
-				f64::from(l.height()) + 1.0,
-			);
+			cr.rectangle(x, y, w, h);
 			let _ = cr.stroke();
 		}
 		drop(selected);
+		set(&fg, 1.0);
+		cr.set_line_width(hh);
+		self.draw_handles(cr);
 		if let (Tool::Region, &[(x, y)], Some((px, py))) =
 			(self.tool.get(), self.stroke.borrow().as_slice(), self.pointer.get())
 		{
@@ -1398,7 +1399,9 @@ impl GeometryView {
 			let owner = o.parents.first().and_then(|p| self.object(page, *p));
 			// A name hangs at its point plus its offset; other texts stay where TI put them.
 			let at = match (o.constructor.as_str(), o.parents.first().and_then(|&p| point_at(p))) {
-				("lbl_p", Some(p)) => Some(p + Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0))),
+				("lbl_p", Some(p)) if o.hung.is_none() => {
+					Some(p + Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0)))
+				}
 				_ => live.map(|(_, at)| *at).or(o.at.map(|[x, y]| Pt::new(x, y))),
 			};
 			if let Some(at) = at {
@@ -1696,12 +1699,14 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::Pointer {
-			// Each object clicked joins the selection; a click beside all of them ends it.
+			// Each object clicked joins the selection, a text with all of its group; a click beside all of them ends it.
+			let hit = self.text_at(x, y).or_else(|| self.hit(x, y, false));
+			let group = hit.map(|id| self.with_group(id));
 			let mut selected = self.selected.borrow_mut();
-			match self.text_at(x, y).or_else(|| self.hit(x, y, false)) {
-				Some(id) => {
-					selected.retain(|&s| s != id);
-					selected.push(id);
+			match group {
+				Some(group) => {
+					selected.retain(|s| !group.contains(s));
+					selected.extend(group);
 				}
 				None => selected.clear(),
 			}
@@ -1720,6 +1725,9 @@ impl GeometryView {
 			}
 			self.area.queue_draw();
 			return;
+		}
+		if tool == Tool::Attach {
+			return self.attach_click(x, y);
 		}
 		if tool == Tool::MathDraw {
 			self.stroke.borrow_mut().clear();
@@ -2328,7 +2336,9 @@ impl GeometryView {
 			return;
 		}
 		if let Some(id) = self.text_at(x, y).filter(|_| self.tool.get() == Tool::Pointer) {
-			if self.pinned(id) {
+			// A text that hangs on another one moves only with that one.
+			let hangs = |p: &Geometry| self.object(p, id).is_some_and(|o| o.hung.is_some());
+			if self.pinned(id) || self.page.borrow().as_ref().is_some_and(hangs) {
 				return;
 			}
 			let labels = self.labels.borrow();
@@ -2444,8 +2454,15 @@ impl GeometryView {
 		let delta = now - d.start;
 		if let Some((id, (px, py))) = d.text {
 			let (from, to) = (self.px_of(d.start), (x, y));
-			if let Some((l, _)) = self.labels.borrow().iter().find(|(_, l)| *l == Some(id)) {
-				self.marks.move_(l, px + to.0 - from.0, py + to.1 - from.1);
+			let group = self.with_group(id);
+			let labels = self.labels.borrow();
+			if let Some((l, _)) = labels.iter().find(|(_, l)| *l == Some(id)) {
+				let was = self.marks.child_position(l);
+				let by = (px + to.0 - from.0 - was.0, py + to.1 - from.1 - was.1);
+				for (l, _) in labels.iter().filter(|(_, l)| l.is_some_and(|l| group.contains(&l))) {
+					let (x, y) = self.marks.child_position(l);
+					self.marks.move_(l, x + by.0, y + by.1);
+				}
 			}
 			return;
 		}

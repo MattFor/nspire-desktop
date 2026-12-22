@@ -3413,8 +3413,15 @@ This app differs:
 
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
-  and not in TI: a circle's equation, `Attach`, `Convert to analytic` on a page without graphs, and `Window / Zoom`
-  there, where it has nothing to show.
+  and not in TI: a circle's equation, `Attach` while no other text is on the page, `Convert to analytic` on a page
+  without graphs, and `Window / Zoom` there, where it has nothing to show.
+- `Attach` shows a box round each other text, with a handle at its right and one below. A click on a handle hangs the
+  picked text there, with all that hangs on it. A side in use has no handle, and a text at the right of another has none
+  below (**[TI]**). A drag of the head moves the group, a drag of a hung text nothing. A click selects the group, and
+  `Delete` takes it. In a group `Calculate`, `Convert` and `Pin` are grey. `Detach` ends the group where it is.
+- Stored (**[TI]**): the text that holds has `tgtr` or `tgtb`, the hung one `tgfr` or `tgfb`, each the rank of the other
+  among all `text` and `label` objects of the page, from 1. Each edit that adds or removes a text writes them again. A
+  hung text has its corner at `x + w`, `y` of the other, or at `x`, `y − h`.
 - A free text of a Graphs page goes with its axes: `an_text_`, the axes in `par`, and `px py` in graph units. `Convert to
   geometric` makes it a `text_` without them, which stays on the page while the window moves. The item then reads
   `Convert to analytic` and undoes that (**[TI]**).

@@ -1,5 +1,6 @@
 //! GUI cases for Geometry pages.
 
+mod attach;
 mod graph_texts;
 mod objects;
 mod on_graphs;
@@ -52,6 +53,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 		"editor_geometry_linked_numbers",
 		objects::editor_geometry_linked_numbers,
 	),
+	("editor_geometry_attach", attach::editor_geometry_attach),
 	("editor_geometry_split", objects::editor_geometry_split),
 	("editor_geometry_conics", objects::editor_geometry_conics),
 ];

@@ -263,8 +263,8 @@ pub const TEXT_CONTEXT: &[Item] = &[
 	Insert("Calculate", "picked-calculate"),
 	Insert("Convert to geometric", "picked-convert"),
 	Insert("Pin", "picked-pin"),
-	Off("Attach"),
-	Off("Detach"),
+	Insert("Attach", "picked-attach"),
+	Insert("Detach", "picked-detach"),
 	Insert("Conditions...", "picked-conditions"),
 ];
 
@@ -283,8 +283,8 @@ pub const NUMBER_CONTEXT: &[Item] = &[
 	Off("Store"),
 	Sub("Variables", VARIABLES),
 	Insert("Pin", "picked-pin"),
-	Off("Attach"),
-	Off("Detach"),
+	Insert("Attach", "picked-attach"),
+	Insert("Detach", "picked-detach"),
 	Insert("Conditions...", "picked-conditions"),
 ];
 
