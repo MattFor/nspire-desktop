@@ -1125,7 +1125,7 @@ impl ProgramView {
 			picked = access;
 			let refusal = if name.is_empty() {
 				"\"Rename As\" field is empty"
-			} else if !nspire_doc::sym::valid_name(&name) {
+			} else if !nspire_doc::sym::free_name(&name) {
 				INVALID_NAME
 			} else if !nspire_doc::sym::same_name(&name, &p.name) && taken(&name) {
 				"Renamed as name already in use."

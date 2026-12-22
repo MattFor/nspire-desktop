@@ -34,6 +34,7 @@ mod parser;
 mod printer;
 pub mod r2d;
 pub mod random;
+mod reserved;
 pub mod units;
 
 pub use node::{
@@ -42,6 +43,7 @@ pub use node::{
 };
 pub use parser::{ParseError, parse};
 pub use printer::{Notation, PrintOptions, number_to_linear, to_linear, to_linear_with};
+pub use reserved::{Reserved, reserved};
 
 /// The form of a variable's name to compare, as TI folds it: small letters, Greek and accented ones too. After the
 /// point of a group Σ stays, since `stat.Σx` and `stat.σx` are two results. TI's own F (U+F021, in `stat.F`) is `f`.

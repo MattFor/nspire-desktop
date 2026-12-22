@@ -623,7 +623,7 @@ async fn name_ok(tab: &DocTab, win: &gtk::Window, name: &str, field: &str) -> bo
 		("Input Error", format!("\"{field}\" field is empty"))
 	} else if taken(tab, name) {
 		("Error", "Name already in use. Choose a different name.".to_owned())
-	} else if !sym::valid_name(name) {
+	} else if !sym::free_name(name) {
 		("Error", program::INVALID_NAME.to_owned())
 	} else {
 		return true;

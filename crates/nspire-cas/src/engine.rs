@@ -916,7 +916,7 @@ impl GiacCas {
 		match target {
 			MathNode::Unit(name) => self.define_unit(name, body, s).map(|_| ()),
 			MathNode::Symbol(name) => {
-				check_name(name)?;
+				check_new_name(name, 680)?;
 				let def = match body {
 					MathNode::Block { kind, lines } => Definition::Program {
 						kind: *kind,
@@ -928,7 +928,7 @@ impl GiacCas {
 				self.define(name, def, s)
 			}
 			MathNode::Call { name, args } => {
-				check_name(name)?;
+				check_new_name(name, if args.is_empty() { 930 } else { 620 })?;
 				let params: Vec<String> = args
 					.iter()
 					.map(|a| match a {
@@ -5401,6 +5401,16 @@ pub(crate) fn done() -> MathNode {
 }
 
 pub(crate) use nspire_math::name_key;
+
+/// The names that `Define` takes: a built-in one is TI's error, `call` for a function. A document may hold a variable
+/// with such a name all the same.
+fn check_new_name(name: &str, call: u16) -> Result<(), CasError> {
+	match nspire_math::reserved(name) {
+		Some(nspire_math::Reserved::Function) => Err(CasError::ti(call)),
+		Some(nspire_math::Reserved::Command) => Err(CasError::ti(910)),
+		_ => check_name(name),
+	}
+}
 
 /// TI's rules for names that can be assigned.
 fn check_name(name: &str) -> Result<(), CasError> {

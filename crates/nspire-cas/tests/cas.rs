@@ -1337,6 +1337,24 @@ fn units_relations_and_systems() {
 	);
 }
 
+/// `Define sin()=Prgm…` would take `sin` away from every page of the problem.
+#[test]
+fn define_takes_no_built_in_name() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("Define sin(x)=x", "Error: Invalid variable or function name"),
+			("Define sin()=Prgm:Disp 5:EndPrgm", "Error: Too few arguments"),
+			("Define disp=2", "Error: Syntax error"),
+			("Define e(x)=x+1", "Done"),
+			("sin(0)", "0"),
+		],
+	);
+}
+
 #[test]
 fn stored_variables_complex_names_and_primes() {
 	if !giac() {

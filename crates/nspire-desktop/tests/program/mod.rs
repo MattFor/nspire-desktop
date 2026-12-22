@@ -417,7 +417,12 @@ pub fn editor_program_actions(c: &Ctx) -> Result<(), String> {
 	ok(&dlg, "OK")?;
 	let text = c.h.answer("Input Error", "OK")?;
 	check(text.contains("\"Rename As\" field is empty"), || text.clone())?;
-	// The dialog comes back.
+	// The dialog comes back. A built-in name would hide the function in the whole problem.
+	let (dlg, _) = c.h.dialog("Rename", 10)?;
+	entries(dlg.upcast_ref()).get(1).ok_or("rename entry")?.set_text("sin");
+	ok(&dlg, "OK")?;
+	let text = c.h.answer("Input Error", "OK")?;
+	check(text.contains("reserved name"), || text.clone())?;
 	let (dlg, _) = c.h.dialog("Rename", 10)?;
 	entries(dlg.upcast_ref())
 		.get(1)

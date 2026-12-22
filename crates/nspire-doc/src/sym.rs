@@ -187,6 +187,12 @@ pub fn valid_name(name: &str) -> bool {
 	}
 }
 
+/// Whether a new program may have this name: [`valid_name`], and none of TI's own names. A document may hold one with
+/// such a name all the same.
+pub fn free_name(name: &str) -> bool {
+	valid_name(name) && nspire_math::reserved(name).is_none()
+}
+
 fn sym_of(root: &Element) -> Option<(usize, &Element)> {
 	root.indexed_elements().find(|(_, e)| e.local_name() == "sym")
 }
