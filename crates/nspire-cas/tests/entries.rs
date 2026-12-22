@@ -1357,3 +1357,19 @@ fn powers_of_sums_that_cancel() {
 		("completeSquare(x^2-6*x+11,x)", "(x-3)^2+2"),
 	]);
 }
+
+/// Giac says true, also at 0.
+#[test]
+fn squares_and_roots_under_a_bound_with_zero_in_it() {
+	auto(&[
+		("when(x^2>0,1,2)|x>−1", "piecewise(1,x^2≠0,2,x^2=0)"),
+		("when(√(x)≤0,1,2)|x>−1", "piecewise(1,√(x)=0,2,√(x)≠0)"),
+		("when(x^2>0,1,2)|x>0", "1"),
+		("when(x^2>0,1,2)|x<−1", "1"),
+		("x^2>0|x>−1", "x^2≠0"),
+		("x^2≤0|x>−1", "x^2=0"),
+		("x^2>0|x>0", "true"),
+		("x^2≥0|x>−1", "true"),
+		("x=2|x>2", "false"),
+	]);
+}

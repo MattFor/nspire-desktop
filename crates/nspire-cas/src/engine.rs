@@ -2212,7 +2212,15 @@ impl GiacCas {
 			let _ = self.raw(&format!("assume({v},complex)"));
 		}
 		let held = self.held_variables(n);
-		let mut code = t.expr(&self.with_rows(n))?;
+		let rows = self.with_rows(n);
+		let mut code = match &rows {
+			// x^2>0 for x>−1: Giac says true, also at 0.
+			MathNode::Binary {
+				op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
+				..
+			} if !self.assumed.is_empty() => t.condition(&rows)?,
+			rows => t.expr(rows)?,
+		};
 		// d(), tangentLine and normalLine take their variable free, then put its stored value into the result (guide,
 		// d(): x:=3 then tangentLine(x^2,x,1) is 5). zeros and the like only take it free.
 		for (v, value, put_back) in &held {
