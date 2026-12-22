@@ -1063,6 +1063,9 @@ impl GiacCas {
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let mut n = rewrite_constraint(self.resolve(n)?);
+		if self.has_steps(&n) {
+			return Ok(n);
+		}
 		// units() takes the conditions of an entry with units itself.
 		if has_conditions(&n) && !self.reaches_units(&n) {
 			if let MathNode::Binary {

@@ -627,6 +627,21 @@ fn strict_inequalities_leave_out_their_ends() {
 }
 
 #[test]
+fn slopes_at_breaks_and_steps() {
+	auto(&[
+		("tangentLine(when(x<1,x,x^2),x,1)", "undef"),
+		("tangentLine(when(x<1,x,x^2),x,2)", "4*x-4"),
+		("tangentLine(when(x<1,x^2,2*x-1),x=1)", "2*x-1"),
+		("f1(x):=when(x<1,x,x^2)", "Done"),
+		("normalLine(f1(x),x=1)", "undef"),
+		("d(floor(x),x)", "d(floor(x),x)"),
+		("d(sign(x),x)", "d(sign(x),x)"),
+		("d(sign(x),x)|x=2", "0"),
+		("d(sign(x),x)|x=0", "undef"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

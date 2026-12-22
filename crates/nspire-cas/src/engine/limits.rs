@@ -298,31 +298,31 @@ impl GiacCas {
 			"round",
 			"mod",
 		];
-		let MathNode::Binary {
-			op: BinaryOp::With,
-			lhs: whole,
-			rhs: condition,
-		} = n
-		else {
+		let Some((f, x, to)) = slope_asked(n) else {
 			return false;
 		};
-		let (Some((f, x)), MathNode::Call { args, .. }, MathNode::Binary { op, lhs, rhs }) =
-			(derivative_of(whole), whole.as_ref(), condition.as_ref())
-		else {
-			return false;
-		};
-		let here = *op == BinaryOp::Eq && matches!(lhs.as_ref(), MathNode::Symbol(v) if name_key(v) == name_key(x));
-		if !here || args.len() != 2 {
-			return false;
-		}
 		let f = self.with_definitions(f, DEPTH);
 		holds(
 			&f,
 			&|c| matches!(c, MathNode::Call { name, .. } if CORNERS.contains(&name.to_lowercase().as_str())),
 		) && self
-			.number(rhs, s)
+			.number(to, s)
 			.filter(|at| at.is_finite())
 			.is_some_and(|at| self.slopes_agree(&f, x, at, None, s) == Some(false))
+	}
+
+	/// Whether `n` is the derivative of a function with steps. TI leaves it as typed; the engine says 0, also at a step.
+	pub(super) fn has_steps(&self, n: &MathNode) -> bool {
+		const STEPS: [&str; 5] = ["floor", "int", "ceiling", "round", "sign"];
+		derivative_of(n).is_some_and(|(f, x)| {
+			holds(&self.with_definitions(f, DEPTH), &|c| match c {
+				MathNode::Call { name, args } => {
+					STEPS.contains(&name.to_lowercase().as_str())
+						&& args.iter().any(|a| free_names(a).contains(&name_key(x)))
+				}
+				_ => false,
+			})
+		})
 	}
 
 	/// Whether the slopes from a place to both of its sides come to `v`, or without one to each other. At the end of a
@@ -427,6 +427,39 @@ pub(super) fn with_cases(n: &MathNode) -> MathNode {
 			rhs,
 		} if derivative_of(lhs).is_some() => MathNode::binary(BinaryOp::With, in_cases(lhs), rhs.as_ref().clone()),
 		_ => n.clone(),
+	}
+}
+
+/// The function, the variable and the place of `d(f,x)|x=a`, `tangentLine(f,x,a)`, `normalLine(f,x=a)`.
+fn slope_asked(n: &MathNode) -> Option<(&MathNode, &str, &MathNode)> {
+	let place = |n: &MathNode| matches!(n, MathNode::Binary { op: BinaryOp::Eq, .. });
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::With,
+			lhs: whole,
+			rhs: condition,
+		} => {
+			let (f, x) = derivative_of(whole)?;
+			let MathNode::Call { args, .. } = whole.as_ref() else {
+				return None;
+			};
+			let MathNode::Binary { lhs, rhs, .. } = condition.as_ref() else {
+				return None;
+			};
+			let here = place(condition) && matches!(lhs.as_ref(), MathNode::Symbol(v) if name_key(v) == name_key(x));
+			(here && args.len() == 2).then_some((f, x, rhs))
+		}
+		MathNode::Call { name, args } if matches!(name.to_lowercase().as_str(), "tangentline" | "normalline") => {
+			match args.as_slice() {
+				[f, MathNode::Symbol(x), to] => Some((f, x, to)),
+				[f, at @ MathNode::Binary { lhs, rhs, .. }] if place(at) => match lhs.as_ref() {
+					MathNode::Symbol(x) => Some((f, x, rhs)),
+					_ => None,
+				},
+				_ => None,
+			}
+		}
+		_ => None,
 	}
 }
 
