@@ -362,6 +362,9 @@ fn a_pole_is_told_from_a_place_close_to_it() {
 		("∫(1/((x-10^6)*(x-10^6+1)),x,10^6-2,10^6)", "undef"),
 		("∫(1/(1-sin(x)),x,0,2)", "∞"),
 		("∫(1/(x-√(2))^2,x,√(2)+10^(−10),√(2)+1)", "9999999999"),
+		("∫(3/(x+3)^2,x,−3+10^(−11),−2)", "299999999997"),
+		("∫(1/(x-2)^3,x,2-10^(−11),1)", "9999999999999999999999/2"),
+		("∫(1/(x-2)^2,x,2+10^(−14),3)", "99999999999999"),
 	] {
 		assert_eq!(session.text(entry), value, "{entry}");
 	}
@@ -413,6 +416,44 @@ fn a_condition_with_an_end_counts_at_that_end() {
 		("√(x^2)|x≥0", "x"),
 		("abs(x)/x|x≥0", "1"),
 		("solve(x^2=4 and x>1,x)|x≥0", "x=2"),
+	] {
+		assert_eq!(session.text(entry), value, "{entry}");
+	}
+}
+
+/// The sums and products are exact, so each bound of the list is compared with its own sum.
+#[test]
+fn bounds_in_a_list_give_a_list_of_sums() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for call in ["Σ", "Π"] {
+		for f in ["k", "1/k", "2^k", "x*k", "k^2-3"] {
+			for (a, b) in [("1", "{2,3}"), ("{1,2}", "3"), ("{1,2}", "{4,3}"), ("1", "{2,3,5}")] {
+				let bounds = |list: &str| {
+					list.trim_matches(['{', '}'])
+						.split(',')
+						.map(str::to_owned)
+						.collect::<Vec<_>>()
+				};
+				let (from, to) = (bounds(a), bounds(b));
+				let each: Vec<String> = (0..from.len().max(to.len()))
+					.map(|j| format!("{call}({f},k,{},{})", from[j % from.len()], to[j % to.len()]))
+					.map(|entry| session.text(&entry))
+					.collect();
+				let entry = format!("{call}({f},k,{a},{b})");
+				assert_eq!(session.text(&entry), format!("{{{}}}", each.join(",")), "{entry}");
+			}
+		}
+	}
+	for (entry, value) in [
+		("Σ(k,k,1,{2,3})", "{3,6}"),
+		("Σ(k,k,1,{n,3})", "{n*(n+1)/2,6}"),
+		("Σ(k,k,{1,2},{3,4,5})", "Error: Dimension"),
+		("h(m):=Σ(1/k,k,1,m)", "Done"),
+		("h({1,2,3})", "{1,3/2,11/6}"),
+		("b:={2,3}", "{2,3}"),
+		("Π(k,k,1,b)", "{2,6}"),
 	] {
 		assert_eq!(session.text(entry), value, "{entry}");
 	}
@@ -518,6 +559,11 @@ fn a_function_with_conditions_has_no_derivative_where_its_sides_do_not_meet() {
 		("d(floor(x),x)|x=1", "undef"),
 		("d(abs(x)*x,x)|x=0", "0"),
 		("d(abs(x),x)|x=−3", "−1"),
+		("d(max(x,1),x)|x=2", "1"),
+		("d(max(x,1),x)|x=0", "0"),
+		("d(max(x,1),x)|x=1", "undef"),
+		("d(min(x,x^2),x)|x=3", "1"),
+		("d(x*min(x,2),x)|x=1", "2"),
 	] {
 		assert_eq!(session.text(entry), value, "{entry}");
 	}
@@ -1144,5 +1190,58 @@ fn a_numeric_minimum_reads_the_defined_names() {
 			.ask(entry)
 			.map(|v| session.function(&v, "x").map(|v| v.eval(0.0)));
 		assert!(matches!(got, Ok(Some(v)) if close(v, value, 1e-6)), "{entry}: {got:?}");
+	}
+}
+
+/// Peaks c·ℯ^(−k·(x−m)^2) on a wide range, where few of a quadrature's samples fall: the value is known, c·√(π/k).
+#[test]
+fn decimals_do_not_change_an_integral() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	let mut random = Random(41);
+	for calculation in [CalculationMode::Auto, CalculationMode::Approximate] {
+		session.settings.calculation = calculation;
+		for _ in 0..12 {
+			let (c, k, m) = (random.from(1, 9), random.from(1, 200), random.from(-20, 20));
+			let entry = format!("∫({c}.*ℯ^(−{k}*(x-({m}))^2),x,−{0},{0})", random.from(100, 1000));
+			let value = c as f64 * (std::f64::consts::PI / k as f64).sqrt();
+			let answer = session
+				.ask(&entry)
+				.unwrap_or_else(|e| panic!("{entry}: {}", e.display()));
+			let got = session.function(&answer, "x").map_or(f64::NAN, |f| f.eval(0.0));
+			assert!(
+				close(got, value, 1e-6),
+				"{entry} is {}, not {value}",
+				to_linear(&answer)
+			);
+		}
+		for entry in [
+			"∫(1/(ℯ^(x)-1),x,0.,1)",
+			"∫(1/ln(1+x),x,0.,1)",
+			"∫(1/√(1-cos(x)),x,0.,1)",
+			"∫(1/x^2,x,−1.,1)",
+		] {
+			assert_eq!(session.text(entry), "∞", "{entry}");
+		}
+		assert_eq!(session.text("∫(1/x,x,−1.,1)"), "undef");
+		assert_eq!(session.text("∫(1/(ℯ^(x)-1),x,2.,0)"), "−∞");
+		for (entry, value) in [
+			("∫(1/√(x),x,0.,1)", 2.0),
+			("∫(ln(x),x,0.,1)", -1.0),
+			("∫(1/x,x,1.,10^(−6))", 1e-6_f64.ln()),
+			("∫(0.5*x,x,0,3)", 2.25),
+			("∫(1.*sin(x),x,0,2*π)", 0.0),
+		] {
+			let answer = session
+				.ask(entry)
+				.unwrap_or_else(|e| panic!("{entry}: {}", e.display()));
+			let got = session.function(&answer, "x").map_or(f64::NAN, |f| f.eval(0.0));
+			assert!(
+				close(got, value, 1e-9),
+				"{entry} is {}, not {value}",
+				to_linear(&answer)
+			);
+		}
 	}
 }

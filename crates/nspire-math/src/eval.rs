@@ -2330,7 +2330,7 @@ impl Compiler<'_> {
 		let goal = match (double, self.pieces == Self::FEW) {
 			(true, _) => 1e-9,
 			(_, true) => 1e-10,
-			_ => 1e-14,
+			_ => Accuracy::FINE,
 		};
 		let (limit, pieces) = (self.limit, if double { Self::FEW } else { self.pieces });
 		let doubt = self.doubt.clone();
@@ -2591,6 +2591,11 @@ struct Accuracy<'a> {
 	doubt: Option<&'a AtomicBool>,
 }
 
+impl Accuracy<'_> {
+	/// The goal of a single integral that is an answer.
+	const FINE: f64 = 1e-14;
+}
+
 /// The integral of `f` from `a` to `b` by adaptive quadrature: the piece with the largest error is
 /// halved until the errors are small. `NaN` where they stay large (a pole).
 fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) -> f64 {
@@ -2667,6 +2672,9 @@ fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) 
 		quadrature(&mut g, 0.5, 0.63),
 		quadrature(&mut g, 0.63, 1.0),
 	];
+	// A single integral has the time to look for a peak anywhere: ℯ^(−100*(x-7)^2) from −1000 to 1000.
+	let mut search = accuracy.goal <= Accuracy::FINE && b - a > 1e-6 * a.abs().max(b.abs());
+	let mut most = accuracy.pieces;
 	loop {
 		let (sum, size, error) = pieces
 			.iter()
@@ -2674,7 +2682,18 @@ fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) 
 		if !f64::is_finite(sum) {
 			return f64::NAN;
 		}
-		if error <= accuracy.goal * size || pieces.len() >= accuracy.pieces {
+		if search && error <= accuracy.goal * size {
+			const PARTS: usize = 1_000;
+			search = false;
+			let at = |k: usize| k as f64 / PARTS as f64;
+			let parts: Vec<Piece> = (0..PARTS).map(|k| quadrature(&mut g, at(k), at(k + 1))).collect();
+			let (other, whole) = parts.iter().fold((0.0, 0.0), |t, p| (t.0 + p.sum, t.1 + p.size));
+			if (other - sum).abs() > 1e-9 * whole {
+				(pieces, most) = (parts, PARTS + accuracy.pieces);
+				continue;
+			}
+		}
+		if error <= accuracy.goal * size || pieces.len() >= most {
 			// A piece of a few different x holds a step, which weighs nothing, or a pole: its error says nothing.
 			let narrow = |p: &&Piece| {
 				let (c, d) = (place(p.from), place(p.to));
@@ -3303,6 +3322,8 @@ mod tests {
 			("nInt(exp(-x^2),x,0,3)", 0.886_207_348_259_521_1),
 			("nInt(exp(-x^2),x,-∞,∞)", PI.sqrt()),
 			("nInt(exp(-x^2),x,-10000,10000)", PI.sqrt()),
+			("nInt(exp(-100*(x-7)^2),x,-1000,1000)", 0.1 * PI.sqrt()),
+			("nInt(1+exp(-100*(x-7)^2),x,-1000,1000)", 2000.0 + 0.1 * PI.sqrt()),
 			("nInt(sin(x),x,0,2*π)", 0.0),
 			("sum(seq(nInt(k*x,x,0,1),k,1,4))", 5.0),
 			("nInt(1/x^2,x,1,∞)", 1.0),

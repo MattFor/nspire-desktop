@@ -45,6 +45,9 @@ impl GiacCas {
 		{
 			return value;
 		}
+		if let Some(value) = self.measured(n, s) {
+			return value;
+		}
 		// The engine's x*floor(x) jumps, and F(b)−F(a) of it is wrong. TI shows this integral as typed.
 		if let MathNode::Call { name, args } = n
 			&& is_integral(name)
@@ -56,6 +59,56 @@ impl GiacCas {
 			return MathNode::call(&format!("{}{HELD}", nspire_math::INTEGRAL), args.clone());
 		}
 		map_children(n, |c| Ok(self.checked_integrals(c, s))).unwrap_or_else(|_| n.clone())
+	}
+
+	/// The number of a definite integral with decimals where the engine's is wrong: its samples miss a narrow peak, so
+	/// ∫(ℯ^(−x^2),x,−1000,1000) comes out as half, and beside a pole they are far off. The exact integral counts then,
+	/// or the one of `nInt` where there is none.
+	fn measured(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let MathNode::Call { name, args } = n else { return None };
+		let [f, x, a, b] = args.as_slice() else { return None };
+		let decimal = s.calculation == CalculationMode::Approximate
+			|| s.calculation == CalculationMode::Auto && contains_float(n);
+		if !decimal || !is_integral(name) || !free_names(n).is_empty() {
+			return None;
+		}
+		let engine = self.engine_answer_unchecked(n, s).ok()?;
+		let engine = self.number(&engine, s)?;
+		let before = self.warnings.borrow().clone();
+		let sum = |f: &MathNode| {
+			let args = vec![f.clone(), x.clone(), a.clone(), b.clone()];
+			match evaluate(&MathNode::call("nInt", args), &self.env(), s) {
+				Ok(v @ Value::Number(_)) => Some(v.to_node()),
+				_ => None,
+			}
+		};
+		let own = sum(f);
+		// Parts that cancel leave no more digits than their size gives.
+		let same = own.as_ref().and_then(|own| self.number(own, s)).is_some_and(|value| {
+			let apart = (engine - value).abs();
+			apart <= 1e-5 * value.abs()
+				|| sum(&MathNode::call("abs", vec![f.clone()]))
+					.and_then(|size| self.number(&size, s))
+					.is_none_or(|size| apart <= 1e-8 * size.abs())
+		});
+		let settled = *self.warnings.borrow() == before;
+		if !settled {
+			self.warnings.replace(before);
+		}
+		if settled && same {
+			return None;
+		}
+		let mut auto = *s;
+		auto.calculation = CalculationMode::Auto;
+		let exact = fractions(n)
+			.and_then(|n| self.engine_answer_unchecked(&n, &auto).ok())
+			.filter(|r| !contains_float(r))
+			.and_then(|r| match sums::infinite(&r) {
+				Some(_) => Some(r),
+				None => self.decimals(&r, &auto).ok(),
+			})
+			.filter(|r| self.number(r, s).is_some_and(|v| v.is_finite() || own.is_none()));
+		exact.or(own.filter(|_| settled))
 	}
 
 	/// The real value of a node without free names.

@@ -34,6 +34,25 @@ impl GiacCas {
 		let (Some(product), [f, MathNode::Symbol(k), a, b]) = (sum_or_product(name), args.as_slice()) else {
 			return Ok(n);
 		};
+		// To the engine the bounds of a list are one bound: Σ(k,k,1,{2,3}) was {2,7,6}.
+		let place = |n: &MathNode| match self.recall(n) {
+			MathNode::List(items) => Some(items),
+			_ => None,
+		};
+		if let (from, to) = (place(a), place(b))
+			&& let Some(size) = from.as_ref().or(to.as_ref()).map(Vec::len)
+		{
+			if from.iter().chain(&to).any(|l| l.len() != size) {
+				return Err(CasError::ti(230));
+			}
+			let at =
+				|list: &Option<Vec<MathNode>>, one: &MathNode, j: usize| list.as_ref().map_or(one, |l| &l[j]).clone();
+			let sums = (0..size).map(|j| {
+				let args = vec![f.clone(), args[1].clone(), at(&from, a, j), at(&to, b, j)];
+				self.checked_sums(&MathNode::call(name, args), s)
+			});
+			return Ok(MathNode::List(sums.collect::<Result<_, _>>()?));
+		}
 		let symbolic = |b: &MathNode| infinite(b).is_some() || !free_names(&self.recall(b)).is_empty();
 		if !symbolic(a) && !symbolic(b) {
 			let undefined = self.undefined_term(f, k, a, b, s);

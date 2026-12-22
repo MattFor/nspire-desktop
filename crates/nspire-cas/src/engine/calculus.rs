@@ -55,6 +55,7 @@ impl GiacCas {
 		if let Some(answer) = self.inequality(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}
+		let n = limits::with_cases(&n);
 		let n = self.checked_sums(&n, s)?;
 		let n = self.checked_integrals(&n, s);
 		let n = self.checked_limits(&n, s, true)?;

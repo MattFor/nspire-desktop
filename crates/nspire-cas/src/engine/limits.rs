@@ -401,6 +401,35 @@ impl GiacCas {
 	}
 }
 
+/// `d(max(x,1),x)|x=2` with when(x≥1,x,1): the engine puts the 2 in for the variable of a derivative that it cannot
+/// work out.
+pub(super) fn with_cases(n: &MathNode) -> MathNode {
+	fn in_cases(n: &MathNode) -> MathNode {
+		let n = map_children(n, |c| Ok(in_cases(c))).unwrap_or_else(|_| n.clone());
+		let MathNode::Call { name, args } = &n else { return n };
+		let (Some(op), [a, b]) = (
+			match name.to_lowercase().as_str() {
+				"max" => Some(BinaryOp::Ge),
+				"min" => Some(BinaryOp::Le),
+				_ => None,
+			},
+			args.as_slice(),
+		) else {
+			return n;
+		};
+		let first = MathNode::binary(op, a.clone(), b.clone());
+		MathNode::call("when", vec![first, a.clone(), b.clone()])
+	}
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} if derivative_of(lhs).is_some() => MathNode::binary(BinaryOp::With, in_cases(lhs), rhs.as_ref().clone()),
+		_ => n.clone(),
+	}
+}
+
 /// The body and the variable of a derivative.
 fn derivative_of(n: &MathNode) -> Option<(&MathNode, &str)> {
 	match n {
