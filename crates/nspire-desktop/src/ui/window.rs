@@ -3320,8 +3320,9 @@ impl Window {
 				tab.as_ref()
 					.filter(|_| editable)
 					.and_then(DocTab::graphs_view)
-					.is_some_and(|v| v.picked_graph().is_some()),
+					.is_some_and(|v| v.takes_line_colour()),
 			),
+			("graphs-select-grid", graphs.is_some_and(|(grid, _)| grid != 0)),
 			("graphs-grid-none", graphs.is_some_and(|(grid, _)| grid != 0)),
 			("graphs-grid-dots", graphs.is_some_and(|(grid, _)| grid != 1)),
 			("graphs-grid-lines", graphs.is_some_and(|(grid, _)| grid != 2)),

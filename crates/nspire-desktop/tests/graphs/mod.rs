@@ -450,6 +450,11 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	check(said.contains("Error: Invalid value(s).  Minimums"), || said.clone())?;
 	field("xmin")?.set_text("-2*π");
 	field("xmax")?.set_text("3");
+	check(
+		field("xscale")?.text() == "Auto" && field("yscale")?.text() == "Auto",
+		|| "the scales are Auto at first".into(),
+	)?;
+	field("xscale")?.set_text("π/2");
 	field("ymin")?.set_text("-1");
 	field("ymax")?.set_text("8");
 	super::common::find_button(dlg.upcast_ref(), "OK")
@@ -458,9 +463,11 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	c.wait("window set", || {
 		stored().is_some_and(|s| near(s, [-tau, 3.0, -1.0, 8.0], 1e-9))
 	})?;
-	check(v.mark_texts()[..4] == ["\u{2212}6.28", "3", "8", "\u{2212}1"], || {
-		format!("{:?}", v.mark_texts())
-	})?;
+	check(
+		v.mark_texts()[..6] == ["\u{2212}6.28", "3", "8", "\u{2212}1", "1.570796", "0.5"],
+		|| format!("{:?}", v.mark_texts()),
+	)?;
+	c.h.shot("graphs-window-scale.png")?;
 	// Ctrl+G is no undo step, and an undo of another step keeps the entry line it showed (TI, round 2).
 	menu("entry-line")?;
 	check(v.entry_shown(), || "Ctrl+G shows the entry line".into())?;

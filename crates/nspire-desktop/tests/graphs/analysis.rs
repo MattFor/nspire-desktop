@@ -39,6 +39,7 @@ pub fn editor_graphs_analyze_follow(c: &Ctx) -> Result<(), String> {
 			.map_err(|e| e.to_string())
 	};
 	let asks = |q: &str| view().is_ok_and(|v| v.analyze_prompt().is_some_and(|p| p == q));
+	crate::focus_main(c)?;
 	let typed = |key: &str| {
 		c.h.xdotool(&["key", key])?;
 		c.wait("x= entry", || view().is_ok_and(|v| v.trace_entry.is_visible()))?;

@@ -4,7 +4,7 @@ use gtk::prelude::*;
 use nspire_doc::apps::{App, Graphs, GraphsEdit};
 use nspire_doc::{Document, Edit, NewApp, PaneId};
 
-use crate::{Ctx, check, tab};
+use crate::{Ctx, check, focus_main, tab};
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -61,6 +61,7 @@ pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 	check(live("graphs-split-table") && !live("graphs-remove-table"), || {
 		"Remove Table grey".into()
 	})?;
+	check(!live("graphs-select-grid"), || "no grid to select".into())?;
 	menu("grid-dots")?;
 	c.wait("dot grid", || state() == Some((false, true, 1)))?;
 	c.wait("Dotted Grid grey", || {
@@ -80,6 +81,32 @@ pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 	c.h.shot("graphs-lined-grid.png")?;
 	w.activate("undo");
 	c.wait("end values back", || state() == Some((true, true, 2)))?;
+	// Select ▸ Grid: Line Color then colours the grid, which stays selected until Escape.
+	check(live("graphs-select-grid") && !live("line-color"), || {
+		"Select Grid is live, Line Color not".into()
+	})?;
+	menu("select-grid")?;
+	c.wait("the grid takes a colour", || live("line-color"))?;
+	c.h.pump(150);
+	c.h.shot("graphs-grid-selected.png")?;
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.line-color", Some(&"Red".to_variant()))
+		.map_err(|e| e.to_string())?;
+	let red = nspire_doc::apps::palette_colour("Red");
+	c.wait("a red grid", || {
+		stored().is_ok_and(|g| Some(g.grid_colour) == red) && live("line-color")
+	})?;
+	c.h.pump(150);
+	c.h.shot("graphs-grid-red.png")?;
+	check(t.graphs_view().is_some_and(|v| v.area.is_focus()), || {
+		"the graph keeps the keyboard".into()
+	})?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the grid let go", || !live("line-color"))?;
+	w.activate("undo");
+	c.wait("the grey grid back", || {
+		stored().is_ok_and(|g| g.grid_colour == nspire_doc::apps::GRID_COLOUR)
+	})?;
 	menu("delete-all")?;
 	c.h.answer("Delete all", "Yes")?;
 	c.wait("page emptied", || stored().is_ok_and(|g| g.functions.is_empty()))?;

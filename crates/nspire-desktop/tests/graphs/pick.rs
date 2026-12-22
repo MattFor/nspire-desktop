@@ -90,6 +90,7 @@ pub fn editor_graphs_delete(c: &Ctx) -> Result<(), String> {
 	let foci = || view().map(|v| v.conic_texts().len()).unwrap_or_default();
 	let picked = || view().is_ok_and(|v| v.has_picked());
 	let enabled = || w.win.lookup_action("line-color").is_some_and(|a| a.is_enabled());
+	crate::focus_main(c)?;
 	let press = |key: &str| c.h.xdotool(&["key", key]).map(|_| ());
 	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"conic-foci".to_variant()))
 		.map_err(|e| e.to_string())?;

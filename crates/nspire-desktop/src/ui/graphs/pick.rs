@@ -16,6 +16,8 @@ pub(super) enum Picked {
 	Graph(String),
 	/// A result of Analyze Graph, by its object's id.
 	Result(u32),
+	/// Actions ▸ Select ▸ Grid.
+	Grid,
 }
 
 impl GraphsView {
@@ -81,6 +83,7 @@ impl GraphsView {
 	pub(super) fn keep_picked(&self, picked: Option<Picked>) {
 		let shows = match &picked {
 			None => return,
+			Some(Picked::Grid) => self.view.get().2 > 0,
 			Some(Picked::Graph(name)) => self.shows_graph(name),
 			Some(Picked::Result(id)) => {
 				self.points.borrow().iter().any(|(p, _)| p.id == *id)
@@ -150,8 +153,17 @@ impl GraphsView {
 		match picked {
 			Some(Picked::Graph(name)) => self.edit_picked(GraphsEdit::Remove(name)),
 			Some(Picked::Result(id)) => self.edit_picked(GraphsEdit::RemoveResult(id)),
-			None => {}
+			Some(Picked::Grid) | None => {}
 		}
+	}
+
+	pub(super) fn has_picked_grid(&self) -> bool {
+		*self.picked.borrow() == Some(Picked::Grid)
+	}
+
+	/// Whether Edit ▸ Color ▸ Line Color has something to colour.
+	pub fn takes_line_colour(&self) -> bool {
+		self.has_picked_grid() || self.picked_graph().is_some()
 	}
 
 	/// The graph the pointer picked, by its first name.
@@ -182,7 +194,10 @@ impl GraphsView {
 
 	/// Edit ▸ Color ▸ Line Color: the picked graph in the palette's colour `name`; it stays picked.
 	pub fn set_line_colour(&self, name: &str) {
-		if let (Some(name), Some(rgb)) = (self.picked_graph(), palette_colour(name)) {
+		let Some(rgb) = palette_colour(name) else { return };
+		if self.has_picked_grid() {
+			self.edit_picked(GraphsEdit::SetGridColour(rgb));
+		} else if let Some(name) = self.picked_graph() {
 			self.edit_picked(GraphsEdit::SetColour { name, rgb });
 		}
 	}
@@ -197,7 +212,7 @@ impl GraphsView {
 		let items = match &*self.picked.borrow() {
 			Some(Picked::Graph(_)) => graphsmenu::GRAPH_CONTEXT,
 			Some(Picked::Result(_)) => graphsmenu::RESULT_CONTEXT,
-			None => graphsmenu::PAGE_CONTEXT,
+			Some(Picked::Grid) | None => graphsmenu::PAGE_CONTEXT,
 		};
 		let menu = crate::ui::editor::action_menu(items, &graphsmenu::action);
 		let at = graphene::Point::new(at.0 as f32, at.1 as f32);

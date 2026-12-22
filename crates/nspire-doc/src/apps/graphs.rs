@@ -17,13 +17,15 @@ mod image;
 mod label;
 mod relation;
 mod remove;
+mod scale;
 mod sequence;
-pub use colour::{palette_colour, shown_colour};
+pub use colour::{GRID_COLOUR, palette_colour, shown_colour};
 pub use conic::{ConicMark, ConicPart};
 pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
 pub(crate) use elsewhere::redefine;
 pub use image::PageImage;
 pub use relation::relation_body;
+pub use scale::Scale;
 pub use sequence::{SEQUENCE_RANGE, Sequence};
 
 use super::functable::{field, follow_graphs, function_table, graphed};
@@ -79,6 +81,8 @@ pub struct Graphs {
 	pub sequences: Vec<Sequence>,
 	/// What Analyze Conics shows.
 	pub conics: Vec<ConicMark>,
+	/// XScale and YScale of Window Settings (`axistic/eh`); none is Auto.
+	pub scales: [Scale; 2],
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
@@ -87,6 +91,8 @@ pub struct Graphs {
 	pub end_values: bool,
 	/// View ▸ Grid: 0 no grid, 1 dots, 2 lines (`grid/agst` while its `asho` is 1).
 	pub grid: u8,
+	/// The grid's colour as shown (`grid/acol`).
+	pub grid_colour: u32,
 }
 
 /// Graph Trace's step as TI saves it (facts/graphs.md, Trace Step).
@@ -290,6 +296,8 @@ pub enum GraphsEdit {
 	},
 	/// Sets the window (Window Settings, the Zoom items, panning).
 	SetWindow(Window),
+	/// Sets XScale and YScale of Window Settings.
+	SetScales([Scale; 2]),
 	/// Shows or hides the entry line (`ToolGrapher/vis`).
 	SetEntryLine(bool),
 	/// Trace Step; a fixed step must be positive.
@@ -426,6 +434,8 @@ pub enum GraphsEdit {
 	SetEndValues(bool),
 	/// View ▸ Grid: 0 No Grid, 1 Dot Grid, 2 Lined Grid.
 	SetGrid(u8),
+	/// Edit ▸ Color ▸ Line Color of the grid (`grid/acol`): `0xRRGGBB`.
+	SetGridColour(u32),
 	/// Actions ▸ Delete all: every object a new page does not have, and the problem's variables of the graphs.
 	DeleteAll,
 	/// Ties the page to the split-screen table beside it: the graph takes the table's `variant`, as TI writes the
@@ -737,6 +747,10 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 			(Some("1"), Some("2")) => 2,
 			_ => 0,
 		},
+		grid_colour: flag(grid, "acol")
+			.and_then(|c| c.parse().ok())
+			.map_or(GRID_COLOUR, shown_colour),
+		scales: objs.map(|o| scale::scales_of(o, ns)).unwrap_or_default(),
 		trace_step,
 		points,
 		measures,
@@ -1711,6 +1725,10 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			set_window(w, ns, win)
 		}
+		GraphsEdit::SetScales(scales) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			scale::set_scales(w, ns, &scales)
+		}
 		GraphsEdit::SetEntryLine(shown) => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let tool = child_mut(w, ns, "fig")
@@ -1861,6 +1879,10 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			set_text(grid, ns, "asho", if style == 0 { "0" } else { "1" });
 			set_text(grid, ns, "stat", if style == 0 { "16" } else { "0" });
 			Ok(())
+		}
+		GraphsEdit::SetGridColour(rgb) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			colour::set_grid_colour(objs_mut(w, ns)?, ns, rgb)
 		}
 		GraphsEdit::DeleteAll => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
@@ -2389,7 +2411,10 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 			};
 			let (value, text) = match (ty("axisval"), ty("axistic")) {
 				(Some(i), _) if i < 4 => (ends[i], nspire_plot::end_label(ends[i])),
-				(_, Some(i)) if i < 2 => (ticks[i], ti_number(ticks[i])),
+				(_, Some(i)) if i < 2 => {
+					let step = scale::own(e, ns).map_or(ticks[i], |s| s.1);
+					(step, ti_number(step))
+				}
 				_ => continue,
 			};
 			set_text(e, ns, "num", &ti_number(value));

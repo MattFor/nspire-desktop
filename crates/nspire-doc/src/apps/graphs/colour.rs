@@ -1,6 +1,6 @@
 //! Edit ▸ Color ▸ Line Color on one graph.
 
-use super::super::PALETTE;
+use super::super::{PALETTE, set_child_text};
 use super::{
 	Element, Error, Ns, child_mut, graph_id, id_of, invalid, object_mut, objs, objs_mut, parents, read, remove,
 	set_sym_colour,
@@ -19,6 +19,19 @@ fn stored(rgb: u32) -> u32 {
 	} else {
 		rgb + 0x1_0000
 	}
+}
+
+/// TI's grey of a grid without a colour of its own.
+pub const GRID_COLOUR: u32 = 0xDA_DADA;
+
+/// The grid in the colour `rgb`.
+pub(super) fn set_grid_colour(objs: &mut Element, ns: &Ns, rgb: u32) -> Result<(), Error> {
+	if rgb > 0xFF_FFFF {
+		return Err(invalid("no such colour"));
+	}
+	let grid = child_mut(objs, ns, "grid").ok_or_else(|| super::structure("Graphs page without gg:grid"))?;
+	set_child_text(grid, ns, "acol", &stored(rgb).to_string(), &["grid_as"]);
+	Ok(())
 }
 
 /// The colour a graph object's stored one shows.

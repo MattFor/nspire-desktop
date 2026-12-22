@@ -218,6 +218,43 @@ fn redefine_hide_and_window() {
 	assert_eq!(doc.save().expect("saves"), saved, "undo gives back the saved bytes");
 }
 
+/// XScale and YScale as TI keeps them: the typed text in the mark, its value in `num`; Auto has no text.
+#[test]
+fn a_scale_of_its_own_stays_when_the_window_changes() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let saved = doc.save().expect("saves");
+	let apply = |doc: &mut Document, edit: GraphsEdit| doc.apply(Edit::Graphs { pane: PANE, edit });
+	assert_eq!(graphs(&doc).scales, [None, None]);
+	let own = [Some(("2".to_owned(), 2.0)), None];
+	apply(&mut doc, GraphsEdit::SetScales(own.clone())).expect("set");
+	assert_eq!(graphs(&doc).scales, own);
+	let marks = |doc: &Document, x: &str, y: &str| {
+		let xml = problem_xml(doc);
+		for (axis, eh, num) in [(0, "2", x), (1, "", y)] {
+			let mark =
+				format!("<gg:axistic><gg:ty>{axis}</gg:ty><gg:eh>{eh}</gg:eh></gg:axistic><gg:num>{num}</gg:num>");
+			assert!(xml.contains(&mark), "{mark}\n{xml}");
+		}
+	};
+	marks(&doc, "2", "1");
+	let wide = Window {
+		xmin: -50.0,
+		xmax: 50.0,
+		ymin: -40.0,
+		ymax: 40.0,
+	};
+	apply(&mut doc, GraphsEdit::SetWindow(wide)).expect("windowed");
+	marks(&doc, "2", "5");
+	let bad = [None, Some(("0".to_owned(), 0.0))];
+	assert!(apply(&mut doc, GraphsEdit::SetScales(bad)).is_err());
+	apply(&mut doc, GraphsEdit::SetScales([None, None])).expect("Auto again");
+	assert_eq!(graphs(&doc).scales, [None, None]);
+	for _ in 0..3 {
+		doc.undo();
+	}
+	assert_eq!(doc.save().expect("saves"), saved);
+}
+
 #[test]
 fn entry_line_shown_or_hidden_is_saved() {
 	let mut doc = Document::new(NewApp::Graphs);
@@ -1025,6 +1062,11 @@ fn axes_end_values_and_grid_are_saved_as_ti_writes_them() {
 		})
 		.is_err()
 	);
+	// Line Color of the selected grid; TI writes its black as 65536.
+	assert_eq!(graphs(&doc).grid_colour, nspire_doc::apps::GRID_COLOUR);
+	view(&mut doc, GraphsEdit::SetGridColour(0));
+	assert!(problem_xml(&doc).contains("<gg:grid_as></gg:grid_as><gg:acol>65536</gg:acol>"));
+	assert_eq!(graphs(&doc).grid_colour, 0);
 }
 
 #[test]

@@ -25,22 +25,17 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 		grid.attach(&e, 1, row, 1, 1);
 		e
 	};
-	// The scales are always Auto here: the tick step follows the window.
-	let scale = |row: i32, label: &str| {
-		let l = gtk::Label::builder().label(label).xalign(1.0).build();
-		let d = gtk::DropDown::from_strings(&["Auto"]);
-		d.set_sensitive(false);
-		grid.attach(&l, 0, row, 1, 1);
-		grid.attach(&d, 1, row, 1, 1);
-	};
 	let fields = [
 		field(0, "XMin:", w.xmin),
 		field(1, "XMax:", w.xmax),
 		field(3, "YMin:", w.ymin),
 		field(4, "YMax:", w.ymax),
 	];
-	scale(2, "XScale:");
-	scale(5, "YScale:");
+	// Auto, or left empty: the marks follow the window.
+	let [x, y] = view.scales().map(|s| s.map_or_else(|| "Auto".to_owned(), |s| s.0));
+	let scales = [field(2, "XScale:", 1.0), field(5, "YScale:", 1.0)];
+	scales[0].set_text(&x);
+	scales[1].set_text(&y);
 	let ok = gtk::Button::with_label("OK");
 	let cancel = gtk::Button::with_label("Cancel");
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -64,9 +59,18 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 			[Some(xmin), Some(xmax), Some(ymin), Some(ymax)] => Some(Window { xmin, xmax, ymin, ymax }),
 			_ => None,
 		};
-		match win.filter(Window::is_valid) {
-			Some(win) => {
-				view.set_window(win);
+		let scale = |e: &gtk::Entry| {
+			let typed = e.text().trim().to_owned();
+			if typed.is_empty() || typed.eq_ignore_ascii_case("auto") {
+				return Some(None);
+			}
+			let step = number(&typed).filter(|s| *s > 0.0)?;
+			Some(Some((typed, step)))
+		};
+		let own = scale(&scales[0]).zip(scale(&scales[1]));
+		match win.filter(Window::is_valid).zip(own) {
+			Some((win, (x, y))) => {
+				view.set_window_scales(win, [x, y]);
 				super::dialogs::close_window(b);
 			}
 			// The dialog stays open for a correction.

@@ -16,9 +16,9 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, CURVE_RANGE, Conditions, ConicPart, Graphs, GraphsEdit, Interest, MAX_EQUATIONS, Measure, MeasureKind,
-	PALETTE, PointOfInterest, TraceStep, Window, coordinate_text, curve_names, function_table, graph_settings,
-	palette_colour, point_text, shown_colour,
+	App, CURVE_RANGE, Conditions, ConicPart, GRID_COLOUR, Graphs, GraphsEdit, Interest, MAX_EQUATIONS, Measure,
+	MeasureKind, PALETTE, PointOfInterest, Scale, TraceStep, Window, coordinate_text, curve_names, function_table,
+	graph_settings, palette_colour, point_text, shown_colour,
 };
 use nspire_doc::{Edit, Layout, PaneId};
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, Slot, UserFunction, Value};
@@ -588,6 +588,9 @@ pub struct Inner {
 	dark: Cell<bool>,
 	/// View ▸ Hide Axes, Hide Axes End Values and Grid as the page stores them: axes, end values, grid style.
 	view: Cell<(bool, bool, u8)>,
+	grid_colour: Cell<u32>,
+	/// XScale and YScale of Window Settings.
+	scales: RefCell<[Scale; 2]>,
 	pub sliders: super::slider::Layer,
 }
 
@@ -606,9 +609,12 @@ pub(super) fn colour_of(stored: u32, dark: bool) -> Option<gdk::RGBA> {
 	if rgb == 0 {
 		return None;
 	}
-	let rgb = nspire_plot::page_colour(rgb, dark);
+	Some(rgba(nspire_plot::page_colour(rgb, dark)))
+}
+
+fn rgba(rgb: u32) -> gdk::RGBA {
 	let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
-	Some(gdk::RGBA::new(c(16), c(8), c(0), 1.0))
+	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
 }
 
 /// Light text means a dark page.
@@ -1011,6 +1017,8 @@ impl GraphsView {
 			compiling: Cell::new(false),
 			dark: Cell::new(false),
 			view: Cell::new((true, true, 0)),
+			grid_colour: Cell::new(GRID_COLOUR),
+			scales: RefCell::default(),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, width, height| {
@@ -1150,6 +1158,8 @@ impl GraphsView {
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
 		self.surface.set(graphs.surface);
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
+		self.grid_colour.set(graphs.grid_colour);
+		self.scales.replace(graphs.scales.clone());
 		let dark = is_dark(&self.area.color());
 		self.dark.set(dark);
 		let settings = graph_settings(&tab.doc.borrow());
@@ -1674,9 +1684,14 @@ impl GraphsView {
 	/// Tick steps in x and y for the current size.
 	fn steps(&self, vp: &Viewport) -> (f64, f64) {
 		let w = vp.window;
+		let scales = self.scales.borrow();
+		let step = |own: &Scale, span: f64, length: f64| {
+			own.as_ref()
+				.map_or_else(|| nspire_plot::tick_step(span, length / HANDHELD), |s| s.1)
+		};
 		(
-			nspire_plot::tick_step(w.xmax - w.xmin, vp.width / HANDHELD),
-			nspire_plot::tick_step(w.ymax - w.ymin, vp.height / HANDHELD),
+			step(&scales[0], w.xmax - w.xmin, vp.width),
+			step(&scales[1], w.ymax - w.ymin, vp.height),
 		)
 	}
 
@@ -1751,14 +1766,16 @@ impl GraphsView {
 		}
 		let (axes, _, grid) = self.view.get();
 		let (sx, sy) = self.steps(&vp);
-		// View ▸ Grid: TI's light grey (0xDADADA) dots or lines at the tick steps, under the axes.
+		// View ▸ Grid: TI's light grey dots or lines at the tick steps, under the axes; thick while it is selected.
 		if grid > 0 {
-			if self.dark.get() {
+			let (rgb, dark) = (self.grid_colour.get(), self.dark.get());
+			if dark && rgb == GRID_COLOUR {
 				set(&fg.with_alpha(0.25));
 			} else {
-				cr.set_source_rgb(0xDA as f64 / 255.0, 0xDA as f64 / 255.0, 0xDA as f64 / 255.0);
+				set(&rgba(nspire_plot::page_colour(rgb, dark)));
 			}
-			cr.set_line_width(1.0);
+			let thick = if self.has_picked_grid() { 3.0 } else { 1.0 };
+			cr.set_line_width(thick);
 			let px = |t: f64, x: bool| {
 				let (a, b) = if x { vp.to_px(t, 0.0) } else { vp.to_px(0.0, t) };
 				if x { a.round() + 0.5 } else { b.round() + 0.5 }
@@ -1785,7 +1802,8 @@ impl GraphsView {
 			} else if xs.len() * ys.len() <= 40_000 {
 				for &x in &xs {
 					for &y in &ys {
-						cr.rectangle(x - HANDHELD / 2.0, y - HANDHELD / 2.0, HANDHELD, HANDHELD);
+						let side = HANDHELD * thick;
+						cr.rectangle(x - side / 2.0, y - side / 2.0, side, side);
 					}
 				}
 				let _ = cr.fill();
@@ -3035,9 +3053,20 @@ impl GraphsView {
 		self.window.get()
 	}
 
+	/// XScale and YScale as typed; none is Auto.
+	pub fn scales(&self) -> [Scale; 2] {
+		self.scales.borrow().clone()
+	}
+
 	/// Show `w` and store it in the page as one undo step.
 	pub fn set_window(&self, w: Window) {
 		self.set_window_and(w, &[]);
+	}
+
+	/// Window Settings ▸ OK: the window and both scales as one undo step.
+	pub fn set_window_scales(&self, w: Window, scales: [Scale; 2]) {
+		let more = (scales != self.scales()).then_some(GraphsEdit::SetScales(scales));
+		self.set_window_and(w, more.as_slice());
 	}
 
 	/// The window and other page settings as one undo step.
@@ -4255,6 +4284,12 @@ impl GraphsView {
 			"select-image" => {
 				self.show_entry(false, true);
 				self.set_tool(Tool::Image);
+			}
+			"select-grid" => {
+				self.show_entry(false, true);
+				self.set_tool(Tool::Pointer);
+				self.set_picked(Some(pick::Picked::Grid));
+				self.area.grab_focus();
 			}
 			"settings" => {
 				if let Some(tab) = self.tab.upgrade() {
