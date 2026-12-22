@@ -11,7 +11,7 @@
 //! Break, timeouts and engine crashes kill the child; the next evaluation starts a new one and replays the
 //! definitions.
 
-use self::solve::high_polynomial;
+use self::solve::{high_polynomial, value_of};
 use crate::commands::{self, Host};
 use crate::error::CasError;
 use crate::giac::back::{Back, factored, has_imaginary};
@@ -27,6 +27,7 @@ use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp};
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod inverse;
 mod ode;
 mod solve;
 
@@ -382,6 +383,74 @@ impl GiacCas {
 		}
 	}
 
+	/// `when()` as the whole entry (with `|name=value` or not) whose condition has a name without a value: TI gives
+	/// the fourth argument, or both branches with their conditions. Giac reads such an equation as false.
+	fn undecided_when(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let mut entry = n.clone();
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = n
+		{
+			let mut values = Vec::new();
+			split_and(rhs, &mut values);
+			entry = lhs.as_ref().clone();
+			for v in &values {
+				let MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} = v
+				else {
+					return Ok(None);
+				};
+				let MathNode::Symbol(name) = lhs.as_ref() else {
+					return Ok(None);
+				};
+				entry = substitute(&entry, name, rhs);
+			}
+		}
+		let MathNode::Call { name, args } = &entry else {
+			return Ok(None);
+		};
+		let Some(MathNode::Binary { op, .. }) = args.first() else {
+			return Ok(None);
+		};
+		let equation = matches!(op, BinaryOp::Eq | BinaryOp::Ne);
+		if !name.eq_ignore_ascii_case("when")
+			|| !(2..=4).contains(&args.len())
+			|| !(equation || is_relation(*op) && args.len() == 4)
+		{
+			return Ok(None);
+		}
+		let condition = self.expression(&args[0], s)?;
+		let MathNode::Binary { op, lhs, rhs } = &condition else {
+			return if entry == *n {
+				Ok(None)
+			} else {
+				self.expression(&entry, s).map(Some)
+			};
+		};
+		if free_names(&condition).is_empty() {
+			return Ok(None);
+		}
+		if let Some(unknown) = args.get(3) {
+			return self.expression(unknown, s).map(Some);
+		}
+		let not = match op {
+			BinaryOp::Eq => BinaryOp::Ne,
+			BinaryOp::Ne => BinaryOp::Eq,
+			_ => return Ok(None),
+		};
+		let mut parts = vec![self.expression(&args[1], s)?, condition.clone()];
+		if let Some(no) = args.get(2) {
+			parts.push(self.expression(no, s)?);
+			parts.push(MathNode::binary(not, lhs.as_ref().clone(), rhs.as_ref().clone()));
+		}
+		Ok(Some(MathNode::call("piecewise", parts)))
+	}
+
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let mut n = rewrite_constraint(self.resolve(n)?);
@@ -494,6 +563,9 @@ impl GiacCas {
 				self.expression(rhs, s)?,
 			));
 		}
+		if let Some(r) = self.undecided_when(&n, s)? {
+			return Ok(r);
+		}
 		if let Some(body) = self.expr_body(&n) {
 			return self.inlined(|me| me.expression(&body, s));
 		}
@@ -539,6 +611,16 @@ impl GiacCas {
 				let mut exact = *s;
 				exact.calculation = CalculationMode::Exact;
 				return self.symbolic(inner, &exact);
+			}
+			// solve and zeros look for real solutions in every complex format; only an equation with a complex number
+			// in it has others.
+			if matches!(lower.as_str(), "solve" | "zeros") && s.complex != ComplexFormat::Real && !has_imaginary(n) {
+				let mut real = *s;
+				real.complex = ComplexFormat::Real;
+				match self.symbolic(n, &real) {
+					Err(e) if e.code() == 800 => {}
+					r => return r,
+				}
 			}
 			if let Some(r) = self.solve_in_decimals(&lower, n, s)? {
 				return Ok(r);
@@ -586,7 +668,20 @@ impl GiacCas {
 			if let ("solve" | "zeros", [eq, x @ MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())
 				&& self.find(v).is_none()
 			{
-				let whole = self.engine_answer(n, s);
+				let undone = match s.complex {
+					ComplexFormat::Real => self.solve_by_inverses(&lower, eq, v, s)?,
+					_ => None,
+				};
+				let found = undone.is_some();
+				let mut whole = undone.map_or_else(|| self.engine_answer(n, s), Ok);
+				if lower == "solve"
+					&& let Ok(r) = whole
+				{
+					whole = self.with_free_factors(r, eq, v, s);
+				}
+				if found {
+					return whole;
+				}
 				let polynomial = high_polynomial(eq, v);
 				if let Some(f) = &polynomial
 					&& free_names(f).iter().all(|k| *k == name_key(v))
@@ -1261,6 +1356,23 @@ impl GiacCas {
 		let is_y = |n: &MathNode| matches!(n, MathNode::Symbol(v) if name_key(v) == yk);
 		let mut factors = Vec::new();
 		quotient_factors(rhs, false, &mut factors);
+		// ℯ^(x+y) is ℯ^x*ℯ^y.
+		let e = MathNode::Constant(Constant::E);
+		let factors = factors.into_iter().flat_map(|(below, factor)| match factor {
+			MathNode::Binary {
+				op: BinaryOp::Pow,
+				lhs,
+				rhs,
+			} if *lhs == e => {
+				let mut terms = Vec::new();
+				signed_terms(&rhs, false, &mut terms);
+				terms
+					.into_iter()
+					.map(|(neg, t)| (below != neg, MathNode::binary(BinaryOp::Pow, e.clone(), t)))
+					.collect()
+			}
+			factor => vec![(below, factor)],
+		});
 		let (mut f, mut g) = (Vec::new(), Vec::new());
 		for (below, factor) in factors {
 			let names = free_names(&factor);
@@ -1387,7 +1499,11 @@ impl GiacCas {
 				};
 				let mut terms = Vec::new();
 				signed_terms(&big_g, false, &mut terms);
-				let kept = match &big_g {
+				let unsigned = |n: &MathNode| match n {
+					MathNode::Prefix { op: PrefixOp::Neg, arg } => arg.as_ref().clone(),
+					n => n.clone(),
+				};
+				let kept = match &unsigned(&big_g) {
 					MathNode::Call { name, args } => {
 						["tan", "sin"].contains(&name.as_str()) && matches!(args.as_slice(), [a] if is_y(a))
 					}
@@ -1395,7 +1511,7 @@ impl GiacCas {
 						op: BinaryOp::Pow,
 						lhs,
 						rhs,
-					} => **lhs == MathNode::Constant(Constant::E) && is_y(rhs),
+					} => **lhs == MathNode::Constant(Constant::E) && is_y(&unsigned(rhs)),
 					_ => terms.len() > 1 && is_polynomial(&big_g, yv),
 				};
 				kept.then(|| MathNode::binary(BinaryOp::Eq, big_g, plus_c(big_f)))
@@ -3499,6 +3615,18 @@ fn settled(r: MathNode, s: &DisplaySettings) -> MathNode {
 		&& let Ok(t @ Value::Bool(_)) = evaluate(&r, &nspire_math::eval::NoEnvironment, s)
 	{
 		return t.to_node();
+	}
+	// π=3: two constants that differ clearly.
+	if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+		&& free_names(&r).is_empty()
+		&& let (Some(a), Some(b)) = (value_of(lhs, s), value_of(rhs, s))
+		&& (a - b).abs() > 1e-9 * (a.abs() + b.abs())
+	{
+		return MathNode::Constant(if *op == BinaryOp::Ne {
+			Constant::True
+		} else {
+			Constant::False
+		});
 	}
 	r
 }

@@ -1198,6 +1198,11 @@ fn equations_solved_by_factor_and_implicitly() {
 			("exact(zeros(a*(@e^x+x)*(sign(x)-1),x))", "{}"),
 			("zeros(a*(@e^x+x)*(sign(x)-1),x)", "{-0.567143}"),
 			("deSolve(y''=y^(-1/2) and y(0)=0 and y'(0)=0,t,y)", "2*y^(3/4)/3=t"),
+			("deSolve(y'=@e^(x+y),x,y)", "−@e^(−y)=@e^x+@c1"),
+			// y=1/(1-x), 1/(1+x) and -1/(1+x).
+			("deSolve(y''=2*y^3 and y(0)=1 and y'(0)=1,x,y)", "1-1/y=x"),
+			("deSolve(y''=2*y^3 and y(0)=1 and y'(0)=-1,x,y)", "1/y-1=x"),
+			("deSolve(y''=2*y^3 and y(0)=-1 and y'(0)=1,x,y)", "-1/y-1=x"),
 			("soln:=deSolve(sin(y)=(y*@e^x+cos(y))*y' and y(0)=0,x,y)", {
 				"-sin(y)-y^2/2=@e^(-x)*sin(y)-sin(y)"
 			}),
@@ -1496,6 +1501,75 @@ fn conditions_count_in_place_of_stored_values() {
 			("zq", "2"),
 			("zl", "{1,2}"),
 			("zs", "\"a\""),
+		],
+	);
+}
+
+/// A condition with a name that has no value picks no branch; two constants that differ are not equal.
+#[test]
+fn undecided_conditions_and_unequal_constants() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("when(uu=1,\"y\",\"n\",\"u\")", "\"u\""),
+			("when(uu=1,2,3)", "piecewise(2,uu=1,3,uu≠1)"),
+			("when(uu>1,2,3,4)", "4"),
+			("when(uu=1,uu,3,4)|uu=1", "1"),
+			("when(uu=1,uu,3,4)|uu=2", "3"),
+			("uu:=1", "1"),
+			("when(uu=1,2,3,4)", "2"),
+			("π=3", "false"),
+			("√(2)-1=0", "false"),
+			("sin(1)≠0", "true"),
+			("√(4)=2", "true"),
+			("a=b", "a=b"),
+		],
+	);
+}
+
+/// solve and zeros give real solutions in every complex format; cSolve gives the others.
+#[test]
+fn solve_is_real_in_every_complex_format() {
+	session(
+		&DisplaySettings {
+			complex: ComplexFormat::Rectangular,
+			..DisplaySettings::default()
+		},
+		&[
+			("solve(x^2=-1,x)", "false"),
+			("solve(x^2+2*x+5=0,x)", "false"),
+			("zeros(x^2+1,x)", "{}"),
+			("solve(x^2=4,x)", "x=−2 or x=2"),
+			("solve(x=2*@i,x)", "x=2*@i"),
+			("cSolve(x^2=-1,x)", "x=@i or x=−@i"),
+		],
+	);
+}
+
+/// What stands around the unknown is undone with TI's conditions, and a factor without the unknown may be 0 too.
+#[test]
+fn equations_with_a_parameter_keep_their_conditions() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("solve(abs(x-1)=a,x)", "x=1-a and a≥0 or x=a+1 and a≥0"),
+			("solve(y^(3/4)=t,y)", "y=t^(4/3) and t≥0"),
+			("solve(y^(2/3)=t,y)", "y=−t^(3/2) and t≥0 or y=t^(3/2) and t≥0"),
+			("solve(√(x+1)=a,x)", "x=a^2-1 and a≥0"),
+			("solve(@e^x=a,x)", "x=ln(a) and a>0"),
+			("solve(a*x=0,x)", "x=0 or a=0"),
+			("solve(a*x=b*x,x)", "x=0 or a-b=0"),
+			("solve(a*(x-1)*(x-2)=0,x)", "x=1 or x=2 or a=0"),
+			("solve(a*(@e^x+x)=0,x)", "x=−0.567143 or a=0"),
+			("solve(-abs(x)=a,x)", "x=a and a≤0 or x=−a and a≤0"),
+			("solve(a*abs(x)=a,x)", "x=−1 or x=1 or a=0"),
+			("solve(abs(x)=a^2,x)", "x=−a^2 or x=a^2"),
+			("solve(√(√(x)+1)=a,x)", "x=(a^2-1)^2 and a≥0 and a^2-1≥0"),
+			("zeros(abs(x)-a,x)", "{piecewise(−a,a≥0),piecewise(a,a≥0)}"),
+			("a:=2", "2"),
+			("solve(abs(x)=a,x)", "x=−2 or x=2"),
+			("a:=-2", "−2"),
+			("solve(abs(x)=a,x)", "false"),
 		],
 	);
 }

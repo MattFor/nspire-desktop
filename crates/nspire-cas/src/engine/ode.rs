@@ -4,7 +4,8 @@ use super::*;
 
 impl GiacCas {
 	/// `deSolve(ode and y(a)=b,x,y)` of the first order, exact after a factor μ(x) or μ(y): ∫μ·N dy = −∫μ·M dx from
-	/// the initial point, for M+N*y'=0; and `deSolve(y''=g(y) and y(a)=b and y'(a)=c,x,y)`: ∫dy/√(2∫g dy+c²) = x−a.
+	/// the initial point, for M+N*y'=0; and `deSolve(y''=g(y) and y(a)=b and y'(a)=c,x,y)`: ∫dy/√(2∫g dy+c²) = x−a,
+	/// with the root negative where y falls.
 	pub(super) fn implicit_ode(
 		&mut self,
 		args: &[MathNode],
@@ -56,6 +57,15 @@ impl GiacCas {
 			if start.len() != 2 || a2 != a || names.contains(&name_key(xv)) || names.contains(&first) {
 				return Ok(None);
 			}
+			// From rest y goes where g(b) pushes it; a g without a value there (1/√y at 0) is taken as a push up.
+			let falls = match solve::value_of(&c, s) {
+				Some(0.0) => match solve::value_of(&at(rhs, y, &b), s) {
+					Some(0.0) => return Ok(None),
+					push => push.is_some_and(|g| g < 0.0),
+				},
+				Some(c) => c < 0.0,
+				None => return Ok(None),
+			};
 			let Some(g) = integral(self, rhs.as_ref().clone(), y, &b)? else {
 				return Ok(None);
 			};
@@ -65,7 +75,8 @@ impl GiacCas {
 				bin(BinaryOp::Pow, c, int(2)),
 			);
 			let speed = self.symbolic(&MathNode::call(nspire_math::SQRT, vec![square]), s)?;
-			let Some(time) = integral(self, bin(BinaryOp::Div, int(1), speed), y, &b)? else {
+			let one = if falls { MathNode::negate(int(1)) } else { int(1) };
+			let Some(time) = integral(self, bin(BinaryOp::Div, one, speed), y, &b)? else {
 				return Ok(None);
 			};
 			let right = self.symbolic(&bin(BinaryOp::Sub, x.clone(), a), s)?;
