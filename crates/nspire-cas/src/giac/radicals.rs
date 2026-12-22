@@ -805,7 +805,13 @@ fn logarithm(args: &[Tree]) -> Option<Tree> {
 			Some(n * BigInt::from(p).pow(u32::try_from(e / k).ok()?))
 		})
 	};
-	let base = rational(&BigRational::new(root(n)?, root(d)?));
+	let (n, d) = (root(n)?, root(d)?);
+	// ln(1/100) is −2*ln(10).
+	let (k, base) = if n.is_one() {
+		(-k, Tree::Int(d))
+	} else {
+		(k, rational(&BigRational::new(n, d)))
+	};
 	Some(op("*", vec![int(k), op("ln", vec![base])]))
 }
 
