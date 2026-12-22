@@ -107,9 +107,11 @@ impl Default for GiacCas {
 	}
 }
 
-/// Tallest answer, about the terms of a sum, and the nodes that [`GiacCas::opened`] puts into an entry. What walks
-/// an answer recurses: a debug build of the engine takes 32 MiB of its thread's 64 for 4060 to 5456 terms, and the
-/// window's thread (8 MiB) shows 6000.
+/// Nodes that [`GiacCas::opened`] puts into one entry at most.
+const OPENED_NODES: usize = 100_000;
+
+/// Tallest answer, about the terms of a sum. What walks an answer recurses: a debug build of the engine takes 32 MiB
+/// of its thread's 64 for 4060 to 5456 terms, and the window's thread (8 MiB) shows 6000.
 const MAX_ANSWER: usize = 4000;
 
 impl GiacCas {
@@ -459,7 +461,7 @@ impl GiacCas {
 	fn opened(&self, n: &MathNode) -> Result<MathNode, CasError> {
 		let mut n = n.clone();
 		// A document can hold definitions that double each other's length.
-		let mut room = Some(MAX_ANSWER);
+		let mut room = Some(OPENED_NODES);
 		for _ in 0..32 {
 			let own = self.own_variables(&n);
 			let counted = counted_variables(&n);
@@ -513,7 +515,7 @@ impl GiacCas {
 				found = true;
 				room.map(|_| put)
 			});
-			if room.is_none() {
+			if room.is_none() || height(&next) > MAX_ANSWER {
 				return Err(CasError::ti(673));
 			}
 			if !found {
@@ -5342,6 +5344,16 @@ pub(crate) fn visit<'n>(n: &'n MathNode, f: &mut dyn FnMut(&'n MathNode)) {
 			_ => {}
 		}
 	}
+}
+
+/// How deep the nodes of `n` stand in each other.
+fn height(n: &MathNode) -> usize {
+	let mut tallest = 0;
+	let _ = map_children(n, |c| {
+		tallest = tallest.max(height(c));
+		Ok(MathNode::Constant(Constant::Undef))
+	});
+	1 + tallest
 }
 
 /// Rebuild a node with each direct child mapped.
