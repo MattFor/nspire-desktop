@@ -34,9 +34,14 @@
 - Program Editor: TI's whole menu, with Open, Import, View and Create Copy, the Draw commands and the TI-Innovator Hub
   commands. Programs draw on a screen over the page. Hub commands run as with no hub connected.
 - An error in a program opens TI's Error dialog, where View and Edit go to the line.
+- The keypad's `scratch` key opens the Scratchpad: a Calculator page and a Graphs page outside your documents. Save
+  copies them to a document. `on` shows a home list, and `ctrl ▲` shows the pages of the document.
+- The Calculator's statistics dialogs and the Finance Solver also work in a Notes math box.
 - `CopyVar`, `Lock`, `UnLock` and `DelVar` take a whole group of variables, such as `stat.`
 - Insert ▸ Vernier DataQuest adds a page. You can type data, compute columns, strike readings, play a recorded run back
-  and send the lists to a new page. The page collects no data yet.
+  and send the lists to a new page.
+- DataQuest pages collect live data from Vernier's Go!Temp, Go!Link and Go!Motion on Linux (experimental). This is
+  tested with simulated sensors only. The sensors need the udev rule of the newest nspire-driver.
 - Question pages take expressions, numbers, equations, points, lists and chemistry, and Check Answer marks them.
 - Group joins up to four applications on a page.
 - Document Settings ▸ Make Default gives new documents your settings.
@@ -54,14 +59,19 @@
 - Document Settings ▸ Restore asks before it changes the settings.
 - A page or an application that you copy or move to another problem brings the variables it uses. When the problem has
   another value for one of them, nothing is added and a message says why.
+- The Calculator shows its whole history. An entry wider than the page scrolls, and you can select a part of it. Ctrl+A
+  and a triple click select the whole expression.
+- A Calculator entry can run longer than 30 seconds. It has a Break button and keeps what you type meanwhile.
+- The Calculator's dialogs work with the keyboard alone: Tab goes from field to field.
+- The Utilities sections open one at a time.
 - The points and numbers of Analyze Graph follow their graph when its function changes.
 - Programs call themselves up to 255 deep and nest blocks to any depth. Errors have TI's codes and texts.
 - Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
 - The Page Sorter draws graph and data pages and follows the current page.
 - Help ▸ About names the author and links to the project page and to Ko-fi.
 - The header of a Geometry page shows the Geometry Angle.
-- Results come closer to TI's: `solve` works factor by factor, `deSolve` gives implicit solutions, `rk23` takes TI's
-  steps, and terms and factors stand in TI's order.
+- Results come closer to TI's: `solve` works factor by factor and keeps the conditions of a parameter, `deSolve` gives
+  implicit solutions, `rk23` and `euler` take TI's steps, and terms and factors stand in TI's order.
 - `impDif` takes a higher order, `dbd` takes lists of dates, and `avgRC` and `centralDiff` take a point (`x=3`).
 
 ### Fixed
@@ -76,7 +86,8 @@
 - Renaming a file on the computer never replaces another one. Saving asks before it replaces one, also when `.tns` is
   added to the name.
 - A file opens in one tab only, so two tabs cannot overwrite each other's changes.
-- Save keeps a Calculator entry that is still being computed.
+- Save keeps a Calculator entry that is still being computed. Undo during a calculation takes back that entry, not the
+  one before it.
 - A second Graphs page starts with the next free name. Before, it offered `f1` and replaced the function of the first
   page.
 - Logging out and shutting down ask about unsaved documents, as closing the window does. The Flatpak cannot ask when
