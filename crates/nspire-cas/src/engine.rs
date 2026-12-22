@@ -1646,6 +1646,30 @@ impl GiacCas {
 		if let MathNode::Call { name, args } = n {
 			let lower = name.to_lowercase();
 			// exact(solve(…)) solves in Exact mode: TI keeps the equation that has no exact solution.
+			// solve({x^3-x-3=0},x): one equation in a list is the equation itself.
+			if let ("solve" | "zeros" | "csolve" | "czeros", [what, x @ MathNode::Symbol(_)]) =
+				(lower.as_str(), args.as_slice())
+				&& let MathNode::List(one) = self.recall(what)
+				&& let [one] = one.as_slice()
+			{
+				return self.symbolic(&MathNode::call(name, vec![one.clone(), x.clone()]), s);
+			}
+			// ∫(x=2,x,0,1) is 1/2=2: the integral of each side. The engine takes x<2 for a number.
+			if calculus::is_integral(name)
+				&& let [MathNode::Binary { op, lhs, rhs }, x @ MathNode::Symbol(_), a, b] = args.as_slice()
+				&& (is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
+			{
+				if *op != BinaryOp::Eq {
+					return Ok(n.clone());
+				}
+				let mut side = |f: &MathNode| {
+					self.expression(
+						&MathNode::call(name, vec![f.clone(), x.clone(), a.clone(), b.clone()]),
+						s,
+					)
+				};
+				return Ok(MathNode::binary(BinaryOp::Eq, side(lhs)?, side(rhs)?));
+			}
 			if lower == "exact"
 				&& let [inner @ MathNode::Call { .. }] = args.as_slice()
 				&& matches!(top_call(inner).as_deref(), Some("solve" | "zeros"))
