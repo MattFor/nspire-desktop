@@ -4100,8 +4100,14 @@ fn editor_layouts(c: &Ctx) -> Result<(), String> {
 	c.wait("three left", || t.pane_count() == 3)?;
 	keep_sample(&t, "layout-four-minus-one")?;
 	c.h.shot("29d-layout-four-minus-one.png")?;
-	// The free pane of the stored layout takes the next application, on the same page.
+	// The neighbour has the free place and the keys.
+	let (now, active) = (t.layout_info().0, t.active_pane().pane);
+	check(now == nspire_doc::Layout::WIDE_BOTTOM && active == 2, || {
+		format!("{now:?}, application {active}")
+	})?;
+	// The free pane of a layout takes the next application, on the same page.
 	let page = t.page();
+	w.activate("layout-four");
 	w.activate("insert-notes");
 	c.wait("free pane filled", || t.pane_count() == 4 && t.page() == page)?;
 	w.activate("undo");

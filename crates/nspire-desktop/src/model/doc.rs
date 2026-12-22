@@ -78,12 +78,23 @@ pub fn free_place(places: &[usize], wanted: Option<usize>) -> (usize, usize) {
 	(slot, places.iter().filter(|&&p| p < slot).count())
 }
 
-/// The layout a page keeps after one of its `panes` applications is deleted, when it must change.
-pub fn layout_after_delete(layout: Layout, panes: usize) -> Option<Layout> {
-	match panes.saturating_sub(1) {
-		0 | 1 if layout != Layout::SINGLE => Some(Layout::SINGLE),
-		2 if layout.slots() != Some(2) => Some(Layout::LEFT_RIGHT),
-		_ => None,
+/// The layout of a page after application `gone` of its `panes` is deleted, and the application that takes the
+/// keys. On a full page the neighbour gets the free place, as in TI.
+pub fn layout_after_delete(layout: Layout, panes: usize, gone: usize) -> (Layout, usize) {
+	let full = layout.slots() == Some(panes);
+	match (layout.code, gone) {
+		(3, 0) | (5, 2) if full => (Layout::LEFT_RIGHT, 0),
+		(5, 0) | (6, 1 | 2) if full => (Layout::LEFT_RIGHT, 1),
+		(3, 1 | 2) if full => (Layout::TOP_BOTTOM, 1),
+		(4, 2) if full => (Layout::LEFT_RIGHT, 0),
+		(4, 0 | 1) | (5, 1) | (6, 0) if full => (Layout::TOP_BOTTOM, 0),
+		(7, 0 | 1) if full => (Layout::WIDE_TOP, 0),
+		(7, _) if full => (Layout::WIDE_BOTTOM, 2),
+		_ => match panes.saturating_sub(1) {
+			0 | 1 => (Layout::SINGLE, 0),
+			2 if layout.slots() != Some(2) => (Layout::LEFT_RIGHT, 0),
+			_ => (layout, 0),
+		},
 	}
 }
 
@@ -663,16 +674,20 @@ mod tests {
 		assert_eq!(free_place(&[0, 1, 3], None), (2, 2));
 		assert_eq!(free_place(&[0, 1, 3], Some(3)), (2, 2));
 		assert_eq!(free_place(&[], None), (0, 0));
-		assert_eq!(layout_after_delete(Layout::TOP_BOTTOM, 2), Some(Layout::SINGLE));
-		assert_eq!(layout_after_delete(Layout::TALL_LEFT, 3), Some(Layout::LEFT_RIGHT));
-		assert_eq!(layout_after_delete(Layout::FOUR, 4), None);
-		assert_eq!(layout_after_delete(Layout::SINGLE, 1), None);
-		let three = Layout {
-			code: 4,
-			..Layout::SINGLE
+		let after = |layout: Layout, panes| -> Vec<(u32, usize)> {
+			let all = (0..panes).map(|i| layout_after_delete(layout, panes, i));
+			all.map(|(l, active)| (l.code, active)).collect()
 		};
-		assert_eq!(layout_after_delete(three, 3), Some(Layout::LEFT_RIGHT));
-		assert_eq!(layout_after_delete(three, 4), None);
+		assert_eq!(after(Layout::SINGLE, 1), [(0, 0)]);
+		assert_eq!(after(Layout::TOP_BOTTOM, 2), [(0, 0); 2]);
+		assert_eq!(after(Layout::WIDE_TOP, 3), [(1, 0), (2, 1), (2, 1)]);
+		assert_eq!(after(Layout::WIDE_BOTTOM, 3), [(2, 0), (2, 0), (1, 0)]);
+		assert_eq!(after(Layout::TALL_RIGHT, 3), [(1, 1), (2, 0), (1, 0)]);
+		assert_eq!(after(Layout::TALL_LEFT, 3), [(2, 0), (1, 1), (1, 1)]);
+		assert_eq!(after(Layout::FOUR, 4), [(3, 0), (3, 0), (4, 2), (4, 2)]);
+		// A page with a free pane.
+		assert_eq!(after(Layout::FOUR, 3), [(1, 0); 3]);
+		assert_eq!(after(Layout::WIDE_BOTTOM, 2), [(0, 0); 2]);
 	}
 
 	#[test]
