@@ -3012,8 +3012,8 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
 - The app has no summary list on a page without lists. It opens the menus with the Menu key and Shift+F10 too.
 - **Color** has Fill Color and Line Color with the fifteen colours of the palette, also in Edit ▸ Color. A line, fit,
   plotted value or function and normal curve have a line colour, a shaded region has both. With nothing selected, Fill
-  Color fills the category that was clicked, or all points and bars of a numeric list. In the app a scatter plot takes
-  the colour of the list on x, and a list has its colour on every page of the problem; TI was not seen doing either.
+  Color fills the category that was clicked, or all points and bars of a numeric list. **[TI]** A scatter plot has the
+  colour of the list on y, and a list has its colour on every page of the problem.
 - **Set Caption** opens the lists beside the caption. The app keeps the chosen caption when a list is plotted.
 - **Insert ▸ Image...** puts a picture behind the plot, as large as the page takes. **Actions ▸ Select Image** selects it:
   a drag moves it, a drag of its lower right corner resizes it, Delete removes it. The item reads Deselect Image

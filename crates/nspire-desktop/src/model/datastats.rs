@@ -271,8 +271,8 @@ pub fn split(columns: &[Column], page: &DataStats, by: Option<&str>) -> Option<(
 }
 
 /// What Fill Color colours on the page: the list of its points and bars or, where each category has a colour of its
-/// own, that of case `row`. The case plot has no colours.
-// TI's list for the points of a scatter plot is not observed; the one on x here.
+/// own, that of case `row`. The points of a scatter plot have the colour of the list on y **[TI]**. The case plot has no
+/// colours.
 pub fn painted(columns: &[Column], page: &DataStats, row: Option<usize>) -> Option<Coloured> {
 	let list = |name: &Option<String>| find(columns, name.as_deref());
 	let (x, y) = (list(&page.x), list(&page.y));
@@ -282,7 +282,7 @@ pub fn painted(columns: &[Column], page: &DataStats, row: Option<usize>) -> Opti
 			let category = c.text(row?).filter(|t| !t.is_empty())?;
 			Some(Coloured::List(c.name.clone(), Some(category)))
 		}
-		None => Some(Coloured::List(x.or(y)?.name.clone(), None)),
+		None => Some(Coloured::List(y.or(x)?.name.clone(), None)),
 	}
 }
 
@@ -1746,7 +1746,7 @@ pub fn layout(
 					s.lines.push((px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1)));
 				}
 			}
-			s.dots.extend(p.iter().map(|&(a, b)| (px(a), py(b), x.colour())));
+			s.dots.extend(p.iter().map(|&(a, b)| (px(a), py(b), y.colour())));
 			s.cases.dots = trace::paired(x, y);
 			// Analyze, as runs 3 and 5 showed it: the selected line or fit thick with its label flush right in TI's
 			// text box, the others thin with their labels off the page. With nothing selected (a page just opened)
@@ -3042,6 +3042,15 @@ mod tests {
 			vertical_lines(&mut dots, &page, selected.as_ref(), 318.0, 1.0);
 			assert_eq!(dots.tints.last(), Some(&(thick, 0..1, 0xFE_0000)));
 		}
+		// Two lists of numbers: the one on y has the colour.
+		(page.x, page.y) = (Some("n2".into()), Some("n1".into()));
+		page.plots[0].plot_type = Some(PlotKind::Scatter.galileo());
+		let two = [vars[1].clone(), Variable::new("n2", VarKind::List, "{4,5,6}")];
+		let cols = as_read(columns(&two), &page);
+		let points = layout(&cols, Some(&page), &[], None, 318.0, 212.0).dots;
+		assert!(points.len() == 3 && points.iter().all(|d| d.2 == 7));
+		assert_eq!(painted(&cols, &page, None), of("n1", None));
+		page.y = None;
 		page.x = None;
 		assert_eq!(painted(&cols, &page, Some(0)), None);
 	}
