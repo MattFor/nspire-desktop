@@ -665,6 +665,15 @@ fn edit_key(key: gdk::Key, state: gdk::ModifierType) -> Option<&'static str> {
 	}
 }
 
+/// The spaces that start the line after `line`: its own, and two more after a colon, a comment behind it or not.
+fn next_indent(line: &str) -> String {
+	let own = line.chars().take_while(|&c| c == ' ').count();
+	let comment = model::python_tokens(line).into_iter().find(|t| t.2 == Token::Comment);
+	let code: String = line.chars().take(comment.map_or(usize::MAX, |t| t.0)).collect();
+	let more = if code.trim_end().ends_with(':') { 2 } else { 0 };
+	" ".repeat(own + more)
+}
+
 /// Variables: a name at the cursor of the Python editor, or of the Shell's input line.
 pub fn insert_name(tab: &DocTab, name: &str) {
 	if let Some(v) = tab.python_view() {
@@ -1393,12 +1402,26 @@ impl EditorView {
 				v.schedule_flush();
 			}
 		});
+		// An input method that composes a word takes Enter itself.
+		let composing = Rc::new(Cell::new(false));
+		let c = composing.clone();
+		v.view.connect_preedit_changed(move |_, text| c.set(!text.is_empty()));
 		// Before the text view, which would put a tab character in.
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&v.0);
 		keys.connect_key_pressed(move |_, key, _, state| {
-			match (weak.upgrade().map(EditorView), edit_key(key, state)) {
+			let what = match key {
+				gdk::Key::Return | gdk::Key::KP_Enter
+					if !state.intersects(
+						gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK,
+					) && !composing.get() =>
+				{
+					Some("new-line")
+				}
+				_ => edit_key(key, state),
+			};
+			match (weak.upgrade().map(EditorView), what) {
 				(Some(v), Some(what)) if v.edit(what) => glib::Propagation::Stop,
 				_ => glib::Propagation::Proceed,
 			}
@@ -1607,7 +1630,7 @@ impl EditorView {
 
 	/// Edit ▸ Indent, Dedent and Comment/Uncomment on the lines of the selection, else the caret's line; Go to Next
 	/// Line: a new line under the caret's, at its indent; Insert Line Above: an empty line over the caret's
-	/// **[TI session r2]**. One undo step each.
+	/// **[TI session r2]**; Enter (`new-line`), which indents. One undo step each.
 	pub fn edit(&self, what: &str) -> bool {
 		if !self.view.is_editable() {
 			return false;
@@ -1638,7 +1661,14 @@ impl EditorView {
 			}
 			Some(b.slice(&s, &e, true).to_string())
 		};
-		if what == "next-line" {
+		if what == "new-line" {
+			b.delete_selection(true, true);
+			let mut at = b.iter_at_mark(&b.get_insert());
+			let mut start = at;
+			start.set_line_offset(0);
+			let indent = next_indent(&b.slice(&start, &at, true));
+			b.insert(&mut at, &format!("\n{indent}"));
+		} else if what == "next-line" {
 			let indent: String = line(caret.line())
 				.unwrap_or_default()
 				.chars()
@@ -1681,6 +1711,10 @@ impl EditorView {
 			}
 		}
 		self.view.grab_focus();
+		// A view not laid out yet would lose its first line.
+		if self.view.height() > 0 {
+			self.view.scroll_mark_onscreen(&b.get_insert());
+		}
 		self.flush();
 		true
 	}
@@ -2271,14 +2305,8 @@ impl ShellView {
 			prompt.set_text(if open { "..." } else { ">>>" });
 			if open {
 				// The snippet's next line, else the indent the block goes on with.
-				let next = tab.python.queued.borrow_mut().pop_front().unwrap_or_else(|| {
-					let indent: String = line.chars().take_while(|&c| c == ' ').collect();
-					if line.trim_end().ends_with(':') {
-						indent + "  "
-					} else {
-						indent
-					}
-				});
+				let queued = tab.python.queued.borrow_mut().pop_front();
+				let next = queued.unwrap_or_else(|| next_indent(&line));
 				fill(e, &next);
 			}
 		});
@@ -2496,6 +2524,14 @@ impl ShellView {
 mod tests {
 	use super::*;
 	use nspire_python::Rgb;
+
+	#[test]
+	fn a_new_line_keeps_the_indent_and_a_colon_adds_to_it() {
+		let of = |line| next_indent(line).len();
+		assert_eq!([of(""), of("a=1"), of("def f(v):"), of("  for i in v: ")], [0, 0, 2, 4]);
+		assert_eq!([of("    x+=1"), of("  "), of("d={1:2}")], [4, 2, 0]);
+		assert_eq!([of("if é: # each"), of("x='a:#'"), of("a=1 # b:")], [2, 0, 0]);
+	}
 
 	fn pixel(image: &mut cairo::ImageSurface, x: usize, y: usize) -> (u8, u8, u8) {
 		let stride = usize::try_from(image.stride()).unwrap();

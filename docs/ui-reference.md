@@ -1578,6 +1578,10 @@ The hint is the label's word at that place; from the labels **[inferred]**: `{U+
 `3:Edit ▸ 1` read `Indent (TAB)` in one empty program and `Indent` in another. Labels keep TI's U+2009 thin
 space after commas.
 
+**Enter [TI].** The new line keeps the indentation of the line, also of an empty one, and gets two spaces more after
+a colon, a comment behind it or not. TI adds none where blanks stand between the colon and the caret; this app does.
+Backspace in the indentation removes one space.
+
 - `3:Edit`
   - `1:Indent (TAB)` → `  ▮`
   - `2:Dedent (Shift +TAB)` (action, inserts nothing)

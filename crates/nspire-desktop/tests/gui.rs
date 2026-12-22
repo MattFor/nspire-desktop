@@ -22,6 +22,7 @@ mod graphs;
 mod graphs3d;
 mod hostile;
 mod kept;
+mod keyboard;
 mod large;
 mod lists;
 mod lua;
@@ -4391,6 +4392,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			datastats::plots::TESTS,
 			hostile::TESTS,
 			kept::TESTS,
+			keyboard::TESTS,
 			large::TESTS,
 			lua::TESTS,
 			numbers::TESTS,
