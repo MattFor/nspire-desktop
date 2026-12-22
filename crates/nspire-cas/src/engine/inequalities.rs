@@ -126,7 +126,12 @@ impl GiacCas {
 			.all(|numbers| {
 				let with = |n: &MathNode| {
 					letters.iter().enumerate().fold(n.clone(), |n, (k, name)| {
-						let value = numbers[k % 3] + (k / 3) as f64;
+						// A unit is positive: 1 is enough to compare.
+						let value = if units::is_base(name) {
+							1.0
+						} else {
+							numbers[k % 3] + (k / 3) as f64
+						};
 						substitute(&n, name, &commands::float(value))
 					})
 				};

@@ -533,6 +533,9 @@ fn every_entry_leaves_the_engine_as_it_was() {
 		"arcLen(x^2,x,0,1)",
 		"Σ(k^2,k,1,n)",
 		"∏(x,x,1,n)",
+		"arcLen(cos(x),x,0,π)",
+		"∑(k^2,k,1,n)",
+		"∏(k,k,1,n)",
 		"solve(cos(x)>0,x)",
 	];
 	let mut examples = vec![Example {
@@ -585,9 +588,6 @@ fn changes_of_state(group: &[&Example], giac: &Path) -> Vec<String> {
 	};
 	let (mut cas, mut fresh) = (new(), new());
 	let (mut ans, mut out) = (None, Vec::new());
-	// Giac 1.9 keeps the bounds of these as an assumption, for the entries after them too.
-	let known = |input: &str| input.starts_with("arcLen(") || input == "Σ(k^2,k,1,n)";
-	let mut bounded: Vec<String> = Vec::new();
 	for ex in group {
 		let s = settings_for(ex);
 		let before = answer(&mut fresh, "zq", &s);
@@ -605,10 +605,6 @@ fn changes_of_state(group: &[&Example], giac: &Path) -> Vec<String> {
 			names.retain(|n| n != "ans" && n.chars().all(|c| c.is_ascii_alphabetic()) && cas.definition(n).is_none());
 			names.sort();
 			names.dedup();
-			if known(input) {
-				bounded.extend(names.iter().filter(|n| *n != "zq").cloned());
-			}
-			names.retain(|n| !bounded.contains(n));
 			for name in names {
 				let after = answer(&mut cas, &name, &s);
 				if after != before.replace("zq", &name) {
