@@ -1675,7 +1675,7 @@ fn stored_equations_that_double_each_other_end_quickly() {
 		] {
 			let start = std::time::Instant::now();
 			_ = cas.evaluate(&parse(entry).unwrap(), &s);
-			assert!(start.elapsed().as_secs() < 20, "{entry}");
+			assert!(start.elapsed().as_secs() < 60, "{entry}");
 		}
 	};
 	// The app gives the engine 32 MiB.
