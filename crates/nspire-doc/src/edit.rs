@@ -10,6 +10,7 @@ use crate::document::{
 	ProblemClip, is_widget, new_card, new_problem, nth_named, nth_widget,
 };
 use crate::image::Image;
+use crate::journal::Target;
 use crate::sym::{self, FLAG_LOCKED, Variable};
 use crate::xml::{Element, Node};
 use crate::{Error, invalid, structure};
@@ -897,10 +898,11 @@ impl Document {
 	) -> Result<(), Error> {
 		let path = self.pane_path(pane)?;
 		let ns = self.widget_ns(pane, &kind)?;
-		self.mutate_problem(pane.problem, |root| {
-			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-			f(w, &ns)
-		})
+		// Not `mutate_problem`: that copies and compares every page of the problem.
+		let old = self.problems[pane.problem].dom.root.element(&path);
+		let mut new = old.ok_or_else(|| structure("pane"))?.clone();
+		f(&mut new, &ns)?;
+		self.exec_diff(Target::Problem(pane.problem), &path, &new)
 	}
 
 	fn edit_python(&mut self, pane: PaneId, edit: PythonEdit) -> Result<(), Error> {

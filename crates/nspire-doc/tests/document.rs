@@ -106,6 +106,32 @@ fn full_sheets(n: usize) -> Document {
 }
 
 #[test]
+fn an_edit_costs_its_page_not_the_whole_problem() {
+	let mut doc = full_sheets(1);
+	let at = PageId { problem: 0, page: 1 };
+	let app = Some(NewApp::Notes);
+	doc.apply(Edit::AddPage { at, app }).unwrap();
+	let start = nspire_test::CpuInstant::now();
+	doc.apply(Edit::Notes {
+		pane: PaneId {
+			problem: 0,
+			page: 1,
+			pane: 0,
+		},
+		edit: NotesEdit::SetText("short".into()),
+	})
+	.unwrap();
+	let notes = start.elapsed();
+	let start = nspire_test::CpuInstant::now();
+	let sheet = doc.problem(0).unwrap().element().clone();
+	assert!(
+		notes * 4 < start.elapsed(),
+		"{notes:?} beside {} items",
+		sheet.children.len()
+	);
+}
+
+#[test]
 fn a_problem_of_full_spreadsheets_opens_again_or_is_not_saved() {
 	let mut doc = full_sheets(3);
 	let bytes = doc.save().unwrap();

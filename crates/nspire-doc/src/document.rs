@@ -993,7 +993,7 @@ impl Document {
 			.root;
 		let mut new = old.clone();
 		let r = f(&mut new)?;
-		self.exec_diff(Target::Problem(problem), &new)?;
+		self.exec_diff(Target::Problem(problem), &[], &new)?;
 		Ok(r)
 	}
 
@@ -1004,17 +1004,19 @@ impl Document {
 	) -> Result<R, Error> {
 		let mut new = self.doc_xml.root.clone();
 		let r = f(&mut new)?;
-		self.exec_diff(Target::Document, &new)?;
+		self.exec_diff(Target::Document, &[], &new)?;
 		Ok(r)
 	}
 
-	fn exec_diff(&mut self, target: Target, new: &Element) -> Result<(), Error> {
-		let old = match target {
+	/// Makes the element at `path` of an XML part equal to `new`.
+	pub(crate) fn exec_diff(&mut self, target: Target, path: &[usize], new: &Element) -> Result<(), Error> {
+		let root = match target {
 			Target::Document => &self.doc_xml.root,
 			Target::Problem(p) => &self.problems[p].dom.root,
 		};
+		let old = root.element(path).ok_or_else(|| structure("path"))?;
 		let mut ops = Vec::new();
-		journal::diff(&mut Vec::new(), old, new, &mut ops);
+		journal::diff(&mut path.to_vec(), old, new, &mut ops);
 		for (path, op) in ops {
 			self.exec(Op::Dom { target, path, op })?;
 		}
