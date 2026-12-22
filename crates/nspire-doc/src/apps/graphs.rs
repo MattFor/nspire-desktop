@@ -2025,7 +2025,7 @@ fn set_relation(
 	name: Option<String>,
 	relation: &MathNode,
 ) -> Result<(), Error> {
-	use nspire_math::BinaryOp::Eq;
+	use nspire_math::BinaryOp::{Eq, Ge, Gt, Le, Lt};
 	let variables = sym::read(root);
 	if !is_relation(relation, &variables) {
 		return Err(invalid("Invalid Input"));
@@ -2039,9 +2039,42 @@ fn set_relation(
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let g = read(w, ns);
 	let win = g.window.unwrap_or(Window::STANDARD);
-	// TI's step for an inequality: a fiftieth of the x range (s8, K).
-	let step = ti_number((win.xmax - win.xmin) / 50.0);
-	let flags = if equation { 1 } else { 7 };
+	// TI's forms: 3 solved for y, 2 solved for x, 4 the whole relation.
+	let solved = relation::solved(relation);
+	let xtpe = match solved {
+		Some(("x", ..)) => "2",
+		Some(_) => "3",
+		None => "4",
+	};
+	// TI's step for a solved one: a fiftieth of the range it runs over.
+	let range = if xtpe == "2" {
+		win.ymax - win.ymin
+	} else {
+		win.xmax - win.xmin
+	};
+	let step = ti_number(range / 50.0);
+	let flags = match (xtpe, equation) {
+		("2", true) => 9,
+		("2", false) => 11,
+		("3", true) => 5,
+		(_, true) => 1,
+		_ => 7,
+	};
+	let (body, kind, pref) = match &solved {
+		Some((var, op, body)) => {
+			let text = nspire_math::edit::Editor::from_node(body).template_text();
+			check_text(&text)?;
+			let kind = match op {
+				Lt => "1",
+				Gt => "2",
+				Le => "3",
+				Ge => "4",
+				_ => "0",
+			};
+			(text, kind, if equation { *var } else { "" })
+		}
+		None => (stored.clone(), "0", ""),
+	};
 	let fill = |colour: u32| if equation { 268_435_199 } else { colour };
 	let existing = name
 		.as_deref()
@@ -2054,18 +2087,19 @@ fn set_relation(
 				.map(|g| parents(g, ns))
 				.and_then(|p| p.get(1).copied())
 				.ok_or_else(|| structure("graph_r"))?;
-			// The general form a new relation gets: TI's classification of the old text no longer holds.
+			// The form a new relation gets: TI's classification of the old text no longer holds.
 			let e = object_mut(objs, ns, eid).ok_or_else(|| structure("relation"))?;
-			for (k, v) in [("expr", typed.as_str()), ("relv", &stored), ("xtpe", "4")] {
+			for (k, v) in [("expr", typed.as_str()), ("relv", &body), ("xtpe", xtpe)] {
 				set_text(e, ns, k, v);
 			}
 			let gr = object_mut(objs, ns, gid).ok_or_else(|| structure("relation"))?;
 			for (k, v) in [
 				("rlst", stored.as_str()),
-				("expr", &stored),
+				("expr", &body),
+				("pref", pref),
 				("rlfl", &flags.to_string()),
 				("cful", ""),
-				("type", "0"),
+				("type", kind),
 				("afco", &fill(alco).to_string()),
 			] {
 				set_text(gr, ns, k, v);
@@ -2105,18 +2139,19 @@ fn set_relation(
 				"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
 			);
 			let (t, s, n) = (xml::escape(&typed), xml::escape(&stored), xml::escape(&name));
+			let b = xml::escape(&body);
 			// The label right of centre under the x axis, one row lower for each relation before it; TI places it
 			// again on open.
 			let [lx, ly] = page.to_page([win.xmin + 0.65 * (win.xmax - win.xmin), 0.0]);
 			let ly = ly - 3.0 * g.relations.len() as f64;
 			let body = format!(
 				"<{p}:expression><{p}:id>{eid}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{t}</{p}:expr><{p}:prms>x,y</{p}:prms>\
-				<{p}:xtpe>4</{p}:xtpe><{p}:acol>{colour}</{p}:acol><{p}:relv>{s}</{p}:relv><{p}:lbl>{n}</{p}:lbl>\
+				<{p}:xtpe>{xtpe}</{p}:xtpe><{p}:acol>{colour}</{p}:acol><{p}:relv>{b}</{p}:relv><{p}:lbl>{n}</{p}:lbl>\
 				<{p}:stat>8208</{p}:stat>{tail}</{p}:expression>\
 				<{p}:graph_r><{p}:id>{gid}</{p}:id><{p}:par>1 {eid} </{p}:par><{p}:graph_rg><{p}:step>{step}</{p}:step>\
 				<{p}:nmpt>49</{p}:nmpt></{p}:graph_rg><{p}:rllb>{n}</{p}:rllb><{p}:rlst>{s}</{p}:rlst><{p}:rlfl>{flags}</{p}:rlfl>\
 				<{p}:arls>255</{p}:arls><{p}:rlmp>0</{p}:rlmp><{p}:clab></{p}:clab><{p}:cful></{p}:cful><{p}:lbpf>1</{p}:lbpf>\
-				<{p}:cnct>0</{p}:cnct><{p}:expr>{s}</{p}:expr><{p}:pref></{p}:pref><{p}:type>0</{p}:type><{p}:alco>{colour}</{p}:alco>\
+				<{p}:cnct>0</{p}:cnct><{p}:expr>{b}</{p}:expr><{p}:pref>{pref}</{p}:pref><{p}:type>{kind}</{p}:type><{p}:alco>{colour}</{p}:alco>\
 				<{p}:afco>{fill}</{p}:afco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:alas>2</{p}:alas>\
 				<{p}:adsc>0</{p}:adsc><{p}:alps>0</{p}:alps><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:graph_r>\
 				<{p}:label><{p}:id>{lid}</{p}:id><{p}:par>{gid} </{p}:par><{p}:lbl_gr><{p}:t>0</{p}:t><{p}:dx>0</{p}:dx>\
@@ -2125,7 +2160,6 @@ fn set_relation(
 				<{p}:h>2.9182389937107</{p}:h><{p}:atco>{colour}</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho>\
 				<{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb>\
 				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:label>",
-				// TI's step for an inequality: a fiftieth of the x range (s8, K).
 				fill = fill(colour),
 				chrs = xml::escape(&format!("1 1 3 0 0 0 {typed}\n")),
 				x = ti_number(lx),
@@ -2613,7 +2647,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_relation_ti_classified_is_redefined_in_the_general_form() {
+	fn a_relation_ti_classified_is_redefined() {
 		// TI's own `y>x^2` (s8, K): solved for y, a parabola.
 		let objects = "<gg:expression><gg:id>33</gg:id><gg:expr>y&gt;x^2</gg:expr><gg:prms>x,y</gg:prms><gg:xtpe>3</gg:xtpe>\
 			<gg:acol>16646144</gg:acol><gg:relv>x^(2)</gg:relv><gg:lbl>rel2</gg:lbl></gg:expression><gg:graph_r><gg:id>34</gg:id>\
@@ -2641,13 +2675,13 @@ mod tests {
 			set(&mut root, "x^2+y^2=4"),
 			["1", "268435199", "0", "", "x^(2)+y^(2)=4", "0.4"]
 		);
-		assert_eq!(set(&mut root, "y<x"), ["7", "16646144", "0", "", "y&lt;x", "0.4"]);
+		assert_eq!(set(&mut root, "y<x"), ["7", "16646144", "1", "", "x", "0.4"]);
 		let xml = root.to_xml();
 		assert!(
-			xml.contains("<gg:expr>y&lt;x</gg:expr><gg:prms>x,y</gg:prms><gg:xtpe>4</gg:xtpe>"),
+			xml.contains("<gg:expr>y&lt;x</gg:expr><gg:prms>x,y</gg:prms><gg:xtpe>3</gg:xtpe>"),
 			"{xml}"
 		);
-		assert!(xml.contains("<gg:relv>y&lt;x</gg:relv>"), "{xml}");
+		assert!(xml.contains("<gg:relv>x</gg:relv>"), "{xml}");
 	}
 
 	#[test]
