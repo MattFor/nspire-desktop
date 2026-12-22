@@ -634,7 +634,7 @@ impl Ctx<'_> {
 		LBox::row(&[op, self.space(0.1), body, self.space(0.15), self.plain("d"), var])
 	}
 
-	/// `d/dvar` (with a smaller order as `dⁿ/dvarⁿ`) before the body.
+	/// `d/dvar` (with a smaller order as `dⁿ/dvarⁿ`) before the body in brackets, as in TI: `d/dx(x·x)|x=2`.
 	fn derivative(self, var: LBox, order: Option<LBox>, body: LBox) -> LBox {
 		let (num, den) = match order {
 			// TI's palette icons write the order over `d` only: `d²/d□`, `dⁿ/d□`.
@@ -650,6 +650,11 @@ impl Ctx<'_> {
 				)
 			}
 			None => (self.plain("d"), LBox::row(&[self.plain("d"), var])),
+		};
+		let body = if self.icon {
+			body
+		} else {
+			self.bracketed(body, '(', ')')
 		};
 		LBox::row(&[self.fraction(num, den), self.space(0.05), body])
 	}
@@ -757,7 +762,7 @@ impl Ctx<'_> {
 				self.node(variable),
 			),
 			Template::Derivative { body, variable, order } => {
-				self.derivative(self.node(variable), order.map(|n| small.node(n)), self.operand(body))
+				self.derivative(self.node(variable), order.map(|n| small.node(n)), self.node(body))
 			}
 			Template::Limit {
 				body,
@@ -1579,6 +1584,17 @@ mod tests {
 		assert_eq!(lines, 2);
 		assert_eq!(texts("nth derivative"), "dnd");
 		assert_eq!(texts("2nd derivative"), "d2d");
+	}
+
+	/// The two brackets stand around the body, whatever it is.
+	#[test]
+	fn a_derivative_has_its_body_in_brackets() {
+		let brackets = |s: &str| {
+			let l = layout(&crate::parse(s).unwrap(), &Mono, 20.0);
+			l.items.iter().filter(|i| matches!(i, Item::Polyline { .. })).count()
+		};
+		assert_eq!(brackets("d(x*x,x)|x=2"), 2);
+		assert_eq!(brackets("d(x+1,x,2)"), 2);
 	}
 
 	#[test]
