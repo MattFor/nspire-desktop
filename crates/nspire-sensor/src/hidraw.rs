@@ -1,13 +1,14 @@
 //! Linux: the kernel's `usbhid` driver gives every sensor a `/dev/hidrawN` node.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-use crate::{Kind, Place, Port, Report, Transport, VENDOR};
+use crate::{Error, Kind, Place, Port, Report, Transport, VENDOR};
 
 /// The sensors among the nodes that sysfs lists under `class`.
 pub fn devices(class: &Path) -> Vec<Port> {
@@ -41,9 +42,27 @@ fn kind(uevent: &str) -> Option<Kind> {
 /// An open node.
 pub struct Node(File);
 
+/// How long a node in use is waited for: the reader before may still be opening a Go!Link.
+const PATIENCE: Duration = Duration::from_secs(10);
+
 impl Node {
-	pub fn open(path: &Path) -> io::Result<Self> {
-		OpenOptions::new().read(true).write(true).open(path).map(Self)
+	pub fn open(path: &Path) -> Result<Self, Error> {
+		let file = OpenOptions::new().read(true).write(true).open(path)?;
+		lock(&file, PATIENCE)?;
+		Ok(Self(file))
+	}
+}
+
+/// Takes the node for this reader alone: the commands of two would end each other's runs.
+fn lock(file: &File, patience: Duration) -> Result<(), Error> {
+	let end = Instant::now() + patience;
+	loop {
+		match file.try_lock() {
+			Ok(()) => return Ok(()),
+			Err(TryLockError::WouldBlock) if Instant::now() < end => sleep(Duration::from_millis(50)),
+			Err(TryLockError::WouldBlock) => return Err(Error::Busy),
+			Err(TryLockError::Error(e)) => return Err(e.into()),
+		}
 	}
 }
 
@@ -95,6 +114,23 @@ mod tests {
 		for other in ["0003:000008F7:00000008", "0003:00000451:0000E022", "0003", "x:y:z"] {
 			assert_eq!(kind(&uevent(other)), None, "{other}");
 		}
+	}
+
+	/// A plain file stands for the node.
+	#[test]
+	fn one_reader_holds_a_node() {
+		let path = std::env::temp_dir().join(format!("nspire-sensor-node-{}", std::process::id()));
+		File::create(&path).expect("file");
+		let first = Node::open(&path).expect("first");
+		let second = File::open(&path).expect("second");
+		assert!(matches!(lock(&second, Duration::from_millis(60)), Err(Error::Busy)));
+		let closes = std::thread::spawn(move || {
+			sleep(Duration::from_millis(80));
+			drop(first);
+		});
+		lock(&second, Duration::from_secs(20)).expect("free again");
+		closes.join().expect("thread");
+		fs::remove_file(&path).expect("clean up");
 	}
 
 	/// A socket stands for the node; it ends when the device is unplugged.

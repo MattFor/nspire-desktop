@@ -112,7 +112,8 @@ pub struct Port {
 }
 
 impl Port {
-	/// Opens the device and asks it what it measures. Blocks: Go!Link needs up to six seconds after it is plugged in.
+	/// Opens the device and asks it what it measures. Blocks: Go!Link needs up to six seconds after it is plugged in,
+	/// and a device that was just in use is waited for.
 	pub fn open(&self) -> Result<Sensor<Box<dyn Transport>>, Error> {
 		let transport: Box<dyn Transport> = match &self.place {
 			#[cfg(target_os = "linux")]
@@ -148,6 +149,10 @@ pub enum Error {
 	Memory,
 	/// Another sensor was plugged into the Go!Link.
 	Changed,
+	/// Another program, or another part of this one, holds the device.
+	Busy,
+	/// No time above 0 between two readings.
+	Interval,
 }
 
 impl From<io::Error> for Error {
@@ -160,7 +165,7 @@ impl fmt::Display for Error {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-				f.write_str("This user may not open the sensor. Install the udev rule for sensors.")
+				f.write_str("This user may not open the sensor. The udev rule of nspire-driver allows it.")
 			}
 			Self::Io(_) => f.write_str("The sensor was disconnected."),
 			Self::Silent => f.write_str("The sensor stopped answering."),
@@ -171,6 +176,8 @@ impl fmt::Display for Error {
 			Self::NoSensor => f.write_str("The Go!Link finds no sensor that says what it is."),
 			Self::Memory => f.write_str("The description stored in the sensor is damaged."),
 			Self::Changed => f.write_str("Another sensor was plugged in."),
+			Self::Busy => f.write_str("Another program uses the sensor."),
+			Self::Interval => f.write_str("The time between two readings must be greater than 0."),
 		}
 	}
 }

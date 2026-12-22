@@ -129,6 +129,9 @@ impl<T: Transport> Sensor<T> {
 
 	/// Starts a run with a reading every `interval` seconds, not faster than the device can. Ends the run before.
 	pub fn start(&mut self, interval: f64) -> Result<(), Error> {
+		if !(interval.is_finite() && interval > 0.0) {
+			return Err(Error::Interval);
+		}
 		self.stop()?;
 		if self.kind == Kind::Link && self.sensor_id()? != self.id {
 			return Err(Error::Changed);

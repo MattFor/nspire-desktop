@@ -36,6 +36,18 @@ fn follows(curve: Curve, sensor: &Sensor<Device>, got: &[Reading], interval: f64
 	}
 }
 
+/// A document can hold any number as the interval.
+#[test]
+fn an_impossible_interval_is_refused() {
+	let mut s = open(Curve::Cooling, Faults::default()).expect("open");
+	for bad in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+		assert!(matches!(s.start(bad), Err(Error::Interval)), "{bad}");
+	}
+	for odd in [1e-300, 1e300] {
+		s.start(odd).expect("the nearest the device can");
+	}
+}
+
 #[test]
 fn a_go_temp_names_itself_and_follows_the_cooling_cup() {
 	let mut s = open(Curve::Cooling, Faults::default()).expect("open");
