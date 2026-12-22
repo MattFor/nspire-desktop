@@ -859,14 +859,7 @@ pub(super) fn frame_copyright(c: &Ctx) -> Result<(), String> {
 	w.activate("copyright");
 	let (_, text) = c.h.dialog("Copyright Information", 20)?;
 	c.h.shot("frame-copyright.png")?;
-	for want in [
-		"A. Teacher",
-		"2024",
-		"MIT licence",
-		"not affiliated",
-		"Giac",
-		"MicroPython",
-	] {
+	for want in ["A. Teacher", "2024"] {
 		check(text.contains(want), || format!("no {want:?} in {text}"))?;
 	}
 	check(!text.contains("Owner"), || "an empty field shows".into())?;
@@ -874,12 +867,11 @@ pub(super) fn frame_copyright(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
 	std::fs::remove_file(&path).map_err(|e| e.to_string())?;
-	// A document without a record says so.
+	// Without a record the item is grey.
 	w.activate("new-handheld");
 	c.wait("new", || w.document_titles().len() == open + 1)?;
-	w.activate("copyright");
-	let text = c.h.answer("Copyright Information", "Close")?;
-	check(text.contains("no copyright record"), || text.clone())?;
+	let on = || w.win.lookup_action("copyright").is_some_and(|a| a.is_enabled());
+	c.wait("the item grey", || !on())?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }

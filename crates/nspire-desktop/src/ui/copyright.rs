@@ -1,18 +1,10 @@
-//! File ▸ View Copyright Information: the document's own rights record, when it has one, then the app's
-//! licence and the notices of the programs it uses. The text is ours, not TI's.
+//! File ▸ View Copyright Information: the document's own rights record. As in TI, a document without one has the
+//! item grey.
 
 use gtk::prelude::*;
 use nspire_doc::Rights;
 
-/// The app's notices, below the document's record.
-pub const NOTICES: &str = "Nspire Desktop \u{a9} 2026 MattFor, released under the MIT licence.\n\n\
-	TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by Texas \
-	Instruments.\n\n\
-	Computer algebra: Giac, licensed under the GNU GPL 3. Nspire Desktop runs the giac program installed on this \
-	computer as a separate process and does not link it.\n\n\
-	Python: MicroPython 1.29.0, \u{a9} 2013-2026 Damien P. George, released under the MIT licence.";
-
-/// The dialog for a document with `rights` (none for most documents).
+/// The dialog for a document with `rights`.
 pub fn show(parent: &impl IsA<gtk::Window>, rights: &[Rights]) -> gtk::Window {
 	let win = gtk::Window::builder()
 		.title("Copyright Information")
@@ -26,16 +18,9 @@ pub fn show(parent: &impl IsA<gtk::Window>, rights: &[Rights]) -> gtk::Window {
 	body.set_margin_bottom(12);
 	body.set_margin_start(16);
 	body.set_margin_end(16);
-	if rights.is_empty() {
-		body.append(&text("This document has no copyright record."));
-	}
 	for r in rights {
 		body.append(&record(r));
 	}
-	body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-	let notices = text(NOTICES);
-	notices.add_css_class("dim-label");
-	body.append(&notices);
 	let close = gtk::Button::with_label("Close");
 	close.set_halign(gtk::Align::End);
 	close.connect_clicked(super::dialogs::close_window);

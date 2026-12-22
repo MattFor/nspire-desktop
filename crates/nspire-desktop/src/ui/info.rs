@@ -164,6 +164,13 @@ pub fn about(parent: &impl IsA<gtk::Window>) -> gtk::Window {
 		"TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by Texas \
 		 Instruments.",
 	));
+	body.append(&text(
+		"Computer algebra: Giac, licensed under the GNU GPL 3. Nspire Desktop runs the giac program installed on this \
+		 computer as a separate process and does not link it.",
+	));
+	body.append(&text(
+		"Python: MicroPython 1.29.0, \u{a9} 2013-2026 Damien P. George, released under the MIT licence.",
+	));
 	// The file's lines are shorter than the window: each paragraph wraps as one.
 	let terms = include_str!("../../../../LICENSE").trim_end();
 	let terms: Vec<String> = terms.split("\n\n").map(|p| p.replace('\n', " ")).collect();

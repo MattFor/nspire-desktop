@@ -986,6 +986,8 @@ fn about(c: &Ctx) -> Result<(), String> {
 		env!("CARGO_PKG_VERSION"),
 		"MIT licence",
 		"not affiliated with or endorsed by Texas Instruments",
+		"Giac",
+		"MicroPython",
 	] {
 		check(text.contains(want), || format!("no {want:?} in {text}"))?;
 	}

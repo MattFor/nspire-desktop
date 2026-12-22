@@ -2065,9 +2065,9 @@ Driver `_study/frame/scripts/drv-split3.sh`, screenshots `_study/frame/run/s3-*.
 - Dividers of layouts 4, 5 and 7 (`clay` 3, 4, 6): the values are in `tns-format.md` §6.3. A vertical drag that
   started on the main divider of layout 5 at x 650 moved the top row's divider to x 650 instead.
 - `File > View Copyright Information` shows the document's rights record. TI's `Getting Started.tns` has a
-  `publicdomain` entry, `Getting Started Python.tns` two `copyright` entries. Nspire Desktop shows each entry, then its own
-  licence and notices (MIT, not affiliated with TI, Giac, MicroPython), so the item is enabled for every
-  document. TI disables it for a new document.
+  `publicdomain` entry, `Getting Started Python.tns` two `copyright` entries. Nspire Desktop shows each entry. A new
+  document has none, and TI and Nspire Desktop disable the item. The app's own licence and notices are in
+  `Help > About Nspire Desktop`.
 
 #### Boldness, Page Sorter menus, print size (frame, static reading of TI 6.3's `docfw.jar`, 2026-12-12)
 

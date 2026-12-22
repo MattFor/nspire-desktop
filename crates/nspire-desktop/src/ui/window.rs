@@ -3281,7 +3281,10 @@ impl Window {
 			("capture", handheld),
 			("capture-page", doc),
 			("print", doc),
-			("copyright", doc),
+			(
+				"copyright",
+				tab.as_ref().is_some_and(|t| !t.doc.borrow().rights().is_empty()),
+			),
 			// Any open document, also while the Handheld tab is the one shown.
 			("tiles", !self.docs.borrow().is_empty()),
 			("last-document", self.last_document().is_some()),
