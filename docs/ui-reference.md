@@ -3839,7 +3839,8 @@ narrower. The Computer page was not measured: there every size counts, between t
 **Return values and errors `[live]`.** `var.store` answers `unimplemented type` for `nil`; here for a function too. `var.monitor`
 gives 0, or −6 for a name that is none; `var.unmonitor` gives −5 for a variable that was not monitored. `var.storeAt`
 on a new name makes a list. Enter calls `on.enterKey`, also on the main keyboard. While the script starts, TI refuses
-`math.eval` and `math.evalStr` with `cannot execute during initialization`; this app answers.
+`math.eval` and `math.evalStr` with `cannot execute during initialization`; this app answers. An infinite number goes
+into a variable as `∞` or `-∞` and comes back as one.
 
 **Math boxes in a `D2Editor`.** An arrow goes into a box and out of it, Tab goes from field to field and then to the
 script, Enter goes on in a new line behind the box, and Backspace takes an empty box away. After an edit the script

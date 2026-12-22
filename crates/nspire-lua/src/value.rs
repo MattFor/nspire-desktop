@@ -59,6 +59,7 @@ fn plain(v: &Value, out: &mut String) -> Option<()> {
 				out.push_str(&format!("{n:?}").replace('e', "\u{F000}"));
 			}
 		}
+		Value::Number(n) if n.is_infinite() => out.push_str(if *n > 0.0 { "∞" } else { "-∞" }),
 		Value::Boolean(b) => out.push_str(if *b { "true" } else { "false" }),
 		Value::String(s) => {
 			out.push('"');
@@ -129,6 +130,8 @@ fn parse(lua: &Lua, rest: &mut &str, depth: usize) -> mlua::Result<Option<Value>
 			Ok(match word {
 				"true" => Some(Value::Boolean(true)),
 				"false" => Some(Value::Boolean(false)),
+				_ if number == "∞" => Some(Value::Number(f64::INFINITY)),
+				_ if number == "-∞" => Some(Value::Number(f64::NEG_INFINITY)),
 				// Not Rust's `inf`, `nan` and `infinity`.
 				_ if number.contains(|c: char| c.is_ascii_digit()) => number.parse().ok().map(Value::Number),
 				_ => None,
@@ -149,6 +152,7 @@ mod tests {
 			("-3", "-3"),
 			("1e300", "1\u{F000}300"),
 			("1.5e-9", "1.5\u{F000}-9"),
+			("{1/0, -1/0}", "{∞,-∞}"),
 			("true", "true"),
 			("'a \"b\"'", "\"a \"\"b\"\"\""),
 			("{1, 2.25, 'x'}", "{1,2.25,\"x\"}"),
@@ -160,7 +164,7 @@ mod tests {
 			let back = from_ti(&lua, ti).unwrap().unwrap();
 			assert_eq!(to_ti(&back).as_deref(), Some(ti));
 		}
-		for source in ["1/0", "0/0", "print", "{a = 1}", "{1, {2}}", "{{1}, {2, 3}}", "{{}}"] {
+		for source in ["0/0", "print", "{a = 1}", "{1, {2}}", "{{1}, {2, 3}}", "{{}}"] {
 			let v: Value = lua.load(format!("return {source}")).eval().unwrap();
 			assert_eq!(to_ti(&v), None, "{source}");
 		}

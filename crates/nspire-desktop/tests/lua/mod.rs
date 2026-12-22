@@ -346,13 +346,14 @@ fn lua_variables(c: &Ctx) -> Result<(), String> {
 	}
 	let writer = "function on.construction()
   var.store('squares', {1, 4, 9}) var.store('half', 0.5) var.store('m', {{1, 2}, {3, 4}})
-  var.monitor('n') var.store('ready', 1)
+  var.store('far', {1/0, -1/0}) var.monitor('n') var.store('ready', 1)
 end
 function on.varChange(names)
   local n = var.recall('n')
   if type(n) ~= 'number' or n > 100 then return -1 end
   var.store('twice', math.eval('2*n')) var.store('shown', math.evalStr('1/3+1/3'))
   local v, e = math.eval('1+') var.store('syntax', e)
+  local far = var.recall('far') var.store('ends', far[1] == 1/0 and far[2] == -1/0 and 1 or 0)
   var.store('third', var.recall('exact'))
   var.store('refused', tostring(var.store('squares', 1)))
 end
@@ -380,6 +381,7 @@ function on.varChange(names) var.store('seen', var.recall(names[1])[3]) end
 	lock("squares")?;
 	set(c, "n", "21")?;
 	wait_value(c, "twice", "42")?;
+	wait_value(c, "ends", "1")?;
 	wait_value(c, "shown", "\"2/3\"")?;
 	wait_value(c, "syntax", "910")?;
 	c.wait("third", || {
