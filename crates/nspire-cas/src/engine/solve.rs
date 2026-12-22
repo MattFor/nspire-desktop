@@ -59,6 +59,46 @@ impl GiacCas {
 		None
 	}
 
+	/// The equation as typed in place of `false` when it holds a letter and is of a kind for which the engine finds no
+	/// roots (`x^3+a*x+1=0 and y=x`).
+	pub(super) fn unless_lost(&self, n: &MathNode, r: MathNode) -> MathNode {
+		if r != MathNode::Constant(Constant::False) && r != MathNode::List(Vec::new()) {
+			return r;
+		}
+		let MathNode::Call { name, args } = n else { return r };
+		let zeros = match name.to_lowercase().as_str() {
+			"solve" | "csolve" => false,
+			"zeros" | "czeros" => true,
+			_ => return r,
+		};
+		let [what, unknowns] = args.as_slice() else { return r };
+		let unknowns = free_names(unknowns);
+		let mut equations = Vec::new();
+		match self.with_definitions(what, calculus::DEPTH) {
+			MathNode::List(l) => equations = l,
+			MathNode::Call { name, args } if name.eq_ignore_ascii_case("system") => equations = args,
+			whole => {
+				let mut parts = Vec::new();
+				split_and(&whole, &mut parts);
+				equations.extend(parts.into_iter().cloned());
+			}
+		}
+		let letter = |e: &MathNode| (free_names(e).iter()).any(|k| !unknowns.contains(k) && self.find(k).is_none());
+		if !equations.iter().any(letter) {
+			return r;
+		}
+		let single = equations.len() == 1;
+		let hard = |e: &&MathNode| {
+			let held = free_names(e).iter().filter(|k| unknowns.contains(k)).count();
+			degree(e, &unknowns).map_or(!single, |d| d > 2) && (held > 1 || held == 1 && letter(e))
+		};
+		let quadratic = |e: &&MathNode| degree(e, &unknowns) == Some(2);
+		if !equations.iter().any(|e| hard(&e)) && equations.iter().filter(quadratic).count() < 2 {
+			return r;
+		}
+		if zeros { n.clone() } else { what.clone() }
+	}
+
 	/// Giac's `zeros` lists a point where the function has no value (2 for `(x^2-4)/(x-2)`), its `solve` does not.
 	pub(super) fn zeros_beside_poles(
 		&mut self,
@@ -544,6 +584,28 @@ pub(super) fn high_polynomial(eq: &MathNode, x: &str) -> Option<MathNode> {
 		} => MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
 		f => f.clone(),
 	})
+}
+
+/// The degree of a polynomial, or of both sides of a relation, in all `names` together.
+fn degree(n: &MathNode, names: &[String]) -> Option<u64> {
+	if !free_names(n).iter().any(|k| names.contains(k)) {
+		return Some(0);
+	}
+	match n {
+		MathNode::Symbol(_) => Some(1),
+		MathNode::Prefix { arg, .. } => degree(arg, names),
+		MathNode::Binary { op, lhs, rhs } => match (op, rhs.as_ref()) {
+			(BinaryOp::Mul, _) => Some(degree(lhs, names)?.saturating_add(degree(rhs, names)?)),
+			(BinaryOp::Pow, MathNode::Number(nspire_math::Number::Integer(k))) => {
+				Some(degree(lhs, names)?.saturating_mul(k.to_string().parse().ok()?))
+			}
+			(BinaryOp::Div, d) if degree(d, names) == Some(0) => degree(lhs, names),
+			(BinaryOp::Add | BinaryOp::Sub, _) => Some(degree(lhs, names)?.max(degree(rhs, names)?)),
+			(op, _) if *op == BinaryOp::Eq || is_relation(*op) => Some(degree(lhs, names)?.max(degree(rhs, names)?)),
+			_ => None,
+		},
+		_ => None,
+	}
 }
 
 fn is_polynomial_equation(eq: &MathNode, x: &str) -> bool {

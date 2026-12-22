@@ -585,6 +585,19 @@ fn zeros_leave_out_the_poles() {
 }
 
 #[test]
+fn systems_with_a_letter_are_not_false_without_a_proof() {
+	auto(&[
+		("solve(x^3+a*x+1=0 and y=x,{x,y})", "x^3+a*x+1=0 and y=x"),
+		("solve(x^3+x+a=0 and x>0,x)", "x^3+x+a=0 and x>0"),
+		("solve(x^2+y=a and y^2+x=1,{x,y})", "x^2+y=a and y^2+x=1"),
+		("cSolve(x^3+a*x+1=0,x)", "x^3+a*x+1=0"),
+		("zeros({x^3+a*x+1,y-x},{x,y})", "zeros({x^3+a*x+1,y-x},{x,y})"),
+		("solve(x+y=a and x+y=a+1,{x,y})", "false"),
+		("solve(x^2+y^2=−a^2-1 and y=x,{x,y})", "false"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

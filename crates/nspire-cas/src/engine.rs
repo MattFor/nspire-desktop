@@ -1656,7 +1656,7 @@ impl GiacCas {
 			{
 				let whole = self.engine_answer(n, s);
 				if free_names(&f).iter().any(|k| *k != name_key(v)) || s.calculation == CalculationMode::Exact {
-					return whole;
+					return whole.map(|r| self.unless_lost(n, r));
 				}
 				return self.all_roots(&lower, &f, x, whole, s);
 			}
@@ -1695,10 +1695,10 @@ impl GiacCas {
 				if poor && let Ok(Some(r)) = self.solve_factors(&lower, eq, x, s) {
 					return Ok(r);
 				}
-				return whole;
+				return whole.map(|r| self.unless_lost(n, r));
 			}
 		}
-		match self.engine_answer(n, s) {
+		let answer = match self.engine_answer(n, s) {
 			// right(solve(x^3+x+1=0,x)): the inner roots first, then the call around them.
 			Err(CasError::Unsupported(what)) if what == "engine result rootof" => {
 				let inner = map_children(n, |c| self.solved(c, s))?;
@@ -1713,7 +1713,8 @@ impl GiacCas {
 				Ok(self.system_in_steps(n, s)?.unwrap_or(none))
 			}
 			r => r,
-		}
+		};
+		answer.map(|r| self.unless_lost(n, r))
 	}
 
 	/// `n` with each solve() and its relatives answered.
