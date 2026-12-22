@@ -7,6 +7,22 @@ use super::*;
 /// Points of the search for poles.
 const GRID: usize = 720;
 
+/// Whether `n` is a power with `x` below and above: x^x.
+pub(super) fn own_power(n: &MathNode, x: &str) -> bool {
+	let of_x = |n: &MathNode| free_names(n).contains(&name_key(x));
+	matches!(n, MathNode::Binary { op: BinaryOp::Pow, lhs, rhs } if of_x(lhs) && of_x(rhs))
+}
+
+/// `n` with its open integrals hidden from the engine.
+fn held(n: &MathNode) -> MathNode {
+	match n {
+		MathNode::Call { name, args } if is_integral(name) => {
+			MathNode::call(&format!("{}{HELD}", nspire_math::INTEGRAL), args.clone())
+		}
+		n => map_children(n, |c| Ok(held(c))).unwrap_or_else(|_| n.clone()),
+	}
+}
+
 impl GiacCas {
 	/// `n` with ∞, −∞ or undef for each definite integral that has no value.
 	pub(super) fn checked_integrals(&mut self, n: &MathNode, s: &DisplaySettings) -> MathNode {
@@ -48,6 +64,16 @@ impl GiacCas {
 		if let Some(value) = self.measured(n, s) {
 			return value;
 		}
+		// Beside other terms the engine writes t^t as ℯ^(t*ln(t)) in an integral that stays open.
+		if let MathNode::Call { name, args } = n
+			&& name == nspire_math::INTEGRAL
+			&& let [f, x @ MathNode::Symbol(v)] = args.as_slice()
+			&& holds(f, &|c| own_power(c, v))
+			&& self.find(v).is_none()
+			&& let Ok(r) = self.integral_terms(f, x, v, s)
+		{
+			return held(&r);
+		}
 		// The engine's x*floor(x) jumps, and F(b)−F(a) of it is wrong. TI shows this integral as typed.
 		if let MathNode::Call { name, args } = n
 			&& is_integral(name)
@@ -57,6 +83,14 @@ impl GiacCas {
 				&|c| matches!(c, MathNode::Call { name, args } if steps(name) && args.iter().any(|a| free_names(a).contains(&name_key(x)))),
 			) {
 			return MathNode::call(&format!("{}{HELD}", nspire_math::INTEGRAL), args.clone());
+		}
+		// The engine needs the integral itself for the slope of 2*∫(t^t,t).
+		let open = |c: &MathNode| {
+			matches!(c, MathNode::Call { name, args } if name == nspire_math::INTEGRAL
+				&& matches!(args.as_slice(), [f, MathNode::Symbol(v)] if holds(f, &|c| own_power(c, v))))
+		};
+		if limits::derivative_of(n).is_some_and(|(body, _)| holds(body, &open)) {
+			return n.clone();
 		}
 		map_children(n, |c| Ok(self.checked_integrals(c, s))).unwrap_or_else(|_| n.clone())
 	}

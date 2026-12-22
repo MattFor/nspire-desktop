@@ -42,6 +42,41 @@ impl Opened {
 }
 
 impl GiacCas {
+	/// f for d(∫(f,x),x), and d(f,x,k-1) for d(∫(f,x),x,k).
+	fn slope_of_integral(&self, n: &MathNode) -> Option<MathNode> {
+		let MathNode::Call { args, .. } = n else { return None };
+		let (body, x) = limits::derivative_of(n)?;
+		let order = match args.get(2) {
+			None => 1,
+			Some(MathNode::Number(nspire_math::Number::Integer(k))) => u32::try_from(k).ok()?,
+			_ => return None,
+		};
+		let MathNode::Call { name, args: inner } = self.recall(body) else {
+			return None;
+		};
+		let [f, MathNode::Symbol(v)] = inner.as_slice() else {
+			return None;
+		};
+		if !is_integral(&name) || name_key(v) != name_key(x) {
+			return None;
+		}
+		let mut slope = vec![f.clone(), args[1].clone()];
+		match order {
+			0 => return None,
+			1 => return Some(f.clone()),
+			2 => {}
+			k => slope.push(MathNode::int(u64::from(k - 1))),
+		}
+		Some(MathNode::call(nspire_math::DERIVATIVE, slope))
+	}
+
+	fn slopes_of_integrals(&self, n: &MathNode) -> Result<MathNode, CasError> {
+		map_children(n, |c| match self.slope_of_integral(c) {
+			Some(f) => Ok(f),
+			None => self.slopes_of_integrals(c),
+		})
+	}
+
 	/// The answer to `n`, or `n` in a form that the engine answers right.
 	pub(super) fn prepared(
 		&mut self,
@@ -58,15 +93,10 @@ impl GiacCas {
 		}
 		let n = self.written_out(&n, s.angle, &mut Opened::of(&n));
 		// d(∫(f(x),x),x) is f(x), also where the integral has no closed form.
-		if let MathNode::Call { args, .. } = &n
-			&& let (Some((body, x)), 2) = (limits::derivative_of(&n), args.len())
-			&& let MathNode::Call { name, args: inner } = self.recall(body)
-			&& is_integral(&name)
-			&& let [f, MathNode::Symbol(v)] = inner.as_slice()
-			&& name_key(v) == name_key(x)
-		{
-			return self.expression(f, s).map(ControlFlow::Break);
+		if let Some(left) = self.slope_of_integral(&n) {
+			return self.expression(&left, s).map(ControlFlow::Break);
 		}
+		let n = self.slopes_of_integrals(&n)?;
 		if self.searches_steps(&n) {
 			// TI shows the equation alone.
 			return match &n {

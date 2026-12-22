@@ -1489,3 +1489,18 @@ fn integrals_of_slopes_with_max_and_of_unknown_functions() {
 		("2*∫(d(g(x),x),x,0,2)+1", "2*∫(d(g(x),x),x,0,2)+1"),
 	]);
 }
+
+#[test]
+fn open_integrals_keep_their_functions_beside_other_terms() {
+	auto(&[
+		("∫(sin(t^t)+t,t)", "∫(sin(t^t),t)+t^2/2"),
+		("∫(2*t^t,t)", "2*∫(t^t,t)"),
+		("∫(sin((t+1)^t)*2+t^2,t)", "2*∫(sin((t+1)^t),t)+t^3/3"),
+		("∫(x^x*(ln(x)+1)+x,x)", "x^x+x^2/2"),
+		("∫(sin(t^t),t)-t", "∫(sin(t^t),t)-t"),
+		("d(∫(sin(t^t),t),t,2)-d(sin(t^t),t)", "0"),
+		("d(∫(x^3,x),x,3)", "6*x"),
+		("t:=5", "5"),
+		("∫(sin(t^t)+t,t)", "∫(sin(t^t),t)+25/2"),
+	]);
+}

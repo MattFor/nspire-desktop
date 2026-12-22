@@ -3066,8 +3066,17 @@ impl GiacCas {
 	) -> Result<MathNode, CasError> {
 		// The engine's own name for ∫ does not come back here.
 		let whole = self.symbolic(&MathNode::call("integral", vec![f.clone(), x.clone()]), s);
+		// The engine writes t^t as ℯ^(t*ln(t)) in an integral that stays open.
+		let powers = calculus::holds(f, &|c| integrals::own_power(c, v));
+		let open = |r: &MathNode| {
+			powers
+				&& calculus::holds(
+					r,
+					&|c| matches!(c, MathNode::Call { name, .. } if calculus::is_integral(name)),
+				)
+		};
 		match &whole {
-			Ok(r) if !mentions_call(r, "erf") && !mentions_call(r, "erfc") => return whole,
+			Ok(r) if !mentions_call(r, "erf") && !mentions_call(r, "erfc") && !open(r) => return whole,
 			Err(CasError::Unsupported(what)) if what.starts_with("engine result") => {}
 			Ok(_) => {}
 			Err(_) => return whole,
