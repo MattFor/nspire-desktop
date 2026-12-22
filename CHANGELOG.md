@@ -95,7 +95,8 @@
   once.
 - A spreadsheet with a drawn F Pdf or F Cdf opens in TI's software. Before, that software closed. Open and save an older
   document once to repair it.
-- A file copied onto itself through a linked folder keeps its contents.
+- A file copied onto itself through a linked folder keeps its contents. A copy to the handheld stops when the handheld
+  cannot say whether the file exists.
 - A copy or save that fails leaves the file that was there as it was.
 - A document with large photos or very full spreadsheets opens again after saving. Such documents from 1.0.1 open too.
   One that is too large to open again is not saved, and a message says so.
