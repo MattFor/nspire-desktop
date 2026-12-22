@@ -303,6 +303,91 @@ pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// Variables on a cell: Store Var links it to a number, Link To gives it one, and each follows the other with the
+/// formulas that read them.
+pub fn editor_lists_linked_cells(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	focus_main(c)?;
+	type_keys(c, "4\r")?;
+	c.h.xdotool(&["key", "Right", "Up"])?;
+	type_keys(c, "=a1*10\r=k+1\r")?;
+	let cells = |want: &[(usize, u32, &str)]| {
+		let shown = |s: Spreadsheet| {
+			let at = |&(c, r, _): &(usize, u32, &str)| model_cell(&s, c, r).unwrap_or_default();
+			want.iter().map(at).collect::<Vec<_>>()
+		};
+		let want: Vec<String> = want.iter().map(|w| w.2.to_owned()).collect();
+		c.wait("the cells", || stored(&t).map(shown).is_ok_and(|s| s == want))
+			.map_err(|e| format!("{e} {want:?}: {:?}", stored(&t).map(shown)))
+	};
+	cells(&[(1, 1, "40"), (1, 2, "k+1")])?;
+	let value = |n: &str| {
+		let doc = t.doc.borrow();
+		doc.problem(0).ok()?.variable(n).map(|v| v.value)
+	};
+	let at = |column: i32, row: i32| {
+		let v = t.lists_view().ok_or("lists")?;
+		v.select(Selection::at(Pos::new(column, row)));
+		c.h.pump(100);
+		Ok::<_, String>(v)
+	};
+	at(0, 1)?;
+	w.activate_with("lists-menu", "store-var");
+	let (d, _) = c.h.dialog("Store Var", 20)?;
+	crate::find_entry(d.upcast_ref()).ok_or("no name field")?.set_text("k");
+	drop(d);
+	c.h.answer("Store Var", "OK")?;
+	c.wait("the variable", || value("k").as_deref() == Some("4"))?;
+	cells(&[(0, 1, "4"), (1, 1, "40"), (1, 2, "5")])?;
+	// A number typed into the cell goes to the variable and to the formulas.
+	at(0, 1)?;
+	focus_main(c)?;
+	type_keys(c, "6\r")?;
+	cells(&[(0, 1, "6"), (1, 1, "60"), (1, 2, "7")])?;
+	check(value("k").as_deref() == Some("6"), || format!("{:?}", value("k")))?;
+	// The Calculator's value goes to the cell and to the formulas.
+	t.insert_page();
+	t.insert_app(NewApp::Calculator);
+	c.wait("page 1.2", || t.calc_view().is_some())?;
+	calc_type(c, "k:=2", false)?;
+	calc_type(c, "m:=5", false)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("Lists page again", || t.lists_view().is_some())?;
+	cells(&[(0, 1, "2"), (1, 1, "20"), (1, 2, "3")])?;
+	let v = at(2, 3)?;
+	w.activate_with("lists-menu", "link:m");
+	cells(&[(2, 3, "5")])?;
+	// The menu of a linked cell.
+	at(2, 3)?;
+	w.activate("variables");
+	c.wait("the Variables menu", || {
+		crate::frame::find_type(v.root.upcast_ref(), "GtkPopoverMenu").is_some_and(|p| {
+			let shown = crate::texts(&p);
+			(["Store Var...", "Unlink", "Link To", "k"].iter()).all(|t| shown.iter().any(|s| s == t))
+		})
+	})?;
+	c.h.shot("lists-linked-cells.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	// One page links a number once; TI asks before a value goes over a filled cell.
+	at(2, 4)?;
+	w.activate_with("lists-menu", "link:k");
+	c.h.answer("Link Error", "OK")?;
+	at(2, 3)?;
+	w.activate_with("lists-menu", "unlink");
+	c.wait("no link", || stored(&t).is_ok_and(|s| s.columns[2].linked.is_empty()))?;
+	at(1, 1)?;
+	w.activate_with("lists-menu", "link:m");
+	c.h.answer("Data Loss", "Cancel")?;
+	check(stored(&t)?.columns[1].linked.is_empty(), || "B1 was linked".into())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 fn model_cell(s: &Spreadsheet, col: usize, row: u32) -> Option<String> {
 	s.columns.get(col)?.cell(row).map(|c| c.data.clone())
 }

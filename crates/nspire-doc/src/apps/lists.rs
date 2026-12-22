@@ -57,6 +57,8 @@ pub struct Column {
 	pub formula: Option<String>,
 	/// Cells stored in the page (a bound column may have none: its data is the list in `sym`).
 	pub cells: Vec<Cell>,
+	/// The variables that cells are linked to, by row (`tb:globalName` of a cell).
+	pub linked: BTreeMap<u32, String>,
 	/// Width in handheld pixels (`tb:columnWidth`).
 	pub width: u32,
 }
@@ -237,6 +239,16 @@ pub enum ListsEdit {
 		/// The link.
 		link: Option<StatLink>,
 	},
+	/// Links a cell to a number of the problem, or takes the link off. The cell takes the value of the variable, and
+	/// gives it every value that it gets later.
+	LinkCell {
+		/// Column index.
+		column: usize,
+		/// Row number, from 1.
+		row: u32,
+		/// Variable name.
+		name: Option<String>,
+	},
 	/// Table ▸ Switch to Table (`true`) and back: the page shows its function table or its cells; both stay stored.
 	ShowTable(bool),
 	/// Writes the function table: its settings, widths, typed x and columns.
@@ -310,10 +322,15 @@ fn unlink(e: &mut Element, ns: &Ns) {
 		.retain(|c| !c.as_element().is_some_and(|e| ns.is(e, "dnsLink")));
 }
 
-/// `new` in place of the cell `old`, with `old`'s link when the formula stays.
+/// `new` in place of the cell `old`, with `old`'s variable, and with its link when the formula stays.
 fn replaced(ns: &Ns, old: &Node, mut new: Element) -> Element {
-	if let Some(old) = old.as_element()
-		&& ns.text(old, "formula") == ns.text(&new, "formula")
+	let Some(old) = old.as_element() else {
+		return new;
+	};
+	if let Some((_, name)) = ns.find(old, "globalName") {
+		new.children.push(Node::Element(name.clone()));
+	}
+	if ns.text(old, "formula") == ns.text(&new, "formula")
 		&& let Some((_, link)) = ns.find(old, "dnsLink")
 	{
 		new.children.push(Node::Element(link.clone()));
@@ -327,25 +344,29 @@ fn read_column(c: &Element, ns: &Ns) -> Column {
 		Some("formula-column") => ColumnKind::Formula,
 		Some(t) => ColumnKind::Other(t.to_owned()),
 	};
-	let cells = ns
-		.child(c, "cells")
-		.map(|cells| {
-			ns.children(cells, "cell")
-				.map(|e| Cell {
-					row: ns.text(e, "rowId").and_then(|r| r.trim().parse().ok()).unwrap_or(0),
-					formula: ns.text(e, "formula").unwrap_or_default(),
-					data: ns.text(e, "data").unwrap_or_default(),
-				})
-				// A row outside TI's 1–2500 stays in the file but not here: `a[]` would list every row up to it.
-				.filter(|c| (1..=MAX_ROWS).contains(&c.row))
-				.collect()
-		})
-		.unwrap_or_default();
+	let mut linked = BTreeMap::new();
+	let mut cells = Vec::new();
+	for e in ns.child(c, "cells").iter().flat_map(|cells| ns.children(cells, "cell")) {
+		let row = ns.text(e, "rowId").and_then(|r| r.trim().parse().ok()).unwrap_or(0);
+		// A row outside TI's 1–2500 stays in the file but not here: `a[]` would list every row up to it.
+		if !(1..=MAX_ROWS).contains(&row) {
+			continue;
+		}
+		if let Some(name) = ns.text(e, "globalName").filter(|n| !n.is_empty()) {
+			linked.entry(row).or_insert(name);
+		}
+		cells.push(Cell {
+			row,
+			formula: ns.text(e, "formula").unwrap_or_default(),
+			data: ns.text(e, "data").unwrap_or_default(),
+		});
+	}
 	Column {
 		kind,
 		name: ns.text(c, "globalName"),
 		formula: ns.text(c, "formula"),
 		cells,
+		linked,
 		width: ns
 			.text(c, "columnWidth")
 			.and_then(|w| w.trim().parse().ok())
@@ -635,6 +656,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		| ListsEdit::SetColumnName { column, .. }
 		| ListsEdit::SetColumnValues { column, .. }
 		| ListsEdit::SetColumnWidth { column, .. }
+		| ListsEdit::LinkCell { column, .. }
 		| ListsEdit::SetLink { column, .. } => *column,
 		ListsEdit::InsertRows { column, at, count } | ListsEdit::DeleteRows { column, at, count } => {
 			if *at == 0 || *at > MAX_ROWS || *count == 0 {
@@ -751,6 +773,25 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 				// TI writes it after the value.
 				let at = ns.find(cell, "data").map_or(cell.children.len(), |(k, _)| k + 1);
 				cell.children.insert(at, Node::Element(new));
+			}
+		}
+		ListsEdit::LinkCell { row, name, .. } => {
+			let cells = cells_mut(col, ns);
+			let at = rows_of(cells, ns).into_iter().find(|(_, r)| *r == row);
+			let Some(cell) = at.and_then(|(i, _)| cells.children[i].as_element_mut()) else {
+				return Err(invalid(format!("no cell at row {row} to link")));
+			};
+			match name {
+				// TI writes it after the value.
+				Some(n) if crate::sym::valid_name(&n) => {
+					set_child_text(cell, ns, "globalName", &n, &["rowId", "formula", "data"]);
+				}
+				Some(n) => return Err(invalid(format!("{n:?} is not a valid variable name"))),
+				None => {
+					if let Some((i, _)) = ns.find(cell, "globalName") {
+						cell.children.remove(i);
+					}
+				}
 			}
 		}
 		ListsEdit::SetColumnFormula { formula, .. } => match formula {

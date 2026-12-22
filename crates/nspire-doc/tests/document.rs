@@ -2178,6 +2178,74 @@ fn named_columns_are_list_variables() {
 	assert_eq!(s.columns[0].cell(4).unwrap().formula, "=a1*4");
 }
 
+/// Link To of a cell: the cell and the number follow each other, in TI's form.
+#[test]
+fn a_linked_cell_and_its_variable_follow_each_other() {
+	use nspire_doc::apps::Cell;
+	let mut doc = Document::new(NewApp::Lists);
+	let lists = |doc: &mut Document, edit| doc.apply(Edit::Lists { pane: P0, edit }).map(|_| ());
+	let set = |doc: &mut Document, name: &str, kind, value: &str| {
+		let variable = Variable::new(name, kind, value);
+		doc.apply(Edit::SetVariable { problem: 0, variable }).unwrap();
+	};
+	let link = |column, row, name: Option<&str>| ListsEdit::LinkCell {
+		column,
+		row,
+		name: name.map(str::to_owned),
+	};
+	let type_in = |column, formula: &str, data: &str| ListsEdit::SetCell {
+		column,
+		cell: Cell {
+			row: 2,
+			formula: formula.into(),
+			data: data.into(),
+		},
+	};
+	let var = |doc: &Document| doc.problem(0).unwrap().variable("a").map(|v| v.value);
+	let shown = |doc: &Document| {
+		let App::Lists(s) = app(doc, P0) else { panic!() };
+		s.columns[1].cell(2).map(|c| (c.formula.clone(), c.data.clone()))
+	};
+	let both = |s: &str| Some((s.to_owned(), s.to_owned()));
+	set(&mut doc, "a", VarKind::Number, "2.");
+	set(&mut doc, "l", VarKind::List, "{1,2}");
+	lists(&mut doc, link(1, 2, Some("A"))).unwrap();
+	assert_eq!(shown(&doc), both("2."));
+	let raw = doc
+		.problem(0)
+		.unwrap()
+		.page(0)
+		.unwrap()
+		.pane(0)
+		.unwrap()
+		.element()
+		.to_xml();
+	let want = "<tb:formula>2.</tb:formula><tb:data>2.</tb:data><tb:globalName>a</tb:globalName></tb:cell>";
+	assert!(raw.contains(want), "{raw}");
+	// A list, a name the problem lacks and a second cell are refused.
+	for bad in [link(0, 1, Some("l")), link(0, 1, Some("zz")), link(0, 1, Some("a"))] {
+		assert!(lists(&mut doc, bad).is_err());
+	}
+	// A value typed into the cell goes to the variable, with the link in place.
+	lists(&mut doc, type_in(1, "=4*2", "8")).unwrap();
+	assert_eq!(var(&doc).as_deref(), Some("8"));
+	// The variable's value goes to the cell, also in a saved document, and one step takes both back.
+	let mut back = reopen(&doc);
+	set(&mut back, "a", VarKind::Number, "−3");
+	assert_eq!(shown(&back), both("−3"));
+	back.undo();
+	assert_eq!(
+		(var(&back).as_deref(), shown(&back).unwrap().1.as_str()),
+		(Some("8"), "8")
+	);
+	// An error leaves the variable. Without the link the cell is alone.
+	lists(&mut doc, type_in(1, "=1/0", "Error: x")).unwrap();
+	assert_eq!(var(&doc).as_deref(), Some("8"));
+	lists(&mut doc, link(1, 2, None)).unwrap();
+	lists(&mut doc, type_in(1, "5", "5")).unwrap();
+	assert_eq!(var(&doc).as_deref(), Some("8"));
+}
+
 /// Clearing the last cell of a named column empties its list; a named formula column stores its values.
 #[test]
 fn cleared_columns_stay_empty() {

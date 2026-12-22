@@ -2730,10 +2730,14 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   `Math Templates...` and `Color ▸` are not in it. TI greys `Variables` while no cell is edited; here it types the name
   into the selected cell.
 - **Variables menu** (the toolbar's button) **[TI]**: `1 Store Var`, `2 Unlink` (grey while nothing is linked),
-  `3 Link To: ▸`. Link To lists the problem's numbers on a cell and its lists on the head of a column. Here the head of
-  a column has `Link To ▸` and `Unlink`: a linked column has the list's name (`globalName`). `Link To` is grey on a
-  column with cells or a formula, because its values would go over those of the list. A cell has the names to type. How
-  TI stores a cell with a link is not known.
+  `3 Link To: ▸`. Link To lists the problem's numbers on a cell and its lists on the head of a column. A linked column
+  has the list's name (`globalName`). `Link To` is grey here on a column with cells or a formula, because its values
+  would go over those of the list.
+- **A linked cell** **[TI]** has the number's name after its value: `formula` 2., `data` 2., `globalName` a. It shows the
+  value in bold, and the entry line shows `a:=2.`. A number typed into the cell goes to the variable, and the other way.
+  Delete empties the cell and leaves the variable. A page links a number once: the second cell gets `Link Error`. A
+  filled cell asks `Data Loss` before it takes the variable's value. Store Var asks for the name in a window here; TI
+  writes `var:=12` in the cell.
 
 #### 12.16.6 Function table, TI runs 9, 11 and 14
 

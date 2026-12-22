@@ -204,6 +204,7 @@ mod tests {
 			name: None,
 			formula: None,
 			cells: Vec::new(),
+			linked: Default::default(),
 			width: DEFAULT_WIDTH,
 		};
 		let mut columns = vec![empty; COLUMNS];

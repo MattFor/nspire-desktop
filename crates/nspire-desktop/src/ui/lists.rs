@@ -141,10 +141,27 @@ pub(super) fn draw_text(
 	right: bool,
 	color: &gdk::RGBA,
 ) {
+	draw_line(w, s, t, at, (right, false), color);
+}
+
+/// [`draw_text`], in bold where `bold`.
+fn draw_line(
+	w: &gtk::Widget,
+	s: &gtk::Snapshot,
+	t: &str,
+	at: &graphene::Rect,
+	(right, bold): (bool, bool),
+	color: &gdk::RGBA,
+) {
 	if t.is_empty() {
 		return;
 	}
 	let pl = w.create_pango_layout(Some(&to_unicode(t)));
+	if bold {
+		let attrs = pango::AttrList::new();
+		attrs.insert(pango::AttrInt::new_weight(pango::Weight::Bold));
+		pl.set_attributes(Some(&attrs));
+	}
 	pl.set_width(((at.width() - 6.0).max(1.0) as i32).saturating_mul(pango::SCALE));
 	pl.set_ellipsize(pango::EllipsizeMode::End);
 	pl.set_alignment(if right {
@@ -644,7 +661,9 @@ impl ListsView {
 		self.contents.set_label(&if s.rows() || s.columns() {
 			String::new()
 		} else {
-			to_unicode(&self.cell_text(p))
+			// TI shows a linked cell as `a:=2.`.
+			let name = self.linked(p).map(|n| format!("{n}:=")).unwrap_or_default();
+			to_unicode(&format!("{name}{}", self.cell_text(p)))
 		});
 	}
 
@@ -702,7 +721,8 @@ impl ListsView {
 					if r >= top && r <= top + rows {
 						let shown = model::shown(&cell.data, &settings);
 						let right = model::is_number(&cell.data);
-						text(&shown, x, middle(r), cw, right, &fg);
+						let look = (right, col.linked.contains_key(&cell.row));
+						draw_line(w, s, &shown, &rect(x, middle(r), cw, m.row), look, &fg);
 					}
 				}
 			}
@@ -980,6 +1000,98 @@ impl ListsView {
 				.and_then(|r| col.cell(r))
 				.map(model::edit_text)
 				.unwrap_or_default(),
+		}
+	}
+
+	/// The variable that the cell `p` is linked to.
+	fn linked(&self, p: Pos) -> Option<String> {
+		let sheet = self.sheet.borrow();
+		sheet.columns.get(p.column()?)?.linked.get(&p.data_row()?).cloned()
+	}
+
+	/// Variables ▸ Link To, on a cell: TI asks before the variable's value goes over what the cell holds.
+	fn link_cell(&self, p: Pos, name: &str) {
+		let (Some(column), Some(row)) = (p.column(), p.data_row()) else {
+			return;
+		};
+		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
+			return;
+		};
+		let edit = ListsEdit::LinkCell {
+			column,
+			row,
+			name: Some(name.to_owned()),
+		};
+		let filled = !self.cell_text(p).is_empty();
+		let twice = {
+			let sheet = self.sheet.borrow();
+			let mut links = (sheet.columns.iter().enumerate()).flat_map(|(c, k)| k.linked.iter().map(move |l| (c, l)));
+			links.any(|(c, (r, n))| (c, *r) != (column, row) && nspire_doc::sym::same_name(n, name))
+		};
+		let (weak, tab) = (self.weak(), self.tab.upgrade());
+		tab.iter().for_each(|t| t.asking.set(true));
+		glib::spawn_future_local(async move {
+			let go = if twice {
+				dialogs::ask(&win, "Link Error", nspire_doc::apps::LINKED_TWICE, &["OK"], 0).await;
+				false
+			} else {
+				!filled || dialogs::proceed(&win, DATA_LOSS.0, DATA_LOSS.1).await
+			};
+			tab.iter().for_each(|t| t.asking.set(false));
+			if go && let Some(v) = weak.upgrade().map(ListsView) {
+				v.apply(edit);
+				v.after_link(column, row);
+			}
+		});
+	}
+
+	/// Variables ▸ Store Var, on a cell: the variable gets the cell's value, and the two are linked.
+	fn store_var(&self, p: Pos) {
+		let (Some(column), Some(row)) = (p.column(), p.data_row()) else {
+			return;
+		};
+		let value = self
+			.sheet
+			.borrow()
+			.columns
+			.get(column)
+			.and_then(|c| Some(c.cell(row)?.data.clone()));
+		let Some((win, value)) = self.root.root().and_downcast::<gtk::Window>().zip(value) else {
+			return;
+		};
+		let problem = self.pane.problem;
+		let weak = self.weak();
+		glib::spawn_future_local(async move {
+			let asked = super::scripteditor::prompt(&win, "Store Var", "Variable name", "").await;
+			let name = asked.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+			let Some((name, v)) = name.zip(weak.upgrade().map(ListsView)) else {
+				return;
+			};
+			let Some(tab) = v.tab.upgrade() else { return };
+			let variable = nspire_doc::sym::Variable::new(&name, nspire_doc::sym::VarKind::Number, &value);
+			let link = ListsEdit::LinkCell {
+				column,
+				row,
+				name: Some(name),
+			};
+			let pane = v.pane;
+			let edits = vec![
+				Edit::SetVariable { problem, variable },
+				Edit::Lists { pane, edit: link },
+			];
+			tab.store_sheet("Store Var", edits, Some(pane));
+			v.reload(&tab);
+			v.after_link(column, row);
+		});
+	}
+
+	/// The formulas that read the cell or its variable compute again.
+	fn after_link(&self, column: usize, row: u32) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let sheet = self.sheet.borrow().clone();
+		let jobs = model::dependents(&sheet, &[(column, row)]);
+		if !jobs.is_empty() {
+			self.run(&tab, sheet, jobs, Vec::new());
 		}
 	}
 
@@ -1350,8 +1462,19 @@ impl ListsView {
 			"clear" => self.clear_selection(),
 			"delete" => self.delete(),
 			// The name of a column links it to that list.
-			"unlink" => self.store(Pos::new(p.col, NAME_ROW), ""),
-			id if id.starts_with("link:") => self.store(Pos::new(p.col, NAME_ROW), &id["link:".len()..]),
+			"store-var" => self.store_var(p),
+			"unlink" => match p.column().zip(p.data_row()) {
+				Some((column, row)) => self.apply(ListsEdit::LinkCell {
+					column,
+					row,
+					name: None,
+				}),
+				None => self.store(Pos::new(p.col, NAME_ROW), ""),
+			},
+			id if id.starts_with("link:") => match p.data_row() {
+				Some(_) => self.link_cell(p, &id["link:".len()..]),
+				None => self.store(Pos::new(p.col, NAME_ROW), &id["link:".len()..]),
+			},
 			"switch-table" => self.switch_table(),
 			text if text.contains(CARET) => self.type_text(text.strip_prefix("var:").unwrap_or(text)),
 			_ => {}
@@ -1957,8 +2080,8 @@ impl ListsView {
 		super::functable::popup(&self.overlay, &self.variables_menu(), x, self.row_y(&m, p.row) + m.row);
 	}
 
-	/// The problem's variables; one types its name into the cell. The head of a column has TI's Link To in front: the
-	/// column takes a list's name, and shows and changes that list until Unlink.
+	/// The problem's variables; one types its name into the cell. TI's Link To stands in front: the head of a column
+	/// takes a list's name, a cell a number's, and shows and changes that variable until Unlink.
 	pub fn variables_menu(&self) -> gio::Menu {
 		let menu = gio::Menu::new();
 		let p = self.sel.get().cursor;
@@ -2003,6 +2126,31 @@ impl ListsView {
 			}
 			if p.row == NAME_ROW {
 				return head;
+			}
+			menu.append_section(None, &head);
+		}
+		if p.data_row().is_some() {
+			let head = gio::Menu::new();
+			let linked = self.linked(p).is_some();
+			let number = p.column().zip(p.data_row()).is_some_and(|(c, r)| {
+				let sheet = self.sheet.borrow();
+				let cell = sheet.columns.get(c).and_then(|c| c.cell(r));
+				cell.is_some_and(|c| model::is_number(&c.data))
+			});
+			let item = |label: &str, command: &str, on: bool| match on {
+				true => add(&head, label, command.to_owned()),
+				false => head.append(Some(label), Some("win.unavailable")),
+			};
+			item("Store Var...", "store-var", !linked && number);
+			item("Unlink", "unlink", linked);
+			let link = gio::Menu::new();
+			for v in vars.iter().filter(|v| v.kind == nspire_doc::sym::VarKind::Number) {
+				add(&link, &v.name, format!("link:{}", v.name));
+			}
+			if link.n_items() == 0 {
+				head.append(Some("Link To"), Some("win.unavailable"));
+			} else {
+				head.append_submenu(Some("Link To"), &link);
 			}
 			menu.append_section(None, &head);
 		}
@@ -2162,9 +2310,10 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 				.filter(|s| s.0 == id.problem)
 				.map(|s| s.1.clone())
 				.collect();
-			// A rewritten page follows all its bound columns.
+			// A rewritten page follows all its bound columns and linked cells.
 			if rewritten.contains(&id) {
 				names.extend(sheet.columns.iter().filter_map(|c| c.name.clone()));
+				names.extend(sheet.columns.iter().flat_map(|c| c.linked.values().cloned()));
 			}
 			if !names.is_empty() {
 				runs.push((id, sheet, names));

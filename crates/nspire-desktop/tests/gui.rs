@@ -4321,6 +4321,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("editor_notes_actions", editor_notes_actions),
 		("editor_lists", lists::editor_lists),
 		("editor_lists_variables", lists::editor_lists_variables),
+		("editor_lists_linked_cells", lists::editor_lists_linked_cells),
 		("editor_lists_formulas", lists::editor_lists_formulas),
 		("editor_lists_menus", lists::editor_lists_menus),
 		("editor_lists_sort", lists::editor_lists_sort),

@@ -147,13 +147,19 @@ pub(super) fn name(w: &mut Element, ns: &Ns, page: &Geometry, id: u32, name: &st
 	Ok(())
 }
 
-/// The variables of the numbers of the pane at `path` get the values that the page shows. A locked variable stays, and
-/// so does one that its own number reads.
-pub(crate) fn store_numbers(root: &mut Element, path: [usize; 2], ns: &Ns, settings: Settings) -> Result<(), Error> {
+/// The variables of the numbers of the pane at `path` get the values that the page shows: those that changed. A locked
+/// variable stays, and so does one that its own number reads.
+pub(crate) fn store_numbers(
+	root: &mut Element,
+	path: [usize; 2],
+	ns: &Ns,
+	settings: Settings,
+) -> Result<Vec<Variable>, Error> {
+	let mut changed = Vec::new();
 	let known = sym::read(root);
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	if read(w, ns).objects.iter().all(|o| o.variable().is_none()) {
-		return Ok(());
+		return Ok(changed);
 	}
 	let page = load(w, ns, &known, settings);
 	let (fig, ti) = page.figure();
@@ -167,8 +173,10 @@ pub(crate) fn store_numbers(root: &mut Element, path: [usize; 2], ns: &Ns, setti
 		let old = known.iter().find(|v| nspire_math::same_name(&v.name, name));
 		let text = sym::full_number(value);
 		if old.is_none_or(|v| !v.is_locked() && v.value != text) && !sources.reads(o.id, name) {
-			sym::set(root, &Variable::new(name, VarKind::Number, &text))?;
+			let variable = Variable::new(name, VarKind::Number, &text);
+			sym::set(root, &variable)?;
+			changed.push(variable);
 		}
 	}
-	Ok(())
+	Ok(changed)
 }

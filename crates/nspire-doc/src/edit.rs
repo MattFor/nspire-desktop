@@ -394,7 +394,7 @@ impl Document {
 				apps::redefine_function(root, v)
 			})
 		})?;
-		all.iter().try_for_each(|v| self.follow_list(problem, v))
+		all.iter().try_for_each(|v| self.follow_variable(problem, v))
 	}
 
 	fn edit_notes(&mut self, pane: PaneId, edits: Vec<NotesEdit>) -> Result<(), Error> {
@@ -840,6 +840,14 @@ impl Document {
 				{
 					return Err(invalid(apps::LINKED_TWICE));
 				}
+				let edit = match edit {
+					ListsEdit::LinkCell {
+						column,
+						row,
+						name: Some(name),
+					} => self.link_cell(pane, column, row, name)?,
+					edit => edit,
+				};
 				let touched = match &edit {
 					ListsEdit::SetCell { column, .. }
 					| ListsEdit::ClearCell { column, .. }
@@ -869,14 +877,17 @@ impl Document {
 					self.journal.sweep.extend(named);
 				}
 				let settings = apps::geometry_settings(self);
+				let mut stored = Vec::new();
 				self.mutate_problem(pane.problem, |root| {
 					apps::apply_graphs(root, path, &ns, edit)?;
 					if let Some(w) = root.element_mut(&path) {
 						apps::set_picture_place(w, &ns)?;
 					}
 					apps::follow_graphs(root, path, &ns, settings)?;
-					apps::store_numbers(root, path, &ns, settings)
-				})
+					stored = apps::store_numbers(root, path, &ns, settings)?;
+					Ok(())
+				})?;
+				stored.iter().try_for_each(|v| self.follow_variable(pane.problem, v))
 			}
 			Edit::Graphs3d { pane, edit } => {
 				let path = self.pane_path(pane)?;
@@ -888,10 +899,13 @@ impl Document {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
 				let settings = apps::geometry_settings(self);
+				let mut stored = Vec::new();
 				self.mutate_problem(pane.problem, |root| {
 					apps::apply_geometry(root, path, &ns, edit, settings)?;
-					apps::store_numbers(root, path, &ns, settings)
-				})
+					stored = apps::store_numbers(root, path, &ns, settings)?;
+					Ok(())
+				})?;
+				stored.iter().try_for_each(|v| self.follow_variable(pane.problem, v))
 			}
 			Edit::Slider { pane, edit } => {
 				let path = self.pane_path(pane)?;
@@ -955,12 +969,51 @@ impl Document {
 		kind.ns(p.element())
 	}
 
+	/// The edit that links a cell to the number `name`: the cell takes its value.
+	fn link_cell(&self, pane: PaneId, column: usize, row: u32, name: String) -> Result<ListsEdit, Error> {
+		let var = self.problem(pane.problem)?.variable(&name);
+		let var = var
+			.filter(|v| v.kind == sym::VarKind::Number)
+			.ok_or_else(|| invalid(format!("{name} is not a number of the problem")))?;
+		if let apps::App::Lists(sheet) = self.pane(pane)?.app()? {
+			let mut links = (sheet.columns.iter().enumerate()).flat_map(|(i, c)| c.linked.iter().map(move |l| (i, l)));
+			if links.any(|(i, (r, n))| (i, *r) != (column, row) && sym::same_name(n, &name)) {
+				return Err(invalid(apps::LINKED_TWICE));
+			}
+		}
+		let cell = apps::Cell {
+			row,
+			formula: var.value.clone(),
+			data: var.value,
+		};
+		let name = Some(var.name);
+		Ok(ListsEdit::Batch(vec![
+			ListsEdit::SetCell { column, cell },
+			ListsEdit::LinkCell { column, row, name },
+		]))
+	}
+
+	/// The variables of linked cells get what the cells show; an empty cell or an error leaves the variable as it is.
 	/// A named column is a list variable of its problem: its values from row 1 to its last cell are stored under
 	/// its name. An empty cell column just `naming` a list that exists takes the list's values instead.
 	fn store_lists(&mut self, pane: PaneId, column: Option<usize>, naming: bool) -> Result<(), Error> {
 		let apps::App::Lists(sheet) = self.pane(pane)?.app()? else {
 			return Ok(());
 		};
+		for (_, c) in (sheet.columns.iter().enumerate()).filter(|(i, _)| column.is_none_or(|k| k == *i)) {
+			for (row, name) in &c.linked {
+				let data = c.cell(*row).map_or("", |c| &c.data);
+				if data.is_empty() || data.starts_with(apps::CELL_ERROR) {
+					continue;
+				}
+				let old = self.problem(pane.problem)?.variable(name);
+				if old.as_ref().is_none_or(|v| v.value != data) {
+					let name = old.map_or_else(|| name.clone(), |v| v.name);
+					let variable = Variable::new(&name, sym::kind_of(data), data);
+					self.set_variables(pane.problem, &[variable])?;
+				}
+			}
+		}
 		for (i, c) in sheet.columns.iter().enumerate() {
 			let Some(name) = c.name.as_deref().filter(|_| column.is_none_or(|k| k == i)) else {
 				continue;
@@ -969,23 +1022,49 @@ impl Document {
 			match self.problem(pane.problem)?.variable(name) {
 				Some(v) if v.value == value => {}
 				Some(v) if naming && v.kind == sym::VarKind::List && c.cells.is_empty() && c.formula.is_none() => {
-					self.follow_list(pane.problem, &v)?;
+					self.follow_variable(pane.problem, &v)?;
 				}
 				Some(v) if v.is_locked() => return Err(invalid(format!("{} is locked", v.name))),
 				old => {
 					let name = old.map_or_else(|| name.to_owned(), |v| v.name);
 					let variable = Variable::new(&name, sym::VarKind::List, &value);
 					self.mutate_problem(pane.problem, |root| sym::set(root, &variable))?;
-					self.follow_list(pane.problem, &variable)?;
+					self.follow_variable(pane.problem, &variable)?;
 				}
 			}
 		}
 		Ok(())
 	}
 
-	/// Columns bound to a list variable show its new value (TI rewrites their cells). A column that already holds
-	/// these values, such as the one the list came from, keeps its cells and their formulas.
-	fn follow_list(&mut self, problem: usize, var: &Variable) -> Result<(), Error> {
+	/// Cells linked to a variable and columns bound to a list show its new value (TI rewrites them). A cell or a
+	/// column that already holds it, such as the one it came from, keeps its formulas.
+	fn follow_variable(&mut self, problem: usize, var: &Variable) -> Result<(), Error> {
+		let mut stale = Vec::new();
+		for page in self.problem(problem)?.pages() {
+			for pane in page.panes().filter(|p| p.kind() == AppKind::Lists) {
+				let Ok(apps::App::Lists(sheet)) = pane.app() else {
+					continue;
+				};
+				for (column, c) in sheet.columns.iter().enumerate() {
+					for (&row, _) in c.linked.iter().filter(|(_, n)| sym::same_name(n, &var.name)) {
+						if c.cell(row).is_some_and(|c| c.data != var.value) {
+							stale.push((pane.id(), column, row));
+						}
+					}
+				}
+			}
+		}
+		for (pane, column, row) in stale {
+			let cell = apps::Cell {
+				row,
+				formula: var.value.clone(),
+				data: var.value.clone(),
+			};
+			self.edit_widget(pane, AppKind::Lists, |w, ns| {
+				apps::apply_lists(w, ns, ListsEdit::SetCell { column, cell })
+			})?;
+			self.store_lists(pane, Some(column), false)?;
+		}
 		let Some(items) = (var.kind == sym::VarKind::List)
 			.then(|| apps::list_items(&var.value))
 			.flatten()

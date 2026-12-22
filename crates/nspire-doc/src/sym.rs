@@ -38,6 +38,19 @@ pub enum VarKind {
 	Other(u32),
 }
 
+/// The kind of a cell's value.
+pub(crate) fn kind_of(value: &str) -> VarKind {
+	let number = |s: &str| {
+		let s = s.trim().replace('\u{2212}', "-").replace('\u{F000}', "e");
+		s.parse::<f64>().is_ok_and(f64::is_finite)
+	};
+	match value {
+		v if v.starts_with('"') => VarKind::String,
+		v if v.split('/').count() <= 2 && v.split('/').all(number) => VarKind::Number,
+		_ => VarKind::Expression,
+	}
+}
+
 impl VarKind {
 	/// The `t` number.
 	pub fn code(self) -> u32 {

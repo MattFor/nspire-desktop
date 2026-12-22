@@ -1501,21 +1501,24 @@ fn outside_column(sheet: &Spreadsheet, k: usize) -> usize {
 }
 
 impl<'a> Formulas<'a> {
-	/// The formulas of `sheet`; a formula that names a list of the page reads its column, one that names a variable
-	/// of `outside` reads a column of its own past the page.
+	/// The formulas of `sheet`; a formula that names a list of the page reads its column, one that names the variable
+	/// of a linked cell reads the cell, one that names a variable of `outside` reads a column of its own past the page.
 	fn new(sheet: &'a Spreadsheet, outside: &[String]) -> Formulas<'a> {
 		let mut f = Formulas {
 			cells: Vec::new(),
 			reads: Vec::new(),
 			readers: HashMap::new(),
 		};
-		let mut names: HashMap<String, usize> = outside
+		let mut names: HashMap<String, (usize, usize)> = outside
 			.iter()
 			.enumerate()
-			.map(|(k, n)| (name_key(n), outside_column(sheet, k)))
+			.map(|(k, n)| (name_key(n), (outside_column(sheet, k), 1)))
 			.collect();
 		let columns = || sheet.columns.iter().enumerate();
-		names.extend(columns().filter_map(|(c, col)| Some((name_key(col.name.as_deref()?), c))));
+		names.extend(page_names(sheet).map(|(r, n)| match r {
+			Ref::Cell(c, row) => (name_key(n), (c, row as usize + LEAVES)),
+			Ref::Column(c) | Ref::Range(c, ..) => (name_key(n), (c, 1)),
+		}));
 		// The statistics column that stores a variable, or a group of them (`stat1.`).
 		let mut makers: HashMap<String, usize> = HashMap::new();
 		for (c, col) in columns() {
@@ -1539,9 +1542,7 @@ impl<'a> Formulas<'a> {
 				{
 					let w = name_key(w);
 					// `=seq(n^2,n,1,5)` in a column named n reads no list.
-					if let Some(&k) = names.get(&w).filter(|&&k| row > 0 || k != c) {
-						nodes.push((k, 1));
-					}
+					nodes.extend(names.get(&w).filter(|k| row > 0 || k.0 != c));
 					let group = w.split_inclusive('.').next().unwrap_or_default();
 					if let Some(&k) = makers.get(&w).or(makers.get(group)).filter(|&&k| row > 0 || k != c) {
 						nodes.push((k, 1));
@@ -1744,12 +1745,19 @@ fn ref_value(r: Ref, values: &HashMap<(usize, u32), String>, last: &HashMap<usiz
 	}
 }
 
-/// What one computation needs: the named columns, the jobs in order, the cells' values so far, and the edits that
-/// go into the document with its results.
+/// The variables that the page holds itself: its named columns and its linked cells.
+fn page_names(sheet: &Spreadsheet) -> impl Iterator<Item = (Ref, &String)> {
+	let columns = || sheet.columns.iter().enumerate();
+	let lists = columns().filter_map(|(c, col)| Some((Ref::Column(c), col.name.as_ref()?)));
+	lists.chain(columns().flat_map(|(c, col)| col.linked.iter().map(move |(&row, n)| (Ref::Cell(c, row), n))))
+}
+
+/// What one computation needs: the named columns and linked cells, the jobs in order, the cells' values so far, and
+/// the edits that go into the document with its results.
 #[derive(Debug)]
 pub struct Run {
-	/// Named columns.
-	pub names: Vec<(usize, String)>,
+	/// Named columns and linked cells.
+	pub names: Vec<(Ref, String)>,
 	/// Jobs, in order.
 	pub jobs: Vec<Job>,
 	/// Each cell's value.
@@ -1782,10 +1790,7 @@ impl Run {
 	pub fn new(sheet: &Spreadsheet, jobs: Vec<Job>, edits: Vec<ListsEdit>) -> Run {
 		let columns = sheet.columns.iter().enumerate();
 		Run {
-			names: columns
-				.clone()
-				.filter_map(|(i, c)| Some((i, c.name.clone()?)))
-				.collect(),
+			names: page_names(sheet).map(|(r, n)| (r, n.clone())).collect(),
 			jobs,
 			values: columns
 				.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x.data.clone())))
@@ -1798,15 +1803,19 @@ impl Run {
 }
 
 /// The formulas to compute after another application stored the variables `names` (empty: not known): cells that
-/// read a column bound to one, or one by name (and the cells that read those), then formula columns that read a
-/// bound column or a name.
+/// read a column or a cell bound to one, or one by name (and the cells that read those), then formula columns that
+/// read a bound column or a name.
 pub fn followers(sheet: &Spreadsheet, names: &[String]) -> Vec<Job> {
 	let stored = |n: &str| names.is_empty() || names.iter().any(|m| same_name(m, n));
 	let bound: Vec<usize> = (0..sheet.columns.len())
 		.filter(|&c| sheet.columns[c].name.as_deref().is_some_and(stored))
 		.collect();
 	let outside = (0..names.len()).map(|k| outside_column(sheet, k));
-	let changed: Vec<(usize, u32)> = bound.iter().copied().chain(outside).map(|c| (c, 0)).collect();
+	let mut changed: Vec<(usize, u32)> = bound.iter().copied().chain(outside).map(|c| (c, 0)).collect();
+	changed.extend(page_names(sheet).filter_map(|(r, n)| match r {
+		Ref::Cell(c, row) if stored(n) => Some((c, row)),
+		_ => None,
+	}));
 	let f = Formulas::new(sheet, names);
 	let mut todo = f.reach(&changed);
 	// The bound columns have their lists already.
@@ -1942,7 +1951,7 @@ fn stat_statement(text: &str) -> Option<(String, Option<String>)> {
 /// expanded; one that reads itself gives TI's circular definition error [inferred].
 pub fn compute(
 	cas: &mut impl Cas,
-	names: &[(usize, String)],
+	names: &[(Ref, String)],
 	jobs: Vec<Job>,
 	mut values: HashMap<(usize, u32), String>,
 	settings: &DisplaySettings,
@@ -1999,9 +2008,11 @@ pub fn compute(
 			continue;
 		}
 		let mut stat = false;
-		for ((c, name), stale) in names.iter().zip(&mut stale) {
+		for ((r, name), stale) in names.iter().zip(&mut stale) {
 			if *stale && (every || mentions(&formula, name)) {
-				if let Ok(n) = nspire_math::parse(&ref_value(Ref::Column(*c), &values, &last)) {
+				// An empty cell or one with an error leaves its variable as it is.
+				let text = Some(ref_value(*r, &values, &last)).filter(|t| t != "_" && t != "undef");
+				if let Some(Ok(n)) = text.map(|t| nspire_math::parse(&t)) {
 					let _ = cas.define(name, Definition::Value(n), settings);
 				}
 				*stale = false;
@@ -2051,7 +2062,7 @@ pub fn compute(
 				names
 					.iter()
 					.zip(&mut stale)
-					.filter(|(n, _)| n.0 == column)
+					.filter(|(n, _)| n.0 == Ref::Column(column) || n.0 == Ref::Cell(column, row))
 					.for_each(|(_, s)| *s = true);
 				out.push(ListsEdit::SetCell {
 					column,
@@ -2109,7 +2120,7 @@ pub fn compute(
 				names
 					.iter()
 					.zip(&mut stale)
-					.filter(|(n, _)| n.0 == column)
+					.filter(|(n, _)| n.0 == Ref::Column(column))
 					.for_each(|(_, s)| *s = true);
 				out.push(ListsEdit::SetColumnValues { column, values: items });
 			}
@@ -2164,6 +2175,7 @@ mod tests {
 			name: None,
 			formula: Some(f.into()),
 			cells: Vec::new(),
+			linked: Default::default(),
 			width: 68,
 		};
 		let sheet = Spreadsheet {
@@ -2547,7 +2559,7 @@ mod tests {
 		let mut cas = nspire_cas::GiacCas::with_program(None);
 		let s = DisplaySettings::default();
 		let values: HashMap<(usize, u32), String> = (1..=5).map(|r| ((0, r), r.to_string())).collect();
-		let names = [(0, "xs".to_owned())];
+		let names = [(Ref::Column(0), "xs".to_owned())];
 		let out = compute(
 			&mut cas,
 			&names,
@@ -2657,7 +2669,9 @@ mod tests {
 			});
 			values.extend((1..).zip(items).map(|(row, v)| ((c, row), v.to_string())));
 		}
-		let names: Vec<(usize, String)> = data.iter().enumerate().map(|(c, d)| (c, d.0.to_owned())).collect();
+		let names: Vec<_> = (data.iter().enumerate())
+			.map(|(c, d)| (Ref::Column(c), d.0.to_owned()))
+			.collect();
 		let mut cas = nspire_cas::GiacCas::new();
 		let s = DisplaySettings::default();
 		let m = nspire_math::parse("[[10,20][30,40]]").unwrap();
@@ -2765,7 +2779,7 @@ mod tests {
 		let mut cas = nspire_cas::GiacCas::with_program(None);
 		let s = DisplaySettings::default();
 		let values: HashMap<(usize, u32), String> = [((0, 1), "3".into()), ((0, 2), "4".into())].into();
-		let names = [(0, "xs".to_owned())];
+		let names = [(Ref::Column(0), "xs".to_owned())];
 		let jobs = vec![
 			Job::Cell(1, 1, "=$a$1*2+a2".into()),
 			Job::Cell(1, 2, "=b1+1".into()),
@@ -2845,6 +2859,7 @@ mod tests {
 			name: None,
 			formula: None,
 			cells,
+			linked: Default::default(),
 			width: 72,
 		}
 	}
@@ -2962,6 +2977,7 @@ mod tests {
 			name: None,
 			formula: None,
 			cells,
+			linked: Default::default(),
 			width: 72,
 		};
 		let sheet = Spreadsheet {
@@ -3145,7 +3161,7 @@ mod tests {
 			Job::Cell(0, 3, "=4".into()),
 			Job::Cell(1, 2, "=sum(xs)".into()),
 		];
-		let out = compute(&mut cas, &[(0, "xs".into())], jobs, values, &s).unwrap();
+		let out = compute(&mut cas, &[(Ref::Column(0), "xs".into())], jobs, values, &s).unwrap();
 		let data: Vec<&str> = out
 			.iter()
 			.map(|e| match e {
@@ -3470,6 +3486,7 @@ mod tests {
 			name: None,
 			formula: Some("=a[]+b[]".into()),
 			cells,
+			linked: Default::default(),
 			width: 72,
 		};
 		// c1 changes; a1 reads it and b1, b1 reads a1: a circle, and a2 waits for it. Columns read it too.
