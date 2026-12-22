@@ -13,7 +13,6 @@ use nspire_doc::apps::{
 };
 use nspire_doc::sym::{VarKind, Variable, same_name, valid_name};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
-use nspire_math::eval::CompiledFunction;
 use nspire_math::format::{CalculationMode, DisplaySettings, format_float, format_result};
 use nspire_math::{MathNode, to_linear};
 
@@ -64,7 +63,8 @@ thread_local! {
 #[derive(Default)]
 struct Shown {
 	body: String,
-	function: Option<CompiledFunction>,
+	/// The value at x, NaN where it has none.
+	function: Option<Box<dyn Fn(f64) -> f64 + Send>>,
 	typed: Vec<(u32, String)>,
 }
 
@@ -135,6 +135,40 @@ pub(super) fn functions(tab: &DocTab, pane: PaneId) -> Vec<TableColumn> {
 		.collect()
 }
 
+/// The sequences `u1(n)` on the problem's Graphs pages, each with its terms at every n of a table from its first one.
+fn sequences(tab: &DocTab, problem: usize) -> Vec<super::graphs::KeptSequence> {
+	let doc = tab.doc.borrow();
+	let mut all: Vec<super::graphs::KeptSequence> = Vec::new();
+	let pages = doc
+		.problem(problem)
+		.into_iter()
+		.flat_map(|p| p.pages().collect::<Vec<_>>());
+	for app in pages.flat_map(|p| p.panes().filter_map(|p| p.app().ok()).collect::<Vec<_>>()) {
+		let App::Graphs(g) = app else { continue };
+		for s in g.sequences.iter().filter(|s| s.pair.is_none()) {
+			let first = s.range[0];
+			// shortcut: a term past the longest table shows `undef`, until a sheet needs more rows
+			let range = [first, first.saturating_add(i64::from(MAX_ROWS)), 1];
+			if let Ok(body) = nspire_math::parse(&s.expr)
+				&& !all.iter().any(|k| same_name(&k.0, &s.name))
+			{
+				let initial = s.initial.iter().filter_map(|t| nspire_math::parse(t).ok()).collect();
+				all.push((s.name.clone(), body, initial, range));
+			}
+		}
+	}
+	all
+}
+
+/// A value as a cell shows it.
+fn value_text(v: f64, settings: &DisplaySettings) -> String {
+	if v.is_finite() {
+		to_linear(&format_float(v, settings))
+	} else {
+		"undef".into()
+	}
+}
+
 /// Open the right-click menu of a page at a point of `overlay`.
 pub(super) fn popup(overlay: &gtk::Overlay, menu: &gio::Menu, x: f64, y: f64) {
 	let pop = gtk::PopoverMenu::from_model(Some(menu));
@@ -142,10 +176,7 @@ pub(super) fn popup(overlay: &gtk::Overlay, menu: &gio::Menu, x: f64, y: f64) {
 	pop.set_has_arrow(false);
 	pop.set_halign(gtk::Align::Start);
 	pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-	pop.connect_closed(|p| {
-		let p = p.clone();
-		glib::idle_add_local_once(move || super::take_off(&p));
-	});
+	super::take_off_closed(&pop);
 	pop.popup();
 }
 
@@ -208,10 +239,11 @@ impl TableView {
 		root.append(&rows);
 		root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 		root.append(&line);
-		// TI starts on the first value of the first function.
+		// TI starts on the first value of the first function, on n = 1 of a sequence.
+		let first = t.columns.first().is_some_and(|c| c.var == "n");
 		let start = Spot {
 			col: 1,
-			row: Row::At(0),
+			row: Row::At(i64::from(first)),
 		};
 		let place = KEPT.with_borrow(|k| {
 			k.iter()
@@ -383,12 +415,20 @@ impl TableView {
 		let Some(t) = read else { return };
 		let settings = tab.doc.borrow().display_settings();
 		let defined = functions(&tab, self.pane);
+		let sequences = if t.columns.iter().any(|c| c.var == "n") {
+			sequences(&tab, self.pane.problem)
+		} else {
+			Vec::new()
+		};
 		struct Job {
 			body: String,
 			var: String,
 			/// The function's call and its stored body: the first that computes is shown.
 			texts: [String; 2],
-			typed: Vec<(u32, String)>,
+			/// The x typed in each row, with the function's call.
+			typed: Vec<(u32, String, String)>,
+			/// The sequence it is, among the problem's.
+			sequence: Option<usize>,
 		}
 		let jobs: Vec<Job> = t
 			.columns
@@ -405,8 +445,9 @@ impl TableView {
 						.typed
 						.iter()
 						.filter(|(r, _)| !t.auto[0] && now.is_some() && wanted(r))
-						.map(|(r, x)| (*r, call(x)))
+						.map(|(r, x)| (*r, x.clone(), call(x)))
 						.collect(),
+					sequence: sequences.iter().position(|s| same_name(&s.0, &c.name)),
 				}
 			})
 			.collect();
@@ -429,14 +470,35 @@ impl TableView {
 						Ok(o) => Some(to_linear(&format_result(&o.value, &settings))),
 						Err(_) => Some("undef".to_owned()),
 					};
+					let terms = super::graphs::with_sequences(c, &sequences, settings.angle, |s| s.terms());
 					jobs.into_iter()
-						.map(|j| Shown {
-							function: j
+						.map(|j| {
+							// A sequence has a value at its whole n only, which the engine cannot tell.
+							if let Some(terms) = j.sequence.map(|i| terms[i].clone()) {
+								let at = move |n: f64| terms.iter().find(|t| t.0 == n).map_or(f64::NAN, |t| t.1);
+								let mut typed = |(r, x, _): &(u32, String, String)| {
+									let n = super::graphs::compile(c, &parse(x)?, "n", &settings)?.eval(0.0);
+									Some((*r, value_text(at(n), &settings)))
+								};
+								return Shown {
+									typed: j.typed.iter().filter_map(&mut typed).collect(),
+									function: Some(Box::new(at)),
+									body: j.body,
+								};
+							}
+							let function = j
 								.texts
 								.iter()
-								.find_map(|t| super::graphs::compile(c, &parse(t)?, &j.var, &settings)),
-							typed: j.typed.iter().filter_map(|(r, t)| Some((*r, value(c, t)?))).collect(),
-							body: j.body,
+								.find_map(|t| super::graphs::compile(c, &parse(t)?, &j.var, &settings));
+							Shown {
+								function: function.map(|f| Box::new(move |x| f.eval(x)) as _),
+								typed: j
+									.typed
+									.iter()
+									.filter_map(|(r, _, t)| Some((*r, value(c, t)?)))
+									.collect(),
+								body: j.body,
+							}
 						})
 						.collect::<Vec<_>>()
 				})
@@ -475,7 +537,7 @@ impl TableView {
 		let Some(c) = at.col.checked_sub(1) else {
 			return match at.row {
 				Row::Head => {
-					let vars: Vec<&str> = ["x", "t", "θ"]
+					let vars: Vec<&str> = ["x", "t", "θ", "n"]
 						.into_iter()
 						.filter(|v| t.columns.iter().any(|c| c.var == *v))
 						.collect();
@@ -501,9 +563,7 @@ impl TableView {
 				}
 				match shown {
 					Some(s) if !t.auto[0] => typed(&s.typed, r),
-					Some(Shown { function: Some(f), .. }) => Some(f.eval(x(r)))
-						.filter(|v| v.is_finite())
-						.map_or("undef".into(), number),
+					Some(Shown { function: Some(f), .. }) => value_text(f(x(r)), settings),
 					_ => String::new(),
 				}
 			}
@@ -1142,6 +1202,17 @@ impl TableView {
 							name: k.names[0].clone(),
 							exprs,
 							range: k.range,
+						}
+					} else if let Some(s) = g.sequences.iter().find(|s| s.pair.is_none() && named(&s.name)) {
+						let initial = s.initial.iter().map(|t| nspire_math::parse(t));
+						let Ok(initial) = initial.collect::<Result<Vec<_>, _>>() else {
+							continue;
+						};
+						GraphsEdit::SetSequence {
+							name: s.name.clone(),
+							expr: body.clone(),
+							initial,
+							range: s.range,
 						}
 					} else {
 						continue;

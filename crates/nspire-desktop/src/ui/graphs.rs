@@ -43,6 +43,7 @@ mod template;
 use diffeq::DiffEqs;
 use sampling::{Formula, Kept, Pieces, Points, Shape};
 use sequence::Sequence;
+pub(super) use sequence::{KeptSequence, with_sequences};
 use template::TemplateRow;
 
 /// The page is laid out at 150 % of the handheld's pixels (`zoom::BASE`); ticks and marks are sized in handheld

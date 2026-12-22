@@ -101,6 +101,26 @@ fn values(initial: &[MathNode], env: &dyn Environment, angle: AngleMode) -> Vec<
 		.collect()
 }
 
+/// A sequence to work out: its name, its body, its first terms as typed and its range.
+pub type KeptSequence = (String, MathNode, Vec<MathNode>, [i64; 3]);
+
+/// What `f` reads from the sequences `rules`, with the problem's variables.
+pub fn with_sequences<T>(c: &impl Cas, rules: &[KeptSequence], angle: AngleMode, f: impl FnOnce(&Sequences) -> T) -> T {
+	let env = Definitions(c.definitions());
+	let initial: Vec<Vec<f64>> = rules.iter().map(|r| values(&r.2, &env, angle)).collect();
+	let rules: Vec<Rule> = rules
+		.iter()
+		.zip(&initial)
+		.map(|(r, initial)| Rule {
+			name: &r.0,
+			body: &r.1,
+			initial,
+			range: r.3,
+		})
+		.collect();
+	f(&Sequences::new(&rules, &env, angle))
+}
+
 impl GraphsView {
 	/// Take the page's sequences from `graphs`; terms already worked out stay until new ones arrive.
 	pub(super) fn reload_sequences(&self, graphs: &Graphs, dark: bool) {
@@ -153,9 +173,8 @@ impl GraphsView {
 
 	/// Work the terms out on the problem's CAS thread, with its variables.
 	pub(super) fn compute_sequences(&self, tab: &DocTab) {
-		type Kept = (String, MathNode, Vec<MathNode>, [i64; 3]);
 		type Pair = ([String; 2], [i64; 3]);
-		let mut rules: Vec<Kept> = Vec::new();
+		let mut rules: Vec<KeptSequence> = Vec::new();
 		// Per sequence of the page its rule, or the pair and the range of a Custom one.
 		let mut plots: Vec<Result<usize, Pair>> = Vec::new();
 		for s in self.sequences.borrow().iter() {
@@ -177,25 +196,14 @@ impl GraphsView {
 		glib::spawn_future_local(async move {
 			let terms = cas
 				.call(move |c| {
-					let env = Definitions(c.definitions());
-					let initial: Vec<Vec<f64>> = rules.iter().map(|r| values(&r.2, &env, angle)).collect();
-					let rules: Vec<Rule> = rules
-						.iter()
-						.zip(&initial)
-						.map(|(r, initial)| Rule {
-							name: &r.0,
-							body: &r.1,
-							initial,
-							range: r.3,
-						})
-						.collect();
-					let all = Sequences::new(&rules, &env, angle);
-					let terms = all.terms();
-					let points = |plot: &Result<usize, _>| match plot {
-						Ok(i) => terms[*i].iter().map(|t| (t.0, *t)).collect(),
-						Err((pair, range)) => all.pairs(pair, *range),
-					};
-					plots.iter().map(points).collect::<Vec<Vec<(f64, (f64, f64))>>>()
+					with_sequences(c, &rules, angle, |all| {
+						let terms = all.terms();
+						let points = |plot: &Result<usize, _>| match plot {
+							Ok(i) => terms[*i].iter().map(|t| (t.0, *t)).collect(),
+							Err((pair, range)) => all.pairs(pair, *range),
+						};
+						plots.iter().map(points).collect::<Vec<Vec<(f64, (f64, f64))>>>()
+					})
 				})
 				.await;
 			let (Some(v), Some(terms)) = (weak.upgrade().map(GraphsView), terms) else {

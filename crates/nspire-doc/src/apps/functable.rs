@@ -189,7 +189,7 @@ pub fn function_table(w: &Element) -> Option<FunctionTable> {
 	})
 }
 
-/// The columns a table of page `g` shows: every named graph, x1 before y1, in construction order.
+/// The columns a table of page `g` shows: every named graph and sequence, x1 before y1, in construction order.
 pub fn graph_columns(g: &Graphs) -> Vec<TableColumn> {
 	let linear = |e: &str| nspire_math::parse(e).map_or_else(|_| e.to_owned(), |n| nspire_math::to_linear(&n));
 	// The construction's colour is one red step off the `sym` colour, the table's one blue step.
@@ -205,6 +205,9 @@ pub fn graph_columns(g: &Graphs) -> Vec<TableColumn> {
 		for (n, e) in c.names.iter().zip(&c.exprs) {
 			cols.push((c.id.unwrap_or(u32::MAX), column(n, &c.var, e, c.colour)));
 		}
+	}
+	for s in g.sequences.iter().filter(|s| s.pair.is_none()) {
+		cols.push((s.id.unwrap_or(u32::MAX), column(&s.name, "n", &s.expr, s.colour)));
 	}
 	cols.sort_by_key(|(id, _)| *id);
 	cols.into_iter().map(|(_, c)| c).take(MAX_TABLE_COLUMNS).collect()

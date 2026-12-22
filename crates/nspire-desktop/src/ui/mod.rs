@@ -316,9 +316,14 @@ fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 	let pop = gtk::PopoverMenu::from_model(Some(menu));
 	pop.set_parent(parent);
 	pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-	// Unparent the menu after its action ran; until then the parent lives on, though its list may drop it (GTK warns
-	// of a widget finalized with its menu still inside).
-	let parent = parent.clone();
+	take_off_closed(&pop);
+	pop.popup();
+}
+
+/// Take a menu off its parent when it closes, after its action ran; until then the parent lives on, though its list
+/// may drop it (GTK warns of a widget finalized with its menu still inside).
+fn take_off_closed(pop: &gtk::PopoverMenu) {
+	let parent = pop.parent();
 	pop.connect_closed(move |p| {
 		let (p, parent) = (p.clone(), parent.clone());
 		glib::idle_add_local_once(move || {
@@ -326,7 +331,6 @@ fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 			drop(parent);
 		});
 	});
-	pop.popup();
 }
 
 /// Load our CSS and icons (handheld, OS image, app icon) into the display; guard the focus of every window.

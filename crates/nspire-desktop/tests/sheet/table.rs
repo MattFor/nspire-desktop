@@ -215,3 +215,60 @@ pub fn editor_lists_table_menu(c: &Ctx) -> Result<(), String> {
 	check(kept, || "Remove Table took the cells".into())?;
 	close_unsaved(c)
 }
+
+/// The table of a page with a sequence: n and its terms from the first one, `undef` before it; Edit Expression redefines
+/// the sequence itself, with its first terms.
+pub fn editor_lists_sequence_table(c: &Ctx) -> Result<(), String> {
+	let parse = |s: &str| nspire_math::parse(s).map_err(|e| e.to_string());
+	let mut doc = Document::new(NewApp::Graphs);
+	let edit = GraphsEdit::SetSequence {
+		name: "u1".into(),
+		expr: parse("0.5*u1(n-1)+3")?,
+		initial: vec![parse("1")?],
+		range: nspire_doc::apps::SEQUENCE_RANGE,
+	};
+	doc.apply(Edit::Graphs { pane: PANE, edit })
+		.map_err(|e| e.to_string())?;
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	open_timed(c, "sequence-table.tns", &bytes, |t| t.graphs_view().is_some())?;
+	let t = tab(c)?;
+	let row = |i: usize| {
+		let rows = t.tables().first().map(|v| v.texts()).unwrap_or_default();
+		rows.get(i).cloned().unwrap_or_default()
+	};
+	let said = |e: String| format!("{e}: {:?}", (0..6).map(&row).collect::<Vec<_>>());
+	crate::activate_with(c, "graphs-menu", "split-table")?;
+	c.wait("the terms", || {
+		row(0) == "n|u1(n):=" && row(2) == "0.|undef" && row(3) == "1.|1." && row(5) == "3.|4.75"
+	})
+	.map_err(said)?;
+	t.set_active(1);
+	let v = t.tables().first().cloned().ok_or("no table")?;
+	check(
+		v.spot()
+			== Spot {
+				col: 1,
+				row: Row::At(1),
+			},
+		|| format!("{:?}", v.spot()),
+	)?;
+	v.grid.grab_focus();
+	focus_main(c)?;
+	c.h.shot("table-sequence.png")?;
+	crate::activate_with(c, "lists-menu", "table-edit")?;
+	v.entry.set_text("0.5*u1(n-1)+4");
+	v.entry.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("u1 redefined", || row(4) == "2.|4.5").map_err(said)?;
+	let sequence = match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Graphs(g)) => g.sequences.first().cloned(),
+		_ => None,
+	};
+	check(
+		sequence
+			.as_ref()
+			.is_some_and(|s| s.expr.ends_with("+4") && s.initial == ["1"]),
+		|| format!("{sequence:?}"),
+	)?;
+	close_unsaved(c)
+}

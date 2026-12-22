@@ -21,6 +21,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_row_height", rows::editor_lists_row_height),
 	("editor_lists_select_range", rows::editor_lists_select_range),
 	("editor_lists_table_menu", table::editor_lists_table_menu),
+	("editor_lists_sequence_table", table::editor_lists_sequence_table),
 	("editor_lists_shade_p_value", pvalue::editor_lists_shade_p_value),
 	("editor_lists_open_cell", open_cell::editor_lists_open_cell),
 	("editor_lists_reads_itself", open_cell::editor_lists_reads_itself),
@@ -212,12 +213,22 @@ pub fn editor_lists_switch_table(c: &Ctx) -> Result<(), String> {
 	});
 	super::activate_with(c, "lists-menu", "switch-table")?;
 	c.wait("the table, no message", || rows().is_some())?;
-	// Choose on the empty column lists f1; Enter takes it.
+	// Choose on the empty column lists f1; Enter takes it, and the table has the keyboard again.
+	let focused = || {
+		let on = gtk::prelude::GtkWindowExt::focus(&c.w.win);
+		t.tables()
+			.first()
+			.is_some_and(|v| on.is_some_and(|w| w.is_ancestor(&v.root)))
+	};
+	t.tables().first().ok_or("no table")?.grid.grab_focus();
+	c.wait("the keyboard on the table", focused)?;
 	super::activate_with(c, "lists-menu", "table-choose")?;
 	c.h.pump(300);
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("f1's column", || row(0) == "x|f1(x):=" && row(4) == "2.|4.")
 		.map_err(|e| format!("{e}: {:?}", rows()))?;
+	c.wait("the keyboard on the table again", focused)
+		.map_err(|e| format!("{e}, not on {:?}", gtk::prelude::GtkWindowExt::focus(&c.w.win)))?;
 	let stored = || {
 		let doc = t.doc.borrow();
 		doc.pane(PANE)
