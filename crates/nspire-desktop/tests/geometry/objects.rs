@@ -463,6 +463,38 @@ pub fn editor_geometry_guides(c: &Ctx) -> Result<(), String> {
 	c.wait("shown again", || shows(Some("segment")))
 }
 
+/// A page in half of the document page keeps its scale and shows less, as TI's does.
+pub fn editor_geometry_split(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	let view = || tab(c).ok().and_then(|t| t.geometry_view());
+	c.wait("Geometry", || view().is_some())?;
+	let v = view().ok_or("no Geometry view")?;
+	w.activate_with("geometry-menu", "segment");
+	click(c, &v, 36.0, 50.0)?;
+	click(c, &v, 42.0, 50.0)?;
+	w.activate_with("geometry-menu", "pointer");
+	let long = || -> Result<i32, String> {
+		let v = view().ok_or("no Geometry view")?;
+		Ok(screen(c, &v, 42.0, 50.0)?.0 - screen(c, &v, 36.0, 50.0)?.0)
+	};
+	let whole = long()?;
+	for layout in ["layout-left-right", "layout-top-bottom"] {
+		w.activate(layout);
+		c.h.pump(300);
+		let half = long()?;
+		c.h.shot(&format!("geometry-{layout}.png"))?;
+		check((half - whole).abs() <= 1, || {
+			format!("{layout}: 6 cm are {half} pixels long, {whole} on a full page")
+		})?;
+	}
+	Ok(())
+}
+
 /// Midpoint takes a side of a triangle. A right click on an object opens its menu, one beside it the page's; the
 /// Menu key opens the menu of the object selected.
 pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
