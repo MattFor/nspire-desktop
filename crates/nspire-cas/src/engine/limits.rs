@@ -352,6 +352,55 @@ impl GiacCas {
 	}
 }
 
+impl GiacCas {
+	/// The place of a condition x≥a at whose end the answer is another one: to the engine it is x>a, and
+	/// when(x>1,1,2)|x≥1 is not 1.
+	pub(super) fn other_end(
+		&mut self,
+		body: &MathNode,
+		answer: &MathNode,
+		conds: &[&MathNode],
+		s: &DisplaySettings,
+	) -> Option<usize> {
+		const JUMPS: [&str; 3] = ["when", "piecewise", "sign"];
+		const SOLVERS: [&str; 9] = [
+			"solve", "zeros", "csolve", "czeros", "nsolve", "desolve", "linsolve", "fmin", "fmax",
+		];
+		let calls = |n: &MathNode, names: &[&str]| {
+			holds(
+				n,
+				&|c| matches!(c, MathNode::Call { name, .. } if names.contains(&name.to_lowercase().as_str())),
+			)
+		};
+		let relation = |c: &MathNode| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne));
+		let whole = self.with_definitions(body, DEPTH);
+		if calls(&whole, &SOLVERS) || !calls(&whole, &JUMPS) && !holds(&whole, &relation) {
+			return None;
+		}
+		conds.iter().position(|c| {
+			let MathNode::Binary {
+				op: BinaryOp::Ge | BinaryOp::Le,
+				lhs,
+				rhs,
+			} = c
+			else {
+				return false;
+			};
+			let ((x @ MathNode::Symbol(v), end) | (end, x @ MathNode::Symbol(v))) = (lhs.as_ref(), rhs.as_ref()) else {
+				return false;
+			};
+			if holds(&whole, &|c| integrals::over(c, v)) {
+				return false;
+			}
+			let mut there = |n: &MathNode| {
+				let place = MathNode::binary(BinaryOp::Eq, x.clone(), end.clone());
+				self.expression(&MathNode::binary(BinaryOp::With, n.clone(), place), s)
+			};
+			matches!((there(body), there(answer)), (Ok(a), Ok(b)) if a != b)
+		})
+	}
+}
+
 /// The body and the variable of a derivative.
 fn derivative_of(n: &MathNode) -> Option<(&MathNode, &str)> {
 	match n {

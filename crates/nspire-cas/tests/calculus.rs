@@ -377,6 +377,47 @@ fn a_pole_is_told_from_a_place_close_to_it() {
 	}
 }
 
+#[test]
+fn a_condition_with_an_end_counts_at_that_end() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for given in ["<", ">", "≤", "≥"] {
+		for asked in ["<", ">", "≤", "≥", "=", "≠"] {
+			for c in -1..=1 {
+				let (condition, relation) = (format!("x{given}0"), format!("x{asked}{c}"));
+				let answer = session
+					.ask(&format!("{relation}|{condition}"))
+					.unwrap_or_else(|e| panic!("{relation}|{condition}: {}", e.display()));
+				let holds = |n: &MathNode, at: f64| truth(n, at, AngleMode::Radian);
+				let (condition, entry) = (parse(&condition).expect("parses"), parse(&relation).expect("parses"));
+				for at in (-4..=4).map(|k| f64::from(k) / 2.0).filter(|at| holds(&condition, *at)) {
+					assert_eq!(
+						holds(&answer, at),
+						holds(&entry, at),
+						"{relation}|x{given}0 is {}, at {at}",
+						to_linear(&answer)
+					);
+				}
+			}
+		}
+	}
+	for (entry, value) in [
+		("when(x>1,1,2)|x≥1", "piecewise(1,x>1,2,x≤1)"),
+		("when(x≥1,1,2)|x>1", "1"),
+		("when(x>1,1,2)|x≥2", "1"),
+		("when(x=1,1,2)|x≥1", "piecewise(1,x=1,2,x≠1)"),
+		("when(x>1,1,2)|x≥1 and x≤3", "piecewise(1,x>1,2,x≤1)"),
+		("when(x>1,x,x^2)|x≥1", "x"),
+		("sign(x)|x≥0", "sign(x)"),
+		("√(x^2)|x≥0", "x"),
+		("abs(x)/x|x≥0", "1"),
+		("solve(x^2=4 and x>1,x)|x≥0", "x=2"),
+	] {
+		assert_eq!(session.text(entry), value, "{entry}");
+	}
+}
+
 /// Two bounds in a list are two integrals, not the engine's two values for one.
 #[test]
 fn integrals_with_a_list_and_stored_ones_have_their_values() {

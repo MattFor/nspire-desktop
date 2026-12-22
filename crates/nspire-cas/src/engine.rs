@@ -2827,7 +2827,17 @@ impl GiacCas {
 			} => without_point(&n, lhs, rhs, false),
 			_ => n,
 		});
-		Ok(self.filter_solutions(result, conds, s))
+		let result = self.filter_solutions(result, conds, s);
+		let Some(k) = self.other_end(body, &result, conds, s) else {
+			return Ok(result);
+		};
+		let mut rest = conds.to_vec();
+		rest.remove(k);
+		if rest.is_empty() {
+			self.symbolic(body, s)
+		} else {
+			self.constrained(body, &rest, s)
+		}
 	}
 
 	/// `dominantTerm(f,x[,a])`: the leading term of Giac's series at `a` (its terms come in ascending order), with
