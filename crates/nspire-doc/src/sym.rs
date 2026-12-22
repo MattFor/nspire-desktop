@@ -215,6 +215,40 @@ pub(crate) fn read(root: &Element) -> Vec<Variable> {
 		.unwrap_or_default()
 }
 
+/// The `e` elements of the variables that `wanted` picks.
+pub(crate) fn entries(root: &Element, wanted: impl Fn(&Variable) -> bool) -> Vec<Element> {
+	let of = |(_, s): (usize, &Element)| {
+		let picked = s.elements().filter(|e| read_entry(e).is_some_and(|v| wanted(&v)));
+		picked.cloned().collect()
+	};
+	sym_of(root).map(of).unwrap_or_default()
+}
+
+/// Adds the variables `entries`, which come with a page. As in TI's software, one that the problem has with another
+/// value refuses them all, except a hidden one.
+pub(crate) fn bring(root: &mut Element, entries: Vec<Element>) -> Result<(), Error> {
+	let held = read(root);
+	for e in entries {
+		let Some(v) = read_entry(&e) else { continue };
+		match held.iter().find(|h| same_name(&h.name, &v.name)) {
+			Some(_) if v.is_hidden() => {}
+			Some(h) if h.kind == v.kind && h.value == v.value && h.params == v.params => {}
+			Some(_) => return Err(Error::NameTaken(v.name)),
+			None => {
+				let i = sym_of(root).map(|(i, _)| i).unwrap_or_else(|| {
+					root.children.insert(0, Node::Element(Element::new("sym")));
+					0
+				});
+				if let Some(Node::Element(sym)) = root.children.get_mut(i) {
+					sym.self_closing = false;
+					sym.children.push(Node::Element(e));
+				}
+			}
+		}
+	}
+	Ok(())
+}
+
 pub(crate) fn names_in_entry(e: &Element) -> Option<String> {
 	read_entry(e).map(|v| v.name)
 }

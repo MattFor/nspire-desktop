@@ -8,8 +8,8 @@ mod common;
 
 use common::{panes_of, random_edit, sample_document};
 use nspire_doc::apps::{
-	CalculatorEdit, Cell, HistoryEntry, ImageRef, Inline, ListsEdit, MathBox, NotesEdit, Paragraph, ProgramEdit,
-	PythonEdit,
+	CalculatorEdit, Cell, GraphsEdit, HistoryEntry, ImageRef, Inline, ListsEdit, MathBox, NotesEdit, Paragraph,
+	ProgramEdit, PythonEdit,
 };
 use nspire_doc::deps::Dependent;
 use nspire_doc::image::Image;
@@ -1969,4 +1969,93 @@ fn a_program_editor_opens_a_stored_program() {
 	});
 	assert!(refused.is_err());
 	assert_eq!(doc.problem(0).unwrap().variable("two"), before);
+}
+
+/// A page or an application brings the variables it uses. One that the problem has with another value refuses the
+/// copy, as in TI's software: two graphs of one f1 would show two formulas.
+#[test]
+fn copies_bring_their_variables() {
+	let expr = |t: &str| nspire_math::parse(t).unwrap();
+	let set = |problem, name: &str, value: &str| Edit::SetVariable {
+		problem,
+		variable: Variable::new(name, VarKind::Number, value),
+	};
+	let graph = |problem, name: &str, body: &str| Edit::Graphs {
+		pane: PaneId { problem, ..P0 },
+		edit: GraphsEdit::SetFunction {
+			name: name.into(),
+			expr: expr(body),
+		},
+	};
+	let new = |a: &str, f1: &str| {
+		let mut d = Document::new(NewApp::Graphs);
+		for e in [
+			set(0, "a", a),
+			set(0, "b", "3"),
+			graph(0, "f1", f1),
+			graph(0, "f2", "x+a"),
+		] {
+			d.apply(e).unwrap();
+		}
+		d
+	};
+	let names = |d: &Document, p| {
+		let mut n: Vec<String> = d.problem(p).unwrap().variables().into_iter().map(|v| v.name).collect();
+		n.sort();
+		n
+	};
+	let source = new("5", "2*x");
+	let page = source.copy_page(PageId { problem: 0, page: 0 }).unwrap();
+	let app = source.copy_app(P0).unwrap();
+	let at = PageId { problem: 0, page: 1 };
+	let paste = |page: &nspire_doc::PageClip| Edit::PastePage { at, page: page.clone() };
+
+	// A problem without them gets f1, f2 and the `a` that f2 reads, not `b`.
+	let mut empty = Document::new(NewApp::Calculator);
+	let before = empty.save().unwrap();
+	empty.apply(paste(&page)).unwrap();
+	assert_eq!(names(&reopen(&empty), 0), ["a", "f1", "f2"]);
+	empty.undo().unwrap();
+	assert_eq!(empty.save().unwrap(), before);
+	let beside = Edit::PasteApp {
+		pane: PaneId { pane: 1, ..P0 },
+		app: app.clone(),
+	};
+	empty.apply(beside.clone()).unwrap();
+	assert_eq!(names(&reopen(&empty), 0), ["a", "f1", "f2"]);
+	assert_eq!(empty.problem(0).unwrap().page(0).unwrap().pane_count(), 2);
+
+	// The same values: a copy inside its own problem.
+	let mut same = new("5", "2*x");
+	same.apply(paste(&page)).unwrap();
+	assert_eq!(same.problem(0).unwrap().page_count(), 2);
+
+	// A page moved to another problem brings them too, and leaves them in its old one.
+	let to = |page| PageId { problem: 1, page };
+	same.apply(Edit::AddProblem {
+		at: 1,
+		app: Some(NewApp::Calculator),
+	})
+	.unwrap();
+	let mut moved = same.clone();
+	moved.apply(Edit::MovePage { page: at, to: to(1) }).unwrap();
+	assert_eq!(names(&moved, 0), ["a", "b", "f1", "f2"]);
+	assert_eq!(names(&moved, 1), ["a", "f1", "f2"]);
+	same.apply(set(1, "a", "1")).unwrap();
+	let before = same.save().unwrap();
+	assert!(same.apply(Edit::MovePage { page: at, to: to(1) }).is_err());
+	assert_eq!(same.save().unwrap(), before);
+
+	// Another f1, or another `a` below f2: nothing changes, and the message names it.
+	for (mut other, name) in [(new("5", "x^2"), "f1"), (new("1", "2*x"), "a")] {
+		let before = other.save().unwrap();
+		for e in [paste(&page), beside.clone()] {
+			let error = other.apply(e).unwrap_err();
+			assert!(
+				matches!(&error, nspire_doc::Error::NameTaken(n) if n == name),
+				"{error}"
+			);
+		}
+		assert_eq!(other.save().unwrap(), before);
+	}
 }

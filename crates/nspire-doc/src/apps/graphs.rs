@@ -1536,6 +1536,21 @@ fn label_chrs(name: &str, linear: &str) -> String {
 	format!("1 1 3 0 0 0 {name}(x)={linear}\n")
 }
 
+/// The variables that the graphs of the page `w` define.
+pub(crate) fn variables_of(w: &Element, ns: &Ns) -> Vec<String> {
+	let g = read(w, ns);
+	let functions = g.functions.into_iter().map(|f| f.name);
+	let curves = g.curves.into_iter().flat_map(|c| c.names);
+	let relations = g.relations.into_iter().map(|r| r.name);
+	let sequences = g.sequences.into_iter().filter(|s| s.pair.is_none());
+	functions
+		.chain(curves)
+		.chain(relations.filter(|n| !equation::is_equation(n)))
+		.chain(sequences.flat_map(|s| [format!("{}.initialterms", s.name), s.name]))
+		.chain(diffeq::variables_of(w, ns))
+		.collect()
+}
+
 /// Sets `ToolGrapher/vis` of widget `w` in place, the document's structure unchanged; `false` when there is no
 /// `vis` holding one text.
 pub(crate) fn set_vis_in_place(w: &mut Element, ns: &Ns, shown: bool) -> bool {
@@ -1756,32 +1771,13 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 		}
 		GraphsEdit::DeleteAll => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-			let g = read(w, ns);
-			let equations = diffeq::variables_of(w, ns);
+			let names = variables_of(w, ns);
 			let objs = objs_mut(w, ns)?;
 			// A new page's objects are 1 to 21; TI keeps those, its grid and window too (s7, I).
 			objs.children
 				.retain(|n| n.as_element().is_none_or(|e| id_of(e, ns).is_some_and(|id| id <= 21)));
 			set_axes_view(objs, ns, None, Some(true));
-			let names = g
-				.functions
-				.iter()
-				.map(|f| f.name.clone())
-				.chain(g.curves.into_iter().flat_map(|c| c.names))
-				.chain(
-					g.relations
-						.into_iter()
-						.map(|r| r.name)
-						.filter(|n| !equation::is_equation(n)),
-				)
-				.chain(
-					g.sequences
-						.into_iter()
-						.filter(|s| s.pair.is_none())
-						.flat_map(|s| [format!("{}.initialterms", s.name), s.name]),
-				)
-				.chain(equations);
-			for name in names.collect::<Vec<_>>() {
+			for name in names {
 				sym::remove(root, &name);
 			}
 			Ok(())

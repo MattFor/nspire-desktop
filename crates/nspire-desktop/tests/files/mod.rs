@@ -13,6 +13,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("files_send_name", files_send_name),
 	("files_save_while_calculating", files_save_while_calculating),
 	("files_close_over_script", files_close_over_script),
+	("files_paste_keeps_one_formula", files_paste_keeps_one_formula),
 ];
 
 /// A new document with a Notes page that holds `text`, saved in the documents folder.
@@ -392,4 +393,27 @@ fn files_close_over_script(c: &Ctx) -> Result<(), String> {
 	c.w.activate("close-document");
 	c.h.answer("Save Script", "No")?;
 	c.wait("closed", || c.w.tabs().len() == open)
+}
+
+/// A page with an f1 of its own does not go into a problem with another f1; a problem without one gets it.
+fn files_paste_keeps_one_formula(c: &Ctx) -> Result<(), String> {
+	let t = print::graphs(c, "formulas.tns")?;
+	let pages = |problem| t.doc.borrow().problem(problem).map_or(0, |p| p.page_count());
+	let clip = t.copy_page().ok_or("no page")?;
+	t.go_to(PageId { problem: 1, page: 0 });
+	t.paste_page(clip.clone());
+	let (d, text) = c.h.dialog("Error", 20)?;
+	check(text.contains("already has another f1"), || text.clone())?;
+	c.h.shot("files-paste-refused.png")?;
+	drop(d);
+	c.h.answer("Error", "OK")?;
+	check(pages(1) == 1 && !t.dirty(), || {
+		"a refused paste changed the document".into()
+	})?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	t.paste_page(clip);
+	check(pages(0) == 2, || "no copy inside its own problem".into())?;
+	c.w.activate("undo");
+	c.wait("the paste undone", || pages(0) == 1)?;
+	print::close(c)
 }

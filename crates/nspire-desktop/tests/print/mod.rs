@@ -24,7 +24,7 @@ fn printing(t: &DocTab) -> Rc<RefCell<Option<Vec<Screenshot>>>> {
 }
 
 /// Three problems, each with a Graphs page of its own `f1`, opened and never looked at.
-fn graphs(c: &Ctx, name: &str) -> Result<DocTab, String> {
+pub(super) fn graphs(c: &Ctx, name: &str) -> Result<DocTab, String> {
 	let mut doc = Document::new(NewApp::Graphs);
 	for (problem, body) in ["x^2", "2*x", "4*sin(x)"].iter().enumerate() {
 		if problem > 0 {
@@ -52,7 +52,7 @@ fn graphs(c: &Ctx, name: &str) -> Result<DocTab, String> {
 	tab(c)
 }
 
-fn close(c: &Ctx) -> Result<(), String> {
+pub(super) fn close(c: &Ctx) -> Result<(), String> {
 	let open = c.w.tabs().len();
 	c.w.activate("close-document");
 	c.wait("closed", || c.w.tabs().len() + 1 == open)

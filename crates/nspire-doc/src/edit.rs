@@ -1,9 +1,10 @@
 //! Every change the editor makes to a document, applied atomically and journaled for undo/redo.
 
 use crate::apps::{
-	self, AppKind, CalculatorEdit, DataStatsEdit, EvalContext, GeometryEdit, GraphsEdit, ListsEdit, LuaEdit, NewApp,
-	NotesEdit, ProgramEdit, PythonEdit, QuestionEdit, VernierEdit,
+	self, App, AppKind, CalculatorEdit, DataStatsEdit, EvalContext, GeometryEdit, GraphsEdit, ListsEdit, LuaEdit,
+	NewApp, NotesEdit, ProgramEdit, PythonEdit, QuestionEdit, VernierEdit,
 };
+use crate::deps::Dependent;
 use crate::document::{
 	AppClip, Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId,
 	ProblemClip, is_widget, new_card, new_problem, nth_named, nth_widget,
@@ -62,7 +63,8 @@ pub enum Edit {
 		/// The page.
 		page: PageId,
 	},
-	/// Moves a page, also into another problem (its variables stay behind, as in TI's Page Sorter).
+	/// Moves a page, also into another problem, which gets the variables it uses as with [`Edit::PastePage`]; the
+	/// old problem keeps them too.
 	MovePage {
 		/// The page.
 		page: PageId,
@@ -71,7 +73,8 @@ pub enum Edit {
 	},
 	/// Inserts a copied page (from this or another document) with the attachments it names. A same-named
 	/// attachment is shared when identical, except Python sources, which belong to one page. Application GUIDs
-	/// the document already has get fresh ones. Variables stay behind, as with [`Edit::MovePage`].
+	/// the document already has get fresh ones. The problem gets the variables the page uses; when it has one with
+	/// another value, the edit ends with [`Error::NameTaken`].
 	PastePage {
 		/// Position: problem and page index (`page_count` appends).
 		at: PageId,
@@ -126,7 +129,7 @@ pub enum Edit {
 		app: NewApp,
 	},
 	/// Puts a copied application (from this or another document) on a page at pane position `pane.pane`.
-	/// Attachments and application GUIDs as with [`Edit::PastePage`].
+	/// Variables, attachments and application GUIDs as with [`Edit::PastePage`].
 	PasteApp {
 		/// Page and position.
 		pane: PaneId,
@@ -473,11 +476,13 @@ impl Document {
 					return Err(invalid("a problem keeps at least one page"));
 				}
 				let card = self.problems[page.problem].dom.root.children[ci].clone();
+				let variables = self.variables_of(page.problem, |p| p.page == page.page)?;
 				self.mutate_problem(page.problem, |root| {
 					root.children.remove(ci);
 					Ok(())
 				})?;
 				self.mutate_problem(to.problem, |root| {
+					sym::bring(root, variables)?;
 					let pos = page_insert_position(root, to.page);
 					root.children.insert(pos, card);
 					Ok(())
@@ -1006,10 +1011,48 @@ impl Document {
 			.cloned()
 			.ok_or_else(|| structure("wdgt"))?;
 		let files = self.files_with_data(&widget);
-		Ok(AppClip { widget, files })
+		let variables = self.variables_of(pane.problem, |p| p == pane)?;
+		Ok(AppClip {
+			widget,
+			variables,
+			files,
+		})
+	}
+
+	/// The variables that the applications `on` use, and what those read.
+	fn variables_of(&self, problem: usize, on: impl Fn(PaneId) -> bool) -> Result<Vec<Element>, Error> {
+		let p = self.problem(problem)?;
+		let mut own = Vec::new();
+		for pane in p
+			.pages()
+			.flat_map(|g| g.panes().collect::<Vec<_>>())
+			.filter(|q| on(q.id()))
+		{
+			if let Ok(App::Graphs(g)) = pane.app() {
+				own.extend(apps::graph_variables(
+					pane.element(),
+					&AppKind::Graphs.ns(pane.element())?,
+				));
+				own.extend(g.scatters.into_iter().flat_map(|s| [s.x, s.y]));
+			}
+		}
+		let is_own = |n: &str| own.iter().any(|o| sym::same_name(o, n));
+		let graph = p.dependencies();
+		Ok(sym::entries(p.element(), |v| {
+			is_own(&v.name)
+				|| graph.affected(&[&v.name]).iter().any(|d| match d {
+					Dependent::Variable(n) => is_own(n),
+					Dependent::MathBox { pane, .. }
+					| Dependent::Column { pane, .. }
+					| Dependent::Cell { pane, .. }
+					| Dependent::Pane(pane) => on(*pane),
+				})
+		}))
 	}
 
 	fn paste_app(&mut self, pane: PaneId, clip: AppClip) -> Result<(), Error> {
+		// First: a new `sym` element moves the cards.
+		self.mutate_problem(pane.problem, |root| sym::bring(root, clip.variables))?;
 		let ci = self.app_room(pane)?;
 		let widget = self.adopt(clip.widget, &clip.files)?;
 		self.put_widget(pane, ci, widget)
@@ -1026,7 +1069,8 @@ impl Document {
 			.cloned()
 			.ok_or_else(|| structure("card"))?;
 		let files = self.files_with_data(&card);
-		Ok(PageClip { card, files })
+		let variables = self.variables_of(page.problem, |p| p.page == page.page)?;
+		Ok(PageClip { card, variables, files })
 	}
 
 	/// A problem with its variables and the attachments it names, for [`Edit::PasteProblem`] (also from read-only
@@ -1063,6 +1107,7 @@ impl Document {
 		}
 		let card = self.adopt(clip.card, &clip.files)?;
 		self.mutate_problem(at.problem, |root| {
+			sym::bring(root, clip.variables)?;
 			let pos = page_insert_position(root, at.page);
 			root.children.insert(pos, Node::Element(card));
 			Ok(())

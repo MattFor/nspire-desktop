@@ -60,6 +60,7 @@ pub(crate) use datastats::share_sources as share_datastats_sources;
 pub(crate) use geometry::{apply as apply_geometry, follow_graphs, settings as geometry_settings};
 pub(crate) use graphs::apply as apply_graphs;
 pub(crate) use graphs::set_vis_in_place;
+pub(crate) use graphs::variables_of as graph_variables;
 pub(crate) use lists::apply as apply_lists;
 pub(crate) use lua::apply as apply_lua;
 pub(crate) use notes::apply as apply_notes;

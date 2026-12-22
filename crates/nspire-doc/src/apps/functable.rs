@@ -402,6 +402,7 @@ impl crate::Document {
 		set_table(&mut w, &table)?;
 		Ok(crate::AppClip {
 			widget: w,
+			variables: Vec::new(),
 			files: Vec::new(),
 		})
 	}

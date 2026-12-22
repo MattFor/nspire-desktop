@@ -71,6 +71,8 @@ pub enum Error {
 	Image(String),
 	/// The contents pass a limit of [`Document::open`]: the saved document could not be opened again.
 	TooLarge,
+	/// A pasted or moved page or application uses this variable, which has another value in the problem.
+	NameTaken(String),
 }
 
 impl std::fmt::Display for Error {
@@ -84,6 +86,10 @@ impl std::fmt::Display for Error {
 			Error::TooLarge => write!(
 				f,
 				"The document is too large: it could not be opened again after a save.\nMove some of its pages to another document, then save it."
+			),
+			Error::NameTaken(n) => write!(
+				f,
+				"The problem already has another {n}, so this cannot be added to it.\nAdd it to a new problem, change the name in the original, or delete {n} from the problem first."
 			),
 		}
 	}
