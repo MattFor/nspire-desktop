@@ -1279,3 +1279,27 @@ fn matrices_with_one_row() {
 		("det([[1,2][3,4]])", "−2"),
 	]);
 }
+
+/// TI's answers in the formats Rectangular and Polar: the principal value; `solve` keeps to real numbers.
+#[test]
+fn odd_roots_of_negative_numbers_in_a_complex_format() {
+	for complex in [ComplexFormat::Rectangular, ComplexFormat::Polar] {
+		let s = DisplaySettings {
+			complex,
+			..DisplaySettings::default()
+		};
+		session(
+			&s,
+			&[
+				("abs((−8)^(1/3)-(1+√(3)*@i))", "0"),
+				("x:=−8", "−8"),
+				("abs(x^(1/3)-(1+√(3)*@i))", "0"),
+				("abs(root(x,3)-(1+√(3)*@i))", "0"),
+				("real((−8)^(2/3))", "−2"),
+				("−8^(1/3)", "−2"),
+				("solve(y^3=−8,y)", "y=−2"),
+			],
+		);
+	}
+	auto(&[("(−8)^(1/3)", "−2"), ("root(−8,3)", "−2"), ("(−8)^(2/3)", "4")]);
+}

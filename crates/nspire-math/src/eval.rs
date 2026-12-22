@@ -871,6 +871,10 @@ impl Evaluator<'_> {
 					}
 					return Ok(exact(pow_rational(base, k)));
 				}
+				// (−8)^(1/3) is −2 in Real mode only, else 1+√(3)*𝑖.
+				if base.is_negative() && self.s.complex != ComplexFormat::Real {
+					return Err(CAS);
+				}
 				// Rational exponent: exact only for perfect powers.
 				let q = e.denom().to_u32().filter(|q| *q <= 64).ok_or(CAS)?;
 				let root = |v: &BigInt| -> Option<BigInt> {

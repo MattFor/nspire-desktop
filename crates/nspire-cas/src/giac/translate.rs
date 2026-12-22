@@ -7,6 +7,7 @@
 
 use crate::engine::states_equation;
 use crate::error::CasError;
+use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
 use nspire_math::{
 	BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, PrefixOp, SQRT, SUM,
@@ -164,6 +165,15 @@ impl<'a> Translator<'a> {
 				return Err(CasError::ti(450));
 			}
 		})
+	}
+
+	/// The real root in Real mode; else the principal value, as TI: root(−8,3) is 1+√(3)*𝑖.
+	fn root(&mut self, x: &MathNode, k: &MathNode) -> Res {
+		if self.real_roots || self.settings.complex == ComplexFormat::Real {
+			return Ok(format!("surd({},{})", self.expr(x)?, self.expr(k)?));
+		}
+		let power = MathNode::binary(BinaryOp::Div, MathNode::int(1), k.clone());
+		self.expr(&MathNode::binary(BinaryOp::Pow, x.clone(), power))
 	}
 
 	fn list(&mut self, items: &[MathNode]) -> Res {
@@ -409,9 +419,25 @@ impl<'a> Translator<'a> {
 					},
 					_ => None,
 				};
-				match root {
-					Some((p, q)) => format!("(surd({l},{q})^({}))", self.expr(p)?),
-					None => format!("(({l})^({r}))"),
+				// Giac 1.9 ends in an error on its own form of the principal value of (−8)^(1/3): 2*(cos(π/3)+𝑖*sin(π/3)).
+				let size = if root.is_none() && numbers_only(lhs) && numbers_only(rhs) {
+					let power = MathNode::binary(Pow, MathNode::negate(lhs.clone()), rhs.clone());
+					match evaluate(lhs, &NoEnvironment, self.settings) {
+						Ok(Value::Number(v)) if v.to_f64() < 0.0 => {
+							evaluate(&power, &NoEnvironment, self.settings).ok()
+						}
+						_ => None,
+					}
+				} else {
+					None
+				};
+				match (root, size) {
+					(Some((p, q)), _) => format!("(surd({l},{q})^({}))", self.expr(p)?),
+					(None, Some(size)) => {
+						let size = self.expr(&size.to_node())?;
+						format!("expand(({size})*(cos(pi*({r}))+sqrt(-1)*sin(pi*({r}))))")
+					}
+					(None, None) => format!("(({l})^({r}))"),
 				}
 			}
 			DotMul => format!("(({l}).*({r}))"),
@@ -669,10 +695,9 @@ impl<'a> Translator<'a> {
 		if let [MathNode::List(items), k] = args
 			&& lower == "root"
 		{
-			let k = self.expr(k)?;
 			let parts = items
 				.iter()
-				.map(|i| Ok(format!("surd({},{k})", self.expr(i)?)))
+				.map(|i| self.root(i, k))
 				.collect::<Result<Vec<_>, CasError>>()?;
 			return Ok(format!("{{{}}}", parts.join(",")));
 		}
@@ -837,7 +862,7 @@ impl<'a> Translator<'a> {
 			"√" | "sqrt" => one("sqrt")?,
 			"root" => match n {
 				1 => format!("sqrt({})", arg(0)?),
-				_ => format!("surd({},{})", arg(0)?, arg(1)?),
+				_ => self.root(&args[0], &args[1])?,
 			},
 			"log" => match n {
 				1 => format!("log10({})", arg(0)?),
