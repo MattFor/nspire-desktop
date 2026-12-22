@@ -586,6 +586,25 @@ pub fn edit_text(cell: &Cell) -> String {
 	}
 }
 
+/// What `typed` stores in a cell that held `stored`: the editor shows TI's private letters as ordinary ones (`F`,
+/// `x̄`, `ᴇ`). An `F`, `π`, `⁻¹` or `₁₀` can be meant as it is, so those come back only in the words of `stored`.
+pub fn retyped(stored: &str, typed: &str) -> String {
+	use nspire_math::chars::{INVERSE, PUA_TABLE, pua, to_unicode};
+	let mut text = typed.to_owned();
+	for word in stored.split(|c: char| !c.is_alphanumeric() && c != '_' && pua(c).is_none()) {
+		let shown = to_unicode(word);
+		if shown != word {
+			text = text.replace(&shown, word);
+		}
+	}
+	for p in PUA_TABLE {
+		if !matches!(p.code, '\u{F006}' | '\u{F021}' | INVERSE | '\u{F045}') {
+			text = text.replace(p.unicode, p.code.encode_utf8(&mut [0; 4]));
+		}
+	}
+	text
+}
+
 /// The formula a typed cell entry stores; `None` empties the cell. A formula (`=a1*2`) keeps its text and gets its
 /// value from the engine ([`compute`]). Anything else is stored unevaluated, as its own value, in TI's linear form
 /// (`2+3`, `−5`, `1.5` for `1.50`).
@@ -2822,6 +2841,23 @@ mod tests {
 			cells,
 			width: 72,
 		}
+	}
+
+	#[test]
+	fn an_edited_cell_keeps_ti_s_letters() {
+		use nspire_math::chars::to_unicode;
+		let stored = "=\u{F021}Pdf(2.8\u{F000}−3,5,7)+\u{F003}+a";
+		let shown = to_unicode(stored);
+		assert_eq!(shown, "=FPdf(2.8ᴇ−3,5,7)+x\u{304}+a");
+		assert_eq!(retyped(stored, &shown), stored);
+		let changed = shown.replace("+a", "+F*Fa").replace("2.8", "1.5");
+		assert_eq!(
+			retyped(stored, &changed),
+			"=\u{F021}Pdf(1.5\u{F000}−3,5,7)+\u{F003}+F*Fa"
+		);
+		assert_eq!(retyped("", "=2ᴇ5*π+x₁₀"), "=2\u{F000}5*π+x₁₀");
+		assert_eq!(retyped("=1", "=F+1"), "=F+1");
+		assert_eq!(retyped("=1", "=mean(a)+e^(i*x)"), "=mean(a)+e^(i*x)");
 	}
 
 	/// Finding and ordering dependents costs the size of the formulas, never their count squared (2026-12-05, in a

@@ -13,13 +13,14 @@ use nspire_doc::apps::{
 };
 use nspire_doc::sym::{VarKind, Variable, same_name, valid_name};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
+use nspire_math::chars::to_unicode;
 use nspire_math::format::{CalculationMode, DisplaySettings, format_float, format_result};
 use nspire_math::{MathNode, to_linear};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
 use super::graphs::number;
-use super::lists::{Grid, draw_frame, draw_text};
+use super::lists::{Grid, draw_frame, draw_text, plain_letters};
 use crate::model::lists as model;
 
 /// Rows the scroll bar covers at a time; at either end it goes on to the next ones.
@@ -221,6 +222,7 @@ impl TableView {
 			.css_classes(["sheet-editor"])
 			.build();
 		entry.update_property(&[gtk::accessible::Property::Label("Cell")]);
+		plain_letters(&entry);
 		let overlay = gtk::Overlay::builder().child(&grid).hexpand(true).vexpand(true).build();
 		overlay.add_overlay(&entry);
 		let vbar = gtk::Scrollbar::new(gtk::Orientation::Vertical, gtk::Adjustment::NONE);
@@ -729,7 +731,7 @@ impl TableView {
 				.map(|row| self.text(Spot { row, ..at }, &settings))
 				.concat(),
 		};
-		self.line.set_label(&text);
+		self.line.set_label(&to_unicode(&text));
 		self.grid.queue_draw();
 	}
 
@@ -1101,7 +1103,7 @@ impl TableView {
 		let text = text.strip_prefix('=').unwrap_or(&text).trim();
 		self.entry.set_visible(false);
 		self.grid.grab_focus();
-		if !store || text == self.text(at, &self.settings()) {
+		if !store || text == to_unicode(&self.text(at, &self.settings())) {
 			return;
 		}
 		let expr = match nspire_math::parse(text) {

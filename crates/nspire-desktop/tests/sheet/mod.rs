@@ -27,6 +27,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_open_cell", open_cell::editor_lists_open_cell),
 	("editor_lists_page_moves", open_cell::editor_lists_page_moves),
 	("editor_lists_reads_itself", open_cell::editor_lists_reads_itself),
+	("editor_lists_private_letters", open_cell::editor_lists_private_letters),
 	("editor_lists_context_menu", context::editor_lists_context_menu),
 	("editor_lists_full_page", full_page::editor_lists_full_page),
 	("editor_lists_undo", undo::editor_lists_undo),

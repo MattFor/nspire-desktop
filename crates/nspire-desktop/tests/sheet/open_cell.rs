@@ -196,3 +196,41 @@ pub fn editor_lists_open_cell(c: &Ctx) -> Result<(), String> {
 	c.wait("the finished cell taken back", || a1(&t.doc.borrow()).is_empty())?;
 	close_unsaved(c)
 }
+
+/// TI's private letters have no glyph in ordinary fonts: the editor shows ordinary ones, and the document keeps TI's.
+pub fn editor_lists_private_letters(c: &Ctx) -> Result<(), String> {
+	let mut doc = Document::new(NewApp::Lists);
+	let cell = Cell {
+		row: 1,
+		formula: "=\u{F021}Pdf(1,5,7)".into(),
+		data: "0.5".into(),
+	};
+	let edit = ListsEdit::SetCell { column: 0, cell };
+	(doc.apply(Edit::Lists { pane: PANE, edit })).map_err(|e| e.to_string())?;
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	open_timed(c, "letters.tns", &bytes, |t| t.lists_view().is_some())?;
+	let t = tab(c)?;
+	let v = t.lists_view().ok_or("lists")?;
+	let shows = |text: &str| check(v.entry.text() == text, || format!("{:?}, not {text:?}", v.entry.text()));
+	c.h.shot("lists-letters.png")?;
+	v.begin_edit(None);
+	shows("=FPdf(1,5,7)")?;
+	v.entry.emit_activate();
+	check(!t.can_undo_redo().0, || "a cell left as it is was stored".into())?;
+	v.select(Selection::at(Pos::new(0, 1)));
+	v.begin_edit(None);
+	v.entry.set_text("=FPdf(2,5,7)*1");
+	// The keypad types TI's exponent mark.
+	v.entry.set_position(-1);
+	v.entry
+		.delegate()
+		.ok_or("no text")?
+		.emit_by_name::<()>("insert-at-cursor", &[&"\u{F000}1"]);
+	shows("=FPdf(2,5,7)*1\u{1D07}1")?;
+	v.entry.emit_activate();
+	c.wait("the formula", || {
+		a1(&t.doc.borrow()).starts_with("=\u{F021}Pdf(2,5,7)*1\u{F000}1=1.")
+	})
+	.map_err(|e| format!("{e}: {:?}", a1(&t.doc.borrow())))?;
+	close_unsaved(c)
+}

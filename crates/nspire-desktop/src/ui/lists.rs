@@ -14,6 +14,7 @@ use nspire_doc::apps::{
 	App, DEFAULT_HEIGHT, DEFAULT_WIDTH, FunctionTable, ListsEdit, MAX_HEIGHT, MAX_WIDTH, Spreadsheet,
 };
 use nspire_doc::{Change, Edit, PageId, PaneId};
+use nspire_math::chars::to_unicode;
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
@@ -118,6 +119,19 @@ impl Grid {
 	}
 }
 
+/// TI's private letters have no glyph in ordinary fonts: `entry` shows ordinary ones, whoever types them.
+pub(super) fn plain_letters(entry: &gtk::Entry) {
+	entry.connect_changed(|e| {
+		let text = e.text();
+		let shown = to_unicode(&text);
+		if shown != text.as_str() {
+			let before: String = text.chars().take(e.position().max(0) as usize).collect();
+			e.set_text(&shown);
+			e.set_position(to_unicode(&before).chars().count() as i32);
+		}
+	});
+}
+
 /// Draw `t` in one line of the cell `at`, cut off with an ellipsis where it does not fit.
 pub(super) fn draw_text(
 	w: &gtk::Widget,
@@ -130,7 +144,7 @@ pub(super) fn draw_text(
 	if t.is_empty() {
 		return;
 	}
-	let pl = w.create_pango_layout(Some(t));
+	let pl = w.create_pango_layout(Some(&to_unicode(t)));
 	pl.set_width(((at.width() - 6.0).max(1.0) as i32).saturating_mul(pango::SCALE));
 	pl.set_ellipsize(pango::EllipsizeMode::End);
 	pl.set_alignment(if right {
@@ -241,6 +255,7 @@ impl ListsView {
 			.css_classes(["sheet-editor"])
 			.build();
 		entry.update_property(&[gtk::accessible::Property::Label("Cell")]);
+		plain_letters(&entry);
 		let overlay = gtk::Overlay::builder().child(&grid).hexpand(true).vexpand(true).build();
 		overlay.add_overlay(&entry);
 		let adj = gtk::Adjustment::new(1.0, 1.0, f64::from(model::LAST_ROW + 1), 1.0, 10.0, 10.0);
@@ -629,7 +644,7 @@ impl ListsView {
 		self.contents.set_label(&if s.rows() || s.columns() {
 			String::new()
 		} else {
-			self.cell_text(p)
+			to_unicode(&self.cell_text(p))
 		});
 	}
 
@@ -1088,7 +1103,7 @@ impl ListsView {
 		let Some(p) = self.editing.take() else { return };
 		self.picking.set(None);
 		self.menu_changed();
-		let mut text = self.entry.text().to_string();
+		let mut text = model::retyped(&self.cell_text(p), &self.entry.text());
 		if p.row == FORMULA_ROW && text.trim() == "=" {
 			text.clear();
 		}
