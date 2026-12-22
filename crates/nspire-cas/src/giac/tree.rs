@@ -44,6 +44,19 @@ pub(crate) enum Tree {
 	Raw(String),
 }
 
+impl Tree {
+	/// The height as a [`MathNode`](nspire_math::MathNode), where a sum is as tall as it is long.
+	pub(crate) fn height(&self) -> usize {
+		let tallest = |t: &[Tree]| t.iter().map(Tree::height).max().unwrap_or(0);
+		match self {
+			Tree::Op(_, args) => args.len().max(1) + tallest(args),
+			Tree::Vec(_, items) => 1 + tallest(items),
+			Tree::Complex(re, im) => 2 + re.height().max(im.height()),
+			_ => 1,
+		}
+	}
+}
+
 /// Giac's vector subtype of a TI list `{…}`.
 pub(crate) const LIST_SUBTYPE: u32 = 23;
 

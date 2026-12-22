@@ -350,6 +350,26 @@ impl FontMetrics for Mono {
 	}
 }
 
+/// The longest answer of the engine, on a stack like that of the window's thread.
+#[test]
+fn a_sum_of_4000_terms_is_shown_and_edited() {
+	let run = || {
+		let term = parse("12345*a^3*b^12").unwrap();
+		let sum = (1..4000).fold(term.clone(), |sum, _| {
+			MathNode::binary(BinaryOp::Add, sum, term.clone())
+		});
+		assert!(sum == sum.clone());
+		assert!(layout(&sum, &Mono, 12.0).width.is_finite());
+		let e = Editor::from_node(&sum);
+		assert!(layout_edit(e.row(), &Mono, 12.0).width.is_finite());
+		let _ = e.node();
+		assert_eq!(to_linear(&sum).matches('+').count(), 3999);
+		let _ = r2d::from_xml(&r2d::to_r2dtotree(&sum));
+	};
+	let thread = std::thread::Builder::new().stack_size(8 << 20).spawn(run).unwrap();
+	thread.join().expect("no stack overflow");
+}
+
 fn exercise(text: &str) {
 	// The editor reads any paste; its rows lay out and read back.
 	let mut e = Editor::from_text(text);

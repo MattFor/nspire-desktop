@@ -74,12 +74,12 @@ const LOCAL: char = '\u{2}';
 const MAX_CALLS: usize = 255;
 
 /// Stack of a thread that runs entries: TI's 255 active calls fit, about 40 KiB each in a debug build.
-pub const STACK: usize = 32 << 20;
+pub const STACK: usize = 64 << 20;
 
 /// Stack that calls and nested expressions together may take before TI's `Recursion too deep`. The work after the
-/// last check (the engine on a tree up to 1000 tall) needs the rest of [`STACK`]; a debug build takes about 10 KiB
-/// for each level of an expression, so a call count alone cannot bound it.
-const MAX_STACK: usize = STACK - (8 << 20);
+/// last check (the engine on an answer up to 4000 tall) needs the rest of [`STACK`]; a debug build takes about
+/// 8 to 10 KiB for each level of an expression, so a call count alone cannot bound it.
+const MAX_STACK: usize = STACK - (40 << 20);
 
 /// Address of a local: how far the stack reaches now.
 fn stack_here() -> usize {
@@ -353,8 +353,8 @@ fn needs_interpreter(cas: &dyn Cas, n: &MathNode) -> bool {
 }
 
 /// Evaluates a Calculator entry as TI does: programs and `Func` blocks it calls run in the interpreter, `Disp`
-/// lines and dialogs go to `io`; any other entry goes straight to [`Cas::evaluate`]. Needs a 16 MiB stack, as the
-/// desktop's CAS thread has ([`MAX_STACK`]).
+/// lines and dialogs go to `io`; any other entry goes straight to [`Cas::evaluate`]. Needs a stack of [`STACK`],
+/// as the desktop's CAS thread has.
 ///
 /// # Errors
 /// TI's error, with the program line when a program or function failed.

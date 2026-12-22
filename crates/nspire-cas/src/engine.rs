@@ -105,6 +105,10 @@ impl Default for GiacCas {
 	}
 }
 
+/// Tallest answer, about the terms of a sum. What walks an answer recurses: a debug build of the engine takes 32 MiB
+/// of its thread's 64 for 4060 to 5456 terms, and the window's thread (8 MiB) shows 6000.
+const MAX_ANSWER: usize = 4000;
+
 impl GiacCas {
 	/// A CAS using the `giac` found by [`locate_giac`]. The process starts on first use; if there is none,
 	/// symbolic entries fail with [`CasError::Engine`] while the fast path and our own commands still work.
@@ -244,7 +248,11 @@ impl GiacCas {
 		let brk = self.brk.clone();
 		let process = self.engine()?;
 		match process.request(code, timeout, brk.flag()) {
-			Ok(Reply::Ok(text)) => parse_tree(&text).ok_or_else(|| CasError::Engine(format!("bad tree {text}"))),
+			Ok(Reply::Ok(text)) => match parse_tree(&text) {
+				Some(tree) if tree.height() > MAX_ANSWER => Err(CasError::ti(673)),
+				Some(tree) => Ok(tree),
+				None => Err(CasError::Engine(format!("bad tree {text}"))),
+			},
 			Ok(Reply::Err(message)) => Err(giac_error(&message)),
 			Err(f) => {
 				self.process = None;

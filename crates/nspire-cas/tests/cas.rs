@@ -1847,6 +1847,19 @@ fn a_function_may_have_an_equation_as_its_body() {
 }
 
 #[test]
+fn a_sum_too_long_for_the_stack_is_an_error() {
+	// What a program that calls itself leaves of the app's engine thread. 5456 terms.
+	let run = || {
+		session(
+			&DisplaySettings::default(),
+			&[("expand((a+b+c+d)^30)", "Error: Resource exhaustion"), ("x+x", "2*x")],
+		);
+	};
+	let thread = std::thread::Builder::new().stack_size(40 << 20).spawn(run).unwrap();
+	thread.join().expect("no stack overflow");
+}
+
+#[test]
 fn stored_equations_that_double_each_other_end_quickly() {
 	if !giac() {
 		return;
