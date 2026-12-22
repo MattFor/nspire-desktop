@@ -299,6 +299,40 @@ fn statistics_write_stat_variables() {
 	assert_eq!(rows[0][1], MathNode::Str("Two-Variable Statistics".into()));
 }
 
+/// A name that ends in a point stands for each variable of the group.
+#[test]
+fn groups_of_variables_as_in_ti() {
+	let locked = "Error: Variable is locked.";
+	session(
+		&DisplaySettings::default(),
+		&[
+			("OneVar {1,2,3}", "Done"),
+			("CopyVar stat.,ab.", "Done"),
+			("ab.Σx", "6."),
+			("ab.zz:=5", "5"),
+			("OneVar {1,2,3,4}", "Done"),
+			("CopyVar Stat.,Ab.", "Done"),
+			("ab.n", "4."),
+			("ab.zz", "5"),
+			("Lock ab.n", "Done"),
+			("CopyVar stat.,ab.", locked),
+			("DelVar ab.", locked),
+			("ab.zz", "5"),
+			("UnLock ab.", "Done"),
+			("DelVar ab.", "Done"),
+			("ab.n", "ab.n"),
+			("CopyVar xx.,yy.", "Error: Variable is not defined"),
+			("CopyVar stat.,q", "Error: Argument mismatch"),
+			("CopyVar stat.n,ef.m", "Done"),
+			("Lock ef.", "Done"),
+			("ef.m:=3", locked),
+			("UnLock ef.", "Done"),
+			("ef.m:=3", "3"),
+			("DelVar nothere.", "Done"),
+		],
+	);
+}
+
 #[test]
 fn deviations_of_a_list_in_a_variable() {
 	session(

@@ -2637,9 +2637,34 @@ impl Host for EngineHost<'_> {
 	}
 
 	fn copy(&mut self, from: &str, to: &str) -> Result<(), CasError> {
-		let def = self.cas.find(from).cloned().ok_or_else(|| CasError::ti(960))?;
 		let s = *self.settings;
-		self.cas.define(to, def, &s)
+		match (from.ends_with('.'), to.ends_with('.')) {
+			(false, false) => {
+				let def = self.cas.find(from).cloned().ok_or_else(|| CasError::ti(960))?;
+				self.cas.define(to, def, &s)
+			}
+			// CopyVar stat.,a. copies the members; those that only a. has stay.
+			(true, true) => {
+				let members = self.members(from);
+				if members.is_empty() {
+					return Err(CasError::ti(960));
+				}
+				let renamed = |k: &str| format!("{}{}", name_key(to), &k[name_key(from).len()..]);
+				if members.iter().any(|k| self.cas.locked.contains(&renamed(k))) {
+					return Err(CasError::Ti(LOCKED));
+				}
+				for k in members {
+					let Some(def) = self.cas.find(&k).cloned() else {
+						continue;
+					};
+					let member = self.cas.spelling.get(&k).unwrap_or(&k);
+					let suffix: String = member.chars().skip(from.chars().count()).collect();
+					self.cas.define(&format!("{to}{suffix}"), def, &s)?;
+				}
+				Ok(())
+			}
+			_ => Err(CasError::ti(50)),
+		}
 	}
 
 	fn variables(&self) -> Vec<(String, &'static str, &'static str, bool)> {
@@ -2672,13 +2697,10 @@ impl Host for EngineHost<'_> {
 	}
 
 	fn delete_prefixed(&mut self, prefix: &str) -> Result<(), CasError> {
-		let names: Vec<String> = self
-			.cas
-			.vars
-			.iter()
-			.map(|(k, _)| k.clone())
-			.filter(|k| k.starts_with(prefix))
-			.collect();
+		let names = self.members(prefix);
+		if names.iter().any(|n| self.cas.locked.contains(n)) {
+			return Err(CasError::Ti(LOCKED));
+		}
 		for n in names {
 			self.cas.delete(&n)?;
 		}
@@ -2699,15 +2721,17 @@ impl Host for EngineHost<'_> {
 	}
 
 	fn set_locked(&mut self, name: &str, locked: bool) -> bool {
-		let key = name_key(name);
-		if self.cas.find(&key).is_none() {
-			return false;
-		}
-		self.cas.locked.retain(|k| *k != key);
+		let keys = if name.ends_with('.') {
+			self.members(name)
+		} else {
+			self.cas.find(name).map(|_| name_key(name)).into_iter().collect()
+		};
+		self.cas.locked.retain(|k| !keys.contains(k));
+		let found = !keys.is_empty();
 		if locked {
-			self.cas.locked.push(key);
+			self.cas.locked.extend(keys);
 		}
-		true
+		found
 	}
 
 	fn is_locked(&self, name: &str) -> bool {
@@ -2716,6 +2740,15 @@ impl Host for EngineHost<'_> {
 
 	fn type_of(&self, name: &str) -> &'static str {
 		commands::type_of_definition(self.cas.find(name))
+	}
+}
+
+impl EngineHost<'_> {
+	/// The keys of the variables of a group (`stat.`).
+	fn members(&self, group: &str) -> Vec<String> {
+		let group = name_key(group);
+		let keys = self.cas.vars.iter().map(|(k, _)| k);
+		keys.filter(|k| k.starts_with(&group)).cloned().collect()
 	}
 }
 
