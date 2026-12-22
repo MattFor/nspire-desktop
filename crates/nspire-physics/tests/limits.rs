@@ -289,3 +289,17 @@ fn a_step_with_a_hundred_bodies_is_fast() {
 	println!("{step:?} a step");
 	assert!(step.as_millis() < 20, "{step:?}");
 }
+
+#[test]
+fn a_query_that_starts_on_the_edge_of_a_cell_meets_the_shape() {
+	let budget = Budget::new(1 << 20);
+	let space = Space::new(&budget).unwrap();
+	let shape = Shape::new(&budget, None, ShapeKind::circle(v(1.0, 22.0), 5.0)).unwrap();
+	let hooks = Script::new();
+	space.add_shape(&shape, &hooks).unwrap();
+	// The original answers nothing from 100, and the circle from 100.5.
+	for top in [100.0, 100.5] {
+		let hit = space.segment_query_first((v(1.0, top), v(1.0, 0.0)), u32::MAX, 0, &hooks);
+		assert!((hit.unwrap().unwrap().t * top - (top - 27.0)).abs() < 1e-9);
+	}
+}

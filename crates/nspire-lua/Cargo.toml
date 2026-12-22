@@ -13,6 +13,7 @@ repository.workspace = true
 [dependencies]
 landlock = "0.4"
 mlua = { version = "0.11", default-features = false, features = ["lua51", "vendored"] }
+nspire-physics = { path = "../nspire-physics" }
 rlimit = "0.10"
 tempfile = "3"
 

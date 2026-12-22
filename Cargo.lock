@@ -967,6 +967,7 @@ version = "1.0.1"
 dependencies = [
  "landlock",
  "mlua",
+ "nspire-physics",
  "rlimit",
  "tempfile",
 ]

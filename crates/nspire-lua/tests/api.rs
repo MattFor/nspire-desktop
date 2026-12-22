@@ -209,7 +209,6 @@ fn a_wrong_argument_names_the_line() {
 			"must register a palette before menu items can be enabled",
 		),
 		("require('socket')", "module 'socket' not found:"),
-		("require('physics')", "module 'physics' not found:"),
 		("image.new('short')", "invalid image"),
 		("D2Editor.newRichText():resize(0, 1)", "value must be > 0"),
 		(

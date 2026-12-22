@@ -23,6 +23,11 @@ impl Budget {
 		self.shapes.replace(self.shapes.get().wrapping_add(1))
 	}
 
+	/// The bytes that are left.
+	pub fn left(&self) -> usize {
+		self.left.get()
+	}
+
 	pub(crate) fn take(&self, bytes: usize) -> bool {
 		let left = self.left.get().checked_sub(bytes);
 		if let Some(left) = left {

@@ -374,7 +374,7 @@ fn a_pile_of_forty_shapes_and_queries_in_it() {
 		s.say(&format!("segment {}", s.id(&hit.shape)), &[hit.t, hit.n.x, hit.n.y], "");
 		Ok(())
 	});
-	let ends = (v(0.0, 300.0), v(10.0, -50.0));
+	let ends = (v(0.0, 310.0), v(10.0, -50.0));
 	let Ok(first) = s.space.segment_query_first(ends, u32::MAX, 0, &s.hooks);
 	let hit = first.unwrap();
 	s.say(&format!("segment {}", s.id(&hit.shape)), &[hit.t, hit.n.x, hit.n.y], "");

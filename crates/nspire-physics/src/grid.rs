@@ -371,7 +371,8 @@ impl Grid {
 		let ((x_inc, h), (y_inc, v)) = (start(a.x, b.x), start(a.y, b.y));
 		let per = |d: f64| if d == 0.0 { f64::INFINITY } else { 1.0 / d };
 		let (dt_dx, dt_dy) = (per(dx), per(dy));
-		let first = |part: f64, dt: f64| if part == 0.0 { dt } else { part * dt };
+		// The original goes past the first cell of a way down or left that starts on the edge of a cell.
+		let first = |part: f64, dt: f64| if dt.is_finite() { part * dt } else { dt };
 		let (mut next_h, mut next_v) = (first(h, dt_dx), first(v, dt_dy));
 		let n = self.cells.borrow().len();
 		let mut t = 0.0;

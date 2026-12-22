@@ -10,7 +10,7 @@ use mlua::{
 	Table, Value, Variadic, VmState,
 };
 
-use crate::{protocol, scope, value};
+use crate::{physics, protocol, scope, value};
 
 /// Memory for the Lua state.
 pub const MEMORY: usize = 64 << 20;
@@ -176,7 +176,7 @@ fn flush(lua: &Lua, end: &str) -> std::io::Result<()> {
 }
 
 /// An error at the line of the script that runs.
-fn fail(lua: &Lua, message: &str) -> Error {
+pub(crate) fn fail(lua: &Lua, message: &str) -> Error {
 	let line = (0..64).find_map(|level| {
 		lua.inspect_stack(level, |d| {
 			(d.source().short_src.as_deref() == Some("script"))
@@ -206,6 +206,14 @@ fn message(e: &Error) -> (String, String) {
 	}
 }
 
+/// An error for a script that runs too long.
+pub(crate) fn in_time(lua: &Lua) -> mlua::Result<()> {
+	match lua.app_data_ref::<Deadline>() {
+		Some(d) if Instant::now() > d.0 => Err(fail(lua, "the script ran too long")),
+		_ => Ok(()),
+	}
+}
+
 /// Ends a script that runs too long; with `lines`, looks for breakpoints too, which costs time on every line.
 fn hook(lua: &Lua, lines: bool) -> mlua::Result<()> {
 	let mut when = HookTriggers::new().every_nth_instruction(10_000);
@@ -215,10 +223,7 @@ fn hook(lua: &Lua, lines: bool) -> mlua::Result<()> {
 			at_line(lua, d)?;
 			return Ok(VmState::Continue);
 		}
-		match lua.app_data_ref::<Deadline>() {
-			Some(d) if Instant::now() > d.0 => Err(fail(lua, "the script ran too long")),
-			_ => Ok(VmState::Continue),
-		}
+		in_time(lua).map(|()| VmState::Continue)
 	})
 }
 
@@ -500,6 +505,7 @@ pub fn state() -> mlua::Result<Lua> {
 				.collect::<String>())
 		})?,
 		lua.create_function(|lua, (s, name): (String, String)| load_text(lua, &s, Some(name)))?,
+		lua.create_function(|lua, ()| physics::module(lua))?,
 	))?;
 	// Only the prelude makes userdata: `__gc` runs without the instruction hook.
 	g.raw_set("newproxy", Value::Nil)?;

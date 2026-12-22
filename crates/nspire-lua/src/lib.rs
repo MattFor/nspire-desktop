@@ -10,6 +10,7 @@ compile_error!("nspire-lua confines the host with Linux facilities (Landlock, pr
 
 #[doc(hidden)]
 pub mod host;
+mod physics;
 pub mod protocol;
 mod sandbox;
 mod scope;

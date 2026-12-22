@@ -240,11 +240,14 @@ impl Space {
 		self.active.contains(shape) || self.statics.contains(shape)
 	}
 
-	/// Adds a shape; one on the static body or on none becomes a static shape.
+	/// Adds a shape, once; one on the static body or on none becomes a static shape.
 	pub fn add_shape<H: Hooks>(&self, shape: &Rc<Shape>, hooks: &H) -> Result<(), H::Error> {
 		let Some(body) = shape.body().filter(|b| !b.is_static()) else {
 			return self.add_static_shape(shape, hooks);
 		};
+		if self.has_shape(shape) {
+			return Ok(());
+		}
 		body.activate();
 		body.shapes.borrow_mut().push(Rc::downgrade(shape));
 		shape.update();
@@ -255,8 +258,11 @@ impl Space {
 		}
 	}
 
-	/// Adds a shape that does not move.
+	/// Adds a shape that does not move, once.
 	pub fn add_static_shape<H: Hooks>(&self, shape: &Rc<Shape>, hooks: &H) -> Result<(), H::Error> {
+		if self.has_shape(shape) {
+			return Ok(());
+		}
 		shape.body_or(&self.static_body);
 		self.wake_touching(shape, hooks)?;
 		if self.statics.insert(shape) {
@@ -266,8 +272,11 @@ impl Space {
 		}
 	}
 
-	/// Removes a shape, static or not.
+	/// Removes a shape, static or not, if it is in the space.
 	pub fn remove_shape<H: Hooks>(&self, shape: &Rc<Shape>, hooks: &H) -> Result<(), H::Error> {
+		if !self.has_shape(shape) {
+			return Ok(());
+		}
 		let body = shape.body().filter(|b| !b.is_static());
 		if let Some(body) = body {
 			body.activate();
@@ -313,18 +322,23 @@ impl Space {
 		}
 	}
 
-	/// Removes a body of this space.
+	/// Removes a body, if it is in the space.
 	pub fn remove_body(&self, body: &Rc<Body>) {
-		body.activate();
-		take_out(&self.bodies, body);
-		take_out(&self.roused, body);
-		body.space.take();
+		if body.space().is_some_and(|s| std::ptr::eq(&*s, self)) {
+			body.activate();
+			take_out(&self.bodies, body);
+			take_out(&self.roused, body);
+			body.space.take();
+		}
+	}
+
+	fn has_constraint(&self, constraint: &Rc<Constraint>) -> bool {
+		self.constraints.borrow().iter().any(|c| Rc::ptr_eq(c, constraint))
 	}
 
 	/// Adds a constraint, once.
 	pub fn add_constraint(&self, constraint: &Rc<Constraint>) {
-		let known = self.constraints.borrow().iter().any(|c| Rc::ptr_eq(c, constraint));
-		if !known {
+		if !self.has_constraint(constraint) {
 			let (a, b) = constraint.bodies_or(&self.static_body);
 			a.activate();
 			b.activate();
@@ -332,12 +346,14 @@ impl Space {
 		}
 	}
 
-	/// Removes a constraint.
+	/// Removes a constraint, if it is in the space.
 	pub fn remove_constraint(&self, constraint: &Rc<Constraint>) {
-		let (a, b) = constraint.bodies_or(&self.static_body);
-		a.activate();
-		b.activate();
-		take_out(&self.constraints, constraint);
+		if self.has_constraint(constraint) {
+			let (a, b) = constraint.bodies_or(&self.static_body);
+			a.activate();
+			b.activate();
+			take_out(&self.constraints, constraint);
+		}
 	}
 
 	/// Gives the static shapes cells of another size; `false` when the budget is used up.

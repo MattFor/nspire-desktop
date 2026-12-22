@@ -1,7 +1,7 @@
 -- TI's API in Lua over the host's own calls: `emit` tells the app something, `ask` waits for its answer, `op`
 -- records a drawing call. Argument errors use TI's words and name the script's line. The table at the end holds what
 -- the host calls.
-local emit, ask, op, to_text, from_text, clean, uchar, load_text = ...
+local emit, ask, op, to_text, from_text, clean, uchar, load_text, new_physics = ...
 local type, tostring, tonumber, error, pairs, ipairs, unpack, select, setmetatable, newproxy =
   type, tostring, tonumber, error, pairs, ipairs, unpack, select, setmetatable, newproxy
 local floor, ceil, abs, max, min, sin, cos, rad =
@@ -133,6 +133,10 @@ function modules.asi()
     READ_TIMEOUT_DEFAULT = 1000,
   })
   return asi
+end
+function modules.physics()
+  physics = new_physics()
+  return physics
 end
 -- From here on, a read of a global nobody set is an error.
 function modules.strict()
