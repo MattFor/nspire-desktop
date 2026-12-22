@@ -63,11 +63,17 @@ impl DataStatsView {
 	}
 
 	/// A press while a region is under way (true): the first sets an edge, the second shades.
-	pub(super) fn press_shade(&self, x: f64) -> bool {
+	pub(super) fn press_shade(&self, x: f64, y: f64) -> bool {
 		if self.state.borrow().shading.is_none() {
 			return false;
 		}
-		let Some(at) = self.value_at(x) else {
+		let endless = self
+			.state
+			.borrow()
+			.scene
+			.endless
+			.filter(|(_, [left, top, w, h])| (*left..=left + w).contains(&x) && (*top..=top + h).contains(&y));
+		let Some(at) = endless.map(|e| e.0).or_else(|| self.value_at(x)) else {
 			return true;
 		};
 		let done = {
@@ -152,6 +158,12 @@ impl DataStatsView {
 			self.step("Move Edge", vec![DataStatsEdit::Shade(d.target, edges)]);
 		}
 		true
+	}
+
+	/// For tests: the middle of the box that takes the region to the end of the numbers.
+	pub fn endless_box(&self) -> Option<(f64, f64)> {
+		let (_, [x, y, w, h]) = self.state.borrow().scene.endless?;
+		Some((x + w / 2.0, y + h / 2.0))
 	}
 
 	/// For tests: whether a curve to shade under is drawn.

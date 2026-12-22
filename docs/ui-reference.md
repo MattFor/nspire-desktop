@@ -2759,6 +2759,12 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   shows its place (`6.220`) and the area so far. The second click ends it: the region under the curve is grey and holds
   its area (`9.384`). It works on a plotted function, a fit and a normal curve. **[TI]** A tap on a region selects it,
   its edges can be dragged, and the menu has Remove Shaded Region.
+- While the pointer is near an end of the plot, a box `−∞` or `∞` stands there. A click in it takes the region to the
+  end of the numbers. An area without end has no label in the app; TI writes a number such as `-3.318E+28`.
+- A numeric list on the vertical axis alone gives an upright dot plot, its stacks growing to the right, or an upright
+  box plot. TI has a lying histogram for it too; the app greys Histogram there.
+- **Add Movable Line** on a dot plot, box plot, histogram or normal probability plot adds a vertical line in the middle
+  of the window, with its value beside it (`5.5`). Its variable `m1` is that number, and a drag moves it sideways.
 - **Plot Type** offers what the page's lists can make: a numeric list alone gives a dot plot, box plot, histogram or
   normal probability plot, two numeric lists a scatter plot or X-Y line plot, a list of names a chart. The other types
   are grey.
@@ -2775,7 +2781,9 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
 - The app has no Color, no Set Caption and no summary list in these menus yet. It opens them with the Menu key and
   Shift+F10 too.
 - **Settings...** opens `Data & Statistics Settings`: `Display Digits:` (`Auto`, `Float`, `Float 1`, and more) and
-  `Diagnostics`. The document keeps both (`ds_dispdig`, `ds_diagnostics`).
+  `Diagnostics`. The document keeps both (`ds_dispdig`, `ds_diagnostics`). The labels of fits, movable lines and
+  plotted values follow Display Digits at once; those of Graph Trace, bins and box plots do not. The `r²` or `R²` line
+  under a fit's equation shows only with Diagnostics on. A new document has it off.
 
 ### 12.19 Program Editor (TI-Basic)
 

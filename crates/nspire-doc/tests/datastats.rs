@@ -239,7 +239,7 @@ fn movable(doc: &mut Document, pane: PaneId, name: &str, m: f64, b: f64) {
 			m,
 			b,
 			locked: false,
-			squares: None,
+			..Movable::default()
 		}),
 	})
 	.expect("movable line");

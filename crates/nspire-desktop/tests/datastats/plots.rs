@@ -23,6 +23,8 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_cell_formulas", editor_datastats_cell_formulas),
 	("editor_datastats_settings", editor_datastats_settings),
 	("editor_datastats_context_menu", editor_datastats_context_menu),
+	("editor_datastats_vertical_line", editor_datastats_vertical_line),
+	("editor_datastats_vertical_list", editor_datastats_vertical_list),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -139,16 +141,18 @@ impl<'c> Page<'c> {
 		self.press("1", from, to)
 	}
 
+	/// A place of the drawing on the screen.
+	fn on_screen(&self, p: (f64, f64)) -> Result<[String; 2], String> {
+		let p = self
+			.view()?
+			.area
+			.compute_point(&self.c.w.win, &gtk::graphene::Point::new(p.0 as f32, p.1 as f32))
+			.ok_or("area position")?;
+		Ok([p.x().round().to_string(), p.y().round().to_string()])
+	}
+
 	fn press(&self, button: &str, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
-		let v = self.view()?;
-		let at = |p: (f64, f64)| -> Result<[String; 2], String> {
-			let p = v
-				.area
-				.compute_point(&self.c.w.win, &gtk::graphene::Point::new(p.0 as f32, p.1 as f32))
-				.ok_or("area position")?;
-			Ok([p.x().round().to_string(), p.y().round().to_string()])
-		};
-		let ([x0, y0], [x1, y1]) = (at(from)?, at(to)?);
+		let ([x0, y0], [x1, y1]) = (self.on_screen(from)?, self.on_screen(to)?);
 		self.c.h.xdotool(&["mousemove", &x0, &y0])?;
 		self.c.h.pump(150);
 		self.c.h.xdotool(&["mousedown", button])?;
@@ -593,6 +597,21 @@ pub fn editor_datastats_shade(c: &Ctx) -> Result<(), String> {
 	c.wait("gone", || shades().is_empty())?;
 	c.w.activate("undo");
 	c.wait("back", || shades().len() == 1)?;
+	// The box near the left end takes the edge to −∞.
+	p.menu("shade")?;
+	let [x, y] = p.on_screen((w * 0.15, h * 0.2))?;
+	c.h.xdotool(&["mousemove", &x, &y])?;
+	c.wait("the box", || p.view().is_ok_and(|v| v.endless_box().is_some()))?;
+	c.h.shot("datastats-shade-endless.png")?;
+	let end = p.view()?.endless_box().ok_or("box")?;
+	p.drag(end, end)?;
+	p.drag(at(0.6), at(0.6))?;
+	c.wait("shaded from the left end", || {
+		shades()
+			.first()
+			.is_some_and(|r| r.1[0] == f64::NEG_INFINITY && r.1[1].is_finite())
+	})?;
+	c.h.shot("datastats-shade-from-left.png")?;
 	p.close()
 }
 
@@ -621,7 +640,7 @@ pub fn editor_datastats_curves(c: &Ctx) -> Result<(), String> {
 /// Settings ▸ Settings... stores Display Digits and Diagnostics in the document, and Undo takes them back; the plot
 /// types that the page's lists cannot make are grey.
 pub fn editor_datastats_settings(c: &Ctx) -> Result<(), String> {
-	let lists = [("a1", "{1,2,3,10}"), ("b1", "{2,4,6,15}")];
+	let lists = [("a1", "{1,2,4,10}"), ("b1", "{2,4,6,15}")];
 	let p = Page::new(c, &lists, Some("a1"), None)?;
 	let has = |on: &[&str], off: &[&str]| {
 		let items = p.on();
@@ -630,14 +649,14 @@ pub fn editor_datastats_settings(c: &Ctx) -> Result<(), String> {
 	};
 	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
 	has(
-		&["Dot Plot", "Box Plot", "Histogram", "Normal Probability Plot"],
 		&[
-			"Scatter Plot",
-			"XY Line Plot",
-			"Bar Chart",
-			"Show Linear (mx+b)",
+			"Dot Plot",
+			"Box Plot",
+			"Histogram",
+			"Normal Probability Plot",
 			"Add Movable Line",
 		],
+		&["Scatter Plot", "XY Line Plot", "Bar Chart", "Show Linear (mx+b)"],
 	)?;
 	p.view()?.set_variable(false, Some("b1".into()));
 	c.wait("a scatter plot", || kind_of(&p) == Some(PlotKind::Scatter))?;
@@ -650,6 +669,10 @@ pub fn editor_datastats_settings(c: &Ctx) -> Result<(), String> {
 		["ds_dispdig", "ds_diagnostics"].map(|n| doc.setting(n))
 	};
 	let before = stored();
+	p.menu("regression-0")?;
+	let label = |want: &str| p.view().is_ok_and(|v| v.fit_label().as_deref() == Some(want));
+	c.wait("the fit's label", || label("y = 1.42051\u{b7}x+0.712821"))
+		.map_err(|e| format!("{e}: {:?}", p.view().map(|v| v.fit_label())))?;
 	p.menu("settings")?;
 	let (dlg, body) = c.h.dialog("Data & Statistics Settings", 10)?;
 	check(body.contains("Display Digits:") && body.contains("Diagnostics"), || {
@@ -663,8 +686,55 @@ pub fn editor_datastats_settings(c: &Ctx) -> Result<(), String> {
 	p.answer("Data & Statistics Settings", &[("ds_dispdig", "Float 3")])?;
 	let after = [Some("4".to_owned()), Some("1".to_owned())];
 	c.wait("stored", || stored() == after)?;
+	c.wait("three digits and r\u{b2}", || {
+		label("y = 1.42\u{b7}x+0.713\nr\u{b2} = 0.996")
+	})
+	.map_err(|e| format!("{e}: {:?}", p.view().map(|v| v.fit_label())))?;
+	c.h.shot("datastats-settings-label.png")?;
 	c.w.activate("undo");
 	c.wait("undone", || stored() == before)?;
+	c.wait("the label is back", || label("y = 1.42051\u{b7}x+0.712821"))?;
+	p.close()
+}
+
+/// Add Movable Line on a plot of one list stands at a value, which is the number `m1`; a drag moves it sideways.
+pub fn editor_datastats_vertical_line(c: &Ctx) -> Result<(), String> {
+	let p = Page::new(c, &[("a1", "{1,2,2,3,10}")], Some("a1"), None)?;
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	p.menu("movable-line")?;
+	let line = || p.page().ok()?.plots.first()?.movables.first().cloned();
+	let number = || {
+		p.t.doc
+			.borrow()
+			.problem(0)
+			.ok()?
+			.variable("m1")
+			.map(|v| (v.kind, v.value))
+	};
+	c.wait("a vertical line", || line().is_some_and(|l| l.vertical))?;
+	check(number() == Some((VarKind::Number, "5.5".into())), || {
+		format!("{:?}", number())
+	})?;
+	c.wait("its value", || {
+		p.view().is_ok_and(|v| v.anchored().iter().any(|a| a == "5.5"))
+	})?;
+	c.h.shot("datastats-vertical-line.png")?;
+	let from = p.view()?.line_point("m1", 0.8).ok_or("no line")?;
+	p.drag(from, (from.0 + 60.0, from.1 - 40.0))?;
+	c.wait("moved", || line().is_some_and(|l| l.m > 5.6))?;
+	let moved = line().ok_or("line")?;
+	check(number() == Some((VarKind::Number, moved.function())), || {
+		format!("{:?}", number())
+	})?;
+	for kind in ["box-plot", "histogram", "normal-probability"] {
+		p.menu(kind)?;
+		c.wait("another plot", || line().is_none())?;
+		p.menu("movable-line")?;
+		c.wait(kind, || line().is_some_and(|l| l.vertical))?;
+		let name = line().ok_or("line")?.name;
+		c.wait("drawn", || p.view().is_ok_and(|v| v.line_point(&name, 0.5).is_some()))?;
+		c.h.shot(&format!("datastats-vertical-line-{kind}.png"))?;
+	}
 	p.close()
 }
 
@@ -728,6 +798,41 @@ pub fn editor_datastats_context_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("the Menu key", || has(&plot, &["Histogram", axis[1]]))?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu closes", || p.context().is_none())?;
+	p.close()
+}
+
+/// A list on the vertical axis alone gives an upright dot plot or box plot; a list on the other axis joins it.
+pub fn editor_datastats_vertical_list(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,2,3,10}"), ("b1", "{2,4,6,8,15}")];
+	let p = Page::new(c, &lists, None, Some("a1"))?;
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	c.wait("five dots", || p.view().is_ok_and(|v| v.dots().len() == 5))?;
+	let dots = p.view()?.dots();
+	check(
+		dots[1].1 == dots[2].1 && dots[1].0 < dots[2].0 && dots[0].1 > dots[4].1,
+		|| format!("{dots:?}"),
+	)?;
+	c.h.shot("datastats-vertical-dots.png")?;
+	p.menu("graph-trace")?;
+	c.wait("the lowest value", || {
+		p.view().is_ok_and(|v| v.trace_label().as_deref() == Some("1"))
+	})?;
+	c.h.xdotool(&["key", "Escape"])?;
+	let on = p.on();
+	check(
+		on.iter().any(|l| l == "Box Plot") && !on.iter().any(|l| l == "Histogram" || l == "Add Movable Line"),
+		|| format!("{on:?}"),
+	)?;
+	p.menu("box-plot")?;
+	c.wait("a box plot", || kind_of(&p) == Some(PlotKind::Box))?;
+	c.h.shot("datastats-vertical-box.png")?;
+	p.view()?.set_variable(true, Some("b1".into()));
+	c.wait("a scatter plot", || kind_of(&p) == Some(PlotKind::Scatter))?;
+	p.menu("remove-x")?;
+	c.wait("the list on y stays", || {
+		p.page()
+			.is_ok_and(|d| d.x.is_none() && d.y.as_deref() == Some("a1") && d.kind() == Some(PlotKind::Dot))
+	})?;
 	p.close()
 }
 

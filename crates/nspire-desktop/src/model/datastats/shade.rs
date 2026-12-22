@@ -44,6 +44,27 @@ pub fn shade_target(
 		.or_else(|| normal.then_some(ShadeTarget::NormalPdf))
 }
 
+/// The area under `f` between two edges, one or both infinite: midpoints over `x = c + w*t/(1-t²)`, -1 < t < 1, with
+/// the window's middle `c` and width `w`. `None` for an area without end.
+fn endless_area(f: &dyn Fn(f64) -> f64, [a, b]: [f64; 2], [c, w]: [f64; 2]) -> Option<f64> {
+	let t = |x: f64| match (x - c) / w {
+		u if u.is_infinite() => u.signum(),
+		u => 2.0 * u / (1.0 + (1.0 + 4.0 * u * u).sqrt()),
+	};
+	let (from, to) = (t(a), t(b));
+	let sum = |steps: usize| {
+		let h = (to - from) / steps as f64;
+		let part = |i: usize| {
+			let t = from + h * (i as f64 + 0.5);
+			let q = 1.0 - t * t;
+			f(c + w * t / q) * w * (1.0 + t * t) / (q * q)
+		};
+		(0..steps).map(part).sum::<f64>() * h
+	};
+	let (rough, fine) = (sum(2000), sum(4000));
+	((rough - fine).abs() <= 1e-3 * fine.abs().max(1e-9)).then_some(fine)
+}
+
 /// The area under `f` from `a` to `b` by Simpson's rule; `None` where the curve has a gap.
 fn area(f: &dyn Fn(f64) -> f64, [a, b]: [f64; 2]) -> Option<f64> {
 	const STEPS: usize = 2000;
@@ -167,7 +188,12 @@ pub fn shade(
 		};
 		s.lines.push((first.0, first.1, first.0, ground));
 		s.lines.push((last.0, last.1, last.0, ground));
-		if let Some(v) = area(&*f, edges) {
+		let area = if edges.iter().all(|e| e.is_finite()) {
+			area(&*f, edges)
+		} else {
+			endless_area(&*f, edges, [f64::midpoint(lo, hi), hi - lo])
+		};
+		if let Some(v) = area {
 			// TI starts the area on the curve, over the region's middle.
 			let mid = points[points.len() / 2];
 			s.anchored.push((format!("{v:.3}"), mid.0, mid.1, 0.0, 0.0));
@@ -180,10 +206,22 @@ pub fn shade(
 	}
 	if let Some(at) = drawn.and_then(|d| d.at).filter(|v| (lo..=hi).contains(v)) {
 		s.dotted = Some((px(at), bottom));
-		if drawn.is_some_and(|d| d.first.is_some()) {
-			s.anchored
-				.push((format!("{at:.3}"), px(at) + 3.0 * unit, 15.0 * unit, 0.0, 0.5));
-		}
+		s.anchored
+			.push((format!("{at:.3}"), px(at) + 3.0 * unit, 15.0 * unit, 0.0, 0.5));
+	}
+	// TI shows the box of an end while the pointer is near that end; its reach is not read, a quarter here.
+	let place = drawn.and_then(|d| d.at).map(|at| (at - lo) / (hi - lo));
+	let end = match place {
+		Some(p) if p < 0.25 => Some((f64::NEG_INFINITY, "\u{2212}\u{221e}", left + 5.0 * unit)),
+		Some(p) if p > 0.75 => Some((f64::INFINITY, "\u{221e}", right - 26.0 * unit)),
+		_ => None,
+	};
+	if let Some((edge, text, x)) = end.filter(|e| drawn.is_some_and(|d| d.first != Some(e.0))) {
+		let rect = [x, bottom / 2.0 - 11.0 * unit, 21.0 * unit, 22.0 * unit];
+		s.squares.push((rect[0], rect[1], rect[2], rect[3]));
+		s.anchored
+			.push((text.into(), x + rect[2] / 2.0, bottom / 2.0, 0.5, 0.5));
+		s.endless = Some((edge, rect));
 	}
 }
 
@@ -209,6 +247,20 @@ mod tests {
 		assert!(inside(&region, 5.0, 5.0));
 		assert!(!inside(&region, 2.0, 2.0));
 		assert!(!inside(&region, 11.0, 5.0));
+	}
+
+	/// TI's 8.313 under `9*normPdf(x,3.66667,2.64575)` from −∞ to a click near 7.43; an area without end has no value.
+	#[test]
+	fn areas_reach_the_ends_of_the_numbers() {
+		let bell = |x: f64| super::super::histogram::bell([3.0, 2.0, 1.0], x);
+		let window = [3.0, 12.0];
+		let whole = [f64::NEG_INFINITY, f64::INFINITY];
+		let v = endless_area(&bell, whole, window).expect("area");
+		assert_eq!(format!("{v:.3}"), "1.000");
+		let half = endless_area(&bell, [3.0, f64::INFINITY], window).expect("area");
+		assert_eq!(format!("{half:.3}"), "0.500");
+		assert_eq!(endless_area(&|x| x + 1.0, whole, window), None);
+		assert_eq!(endless_area(&|x| 1.0 / x, [1.0, f64::INFINITY], window), None);
 	}
 
 	/// Run 9: `x+1` from 6.22 to 7.42 has the area 9.384.

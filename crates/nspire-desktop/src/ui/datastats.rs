@@ -9,7 +9,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{
 	self, App, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, ListsEdit, Movable, NewApp, PlotKind,
-	PlotSpec, Regression, ResidualTarget, Sort, StatCurve,
+	PlotSpec, Regression, ResidualTarget, Sort, StatCurve, stats_settings,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
@@ -149,7 +149,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 	// Categories on x and numbers on y.
 	let upright = page
 		.as_ref()
-		.is_some_and(|p| p.y.is_some() && matches!(p.nominal, [true, false]));
+		.is_some_and(|p| p.y.is_some() && (p.x.is_none() || p.nominal[0]) && !p.nominal[1]);
 	let split = page.as_ref().is_some_and(|p| p.split.is_some());
 	let has = page.as_ref().map_or([false; 2], |p| [p.x.is_some(), p.y.is_some()]);
 	let first = page.as_ref().and_then(|p| p.plots.first());
@@ -280,7 +280,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 			Some(l) if l.locked => ("Unlock Movable Line Intercept".to_owned(), true),
 			l => ("Lock Intercept at Zero".to_owned(), l.is_some()),
 		}),
-		"movable-line" => Some((label.to_owned(), kind.is_some_and(PlotKind::two_lists))),
+		"movable-line" => Some((label.to_owned(), numeric)),
 		c => match plot_type(c) {
 			Some(kind) => view.map(|v| (label.to_owned(), v.spec_of(kind).is_some())),
 			None => c
@@ -515,9 +515,14 @@ fn computed(cell: &apps::Cell) -> bool {
 
 /// The edits that put `line` on the page and its function in the problem.
 fn line_edits(pane: PaneId, line: Movable) -> Vec<Edit> {
-	let function = Variable {
-		params: Some("x".into()),
-		..Variable::new(&line.name, VarKind::Function, &line.function())
+	let (params, kind) = if line.vertical {
+		(None, VarKind::Number)
+	} else {
+		(Some("x".into()), VarKind::Function)
+	};
+	let variable = Variable {
+		params,
+		..Variable::new(&line.name, kind, &line.function())
 	};
 	vec![
 		Edit::DataStats {
@@ -526,7 +531,7 @@ fn line_edits(pane: PaneId, line: Movable) -> Vec<Edit> {
 		},
 		Edit::SetVariable {
 			problem: pane.problem,
-			variable: function,
+			variable,
 		},
 	]
 }
@@ -807,7 +812,12 @@ impl DataStatsView {
 		let (page, columns, curve) = {
 			let doc = tab.doc.borrow();
 			let page = match doc.pane(self.pane).and_then(|p| p.app()) {
-				Ok(App::DataStats(d)) => Some(d),
+				Ok(App::DataStats(mut d)) => {
+					let digits = stats_settings(&doc).digits;
+					let lines = d.plots.iter_mut().flat_map(|p| &mut p.movables);
+					lines.for_each(|l| l.digits = digits);
+					Some(d)
+				}
 				_ => None,
 			};
 			let vars = doc
@@ -865,7 +875,7 @@ impl DataStatsView {
 		};
 		// Plotted values and functions follow the problem's variables too.
 		if !plotted.is_empty() {
-			let settings = tab.doc.borrow().display_settings();
+			let settings = stats_settings(&tab.doc.borrow());
 			let weak = Rc::downgrade(&self.0);
 			let cas = tab.cas(self.pane.problem);
 			glib::spawn_future_local(async move {
@@ -885,14 +895,21 @@ impl DataStatsView {
 		self.relayout();
 		// The fits follow the lists: the engine computes them again, then the page draws them.
 		if let Some((fits, x, y)) = fits {
-			let settings = tab.doc.borrow().display_settings();
+			let (settings, diagnostics) = {
+				let doc = tab.doc.borrow();
+				let diagnostics = doc.setting("ds_diagnostics").is_some_and(|v| v.trim() == "1");
+				(stats_settings(&doc), diagnostics)
+			};
 			let weak = Rc::downgrade(&self.0);
 			let cas = tab.cas(self.pane.problem);
 			glib::spawn_future_local(async move {
-				let out = cas
+				let mut out = cas
 					.call(move |c| model::redraw_fits(c, &fits, &x, &y, &settings))
 					.await
 					.unwrap_or_default();
+				if !diagnostics {
+					out.iter_mut().for_each(|f| f.r2 = None);
+				}
 				if let Some(v) = weak.upgrade().map(DataStatsView) {
 					let current = {
 						let mut s = v.state.borrow_mut();
@@ -933,6 +950,14 @@ impl DataStatsView {
 						.map(|[a, b]| (a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs()));
 					let mut scene = model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height);
 					model::overlay(&mut scene, &s.overlays, s.selected.as_ref(), width, height);
+					// A plot of two lists draws its lines with its fits.
+					if let Some(p) = page
+						&& p.kind().is_some_and(|k| !k.two_lists())
+						&& let Some(plot) = p.plots.first()
+					{
+						let unit = (width / model::PAGE.0).min(height / model::PAGE.1).max(0.1);
+						model::vertical_lines(&mut scene, &plot.movables, s.selected.as_ref(), width, unit);
+					}
 					if let Some(p) = page
 						&& let Some(target) = p.plots.first().and_then(|q| q.residual.as_ref())
 					{
@@ -1472,59 +1497,44 @@ impl DataStatsView {
 		self.plot(spec);
 	}
 
-	/// Analyze ▸ Add Movable Line on a scatter plot, as one undo step. The movable line is also stored as the
-	/// function `m1` (the first free `mN`), as TI does.
+	/// Analyze ▸ Add Movable Line, as one undo step. The line is also stored as the function `m1` (the first free
+	/// `mN`), as TI does; on a plot of one list it stands at a value, and `m1` is that number.
 	fn add_movable_line(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let edits = {
-			let s = self.state.borrow();
-			let Some(page) = s.page.as_ref().filter(|p| p.kind().is_some_and(PlotKind::two_lists)) else {
-				return;
-			};
-			let (Some(x), Some(y)) = (page.x.as_deref(), page.y.as_deref()) else {
-				return;
-			};
-			let pane = self.pane;
-			{
-				let Some(spec) = model::spec(&s.columns, Some(x), Some(y), PlotKind::Scatter) else {
-					return;
-				};
-				let (Some(xr), Some(yr)) = (spec.x_range, spec.y_range) else {
-					return;
-				};
-				let [m, b] = model::movable_line(xr, yr);
-				let taken = tab
-					.doc
-					.borrow()
-					.problem(pane.problem)
-					.map(|p| p.variables())
-					.unwrap_or_default();
-				// Each Add makes another line under the first free name (run 5: m3, then m4).
-				let Some(name) = (1..1000)
-					.map(|i| format!("m{i}"))
-					.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
-				else {
-					return;
-				};
-				let line = Movable {
-					name,
-					m,
-					b,
-					locked: false,
-					squares: None,
-				};
-				line_edits(pane, line)
-			}
+		let [Some(xr), yr] = self.window() else {
+			return;
 		};
-		let name = match edits.first() {
-			Some(Edit::DataStats {
-				edit: DataStatsEdit::MovableLine(l),
-				..
-			}) => l.name.clone(),
-			_ => return,
+		let kind = self.state.borrow().page.as_ref().and_then(|p| p.kind());
+		let vertical = !kind.is_some_and(PlotKind::two_lists);
+		let [m, b] = match yr {
+			_ if vertical => [f64::midpoint(xr[0], xr[1]), 0.0],
+			Some(yr) => model::movable_line(xr, yr),
+			None => return,
 		};
+		let taken = tab
+			.doc
+			.borrow()
+			.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default();
+		// Each Add makes another line under the first free name (run 5: m3, then m4).
+		let Some(name) = (1..1000)
+			.map(|i| format!("m{i}"))
+			.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
+		else {
+			return;
+		};
+		let line = Movable {
+			name: name.clone(),
+			m,
+			b,
+			vertical,
+			digits: stats_settings(&tab.doc.borrow()).digits,
+			..Movable::default()
+		};
+		let edits = line_edits(self.pane, line);
 		if tab.transaction("Add Movable Line", edits, Some(self.pane), false) {
 			self.select(Some(model::Selected::Line(name)));
 			self.reload();
@@ -1550,6 +1560,7 @@ impl DataStatsView {
 			Some(model::Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n)),
 			_ => lines.last(),
 		}
+		.filter(|l| !l.vertical)
 		.cloned()
 	}
 
@@ -1788,7 +1799,7 @@ impl DataStatsView {
 			self.state.borrow_mut().rubber = Some([(x, y); 2]);
 			return true;
 		}
-		if self.press_shade(x) || self.press_text(x, y) {
+		if self.press_shade(x, y) || self.press_text(x, y) {
 			return true;
 		}
 		self.area.grab_focus();
@@ -2193,7 +2204,7 @@ impl DataStatsView {
 			return;
 		}
 		let pane = self.pane;
-		let settings = tab.doc.borrow().display_settings();
+		let settings = stats_settings(&tab.doc.borrow());
 		let cas = tab.cas(pane.problem);
 		let weak = tab.downgrade();
 		let view = Rc::downgrade(&self.0);
@@ -2295,7 +2306,7 @@ impl DataStatsView {
 		if tab.is_read_only() {
 			return;
 		}
-		let settings = tab.doc.borrow().display_settings();
+		let settings = stats_settings(&tab.doc.borrow());
 		let cas = tab.cas(pane.problem);
 		let weak = tab.downgrade();
 		let view = Rc::downgrade(&self.0);
@@ -2361,7 +2372,6 @@ impl DataStatsView {
 	fn spec_of(&self, kind: PlotKind) -> Option<PlotSpec> {
 		let s = self.state.borrow();
 		let page = s.page.as_ref()?;
-		page.x.as_ref()?;
 		model::spec(&s.columns, page.x.as_deref(), page.y.as_deref(), kind).filter(|p| p.kind == kind)
 	}
 

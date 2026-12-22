@@ -8,6 +8,8 @@ mod texts;
 pub use shade::ShadeTarget;
 pub use texts::{UserText, new_text_id};
 
+use nspire_math::format::{DisplayDigits, DisplaySettings};
+
 use super::check_text;
 use super::readonly::all_named;
 use crate::xml::{self, Element, Node, Ns};
@@ -228,7 +230,7 @@ impl StatCurve {
 pub struct Movable {
 	/// The function's name.
 	pub name: String,
-	/// Slope.
+	/// Slope; the value a vertical line stands at.
 	pub m: f64,
 	/// Intercept (0 while locked).
 	pub b: f64,
@@ -236,12 +238,43 @@ pub struct Movable {
 	pub locked: bool,
 	/// Analyze ▸ Residuals ▸ Show Residual Squares (`DrawSquares` 1): the sum of squares its label shows.
 	pub squares: Option<f64>,
+	/// The line of a plot of one list (`UnivarX`): it stands at a value, and its variable is that number.
+	pub vertical: bool,
+	/// Display Digits of its label ([`stats_settings`]); a page alone reads as Float 6.
+	pub digits: DisplayDigits,
+}
+
+impl Default for Movable {
+	fn default() -> Self {
+		Self {
+			name: String::new(),
+			m: 0.0,
+			b: 0.0,
+			locked: false,
+			squares: None,
+			vertical: false,
+			digits: DisplayDigits::FloatN(6),
+		}
+	}
+}
+
+/// The settings the labels of fits, lines and values follow: the document's, with Display Digits of Data &
+/// Statistics Settings unless that is Auto.
+pub fn stats_settings(doc: &crate::Document) -> DisplaySettings {
+	let mut s = doc.display_settings();
+	let set = doc.setting("ds_dispdig").and_then(|v| v.trim().parse().ok());
+	if let Some(n) = set.filter(|n| *n != 0) {
+		let _ = s.set_mode(1, n);
+	}
+	s
 }
 
 impl Movable {
 	/// The function's body as TI stores it (`1.8055555556*x-1.4305555556`, `1.8055555556*x` while locked).
 	pub fn function(&self) -> String {
-		if self.locked {
+		if self.vertical {
+			significant(self.m, 11)
+		} else if self.locked {
 			format!("{}*x", significant(self.m, 11))
 		} else {
 			line_text(self.m, self.b, 11, "")
@@ -250,12 +283,16 @@ impl Movable {
 
 	/// The label TI draws (`m1(x):=1.80556*x-1.43056`).
 	pub fn label(&self) -> String {
-		let body = if self.locked {
-			format!("{}*x", significant(self.m, 6))
-		} else {
-			line_text(self.m, self.b, 6, "")
+		let n = |v| super::graphs::coordinate_text(v, self.digits);
+		if self.vertical {
+			return n(self.m);
+		}
+		let b = match self.b {
+			_ if self.locked => String::new(),
+			b if b < 0.0 => format!("-{}", n(-b)),
+			b => format!("+{}", n(b)),
 		};
-		format!("{}(x):={body}", self.name)
+		format!("{}(x):={}*x{b}", self.name, n(self.m))
 	}
 }
 
@@ -772,7 +809,7 @@ fn is_normal_pdf(e: &Element, ns: &Ns) -> bool {
 /// The movable lines of a `DG_PLOT`, in page order.
 fn movable_lines<'a>(p: &'a Element, ns: &'a Ns) -> impl Iterator<Item = &'a Element> {
 	ns.children(p, "PlotLine")
-		.filter(|l| l.attr("type").as_deref() == Some("Movable"))
+		.filter(|l| matches!(l.attr("type").as_deref(), Some("Movable" | "UnivarX")))
 }
 
 /// Whose residuals a scatter plot's `ResidualTarget` names: `movableIndex` is a line's place, else `functionType` with
@@ -1117,6 +1154,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 									.filter(|v| v.is_finite())
 									.unwrap_or(0.0)
 							}),
+							vertical: l.attr("type").as_deref() == Some("UnivarX"),
+							..Movable::default()
 						})
 					})
 					.take(MAX_MOVABLES)
@@ -1394,13 +1433,15 @@ pub fn line_text(m: f64, b: f64, digits: usize, gap: &str) -> String {
 /// `m*x + b`, `m*x -b`, or `m*x` while locked.
 fn line_equation(line: &Movable) -> String {
 	let n = |v: f64| significant(v, 11).replace('\u{2212}', "-");
-	let (m, b) = (line.m, line.b);
-	if line.locked {
-		format!("{}*x", n(m))
+	let (name, m, b) = (&line.name, line.m, line.b);
+	if line.vertical {
+		format!("{name} := {}", n(m))
+	} else if line.locked {
+		format!("{name}(x) := {}*x", n(m))
 	} else if b < 0.0 {
-		format!("{}*x {}", n(m), n(b))
+		format!("{name}(x) := {}*x {}", n(m), n(b))
 	} else {
-		format!("{}*x + {}", n(m), n(b))
+		format!("{name}(x) := {}*x + {}", n(m), n(b))
 	}
 }
 
@@ -1410,7 +1451,9 @@ fn movable_line(ns: &Ns, line: &Movable) -> Element {
 	let mut lines = vec![("TextLine1", line.label())];
 	lines.extend(line.squares.map(|s| ("TextLine2", squares_text(s))));
 	// Run 6: the second line grows the box 20 up and 7 down.
-	let place = if line.squares.is_some() {
+	let place = if line.vertical {
+		["181", "85", "203", "106"]
+	} else if line.squares.is_some() {
 		["138", "85", "318", "133"]
 	} else {
 		["138", "105", "318", "126"]
@@ -1418,9 +1461,9 @@ fn movable_line(ns: &Ns, line: &Movable) -> Element {
 	let text = text_display(ns, place, &lines);
 	let name = &line.name;
 	Element::new(&ns.name("PlotLine"))
-		.attr_with("type", "Movable")
+		.attr_with("type", if line.vertical { "UnivarX" } else { "Movable" })
 		.child_with(t("SymName", name))
-		.child_with(t("LineEquation", &format!("{name}(x) := {}", line_equation(line))))
+		.child_with(t("LineEquation", &line_equation(line)))
 		.child_with(t("Slope", &dg_number(line.m)))
 		.child_with(t("Intercept", &dg_number(line.b)))
 		.child_with(t("ColorLine", "65536"))
@@ -1521,10 +1564,12 @@ fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error
 		}
 		DataStatsEdit::HideRegression(fit) => plot.children.retain(|c| !is_fit(c, fit)),
 		DataStatsEdit::MovableLine(line)
-			if two && numbers_ok(&[line.m, line.b]) && crate::sym::valid_name(&line.name) =>
+			if (if line.vertical { numeric_x } else { two })
+				&& numbers_ok(&[line.m, line.b])
+				&& crate::sym::valid_name(&line.name) =>
 		{
 			let line = Movable {
-				b: if line.locked { 0.0 } else { line.b },
+				b: if line.locked || line.vertical { 0.0 } else { line.b },
 				..line
 			};
 			put(plot, ns, "ShowMoveableLine", "1", &["ShowLeastSquareLine"]);
@@ -1532,7 +1577,7 @@ fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error
 			match at.and_then(|i| plot.children[i].as_element_mut()) {
 				// A line already there keeps the rest (DrawSquares, its colour, its label's place).
 				Some(e) => {
-					let equation = format!("{}(x) := {}", line.name, line_equation(&line));
+					let equation = line_equation(&line);
 					let lock = if line.locked { "1" } else { "0" };
 					put(e, ns, "LineEquation", &equation, &["SymName"]);
 					// An unchanged number keeps TI's digits (its last one can differ from ours).
@@ -1611,10 +1656,8 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 	let numeric = |v: &Option<AxisVar>| v.as_ref().is_some_and(|v| v.categories.is_empty());
 	let ok = match spec.kind {
 		PlotKind::Case => spec.x.is_none() && spec.y.is_none(),
-		// Categories on one axis split the numbers of the other.
-		PlotKind::Dot | PlotKind::Box => {
-			(numeric(&spec.x) && !numeric(&spec.y)) || (spec.x.is_some() && !numeric(&spec.x) && numeric(&spec.y))
-		}
+		// Numbers on one axis; categories on the other split them.
+		PlotKind::Dot | PlotKind::Box => numeric(&spec.x) != numeric(&spec.y),
 		PlotKind::Histogram => numeric(&spec.x) && spec.y.is_none() && spec.bins.is_some(),
 		PlotKind::NormalProbability => numeric(&spec.x) && spec.y.is_none() && spec.normal.is_some(),
 		PlotKind::Scatter | PlotKind::XyLine => numeric(&spec.x) && numeric(&spec.y),
@@ -2019,7 +2062,8 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	remove(graph, ns, "YAttr");
 	remove(graph, ns, "AddAttr");
 	let categorical = spec.x.as_ref().is_some_and(|x| !x.categories.is_empty());
-	let upright = categorical && spec.y.is_some();
+	let upright = (categorical || spec.x.is_none()) && spec.y.is_some();
+	let alone = upright && !categorical;
 	if let Some(x) = &spec.x {
 		let role = if upright {
 			("6", "SplitNominal")
@@ -2049,7 +2093,12 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		(Some(_), true) => "171",
 		(Some(_), false) => "170",
 	};
-	let band = if upright { 48 } else { kind.band(spec.y.is_some()) }.to_string();
+	let band = match (upright, alone) {
+		(_, true) => 40,
+		(true, _) => 48,
+		_ => kind.band(spec.y.is_some()),
+	};
+	let band = band.to_string();
 	let x_range = spec.x_range.unwrap_or([0.0, 1.0]);
 	let y_range = spec.y_range.unwrap_or([0.0, 1.0]);
 	// The plot's world fields cache the axis ranges shown before (TI's own values carried over).
@@ -2073,10 +2122,10 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	put(plot, ns, "bottom", plot_bottom, &["top"]);
 	put(plot, ns, "left", &band, &["bottom"]);
 	// TI sorts the rows of a split box plot (it writes 1 on saving one).
-	let sorted = kind == PlotKind::Box && spec.y.is_some();
+	let sorted = kind == PlotKind::Box && spec.y.is_some() && !alone;
 	put(plot, ns, "sortOrder", if sorted { "1" } else { "0" }, &["right"]);
 	// A scatter plot leaves them (TI keeps the new page's 0 to 1).
-	if let (false, [h, v]) = (kind.two_lists(), shown.as_slice()) {
+	if let (false, [h, v]) = (kind.two_lists() || alone, shown.as_slice()) {
 		if matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some() {
 			put(plot, ns, "MinWorldX", &h[0], &["sortOrder"]);
 			put(plot, ns, "MaxWorldX", &h[1], &["MinWorldX"]);
@@ -2172,7 +2221,9 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		&["FrequencyAxis"],
 	);
 	put(h, ns, "ScaleMode3", if numeric_x { "5" } else { "3" }, &["ScaleMode2"]);
-	put(h, ns, "FrequencyAxis", if upright { "1" } else { "0" }, &["LockedZero"]);
+	let flag = |on: bool| if on { "1" } else { "0" };
+	put(h, ns, "LockedZero", flag(alone && kind == PlotKind::Box), &["WorldMax"]);
+	put(h, ns, "FrequencyAxis", flag(upright && !alone), &["LockedZero"]);
 	remove(h, ns, "AxisCell");
 	match &spec.x {
 		Some(x) => put(h, ns, "Label", &x.name, &["LabelMode"]),
@@ -2307,6 +2358,29 @@ mod tests {
 			let mut w = widget(ti(from));
 			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
 			assert_eq!(dg_widget(&w), dg_widget(&widget(ti(to))), "{from} to {to}");
+		}
+		// Only a list on y: upright, and between dot plot and box plot.
+		let alone = [
+			include_str!("../../tests/datastats/ti-106.xml"),
+			include_str!("../../tests/datastats/ti-107.xml"),
+		];
+		for (from, to, kind) in [(1, 0, PlotKind::Dot), (0, 1, PlotKind::Box)] {
+			let mut w = widget(alone[from]);
+			let page = read(&w, &ns);
+			assert_eq!((page.x, page.y.as_deref()), (None, Some("a1")));
+			let spec = PlotSpec {
+				x: None,
+				y: num("a1"),
+				kind,
+				x_range: None,
+				y_range: Some([0.099_999_999_999_999_97, 10.9]),
+				bins: None,
+				normal: None,
+			};
+			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
+			// No f64 prints TI's last digit here.
+			let theirs = dg_widget(&widget(alone[to])).replace("9999997E-00002", "9999996E-00002");
+			assert_eq!(dg_widget(&w), theirs);
 		}
 		// Run 3: a scatter plot of a1 and b1 and the same plot as an X-Y line plot.
 		let scatter = PlotSpec {
@@ -2861,11 +2935,26 @@ mod tests {
 			m,
 			b,
 			locked,
-			squares: None,
+			..Movable::default()
 		};
 		apply(&mut w, &ns, DataStatsEdit::MovableLine(line("m1", m, b, false))).expect("movable line");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(ti(33))));
 		assert_eq!(read(&w, &ns).plots[0].movables, [line("m1", m, b, false)]);
+		// A plot of one list: the line stands at a value, `UnivarX`.
+		let mut one = widget(include_str!("../../tests/datastats/ti-12.xml"));
+		let at = Movable {
+			name: "m2".into(),
+			m: 5.5,
+			vertical: true,
+			..Movable::default()
+		};
+		assert!(apply(&mut one, &ns, DataStatsEdit::MovableLine(line("m1", m, b, false))).is_err());
+		apply(&mut one, &ns, DataStatsEdit::MovableLine(at.clone())).expect("vertical line");
+		assert_eq!(read(&one, &ns).plots[0].movables, [at]);
+		assert!(dg_widget(&one).contains(
+			"<dg:PlotLine type=\"UnivarX\"><dg:SymName>m2</dg:SymName><dg:LineEquation>m2 := 5.5</dg:LineEquation>\
+			 <dg:Slope>5.500000000000000E+00000</dg:Slope><dg:Intercept>0.00000</dg:Intercept>"
+		));
 		// Run 5: another line goes after the first; Lock Intercept at Zero writes string 196's form.
 		let mut two = w.clone();
 		apply(&mut two, &ns, DataStatsEdit::MovableLine(line("m3", m, b, true))).expect("second line");

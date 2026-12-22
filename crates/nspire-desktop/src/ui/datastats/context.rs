@@ -94,15 +94,7 @@ impl DataStatsView {
 		if menu.n_items() == 0 {
 			return;
 		}
-		let pop = gtk::PopoverMenu::from_model(Some(&menu));
-		pop.set_parent(&self.marks);
-		pop.set_has_arrow(false);
-		pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-		pop.connect_closed(|p| {
-			let p = p.clone();
-			glib::idle_add_local_once(move || p.unparent());
-		});
-		pop.popup();
+		super::super::popup_menu(self.marks.upcast_ref(), &menu, x, y);
 	}
 }
 

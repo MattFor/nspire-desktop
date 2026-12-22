@@ -29,12 +29,20 @@ fn target_of(e: &Element, ns: &Ns) -> Option<ShadeTarget> {
 	Some(ShadeTarget::Function(name))
 }
 
+/// TI's texts for a region without an end.
+const ENDLESS: [(&str, f64); 2] = [("NEGINF", f64::NEG_INFINITY), ("POSINF", f64::INFINITY)];
+
 /// The regions of a plot with their edges.
 pub(super) fn read(plot: &Element, ns: &Ns) -> Vec<(ShadeTarget, [f64; 2])> {
 	ns.children(plot, "PlotElement")
 		.filter_map(|e| {
 			let region = ns.child(e, "ShadedRegion")?;
-			let edge = |local: &str| ns.text(region, local)?.trim().parse::<f64>().ok();
+			let edge = |local: &str| {
+				let text = ns.text(region, local)?;
+				let endless = ENDLESS.iter().find(|(t, _)| *t == text.trim());
+				let v = endless.map_or_else(|| text.trim().parse().ok(), |e| Some(e.1))?;
+				Some(v).filter(|v: &f64| !v.is_nan())
+			};
 			let (a, b) = (edge("RegionEdge1")?, edge("RegionEdge2")?);
 			Some((target_of(e, ns)?, [a.min(b), a.max(b)]))
 		})
@@ -45,15 +53,19 @@ pub(super) fn read(plot: &Element, ns: &Ns) -> Vec<(ShadeTarget, [f64; 2])> {
 pub(super) fn region(ns: &Ns, [a, b]: [f64; 2], bounds: Option<&[String; 2]>) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
 	let (lower, upper) = bounds.map_or(("", ""), |[l, u]| (l, u));
+	let edge = |v: f64| match ENDLESS.iter().find(|e| e.1 == v) {
+		Some((text, _)) if bounds.is_none() => (*text).to_owned(),
+		_ => dg_number(v),
+	};
 	let flag = Element::new(&ns.name("DisableAreaCalculation"))
 		.attr_with("value", "0")
 		.attr_with("name", "false")
 		.closed();
 	Element::new(&ns.name("ShadedRegion"))
-		.child_with(t("RegionEdge1", &dg_number(a)))
+		.child_with(t("RegionEdge1", &edge(a)))
 		.child_with(t("ObjectType1", "-1"))
 		.child_with(t("ObjectId1", "-1"))
-		.child_with(t("RegionEdge2", &dg_number(b)))
+		.child_with(t("RegionEdge2", &edge(b)))
 		.child_with(t("ObjectType", "-1"))
 		.child_with(t("ObjectId2", "-1"))
 		.child_with(t("IsCDF", if bounds.is_some() { "1" } else { "0" }))
@@ -65,9 +77,9 @@ pub(super) fn region(ns: &Ns, [a, b]: [f64; 2], bounds: Option<&[String; 2]>) ->
 		.child_with(flag)
 }
 
-/// Shades between `edges` under `target`, or takes its region away. A curve holds one region.
+/// Shades between `edges` (one may be infinite) under `target`, or takes its region away. A curve holds one region.
 pub(super) fn set(w: &mut Element, ns: &Ns, target: &ShadeTarget, edges: Option<[f64; 2]>) -> Result<(), Error> {
-	if edges.is_some_and(|[a, b]| !(a.is_finite() && b.is_finite() && a < b)) {
+	if edges.is_some_and(|[a, b]| a.is_nan() || b.is_nan() || a >= b) {
 		return Err(invalid("a shaded region needs two different edges"));
 	}
 	let plot = plot_of(w, ns).ok_or_else(|| structure("Data & Statistics page without a plot"))?;
@@ -126,7 +138,13 @@ mod tests {
 		assert_eq!(texts(&ours)[1..3], texts(&want)[1..3]);
 		assert_eq!(texts(&ours)[4..], texts(&want)[4..]);
 		assert_eq!(shades(&w), theirs);
+		// A region from the left end of the numbers, as TI writes it.
+		let endless = [f64::NEG_INFINITY, 3.5];
+		set(&mut w, &f1, Some(endless)).expect("endless");
+		assert_eq!(texts(&stored(&mut w).expect("region"))[0].1, "NEGINF");
+		assert_eq!(shades(&w), [(f1.clone(), endless)]);
 		assert!(set(&mut w, &f1, Some([2.0, 2.0])).is_err());
+		assert!(set(&mut w, &f1, Some([f64::NAN, 2.0])).is_err());
 		assert!(set(&mut w, &ShadeTarget::NormalPdf, Some([1.0, 2.0])).is_err());
 	}
 }

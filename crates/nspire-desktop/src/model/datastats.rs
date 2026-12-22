@@ -14,7 +14,7 @@ use nspire_doc::apps::{
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value};
-use nspire_math::format::{DisplayDigits, DisplaySettings};
+use nspire_math::format::DisplaySettings;
 pub use shade::{Shading, curve_at, inside, shade, shade_target};
 use std::collections::BTreeMap;
 pub use trace::{Mark, Stop, cases_at, lit, stops};
@@ -316,7 +316,7 @@ pub struct Fit {
 	pub fit: Regression,
 	/// The fitted function of x (`stat.RegEqn`).
 	pub curve: CompiledFunction,
-	/// `1.47024*x+2.72024`, six significant digits.
+	/// `1.47024*x+2.72024`, in the display digits it was fitted with.
 	pub equation: String,
 	/// `r² = 0.743142`, `R²` for the polynomial fits; `None` for fits without one (Median-Median, Sinusoidal,
 	/// Logistic).
@@ -543,7 +543,7 @@ pub fn grip(scene: &Scene, lines: &[Movable], x: f64, y: f64) -> Option<(usize, 
 		}
 		let t = (((x - x0) * dx + (y - y0) * dy) / len2).clamp(0.0, 1.0);
 		let near = (x0 + t * dx - x).hypot(y0 + t * dy - y) <= 6.0;
-		let middle = (1.0 / 3.0..=2.0 / 3.0).contains(&t) && !l.locked;
+		let middle = l.vertical || (1.0 / 3.0..=2.0 / 3.0).contains(&t) && !l.locked;
 		near.then_some((i, if middle { Grip::Move } else { Grip::Turn }))
 	})
 }
@@ -553,6 +553,11 @@ pub fn segment(scene: &Scene, line: &Movable) -> Option<[f64; 4]> {
 	let [lo, hi, vlo, vhi, left, right, bottom] = scene.frame?;
 	let px = |v: f64| left + (v - lo) / (hi - lo) * (right - left);
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
+	if line.vertical {
+		return (lo..=hi)
+			.contains(&line.m)
+			.then(|| [px(line.m), bottom, px(line.m), 0.0]);
+	}
 	let [a, c, d, e] = clip(line.m, line.b, [lo, hi], [vlo, vhi])?;
 	Some([px(a), py(c), px(d), py(e)])
 }
@@ -607,6 +612,7 @@ pub fn dragged_value(v: f64, per_pixel: f64) -> String {
 /// `[xmin, xmax, ymin, ymax]`; none when the drag gives no line.
 pub fn dragged(line: &Movable, grip: Grip, from: (f64, f64), to: (f64, f64), window: [f64; 4]) -> Option<[f64; 2]> {
 	let out = match grip {
+		_ if line.vertical => [line.m + to.0 - from.0, 0.0],
 		Grip::Move => [line.m, line.b + (to.1 - from.1) - line.m * (to.0 - from.0)],
 		Grip::Turn => {
 			let pivot = if line.locked {
@@ -678,11 +684,7 @@ fn fit_now(cas: &mut impl Cas, fit: Regression, x: &str, y: &str, settings: &Dis
 		Some(Definition::Function { body, .. }) => body.clone(),
 		_ => return Err("Invalid data type".into()),
 	};
-	let six = DisplaySettings {
-		digits: DisplayDigits::FloatN(6),
-		..*settings
-	};
-	let equation = fill(fit.template(), cas, &six).ok_or_else(|| "Invalid data type".to_owned())?;
+	let equation = fill(fit.template(), cas, settings).ok_or_else(|| "Invalid data type".to_owned())?;
 	let compiled =
 		nspire_math::eval::compile(&curve, "x", &NoEnvironment, settings.angle).map_err(|e| e.to_string())?;
 	// TI's second label line (run 5): R² for the polynomials, r² where the command stores it, else none.
@@ -694,7 +696,7 @@ fn fit_now(cas: &mut impl Cas, fit: Regression, x: &str, y: &str, settings: &Dis
 			"r\u{B2} = {r\u{B2}}"
 		},
 		cas,
-		&six,
+		settings,
 	);
 	Ok(Fit {
 		fit,
@@ -706,7 +708,7 @@ fn fit_now(cas: &mut impl Cas, fit: Regression, x: &str, y: &str, settings: &Dis
 
 /// TI's equation text of a fit: each `{a}` of `template` is the value of `stat.a` as TI shows a number (`3.`,
 /// `−1.66667`), `{-b}` the negation of `stat.b`.
-fn fill(template: &str, cas: &impl Cas, six: &DisplaySettings) -> Option<String> {
+fn fill(template: &str, cas: &impl Cas, settings: &DisplaySettings) -> Option<String> {
 	let mut out = String::new();
 	let mut rest = template;
 	while let Some(i) = rest.find('{') {
@@ -718,7 +720,9 @@ fn fill(template: &str, cas: &impl Cas, six: &DisplaySettings) -> Option<String>
 			return None;
 		};
 		let v = if negate { MathNode::negate(v.clone()) } else { v.clone() };
-		out.push_str(&nspire_math::to_linear(&nspire_math::format::format_result(&v, six)));
+		out.push_str(&nspire_math::to_linear(&nspire_math::format::format_result(
+			&v, settings,
+		)));
 		rest = &rest[end + 1..];
 	}
 	out.push_str(rest);
@@ -743,6 +747,27 @@ pub fn redraw_fits(cas: &mut impl Cas, fits: &[Regression], x: &str, y: &str, se
 pub fn movable_line([x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> [f64; 2] {
 	let m = 1.25 * (y1 - y0) / (x1 - x0);
 	[m, (y0 + y1) / 2.0 - m * (x0 + x1) / 2.0]
+}
+
+/// The movable lines of a plot of one list, over the drawing: the selected one thick with its value beside it.
+// TI's side for the value of a line near the right edge is not observed; the left side here.
+pub fn vertical_lines(s: &mut Scene, lines: &[Movable], selected: Option<&Selected>, width: f64, unit: f64) {
+	for l in lines.iter().filter(|l| l.vertical) {
+		let Some([x0, y0, x1, y1]) = segment(s, l) else {
+			continue;
+		};
+		if matches!(selected, Some(Selected::Line(n)) if nspire_doc::sym::same_name(n, &l.name)) {
+			s.fits.push((x0, y0, x1, y1));
+			let (x, side) = if x0 < width - 60.0 * unit {
+				(x0 + 12.0 * unit, 0.0)
+			} else {
+				(x0 - 12.0 * unit, 1.0)
+			};
+			s.anchored.push((shown(&l.label()), x, 95.5 * unit, side, 0.5));
+		} else {
+			s.lines.push((x0, y0, x1, y1));
+		}
+	}
 }
 
 /// The part of the line `m*x+b` inside the window, as its two ends.
@@ -910,6 +935,17 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 		normal: None,
 	};
 	let (x, y) = (find(columns, x), find(columns, y));
+	// Numbers on y without numbers on x: a dot plot or box plot upright, one for each category.
+	if let Some(y) = y.filter(|y| y.is_numeric())
+		&& x.is_none_or(|x| !x.is_numeric())
+	{
+		let (lo, hi) = data_range(split_cases(y, x, &[]).iter().map(|c| c.1))?;
+		s.x = x.map(Column::axis_var);
+		s.y = Some(y.axis_var());
+		s.y_range = Some([lo, hi]);
+		s.kind = if kind == PlotKind::Box { kind } else { PlotKind::Dot };
+		return Some(s);
+	}
 	let Some(x) = x else {
 		return y.is_none().then_some(s);
 	};
@@ -920,16 +956,8 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 			return None;
 		}
 		s.x = Some(x.axis_var());
-		if let Some(y) = y {
-			// Numbers on y: a dot plot or box plot upright over each category.
-			if !y.is_numeric() {
-				return None;
-			}
-			let (lo, hi) = data_range(split_cases(y, Some(x), &[]).iter().map(|c| c.1))?;
-			s.y = Some(y.axis_var());
-			s.y_range = Some([lo, hi]);
-			s.kind = if kind == PlotKind::Box { kind } else { PlotKind::Dot };
-			return Some(s);
+		if y.is_some() {
+			return None;
 		}
 		s.kind = match kind {
 			PlotKind::BarChart | PlotKind::PieChart => kind,
@@ -1071,6 +1099,8 @@ pub struct Scene {
 	pub shaded: Vec<(ShadeTarget, [f64; 2])>,
 	/// The dotted line of a region being drawn: its place and lower end.
 	pub dotted: Option<(f64, f64)>,
+	/// The box that takes a region to the end of the numbers: the edge it gives, and `(x, y, width, height)`.
+	pub endless: Option<(f64, [f64; 4])>,
 	/// Mean, deviation and factor of a histogram's normal curve.
 	pub normal: Option<[f64; 3]>,
 	/// Data points with their fill colour.
@@ -1309,7 +1339,7 @@ pub fn layout(
 	let x = find(columns, page.and_then(|p| p.x.as_deref()));
 	let y = find(columns, page.and_then(|p| p.y.as_deref()));
 	let split = y.filter(|c| !c.is_numeric());
-	let upright = x.is_some_and(|c| !c.is_numeric()) && y.is_some_and(Column::is_numeric);
+	let upright = x.is_none_or(|c| !c.is_numeric()) && y.is_some_and(Column::is_numeric);
 	let sort = page.and_then(|p| p.plots.first()).map(|p| p.sort).unwrap_or_default();
 	let mut s = Scene {
 		radius: RADIUS * unit,
@@ -1394,7 +1424,30 @@ pub fn layout(
 		}
 		return s;
 	}
-	let (Some(spec), Some(x)) = (spec, x) else {
+	let Some(spec) = spec else {
+		return s;
+	};
+	let extended = page.and_then(|p| p.plots.first()).is_some_and(|p| p.extended);
+	let boxes = (spec.kind == PlotKind::Box).then_some(extended);
+	if let (true, Some(y), Some([lo, hi])) = (upright, y, spec.y_range) {
+		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, None);
+		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
+		// Without a list on x every number is in one place that has no name.
+		let (names, order) = x.map_or((vec![String::new()], vec![0]), |x| (x.categories(), x.order(sort)));
+		let slot = (width - left) / names.len().max(1) as f64;
+		if slot >= 8.0 * unit && x.is_some() {
+			for (i, &c) in order.iter().enumerate() {
+				s.texts
+					.push((names[c].clone(), left + slot * (i as f64 + 0.5), bottom + 3.0 * unit));
+			}
+		}
+		// The stacks grow to the right from the left edge of their category.
+		let at = |row: usize, v: f64, up: f64| (left + slot * row as f64 + up, bottom - (v - lo) / (hi - lo) * bottom);
+		let cases = split_cases(y, x, &order);
+		rows(&mut s, &cases, &order, slot, boxes, unit, &at);
+		return s;
+	}
+	let Some(x) = x else {
 		return s;
 	};
 	if spec.kind.chart() {
@@ -1408,25 +1461,6 @@ pub fn layout(
 		if labels {
 			count_labels(&mut s, x, &order, unit);
 		}
-		return s;
-	}
-	let extended = page.and_then(|p| p.plots.first()).is_some_and(|p| p.extended);
-	let boxes = (spec.kind == PlotKind::Box).then_some(extended);
-	if let (true, Some(y), Some([lo, hi])) = (upright, y, spec.y_range) {
-		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, None);
-		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
-		let (names, order) = (x.categories(), x.order(sort));
-		let slot = (width - left) / names.len().max(1) as f64;
-		if slot >= 8.0 * unit {
-			for (i, &c) in order.iter().enumerate() {
-				s.texts
-					.push((names[c].clone(), left + slot * (i as f64 + 0.5), bottom + 3.0 * unit));
-			}
-		}
-		// The stacks grow to the right from the left edge of their category.
-		let at = |row: usize, v: f64, up: f64| (left + slot * row as f64 + up, bottom - (v - lo) / (hi - lo) * bottom);
-		let cases = split_cases(y, Some(x), &order);
-		rows(&mut s, &cases, &order, slot, boxes, unit, &at);
 		return s;
 	}
 	let Some([lo, hi]) = spec.x_range else {
@@ -1469,6 +1503,7 @@ pub fn layout(
 			let lines = page
 				.and_then(|p| p.plots.first())
 				.map_or(&[][..], |p| p.movables.as_slice());
+			let sloped: Vec<&Movable> = lines.iter().filter(|l| !l.vertical).collect();
 			let ends =
 				|m: f64, b: f64| clip(m, b, [lo, hi], [vlo, vhi]).map(|[a, c, d, e]| (px(a), py(c), px(d), py(e)));
 			let is_line = |n: &str| matches!(selected, Some(Selected::Line(s)) if nspire_doc::sym::same_name(s, n));
@@ -1483,7 +1518,7 @@ pub fn layout(
 				let [y0, y1] = [y0.min(y1).max(0.0), y0.max(y1).min(bottom)];
 				(x1 > x0 && y1 > y0 && side.is_finite()).then_some((x0, y0, x1 - x0, y1 - y0))
 			};
-			for l in lines {
+			for l in &sloped {
 				if is_line(&l.name) {
 					s.fits.extend(ends(l.m, l.b));
 				} else {
@@ -1530,9 +1565,12 @@ pub fn layout(
 			}
 			let labelled = match selected {
 				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == *f).map(Ok),
-				Some(Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n)).map(Err),
+				Some(Selected::Line(n)) => {
+					let found = sloped.iter().find(|l| nspire_doc::sym::same_name(&l.name, n));
+					found.copied().map(Err)
+				}
 				Some(Selected::Plotted(_) | Selected::NormalPdf | Selected::Text(_) | Selected::Region(_)) => None,
-				None => fits.last().map(Ok).or_else(|| lines.last().map(Err)),
+				None => fits.last().map(Ok).or_else(|| sloped.last().copied().map(Err)),
 			};
 			let right = width - 2.0 * unit;
 			// Over a residual plot TI's labels sit higher (run 7: 47 and 71 for 71 and 105).
@@ -2464,8 +2502,8 @@ mod tests {
 				name: format!("m{i}"),
 				m: 0.5,
 				b: f64::from(i),
-				locked: false,
 				squares: Some(0.0),
+				..Movable::default()
 			})
 			.collect();
 		let squares = layout(&cols, Some(&scatter), &[], None, 636.0, 424.0).squares;
@@ -2509,7 +2547,7 @@ mod tests {
 			m,
 			b,
 			locked,
-			squares: None,
+			..Movable::default()
 		};
 		let mut page = DataStats {
 			nominal: [false; 2],
@@ -2775,7 +2813,7 @@ mod tests {
 			m: 3.0,
 			b: 0.0,
 			locked: false,
-			squares: None,
+			..Movable::default()
 		};
 		let on = DataStats {
 			nominal: [false; 2],

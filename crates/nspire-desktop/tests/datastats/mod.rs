@@ -325,8 +325,7 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		name: "m2".into(),
 		m: lines()[1].1,
 		b: lines()[1].2,
-		locked: false,
-		squares: None,
+		..Default::default()
 	};
 	check(m2.as_deref() == Some(want.function().as_str()), || format!("{m2:?}"))?;
 	c.h.shot("datastats-movable-drag.png")?;
