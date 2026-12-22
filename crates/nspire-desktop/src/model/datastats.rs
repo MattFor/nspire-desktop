@@ -2406,7 +2406,7 @@ mod tests {
 
 	/// Exact values (`√(2)`, `π/6`, `sin(1)`), as the Calculator stores them, are numbers for a plot.
 	#[test]
-	fn exact_lists_are_numbers() {
+	fn exact_lists_follow_the_angle() {
 		use std::f64::consts::{FRAC_PI_6, PI, SQRT_2};
 		let vars = [
 			Variable::new("angle", VarKind::List, "{0,π/6,π}"),

@@ -205,7 +205,7 @@ pub fn history_entry(input: &str, parsed: Option<&MathNode>, result: &Result<Out
 /// The words of an entry's warnings (`Questionable accuracy`), empty without one.
 pub fn warning_text(codes: &[u32]) -> String {
 	let words = codes.iter().filter_map(|c| {
-		let known = nspire_cas::error::CATALOGUE.iter().find(|(k, _)| u32::from(*k) == *c)?;
+		let known = nspire_cas::error::WARNINGS.iter().find(|(k, _)| u32::from(*k) == *c)?;
 		Some(known.1.trim_end_matches('.'))
 	});
 	words.collect::<Vec<_>>().join(". ")

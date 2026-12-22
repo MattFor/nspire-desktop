@@ -330,6 +330,8 @@ fn sum14(x: f64, y: f64) -> f64 {
 	if x == 0.0 || y == 0.0 {
 		return x + y;
 	}
+	// An exact one comes with all its digits.
+	let (x, y) = (round14(x), round14(y));
 	round_at(x + y, 13 - digit_of(x.abs().min(y.abs())))
 }
 
@@ -2490,10 +2492,12 @@ fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) 
 			inside(t)
 		}
 	};
-	// Uneven pieces: around the middle of a single one, a function with a point of symmetry shows no error.
+	// Uneven pieces: around the middle of a single one, a function with a point of symmetry shows no error. A narrow
+	// peak is most often in the middle, so two pieces end there.
 	let mut pieces = vec![
 		quadrature(&mut g, 0.0, 0.29),
-		quadrature(&mut g, 0.29, 0.63),
+		quadrature(&mut g, 0.29, 0.5),
+		quadrature(&mut g, 0.5, 0.63),
 		quadrature(&mut g, 0.63, 1.0),
 	];
 	loop {
@@ -2749,6 +2753,8 @@ mod tests {
 		ok("0.1+0.2=0.3", "true");
 		ok("1.1*1.1=1.21", "true");
 		ok("0.3-0.2-0.1", "0.");
+		ok("2.^60-1152921504606846976", "0.");
+		ok("20!*1.-2432902008176640000", "0.");
 		ok("1.15+2.3-3.45", "0.");
 		ok("100*1.1-110", "0.");
 		ok("1.0000001-1", "1.\u{F000}-7");
@@ -3097,6 +3103,7 @@ mod tests {
 			("nInt(abs(x-0.3),x,1,0)", -0.29),
 			("nInt(exp(-x^2),x,0,3)", 0.886_207_348_259_521_1),
 			("nInt(exp(-x^2),x,-∞,∞)", PI.sqrt()),
+			("nInt(exp(-x^2),x,-10000,10000)", PI.sqrt()),
 			("nInt(sin(x),x,0,2*π)", 0.0),
 			("sum(seq(nInt(k*x,x,0,1),k,1,4))", 5.0),
 			("nInt(1/x^2,x,1,∞)", 1.0),
