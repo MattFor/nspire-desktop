@@ -426,6 +426,18 @@ fn text_editors() {
 }
 
 #[test]
+fn the_standard_libraries_can_be_required() {
+	let out = run(
+		"for _, n in ipairs { 'string', 'table', 'math', 'coroutine' } do print(require(n) == _G[n]) end\n\
+		 print(require '_G' == _G, pcall(require, 'os'))",
+	);
+	assert_eq!(
+		out,
+		"true\ntrue\ntrue\ntrue\ntrue\tfalse\tscript:2: module 'os' not found:"
+	);
+}
+
+#[test]
 fn text_editor_positions_as_ti_counts_them() {
 	let mut s = Script::new(
 		"local e = D2Editor.newRichText()\n\

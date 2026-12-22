@@ -115,7 +115,7 @@ function modules.strict()
   })
   return true
 end
-package = { loaded = {} }
+package = { loaded = { _G = _G, string = string, table = table, math = math, coroutine = coroutine } }
 function require(name)
   name = want(name, 'string', 1, 'require')
   local loaded = package.loaded
