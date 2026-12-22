@@ -603,6 +603,17 @@ fn list_over(
 	pop
 }
 
+/// Select the next field with `select`, after the text took the place of a selection (`replaced`). GTK reports a lost
+/// selection late, and takes that for another program's claim on what is selected by then: the field would lose its
+/// selection, and typing would go beside it.
+fn select_next(w: &impl IsA<gtk::Widget>, replaced: bool, select: impl FnOnce() + 'static) {
+	if !replaced {
+		return select();
+	}
+	w.display().sync();
+	glib::idle_add_local_once(select);
+}
+
 /// The list of values TI offers for the snippet field `ch` over `parent`; `None` for a field to type in.
 fn choice_list(parent: &impl IsA<gtk::Widget>, ch: char, picked: impl Fn(&str) + 'static) -> Option<gtk::Popover> {
 	let choices = crate::model::pychoices::of(ch);
@@ -1508,10 +1519,12 @@ impl EditorView {
 			let Some(v) = weak.upgrade().map(EditorView) else {
 				return;
 			};
-			v.buffer.delete_selection(true, true);
+			let replaced = v.buffer.delete_selection(true, true);
 			v.buffer.insert_at_cursor(value);
 			v.view.grab_focus();
-			v.next_field();
+			select_next(&v.view.clone(), replaced, move || {
+				v.next_field();
+			});
 		}) else {
 			return;
 		};
@@ -1818,7 +1831,7 @@ impl EditorView {
 			return;
 		}
 		let b = &self.buffer;
-		b.delete_selection(true, true);
+		let replaced = b.delete_selection(true, true);
 		let mut at = b.iter_at_mark(&b.get_insert());
 		let mut line = at;
 		line.set_line_offset(0);
@@ -1826,14 +1839,18 @@ impl EditorView {
 		let (text, a, z) = crate::model::pymenu::snippet(template, &indent);
 		let offset = at.offset();
 		insert_program(&self.view, &mut at, &text);
-		let iter = |n: usize| b.iter_at_offset(offset + i32::try_from(n).unwrap_or(0));
-		b.select_range(&iter(a), &iter(z));
 		self.view.grab_focus();
-		// A view not laid out yet shows its top; scrolled before that it kept the first line out of view.
-		if self.view.height() > 0 {
-			self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
-		}
-		self.offer();
+		let v = self.clone();
+		select_next(&self.view, replaced, move || {
+			let b = &v.buffer;
+			let iter = |n: usize| b.iter_at_offset(offset + i32::try_from(n).unwrap_or(0));
+			b.select_range(&iter(a), &iter(z));
+			// A view not laid out yet shows its top; scrolled before that it kept the first line out of view.
+			if v.view.height() > 0 {
+				v.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+			}
+			v.offer();
+		});
 	}
 
 	/// The program buffer (tests type through it).
@@ -2458,17 +2475,21 @@ impl ShellView {
 		*tab.python.queued.borrow_mut() = lines
 			.map(|l| format!("{indent}{}", crate::model::pymenu::snippet(l, "").0))
 			.collect();
+		let replaced = self.entry.selection_bounds().is_some();
 		self.entry.delete_selection();
 		let start = self.entry.position();
 		let mut at = start;
 		self.entry.insert_text(&text, &mut at);
 		self.entry.grab_focus();
-		let n = |i: usize| start + i32::try_from(i).unwrap_or(0);
-		self.entry.select_region(n(a), n(z));
-		if a == z {
-			self.entry.set_position(n(a));
-		}
-		self.offer();
+		let v = self.clone();
+		select_next(&self.entry, replaced, move || {
+			let n = |i: usize| start + i32::try_from(i).unwrap_or(0);
+			v.entry.select_region(n(a), n(z));
+			if a == z {
+				v.entry.set_position(n(a));
+			}
+			v.offer();
+		});
 	}
 
 	/// The list of values for the selected snippet field, as in the editor.
@@ -2491,10 +2512,23 @@ impl ShellView {
 			v.entry.insert_text(value, &mut at);
 			v.entry.grab_focus_without_selecting();
 			v.entry.set_position(at);
-			v.next_field();
+			select_next(&v.entry.clone(), true, move || {
+				v.next_field();
+			});
 		}) else {
 			return;
 		};
+		// The line gets the keys back with all of it selected: a field left without a value is selected again.
+		let weak = Rc::downgrade(&self.0);
+		pop.connect_closed(move |_| {
+			let weak = weak.clone();
+			glib::idle_add_local_once(move || {
+				let Some(v) = weak.upgrade().map(ShellView) else { return };
+				if v.entry.text().chars().nth(usize::try_from(a).unwrap_or(0)) == Some(ch) {
+					v.entry.select_region(a, z);
+				}
+			});
+		});
 		let Some(text) = e.delegate().and_downcast::<gtk::Text>() else {
 			return;
 		};
