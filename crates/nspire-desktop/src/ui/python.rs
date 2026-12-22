@@ -1141,31 +1141,45 @@ impl std::ops::Deref for EditorView {
 	}
 }
 
-pub(super) fn colour_tags(buffer: &gtk::TextBuffer) {
-	let table = buffer.tag_table();
-	for tag in [
-		gtk::TextTag::builder()
-			.name("py-keyword")
-			.weight(700)
-			.foreground("#3465a4")
-			.build(),
-		gtk::TextTag::builder().name("py-string").foreground("#4e9a06").build(),
-		gtk::TextTag::builder()
-			.name("py-comment")
-			.style(pango::Style::Italic)
-			.foreground("#888a85")
-			.build(),
-		gtk::TextTag::builder().name("py-number").foreground("#c4a000").build(),
-	] {
+/// Tag, colour on a light page, colour on a dark page: all easy to read there.
+const COLOURS: [(&str, &str, &str); 4] = [
+	("py-keyword", "#3465a4", "#729fcf"),
+	("py-string", "#3d7a00", "#73c04a"),
+	("py-comment", "#6b6b6b", "#9a9996"),
+	("py-number", "#865e00", "#c4a000"),
+];
+
+pub(super) fn colour_tags(view: &gtk::TextView) {
+	let table = view.buffer().tag_table();
+	for (name, ..) in COLOURS {
+		let tag = gtk::TextTag::new(Some(name));
+		match name {
+			"py-keyword" => tag.set_weight(700),
+			"py-comment" => tag.set_style(pango::Style::Italic),
+			_ => {}
+		}
 		table.add(&tag);
+	}
+	view.connect_map(tint);
+}
+
+/// The syntax colours for the page as it looks now.
+fn tint(view: &gtk::TextView) {
+	let (table, dark) = (view.buffer().tag_table(), super::graphs::is_dark(&view.color()));
+	for (name, on_light, on_dark) in COLOURS {
+		if let Some(tag) = table.lookup(name) {
+			tag.set_foreground(Some(if dark { on_dark } else { on_light }));
+		}
 	}
 }
 
 /// Colours the text by the `tokens` of its language.
-pub(super) fn colour(buffer: &gtk::TextBuffer, tokens: fn(&str) -> Vec<(usize, usize, Token)>) {
+pub(super) fn colour(view: &gtk::TextView, tokens: fn(&str) -> Vec<(usize, usize, Token)>) {
+	tint(view);
+	let buffer = view.buffer();
 	let (start, end) = buffer.bounds();
-	for n in ["py-keyword", "py-string", "py-comment", "py-number"] {
-		buffer.remove_tag_by_name(n, &start, &end);
+	for (name, ..) in COLOURS {
+		buffer.remove_tag_by_name(name, &start, &end);
 	}
 	// The slice holds a character for each field, so its offsets are the buffer's.
 	let text = buffer.slice(&start, &end, true);
@@ -1337,7 +1351,6 @@ impl EditorView {
 	/// The view of `py` on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, py: &PythonEditor) -> EditorView {
 		let buffer = gtk::TextBuffer::new(None);
-		colour_tags(&buffer);
 		let view: gtk::TextView = glib::Object::builder::<ProgramText>()
 			.property("buffer", &buffer)
 			.property("monospace", true)
@@ -1345,9 +1358,10 @@ impl EditorView {
 			.property("left-margin", 6)
 			.build()
 			.upcast();
+		colour_tags(&view);
 		insert_program(&view, &mut buffer.start_iter(), py.source.as_deref().unwrap_or(""));
 		buffer.set_enable_undo(false);
-		colour(&buffer, model::python_tokens);
+		colour(&view, model::python_tokens);
 		// Drawn again (Undo): the caret stays where it was.
 		let caret = tab
 			.python
@@ -1387,16 +1401,17 @@ impl EditorView {
 		super::notes::keep_xml_chars(&v.buffer);
 		let weak = Rc::downgrade(&v.0);
 		let pause: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
-		v.buffer.connect_changed(move |b| {
+		let view = v.view.downgrade();
+		v.buffer.connect_changed(move |_| {
 			// Colour once typing pauses: tagging a long program at every key made typing lag.
 			if let Some(id) = pause.take() {
 				id.remove();
 			}
-			let (b, p) = (b.downgrade(), pause.clone());
+			let (view, p) = (view.clone(), pause.clone());
 			*pause.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(150), move || {
 				p.take();
-				if let Some(b) = b.upgrade() {
-					colour(&b, model::python_tokens);
+				if let Some(v) = view.upgrade() {
+					colour(&v, model::python_tokens);
 				}
 			}));
 			if let Some(v) = weak.upgrade().map(EditorView) {
@@ -2479,6 +2494,26 @@ mod tests {
 		let word = u32::from_ne_bytes(data[y * stride + x * 4..y * stride + x * 4 + 4].try_into().unwrap());
 		let [_, r, g, b] = word.to_be_bytes();
 		(r, g, b)
+	}
+
+	#[test]
+	fn syntax_colours_are_easy_to_read_on_light_and_dark_pages() {
+		let light = |hex: &str| {
+			let c = gdk::RGBA::parse(hex).unwrap();
+			let part = |v: f32| {
+				if v <= 0.03928 {
+					v / 12.92
+				} else {
+					((v + 0.055) / 1.055).powf(2.4)
+				}
+			};
+			0.2126 * part(c.red()) + 0.7152 * part(c.green()) + 0.0722 * part(c.blue())
+		};
+		for (name, on_light, on_dark) in COLOURS {
+			let on_paper = 1.05 / (light(on_light) + 0.05);
+			let at_night = (light(on_dark) + 0.05) / (light("#2d2d2d") + 0.05);
+			assert!(on_paper >= 4.5 && at_night >= 4.5, "{name}: {on_paper} {at_night}");
+		}
 	}
 
 	#[test]

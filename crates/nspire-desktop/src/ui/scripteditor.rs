@@ -657,7 +657,7 @@ impl ScriptEditor {
 		let later = glib::timeout_add_local_once(Duration::from_millis(100), move || {
 			if let Some(e) = weak.upgrade() {
 				e.colouring.take();
-				colour(&e.view.buffer(), luasyntax::tokens);
+				colour(&e.view, luasyntax::tokens);
 			}
 		});
 		if let Some(old) = self.colouring.replace(Some(later)) {
@@ -907,7 +907,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 	buffer.set_text(&script.source);
 	buffer.set_enable_undo(true);
 	buffer.place_cursor(&buffer.start_iter());
-	colour_tags(&buffer);
+	colour_tags(&view);
 	buffer.tag_table().add(
 		&gtk::TextTag::builder()
 			.name("stop")
@@ -988,7 +988,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 	OPEN.with_borrow_mut(|v| v.push(Rc::downgrade(&ed.0)));
 	ed.show_look(ed.look());
 	ed.split.set_position(SIZE.1 - 320);
-	colour(&ed.view.buffer(), luasyntax::tokens);
+	colour(&ed.view, luasyntax::tokens);
 	ed.caret_moved();
 	ed.retitle();
 	ed.refresh();
