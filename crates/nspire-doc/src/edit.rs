@@ -363,6 +363,7 @@ impl Document {
 						{
 							all.push(variable);
 						}
+						d.journal.moves = 0;
 						d.set_variables(problem, &all)?;
 					}
 					Edit::Notes { pane, edit } => {
@@ -405,6 +406,7 @@ impl Document {
 	}
 
 	fn run_edit(&mut self, edit: Edit) -> Result<(), Error> {
+		self.journal.moves = 0;
 		match edit {
 			Edit::SetSetting { name, value } => {
 				// `gg_hideplotlabels` is longer than a variable's name may be.
@@ -1036,9 +1038,40 @@ impl Document {
 		Ok(())
 	}
 
-	/// Cells linked to a variable and columns bound to a list show its new value (TI rewrites them). A cell or a
-	/// column that already holds it, such as the one it came from, keeps its formulas.
+	/// Most pages whose numbers follow variables in one edit.
+	const MAX_MOVES: u32 = 100;
+
+	/// Cells and numbers of a figure linked to a variable and columns bound to a list show its new value (TI rewrites
+	/// them). A cell or a column that already holds it, such as the one it came from, keeps its formulas.
 	fn follow_variable(&mut self, problem: usize, var: &Variable) -> Result<(), Error> {
+		let settings = apps::geometry_settings(self);
+		let mut behind = Vec::new();
+		for page in self.problem(problem)?.pages() {
+			for pane in page.panes().filter(|p| p.kind() == AppKind::Graphs) {
+				if AppKind::Graphs
+					.ns(pane.element())
+					.is_ok_and(|ns| apps::is_behind(pane.element(), &ns, var))
+				{
+					behind.push(pane.id());
+				}
+			}
+		}
+		for pane in behind {
+			// Pages that each ask for another value would follow each other for ever.
+			if self.journal.moves >= Self::MAX_MOVES {
+				return Err(invalid(apps::IN_USE));
+			}
+			self.journal.moves += 1;
+			let path = self.pane_path(pane)?;
+			let ns = self.widget_ns(pane, &AppKind::Graphs)?;
+			let mut stored = Vec::new();
+			self.mutate_problem(problem, |root| {
+				apps::set_value(root, path, &ns, var, settings)?;
+				stored = apps::store_numbers(root, path, &ns, settings)?;
+				Ok(())
+			})?;
+			stored.iter().try_for_each(|v| self.follow_variable(problem, v))?;
+		}
 		let mut stale = Vec::new();
 		for page in self.problem(problem)?.pages() {
 			for pane in page.panes().filter(|p| p.kind() == AppKind::Lists) {

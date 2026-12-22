@@ -46,7 +46,8 @@ pub(crate) use extent::mend_lines;
 use extent::{NEW_END, NEW_START};
 use nspire_geo::{Conic, Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::{AngleMode, DisplayDigits};
-pub(crate) use store::store_numbers;
+pub use store::IN_USE;
+pub(crate) use store::{is_behind, set_value, store_numbers};
 
 /// A Geometry page's figure.
 #[derive(Debug, Clone, PartialEq)]
@@ -204,6 +205,8 @@ pub struct FigObject {
 	pub extent: Option<[f64; 2]>,
 	/// The extent grows with the points on the line (`smrt`).
 	pub grows: bool,
+	/// A number and its variable `name` follow each other (8192 in `stat`).
+	pub linked: bool,
 }
 
 impl FigObject {
@@ -408,6 +411,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.filter(|_| ns.is(e, "line") || ns.is(e, "ray"))
 			.map(|(from, to)| [from, to]),
 		grows: num("smrt").is_some_and(|s| s != 0.0),
+		linked: num("stat").is_some_and(|s| s as u32 & 8192 != 0),
 	}
 }
 
@@ -1865,7 +1869,15 @@ pub enum GeometryEdit {
 	/// Stores the value of number `id`, a measurement or a result, to a variable that follows the figure from now on;
 	/// an empty `name` ends that.
 	Store {
-		/// The number.
+		/// The number, or a free text that is one.
+		id: u32,
+		/// The variable's name.
+		name: String,
+	},
+	/// Links number `id`, or a free text that is one, to a number of the problem: it takes the value of the variable
+	/// and follows it, and the variable follows the figure. Only a typed number and a length can take a value.
+	Link {
+		/// The number or the text.
 		id: u32,
 		/// The variable's name.
 		name: String,
@@ -3390,7 +3402,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let angle = if page.graphing { page.angle } else { angle };
 			set_digits(w, ns, &page, (&fig, &ti), (digits, angle), None)
 		}
-		GeometryEdit::Store { id, name } => store::name(w, ns, &page, id, &name),
+		GeometryEdit::Store { id, name } => store::name(w, ns, &page, (id, next), &name, (&vars, settings)),
+		GeometryEdit::Link { id, name } => store::link(root, path, ns, (id, next), &name, settings),
 		GeometryEdit::Pin { id: Some(id), on } => pin::pin_object(w, ns, id, on),
 		GeometryEdit::Pin { id: None, on } => pin::pin_page(w, ns, pin::PLANE, on),
 		GeometryEdit::Colour { of, name, fill } => {
@@ -3639,6 +3652,13 @@ fn set_number(e: &mut Element, ns: &Ns, local: &str, v: f64) {
 	}
 }
 
+/// Writes the characters of a text; the six style fields before them stay as saved.
+fn set_chars(e: &mut Element, ns: &Ns, text: &str) {
+	let chrs = ns.text(e, "chrs").unwrap_or_default();
+	let head: Vec<&str> = chrs.splitn(7, ' ').take(6).collect();
+	set_text(e, ns, "chrs", &format!("{} {text}\n", head.join(" ")));
+}
+
 /// Writes every point's position from `fig` (and a moved point's own parameters), moves the names with them, and
 /// works out every measurement, coordinate and text again.
 fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, ti: &[u32]) {
@@ -3666,6 +3686,10 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 			continue;
 		};
 		if let Some(m) = measured.get(&o.id) {
+			// The value asked for (`tge`) holds until the figure changes.
+			if !o.value.is_some_and(|v| store::same(v, m.value)) {
+				set_text(e, ns, "tge", "");
+			}
 			set_text(e, ns, "num", &n(m.value));
 		} else if let Some(v) = numbers.get(&o.id) {
 			set_number(e, ns, "num", *v);
@@ -3682,10 +3706,7 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 			if o.parents.first().is_some_and(|p| coordinates.contains_key(p)) {
 				set_text(e, ns, "chrs", &analytic::coordinate_chrs(text));
 			} else if !analytic::is_free_text(o) {
-				// The six style fields before the text stay as saved.
-				let chrs = ns.text(e, "chrs").unwrap_or_default();
-				let head: Vec<&str> = chrs.splitn(7, ' ').take(6).collect();
-				set_text(e, ns, "chrs", &format!("{} {text}\n", head.join(" ")));
+				set_chars(e, ns, text);
 			}
 			if o.text.as_ref() != Some(text) {
 				set_text(e, ns, "w", &n(text_width(text)));

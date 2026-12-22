@@ -1,8 +1,41 @@
 //! The menu of a right click or the Menu key: on an object what can be done with it, elsewhere the page's own tools.
 
+use gtk::gio;
+
 use super::*;
 use crate::model::geometrymenu::{self, NUMBER_CONTEXT, OBJECT_CONTEXT, PAGE_CONTEXT, TEXT_CONTEXT};
 use crate::ui::graphmenu;
+
+/// The number that text `o` shows, or the text itself when it is one: what Variables acts on.
+fn stored_by(o: &FigObject, page: &Geometry) -> Option<u32> {
+	let shown = o.parents.first().copied().filter(|&n| page.storable(n));
+	shown.or_else(|| page.storable(o.id).then_some(o.id))
+}
+
+/// Puts the variables `names` under Link To of `menu`.
+fn link_to(menu: &gio::Menu, names: &[String]) {
+	for i in 0..menu.n_items() {
+		for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
+			if let Some(m) = menu.item_link(i, link).and_downcast::<gio::Menu>() {
+				link_to(&m, names);
+			}
+		}
+		let label = menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, None);
+		if label.and_then(|l| l.get::<String>()).as_deref() == Some("Link To") {
+			let link = gio::Menu::new();
+			for n in names {
+				let item = gio::MenuItem::new(Some(n), None);
+				let command = format!("picked-link:{n}").to_variant();
+				item.set_action_and_target_value(Some("win.geometry-menu"), Some(&command));
+				link.append_item(&item);
+			}
+			let item = gio::MenuItem::new_submenu(Some("Link To"), &link);
+			item.set_attribute_value("key", menu.item_attribute_value(i, "key", None).as_ref());
+			menu.remove(i);
+			menu.insert_item(i, &item);
+		}
+	}
+}
 
 /// Whether TI's menu offers `command` for object `o` of `page`.
 fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
@@ -19,8 +52,8 @@ fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 		"area" => Takes::Closed.fits(class),
 		"geometry-trace" => class == "point" || Takes::Lined.fits(class),
 		"calculate" => page.variables(o.id).is_some(),
-		"store-var" => o.parents.first().is_some_and(|&n| page.storable(n)),
-		"unlink" => o.parents.first().is_some_and(|&n| page.stored_to(n).is_some()),
+		"store-var" => stored_by(o, page).is_some(),
+		"unlink" => stored_by(o, page).is_some_and(|n| page.stored_to(n).is_some()),
 		_ => true,
 	}
 }
@@ -117,8 +150,58 @@ impl GeometryView {
 		};
 		self.menu_at.set(self.page_at(x, y));
 		let menu = graphmenu::context(&items, &self.tools(), &action);
+		self.offer_links(&menu, object, page);
 		crate::ui::popup_menu(&self.pointed, &menu, x, y);
 		true
+	}
+
+	/// Puts the numbers of the problem under Link To of `menu` when object `o` can take one.
+	fn offer_links(&self, menu: &gio::Menu, o: Option<&FigObject>, page: &Geometry) {
+		let Some(tab) = self
+			.tab
+			.upgrade()
+			.filter(|_| o.is_some_and(|o| stored_by(o, page).is_some()))
+		else {
+			return;
+		};
+		let vars = tab.doc.borrow().problem(self.pane.problem).map(|p| p.variables());
+		let numbers = vars.unwrap_or_default().into_iter();
+		let numbers = numbers.filter(|v| v.kind == nspire_doc::sym::VarKind::Number && !v.is_hidden());
+		let mut names: Vec<String> = numbers.map(|v| v.name).collect();
+		names.sort_by_key(|n| n.to_lowercase());
+		if !names.is_empty() {
+			link_to(menu, &names);
+		}
+	}
+
+	/// The menu of the Variables button, about the text selected last.
+	pub fn variables_menu(&self) -> gio::Menu {
+		let page = self.page.borrow();
+		let picked = self.selected().zip(page.as_ref());
+		let object = picked.and_then(|(id, p)| Some((self.object(p, id)?, p)));
+		let on = |c: &str| object.is_some_and(|(o, p)| offered(c, o, p));
+		let menu = crate::ui::editor::action_menu(geometrymenu::VARIABLES, &|command| match command
+			.strip_prefix("picked-")
+		{
+			Some(c) if on(c) => geometrymenu::action(command),
+			_ => "unavailable".into(),
+		});
+		if let Some((o, p)) = object {
+			self.offer_links(&menu, Some(o), p);
+		}
+		menu
+	}
+
+	/// Opens it below the text.
+	pub fn show_variables(&self) {
+		let at = self.selected().and_then(|id| {
+			let labels = self.labels.borrow();
+			let (l, _) = labels.iter().find(|(_, o)| *o == Some(id))?;
+			let (x, y) = self.marks.child_position(l);
+			Some((x, y + f64::from(l.height())))
+		});
+		let (x, y) = at.unwrap_or_default();
+		crate::ui::popup_menu(&self.pointed, &self.variables_menu(), x, y);
 	}
 
 	/// Whether Erase Geometry Trace has something to take away.
@@ -155,12 +238,21 @@ impl GeometryView {
 			"store-var" | "unlink" => {
 				let page = self.page.borrow();
 				let number = page.as_ref().and_then(|p| {
-					let n = *self.object(p, id)?.parents.first()?;
+					let n = stored_by(self.object(p, id)?, p)?;
 					Some((n, p.stored_to(n).unwrap_or_default().to_owned()))
 				});
 				drop(page);
 				if let Some((number, name)) = number {
 					self.store_number(number, name, command == "unlink");
+				}
+			}
+			link if link.starts_with("link:") => {
+				let page = self.page.borrow();
+				let number = page.as_ref().and_then(|p| stored_by(self.object(p, id)?, p));
+				drop(page);
+				if let Some(id) = number {
+					let name = link["link:".len()..].to_owned();
+					self.apply("Link To", GeometryEdit::Link { id, name });
 				}
 			}
 			"delete" => self.delete_selected(),

@@ -3413,14 +3413,22 @@ This app differs:
 
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
-  and not in TI: a circle's equation, `Convert to geometric`, `Attach`, `Variables ▸ Link To`, and `Window / Zoom` on a
-  page without graphs, where it has nothing to show.
+  and not in TI: a circle's equation, `Convert to geometric`, `Attach`, and `Window / Zoom` on a page without graphs,
+  where it has nothing to show.
 - The label of a line, ray, segment or vector is `lbl_l`, of a circle `lbl_c`, of an arc `lbl_ca`, of a polygon
   `lbl_pol`, of a conic `lbl_gco`: its corner is the place at `t` plus `dx dy` (**[TI]**). `t` is what a point on the
   object has there.
 - `Variables ▸ Store Var...` asks for the name in a window; TI writes `var:=` on the page. The number then has the name
   (`lbl`, `stat` 8208), its text is `name=8.57`, and the variable has the value with 14 digits. It follows the figure
-  until `Unlink`.
+  until `Unlink`, which writes `stat` 16 and leaves the name in the text (**[TI]**). The name is bold while the link
+  holds, and italic after it.
+- `Variables ▸ Link To` (**[TI]**) gives a number the value of a variable, and each follows the other. The length of a
+  segment or between two points moves its second point along the line; `tge` then holds the value as the variable has
+  it, and a drag empties it. TI refuses every other measurement, a length of zero or less, and an entry such as `b:=-2`
+  that asks for one: "Cannot accept change, variable in use: Requested value is out of allowed range." The variable
+  keeps its value. A page links a variable once.
+- A free text that is a number takes both too, from the toolbar's Variables button only (**[TI]**). It gets a `num_` (`tge`
+  2., `lbl` a, `stat` 8208), a `text_ref` from the text to it, and reads `a=2.`.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
   the pointer rests on it.
 - Path Plot steps every 0.1 s; TI's pace was not measured.

@@ -179,9 +179,11 @@ impl Known {
 }
 
 impl Geometry {
-	/// The number that free text `id` is; none for a text that says more.
+	/// The number that free text `id` is, after the name of its variable; none for a text that says more.
 	pub fn typed_number(&self, id: u32) -> Option<f64> {
-		super::number(self.free_text(id)?).filter(|v| v.is_finite())
+		let text = self.free_text(id)?;
+		let name = self.number_of(id).map(|n| n.prefix()).unwrap_or_default();
+		super::number(text.strip_prefix(&name).unwrap_or(text)).filter(|v| v.is_finite())
 	}
 }
 

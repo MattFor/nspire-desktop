@@ -615,6 +615,10 @@ impl Keypad {
 				let calc = tab.calc_view().map(|v| v.variables_menu());
 				let menu = calc
 					.or_else(|| Some(tab.lists_view()?.variables_menu()))
+					.or_else(|| {
+						let figure = tab.geometry_view().or_else(|| tab.graphs_view()?.figure())?;
+						Some(figure.variables_menu())
+					})
 					.unwrap_or_else(|| {
 						let m = gio::Menu::new();
 						m.append(Some("<none>"), Some("win.unavailable"));

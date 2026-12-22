@@ -1000,6 +1000,15 @@ impl DocTab {
 		} else {
 			Vec::new()
 		};
+		let set = |e: &Edit| match e {
+			Edit::SetVariable { problem, variable } => Some((*problem, nspire_math::name_key(&variable.name))),
+			Edit::LockVariable { problem, name, .. } | Edit::DeleteVariable { problem, name, .. } => {
+				Some((*problem, nspire_math::name_key(name)))
+			}
+			_ => None,
+		};
+		// The variables that the engine has already.
+		let known: HashSet<_> = edits.iter().filter(|_| cas_sync).filter_map(set).collect();
 		let result = {
 			let mut doc = self.doc.borrow_mut();
 			doc.begin(label);
@@ -1012,7 +1021,15 @@ impl DocTab {
 			match done {
 				Err(e) => {
 					doc.rollback();
-					Err(e.to_string())
+					Err(match e {
+						// TI's own words.
+						nspire_doc::Error::InvalidEdit(m)
+							if [nspire_doc::apps::IN_USE, nspire_doc::apps::LINKED_TWICE].contains(&m.as_str()) =>
+						{
+							m
+						}
+						e => e.to_string(),
+					})
 				}
 				Ok(()) => Ok((all, doc.commit())),
 			}
@@ -1024,9 +1041,21 @@ impl DocTab {
 					self.steps.borrow_mut().did();
 				}
 				self.changed(&changes, origin, cas_sync, follow);
+				// A figure that follows a variable can store others, which the engine does not have.
+				for (problem, _) in &known {
+					let other = |c: &Change| {
+						matches!(c, Change::Variables { problem: p, names } if p == problem
+							&& names.iter().any(|n| !known.contains(&(*p, nspire_math::name_key(n)))))
+					};
+					if changes.iter().any(other) {
+						self.reset_cas(*problem);
+					}
+				}
 				true
 			}
 			Err(msg) => {
+				// The engine has values that the document refused.
+				known.iter().for_each(|(problem, _)| self.reset_cas(*problem));
 				if let Some(w) = self.window() {
 					dialogs::show_error(w.win.upcast_ref(), msg);
 				}

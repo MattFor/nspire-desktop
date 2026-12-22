@@ -1,6 +1,8 @@
 //! Actions on the objects of a Geometry page, with the mouse: Redefine and Set Conditions.
 
 use super::*;
+use nspire_doc::PageId;
+use nspire_doc::apps::{Construct, GeometryEdit, Measurement, NewApp};
 use nspire_doc::sym::{VarKind, Variable};
 
 /// Redefine takes a point, then the segment it goes onto. Set Conditions hides the segment while its condition does
@@ -626,6 +628,115 @@ fn named(menu: &gtk::gio::MenuModel, label: &str) -> Vec<String> {
 	out
 }
 
+/// Variables ▸ Link To: a length and a typed number take the value of a variable, follow it from the Calculator, and
+/// the Calculator reads what a drag of the figure gives.
+pub fn editor_geometry_linked_numbers(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("a Calculator page", || t.calc_view().is_some())?;
+	crate::calc_type(c, "a:=2", false)?;
+	crate::calc_type(c, "b:=6", false)?;
+	t.insert_page();
+	t.insert_app(NewApp::Geometry);
+	c.wait("a Geometry page", || t.geometry_view().is_some())?;
+	let pane = PaneId {
+		problem: 0,
+		page: 1,
+		pane: 0,
+	};
+	let edit = |edit| t.apply(Edit::Geometry { pane, edit });
+	for at in [[36.0, 50.0], [46.0, 50.0]] {
+		check(edit(GeometryEdit::AddPoint { at }), || "no point".into())?;
+	}
+	let objects = || {
+		let page = t.doc.borrow().pane(pane).and_then(|p| Geometry::of(&p));
+		page.map(|g| g.objects).unwrap_or_default()
+	};
+	let ends: Vec<u32> = objects().iter().filter(|o| o.class == "point").map(|o| o.id).collect();
+	let (kind, parents) = (Construct::Segment, ends.clone());
+	check(edit(GeometryEdit::Add { kind, parents }), || "no segment".into())?;
+	let segment = objects()
+		.iter()
+		.rfind(|o| o.class == "segment")
+		.map(|o| o.id)
+		.ok_or("no segment")?;
+	let (kind, of) = (Measurement::Length, vec![segment]);
+	let at = Some([39.0, 53.0]);
+	check(edit(GeometryEdit::Measure { kind, of, at }), || "no length".into())?;
+	let text = "3".to_owned();
+	check(edit(GeometryEdit::AddText { at: [38.0, 57.0], text }), || {
+		"no text".into()
+	})?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let shows = |want: &[&str]| {
+		c.wait("the texts", || {
+			let shown = v.mark_texts();
+			want.iter().all(|w| shown.iter().any(|s| s == w))
+		})
+		.map_err(|e| format!("{e} {want:?}: {:?}", v.mark_texts()))
+	};
+	shows(&["10 cm", "3"])?;
+	let menu = || crate::frame::find_type(v.root.upcast_ref(), "GtkPopoverMenu");
+	let link = |text: &str, name: &str| -> Result<(), String> {
+		let (x, y) = v.mark_place(text).ok_or("no such text")?;
+		click_px(c, &v, x + 5.0, y + 8.0)?;
+		c.wait("the text selected", || {
+			let id = v.selected();
+			objects().iter().any(|o| Some(o.id) == id && o.class == "text")
+		})?;
+		w.activate("variables");
+		c.wait("the Variables menu", || {
+			menu().is_some_and(|m| {
+				let shown = crate::texts(&m);
+				["Store Var...", "Unlink", "Link To", "a", "b"]
+					.iter()
+					.all(|t| shown.iter().any(|s| s == t))
+			})
+		})?;
+		c.h.xdotool(&["key", "Escape"])?;
+		c.wait("the menu gone", || menu().is_none())?;
+		w.activate_with("geometry-menu", &format!("picked-link:{name}"));
+		Ok(())
+	};
+	link("10 cm", "b")?;
+	link("3", "a")?;
+	shows(&["b=6 cm", "a=2"])?;
+	c.h.shot("geometry-linked-numbers.png")?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("the Calculator page", || t.calc_view().is_some())?;
+	crate::calc_type(c, "b:=8", false)?;
+	// A length cannot be negative: the entry stays to mend, and the engine has the old value.
+	let view = t.calc_view().ok_or("no Calculator")?;
+	let rows = crate::calc_rows(c).len();
+	view.entry.set_text("b:=−1");
+	view.entry.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	let said = c.h.answer("Error", "OK")?;
+	check(
+		said.contains(nspire_doc::apps::IN_USE) && !said.contains("invalid edit"),
+		|| said.clone(),
+	)?;
+	let place = |id: u32| objects().iter().find(|o| o.id == id).and_then(|o| o.at);
+	check(place(ends[1]) == Some([44.0, 50.0]), || format!("{:?}", place(ends[1])))?;
+	check(edit(GeometryEdit::Move(vec![(ends[1], [40.0, 50.0])])), || {
+		"no move".into()
+	})?;
+	let doc_has = |n: &str| t.doc.borrow().problem(0).ok()?.variable(n).map(|v| v.value);
+	check(doc_has("b").as_deref() == Some("4."), || format!("{:?}", doc_has("b")))?;
+	check(
+		crate::calc_rows(c).len() == rows && view.entry.text() == "b:=−1",
+		|| "the entry went".into(),
+	)?;
+	view.entry.set_text("");
+	let (_, sum) = crate::calc_type(c, "b+1", false)?;
+	check(sum == "5.", || sum.clone())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 /// Midpoint takes a side of a triangle. A right click on an object opens its menu, one beside it the page's; the
 /// Menu key opens the menu of the object selected.
 pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
@@ -801,7 +912,13 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", v.mark_texts())
 	})?;
 	w.activate_with("geometry-menu", "picked-unlink");
-	c.wait("no name", || !v.mark_texts().iter().any(|t| t.starts_with("edge")))?;
+	// TI leaves the name in the text.
+	c.wait("no link", || {
+		figure(&t.doc.borrow()).is_ok_and(|g| number.is_some_and(|n| g.stored_to(n).is_none()))
+	})?;
+	check(v.mark_texts().iter().any(|t| t.starts_with("edge=38.4")), || {
+		format!("{:?}", v.mark_texts())
+	})?;
 	check(variable().is_some(), || "the variable went".into())?;
 	// A tool of the menu starts with the object taken.
 	right(50.5, 49.0)?;

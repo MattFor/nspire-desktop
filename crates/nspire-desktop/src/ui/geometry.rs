@@ -1307,13 +1307,14 @@ impl GeometryView {
 		let measured = page.texts(&shapes, &ti);
 		let mut labels = Vec::new();
 		let naming = self.naming.borrow();
-		// TI draws names in italics.
-		let mut put = |text: &str, at: Pt, name: bool, id: Option<u32>, faint: bool| {
-			let plain = glib::markup_escape_text(text);
-			let markup = if name {
-				format!("<i>{plain}</i>")
+		// The first bytes of a text are a name in `tag`: TI draws one in italics, and one of a linked variable bold.
+		let mut put = |text: &str, at: Pt, (name, tag): (usize, &str), id: Option<u32>, faint: bool| {
+			let (name, rest) = text.split_at(name);
+			let [name, rest] = [name, rest].map(glib::markup_escape_text);
+			let markup = if name.is_empty() {
+				rest.to_string()
 			} else {
-				plain.to_string()
+				format!("<{tag}>{name}</{tag}>{rest}")
 			};
 			// TI stores a text's top left corner.
 			let (x, y) = self.px_of(at);
@@ -1339,7 +1340,7 @@ impl GeometryView {
 			let label = page.objects.iter().find(|o| o.is_name() && o.parents == [*id]);
 			let at = label.and_then(|l| measured.get(&l.id)).map(|(_, at)| *at);
 			let at = point_at(*id).or(at).unwrap_or_else(|| self.menu_at.get());
-			put(text, at, true, None, false);
+			put(text, at, (text.len(), "i"), None, false);
 		}
 		// Regular Polygon's sides by the pointer, as TI shows them: `{8}`.
 		if let (Tool::RegularPolygon, &[centre, vertex], Some((px, py))) =
@@ -1352,16 +1353,16 @@ impl GeometryView {
 				} else {
 					format!("{{{n}/{step}}}")
 				};
-				put(&text, at + Pt::new(0.4, 0.4), false, None, false);
+				put(&text, at + Pt::new(0.4, 0.4), (0, ""), None, false);
 			}
 		}
 		if let Some(text) = self.typed_coordinates() {
 			let at = self.typing.borrow().as_ref().map(|t| t.0);
-			put(&text, at.unwrap_or_default(), false, None, false);
+			put(&text, at.unwrap_or_default(), (0, ""), None, false);
 		} else if let Some((at, text)) = self.typing.borrow().as_ref() {
 			// A typed value shows half a unit above the click, a text at it.
 			let lift = if self.tool.get() == Tool::Text { 0.0 } else { 0.5 };
-			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false);
+			put(&format!("{text}|"), *at + Pt::new(0.0, lift), (0, ""), None, false);
 		}
 		let retyped = self.retyped.get().filter(|_| self.typed_coordinates().is_some());
 		// Hide/Show and Set Conditions show hidden texts and names faint.
@@ -1404,8 +1405,15 @@ impl GeometryView {
 				let faint = !o.shown || owner.is_some_and(|q| !q.shown);
 				let name = o.is_name();
 				// A text is math: `2*a+b` in the document.
-				let text = if name { text.to_owned() } else { text.replace('*', "·") };
-				put(&text, at, name, Some(o.id), faint);
+				let shown = if name { text.to_owned() } else { text.replace('*', "·") };
+				let head = match page.value_name(o.id) {
+					_ if name => (shown.len(), "i"),
+					Some((n, linked)) if shown.strip_prefix(n).is_some_and(|t| t.starts_with('=')) => {
+						(n.len(), if linked { "b" } else { "i" })
+					}
+					_ => (0, ""),
+				};
+				put(&shown, at, head, Some(o.id), faint);
 			}
 		}
 		drop(put);
@@ -1651,7 +1659,8 @@ impl GeometryView {
 		let Some(tab) = self.tab.upgrade() else { return false };
 		let edits = vec![Edit::Geometry { pane: self.pane, edit }];
 		let unit = self.angle_text();
-		let ok = tab.transaction(label, edits, Some(self.pane), true);
+		// The engine has yet to read what a figure stores.
+		let ok = tab.transaction(label, edits, Some(self.pane), false);
 		self.reload();
 		// The transaction showed the unit of the page as it was before.
 		if self.angle_text() != unit {

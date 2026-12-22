@@ -72,8 +72,10 @@ pub use threed::{
 pub(crate) use calculator::apply as apply_calculator;
 pub(crate) use datastats::share_sources as share_datastats_sources;
 pub(crate) use datastats::{apply as apply_datastats, colour_list as colour_datastats_list, colour_variable};
+pub use geometry::IN_USE;
 pub(crate) use geometry::{
-	apply as apply_geometry, follow_graphs, mend_lines, settings as geometry_settings, store_numbers,
+	apply as apply_geometry, follow_graphs, is_behind, mend_lines, set_value, settings as geometry_settings,
+	store_numbers,
 };
 pub(crate) use graphs::{apply as apply_graphs, redefine as redefine_function, variables_of as graph_variables};
 pub(crate) use graphs::{set_picture_place, set_vis_in_place};

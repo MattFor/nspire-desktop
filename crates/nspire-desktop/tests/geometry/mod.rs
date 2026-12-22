@@ -48,6 +48,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_path_plot", path::editor_geometry_path_plot),
 	("editor_geometry_guides", objects::editor_geometry_guides),
 	("editor_geometry_context_menu", objects::editor_geometry_context_menu),
+	(
+		"editor_geometry_linked_numbers",
+		objects::editor_geometry_linked_numbers,
+	),
 	("editor_geometry_split", objects::editor_geometry_split),
 	("editor_geometry_conics", objects::editor_geometry_conics),
 ];

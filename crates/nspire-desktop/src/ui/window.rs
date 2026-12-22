@@ -1481,6 +1481,8 @@ impl Window {
 				v.show_variables();
 			} else if let Some(v) = t.lists_view() {
 				v.show_variables();
+			} else if let Some(v) = t.geometry_view().or_else(|| t.graphs_view()?.figure()) {
+				v.show_variables();
 			}
 		});
 		self.add_doc_action("finance-solver", |_, t| {
@@ -3386,7 +3388,12 @@ impl Window {
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			(
 				"variables",
-				editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Lists)),
+				editable
+					&& (is(nspire_doc::AppKind::Calculator)
+						|| is(nspire_doc::AppKind::Lists)
+						|| tab.as_ref().is_some_and(|t| {
+							t.geometry_view().is_some() || t.graphs_view().is_some_and(|v| v.figure().is_some())
+						})),
 			),
 			("calc-menu", calculates),
 			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),

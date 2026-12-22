@@ -68,6 +68,8 @@ pub(crate) struct Journal {
 	pub open: Option<(Step, usize)>,
 	/// Attachments a Notes edit may have left without a reference, checked when the outermost transaction ends.
 	pub sweep: Vec<String>,
+	/// Pages whose numbers took a variable's value in this edit.
+	pub moves: u32,
 	/// The open transaction locked a variable: its end clears the history.
 	pub locked: bool,
 }

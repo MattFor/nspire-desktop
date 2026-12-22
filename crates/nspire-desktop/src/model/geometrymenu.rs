@@ -268,20 +268,20 @@ pub const TEXT_CONTEXT: &[Item] = &[
 	Insert("Conditions...", "picked-conditions"),
 ];
 
+/// What a number does with the variables of the problem; the view puts their names under Link To.
+pub const VARIABLES: &[Item] = &[
+	Insert("Store Var...", "picked-store-var"),
+	Insert("Unlink", "picked-unlink"),
+	Off("Link To"),
+];
+
 /// The menu of the text of a number, below Recent.
 pub const NUMBER_CONTEXT: &[Item] = &[
 	Insert("Attributes", "picked-attributes"),
 	Insert("Hide", "picked-hide"),
 	Insert("Delete", "picked-delete"),
 	Off("Store"),
-	Sub(
-		"Variables",
-		&[
-			Insert("Store Var...", "picked-store-var"),
-			Insert("Unlink", "picked-unlink"),
-			Off("Link To"),
-		],
-	),
+	Sub("Variables", VARIABLES),
 	Insert("Pin", "picked-pin"),
 	Off("Attach"),
 	Off("Detach"),

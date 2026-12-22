@@ -3290,11 +3290,210 @@ fn a_measurement_stored_to_a_variable_follows_the_figure() {
 	doc.undo().expect("undo");
 	assert_eq!(value(&doc).as_deref(), Some("7.211102550928"));
 
-	// Without its name the text is the plain one again, and the variable keeps its last value.
+	// Without its link the text keeps the name, as in TI's software, and the variable its last value.
 	store(&mut doc, length, "").expect("ends");
 	edit(&mut doc, GeometryEdit::Move(vec![(a, [x - 1.0, y])]));
 	assert_eq!(value(&doc).as_deref(), Some("7.211102550928"));
-	assert!(!text(&doc).contains('='), "{}", text(&doc));
+	assert!(text(&doc).starts_with("len=") && page(&doc).stored_to(length).is_none());
+	assert_eq!(object(&doc, length, "stat"), "16");
+}
+
+fn object(doc: &Document, id: u32, field: &str) -> String {
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	let from = &xml[xml.find(&format!("<gg:id>{id}</gg:id>")).expect("the object")..];
+	let value = from.split_once(&format!("<gg:{field}>")).expect("the field").1;
+	value.split("</gg:").next().unwrap_or_default().to_owned()
+}
+
+/// Link To, with the numbers of TI's run: a length moves its second point, a typed number shows the value, and both go
+/// on with the variable, as it does with them.
+#[test]
+fn a_number_linked_to_a_variable_and_the_variable_follow_each_other() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let set = |doc: &mut Document, name: &str, value: &str| {
+		let variable = nspire_doc::sym::Variable::new(name, nspire_doc::sym::VarKind::Number, value);
+		doc.apply(Edit::SetVariable { problem: 0, variable }).map(drop)
+	};
+	let link = |doc: &mut Document, id: u32, name: &str| {
+		let name = name.to_owned();
+		let edit = GeometryEdit::Link { id, name };
+		doc.apply(Edit::Geometry { pane: PANE, edit }).map(drop)
+	};
+	let var = |doc: &Document, name: &str| doc.problem(0).unwrap().variable(name).map(|v| v.value);
+	for (name, value) in [("a", "2."), ("b", "3.5"), ("l", "8")] {
+		set(&mut doc, name, value).unwrap();
+	}
+	let text = edit(
+		&mut doc,
+		GeometryEdit::AddText {
+			at: [36.0, 57.0],
+			text: "8".into(),
+		},
+	);
+	let [p, q, r] = [[36.0, 51.0], [44.0, 51.0], [40.0, 45.0]].map(|at| edit(&mut doc, GeometryEdit::AddPoint { at }));
+	let segment = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Segment,
+			parents: vec![p, q],
+		},
+	);
+	let triangle = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Triangle,
+			parents: vec![p, q, r],
+		},
+	);
+	let measure = |doc: &mut Document, kind, of: u32| {
+		let at = Some([38.0, 54.0]);
+		edit(doc, GeometryEdit::Measure { kind, of: vec![of], at });
+		let objects = page(doc).objects;
+		let shown = objects.iter().rfind(|o| o.parents == [of] && o.class == "number");
+		shown.expect("a number").id
+	};
+	let length = measure(&mut doc, Measurement::Length, segment);
+	let area = measure(&mut doc, Measurement::Area, triangle);
+	let shown = |doc: &Document, id: u32| {
+		let page = page(doc);
+		let by = |o: &&nspire_doc::apps::FigObject| o.id == id || o.class == "text" && o.parents == [id];
+		page.objects
+			.iter()
+			.filter(by)
+			.find_map(|o| o.text.clone())
+			.expect("a text")
+	};
+	link(&mut doc, text, "A").expect("a text that is a number");
+	link(&mut doc, length, "b").expect("a length");
+	assert_eq!(
+		(shown(&doc, text), shown(&doc, length)),
+		("a=2.".into(), "b=3.5 cm".into())
+	);
+	assert_eq!(point_at(&doc, q), Pt::new(39.5, 51.0));
+	let own = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.constructor == "num_")
+		.expect("its number")
+		.id;
+	let fields = ["num", "cpr", "apre", "tge", "lbl", "stat"];
+	assert_eq!(fields.map(|f| object(&doc, own, f)), ["2", "1", "9", "2.", "a", "8208"]);
+	assert_eq!(
+		fields.map(|f| object(&doc, length, f)),
+		["3.5", "0", "4", "3.5", "b", "8208"]
+	);
+	assert_eq!(
+		(var(&doc, "a"), var(&doc, "b")),
+		(Some("2.".into()), Some("3.5".into()))
+	);
+	// One number a variable; an area and a name that the problem lacks take no value.
+	for (id, name) in [(length, "a"), (area, "l"), (area, "zz"), (p, "l")] {
+		assert!(link(&mut doc, id, name).is_err(), "{name}");
+	}
+
+	// The variables change elsewhere, and one step takes it all back.
+	set(&mut doc, "a", "5").unwrap();
+	set(&mut doc, "b", "6").unwrap();
+	assert_eq!(
+		(shown(&doc, text), shown(&doc, length)),
+		("a=5".into(), "b=6 cm".into())
+	);
+	assert_eq!(point_at(&doc, q), Pt::new(42.0, 51.0));
+	assert_eq!(
+		(object(&doc, own, "tge"), object(&doc, length, "tge")),
+		("5".into(), "6".into())
+	);
+	doc.undo();
+	assert_eq!(
+		(shown(&doc, length), point_at(&doc, q)),
+		("b=3.5 cm".into(), Pt::new(39.5, 51.0))
+	);
+	// The file has 13 decimals of a number: a smaller one is told by its text.
+	for (value, text_of) in [
+		("1.\u{F000}−20", "a=0.00000000000000000001"),
+		("2.\u{F000}−20", "a=0.00000000000000000002"),
+		("1.2345678901234\u{F000}−20", "a=0.0000000000000000000123456789"),
+	] {
+		set(&mut doc, "a", value).unwrap();
+		edit(&mut doc, GeometryEdit::Move(vec![(r, [40.0, 44.0])]));
+		assert_eq!(var(&doc, "a").as_deref(), Some(value));
+		assert_eq!(shown(&doc, text), text_of);
+	}
+	set(&mut doc, "a", "5").unwrap();
+	// A length cannot be negative: the variable keeps its value, as in TI's software.
+	let refused = set(&mut doc, "b", "−2").expect_err("no such length").to_string();
+	assert!(refused.contains(nspire_doc::apps::IN_USE), "{refused}");
+	assert_eq!(var(&doc, "b").as_deref(), Some("3.5"));
+
+	// A drag gives the variable the new length.
+	edit(&mut doc, GeometryEdit::Move(vec![(q, [36.0, 56.0])]));
+	assert_eq!(
+		(var(&doc, "b").as_deref(), object(&doc, length, "tge").as_str()),
+		(Some("5."), "")
+	);
+	// Store Var of a typed number, then Unlink: the text keeps the name.
+	let store = |doc: &mut Document, id: u32, name: &str| {
+		let name = name.to_owned();
+		edit(doc, GeometryEdit::Store { id, name });
+	};
+	let typed = edit(
+		&mut doc,
+		GeometryEdit::AddText {
+			at: [50.0, 57.0],
+			text: "8".into(),
+		},
+	);
+	store(&mut doc, typed, "tt");
+	assert_eq!((shown(&doc, typed), var(&doc, "tt")), ("tt=8".into(), Some("8".into())));
+	store(&mut doc, text, "");
+	set(&mut doc, "a", "9").unwrap();
+	assert_eq!(
+		(shown(&doc, text), object(&doc, own, "stat")),
+		("a=5".into(), "16".into())
+	);
+	assert_eq!(page(&doc).typed_number(text), Some(5.0));
+}
+
+/// Two pages that ask for different values of the same variables end with an error, not in a circle.
+#[test]
+fn numbers_that_contradict_each_other_end() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let points = [36.0, 40.0, 48.0].map(|x| edit(&mut doc, GeometryEdit::AddPoint { at: [x, 50.0] }));
+	let mut lengths = Vec::new();
+	for of in [[points[0], points[1]], [points[2], points[1]]] {
+		let (kind, at) = (Measurement::Length, None);
+		edit(
+			&mut doc,
+			GeometryEdit::Measure {
+				kind,
+				of: of.to_vec(),
+				at,
+			},
+		);
+		lengths.push(
+			page(&doc)
+				.objects
+				.iter()
+				.rfind(|o| o.constructor == "length_pp")
+				.expect("made")
+				.id,
+		);
+	}
+	for (id, name) in lengths.into_iter().zip(["a", "b"]) {
+		let name = name.to_owned();
+		edit(&mut doc, GeometryEdit::Store { id, name });
+	}
+	let at = nspire_doc::PageId { problem: 0, page: 0 };
+	let clip = doc.copy_page(at).expect("a copy");
+	doc.apply(Edit::PastePage { at, page: clip }).expect("a second page");
+	let other = PaneId { page: 1, ..PANE };
+	let moved = GeometryEdit::Move(vec![(points[2], [60.0, 50.0])]);
+	let _ = doc.apply(Edit::Geometry {
+		pane: other,
+		edit: moved,
+	});
+	let variable = nspire_doc::sym::Variable::new("a", nspire_doc::sym::VarKind::Number, "7");
+	let _ = doc.apply(Edit::SetVariable { problem: 0, variable });
 }
 
 /// TI's own labels of a segment and a circle: the corner is the place at `t` (of the segment, or an angle) plus
