@@ -7,8 +7,8 @@
 
 use super::solve::fractions;
 use super::{
-	GiacCas, condition, free_names, is_relation, map_children, name_key, own_names, split_and, split_or, substitute,
-	visit, working_body,
+	GiacCas, condition, free_names, is_relation, itself, map_children, name_key, own_names, split_and, split_or,
+	substitute, visit, working_body,
 };
 use crate::error::CasError;
 use crate::giac::translate::mangle;
@@ -409,14 +409,32 @@ impl GiacCas {
 				rest.push(c.clone());
 				continue;
 			};
-			let value = self.put_in(value, s, 0)?;
+			let typed = value;
+			let mut value = self.put_in(typed, s, 0)?;
+			if itself(v, &value) {
+				if itself(v, typed) || !matches!(value, MathNode::Symbol(_)) {
+					return Err(CasError::ti(200));
+				}
+				// x=y and y=x
+				value = typed.clone();
+			}
 			let given = &mut self.given_units[first..];
 			for (_, old) in given.iter_mut() {
 				*old = substitute(old, v, &value);
 			}
-			// TI takes the first of two values.
-			if given.iter().all(|(k, _)| *k != name_key(v)) {
-				self.given_units.push((name_key(v), value));
+			let old = given
+				.iter()
+				.find(|(k, _)| *k == name_key(v))
+				.map(|(_, old)| old.clone());
+			match old {
+				// TI takes the first of two values, unless they are known to differ.
+				Some(old) => {
+					let same = MathNode::binary(BinaryOp::Eq, old, value);
+					if self.expression(&same, s)? == MathNode::Constant(Constant::False) {
+						return Err(CasError::ti(200));
+					}
+				}
+				None => self.given_units.push((name_key(v), value)),
 			}
 		}
 		let rest = rest.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
