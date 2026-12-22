@@ -41,6 +41,8 @@ pub struct Question {
 	pub equivalent: bool,
 	/// `sywk`: the student shows the steps.
 	pub show_work: bool,
+	/// The boxes for steps of the work, shown or not (`stno`).
+	pub steps: usize,
 	/// `type="2"` of an equation: `f(x)=` instead of `y=`.
 	pub function: bool,
 	/// `type="2"` of a points question: the student drops the points on a graph.
@@ -647,6 +649,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 		tolerance: tolerance.unwrap_or(0.0).abs(),
 		equivalent: attr("eqve") == "1",
 		show_work: attr("sywk") == "1",
+		steps: MAX_FIELDS.min(attr("stno").trim().parse().unwrap_or(0)),
 		function: kind == QuestionKind::Equation && attr("type") == "2",
 		dropped: kind == QuestionKind::Coordinates && attr("type") == "2",
 		show_labels: attr("show") == "1",
@@ -814,8 +817,12 @@ fn stored_fields(q: &Question, texts: &[String]) -> Result<Stored, Error> {
 					out.keep(suffix, kind, &quoted(text), text)
 				}
 			};
+			// TI finds the answer by its place in the names, after those of the steps, shown or not **[TI]**.
 			if !q.show_work {
 				keep(&mut out, if equation { "eq1" } else { "ex1" }, "");
+				for i in 1..=q.steps {
+					keep(&mut out, &format!("sw{i}"), "");
+				}
 			}
 			let left = match (equation, q.function) {
 				(false, _) => "",
@@ -1226,7 +1233,7 @@ mod tests {
 		};
 		let accepted = "<qn:xact>expression(2*x+2)</qn:xact>";
 		let mut root = problem(
-			&body("type=\"1\" sywk=\"0\" stno=\"0\" eval=\"1\" eqve=\"1\"", accepted),
+			&body("type=\"1\" sywk=\"0\" stno=\"2\" eval=\"1\" eqve=\"1\"", accepted),
 			"",
 		);
 		let q = set(&mut root, boxes(&["2(x+1)"]));
@@ -1239,7 +1246,7 @@ mod tests {
 			(
 				"expression(2*(x+1))".into(),
 				"expression(ex2)".into(),
-				vec!["ex1".into(), "ex2".into()]
+				["ex1", "sw1", "sw2", "ex2"].map(String::from).to_vec()
 			)
 		);
 		assert_eq!(value(&root, "ex2"), (VarKind::String, "\"2*(x+1)\"".into()));
@@ -1304,13 +1311,15 @@ mod tests {
 	#[test]
 	fn equation_answers() {
 		let body = format!(
-			"<qn:equa type=\"1\" sywk=\"0\" prev=\"0\" stno=\"0\" eqno=\"2\" eqve=\"0\"><qn:mtxt>{R2D}</qn:mtxt>\
+			"<qn:equa type=\"1\" sywk=\"0\" prev=\"0\" stno=\"1\" eqno=\"2\" eqve=\"0\"><qn:mtxt>{R2D}</qn:mtxt>\
 			 <qn:crct><qn:xact>equation(y=2*x)</qn:xact></qn:crct><qn:crct><qn:xact>equation(y=x+1)</qn:xact></qn:crct>\
 			 </qn:equa>"
 		);
 		let mut root = problem(&body, "");
 		let q = set(&mut root, boxes(&["y=x+1", ""]));
-		let names = ["eq1", "eq2", "eq3", "eq4", "eq5", "eq6"].map(String::from).to_vec();
+		let names = ["eq1", "sw1", "eq2", "eq3", "eq4", "eq5", "eq6"]
+			.map(String::from)
+			.to_vec();
 		assert_eq!(
 			saved(&root),
 			(
