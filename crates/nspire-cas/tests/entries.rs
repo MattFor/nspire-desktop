@@ -1337,3 +1337,23 @@ fn integrals_in_degrees_have_their_pi_cancelled() {
 		],
 	);
 }
+
+/// TI's answers. A sum in which nothing cancels stays as it is here.
+#[test]
+fn powers_of_sums_that_cancel() {
+	auto(&[
+		("(x+√(2))^2-x^2", "2*√(2)*x+2"),
+		("(x+1)^2-x^2", "2*x+1"),
+		("(x+1)^2-(x-1)^2", "4*x"),
+		("(x+1)*(x-1)-x^2", "−1"),
+		("(x+1/2)^2-x^2", "x+1/4"),
+		("(x+1.5)^2-x^2", "3.*x+2.25"),
+		("(x+√(2))^4-x^4", "4*√(2)*x^3+12*x^2+8*√(2)*x+4"),
+		("(x-3)^2+2", "x^2-6*x+11"),
+		("f(x):=x^2", "Done"),
+		("f(x+1)-f(x)", "2*x+1"),
+		("(x+1)^2-y", "(x+1)^2-y"),
+		("1/(x+1)^2-1/x^2", "−1/x^2+1/(x+1)^2"),
+		("completeSquare(x^2-6*x+11,x)", "(x-3)^2+2"),
+	]);
+}

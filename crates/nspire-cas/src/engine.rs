@@ -1327,7 +1327,87 @@ impl GiacCas {
 		if commands::has_waited(&answer) {
 			return self.expression(&answer, s);
 		}
+		if matches!(
+			&n,
+			MathNode::Binary {
+				op: BinaryOp::Add | BinaryOp::Sub,
+				..
+			}
+		) && let Some(shorter) = self.cancelled(&answer, s)?
+		{
+			return Ok(shorter);
+		}
 		Ok(answer)
+	}
+
+	/// `(x+1)^2-x^2` as `2*x+1`: a sum with a power of a sum in it, written out where terms cancel. `None` where none
+	/// do: `(x+1)^2-y` stays.
+	#[inline(never)]
+	fn cancelled(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let mut nodes = 0;
+		visit(n, &mut |_| nodes += 1);
+		if nodes > 500 {
+			return Ok(None);
+		}
+		let mut terms = Vec::new();
+		signed_terms(n, false, &mut terms);
+		let mut factors = Vec::new();
+		let mut opens = false;
+		let mut count = 0;
+		for (_, t) in &terms {
+			factors.clear();
+			quotient_factors(t, false, &mut factors);
+			let (mut own, mut sums) = (1, 0);
+			for (below, f) in &factors {
+				let (base, k) = match f {
+					MathNode::Binary {
+						op: BinaryOp::Pow,
+						lhs,
+						rhs,
+					} => match rhs.as_ref() {
+						MathNode::Number(nspire_math::Number::Integer(k)) => {
+							(lhs.as_ref(), usize::try_from(k).unwrap_or(usize::MAX))
+						}
+						_ => (f, 1),
+					},
+					f => (f, 1),
+				};
+				let mut parts = Vec::new();
+				signed_terms(base, false, &mut parts);
+				if parts.len() < 2 {
+					continue;
+				}
+				// A quotient, a long power, or a sum inside the sum.
+				let sum = |c: &MathNode| {
+					matches!(
+						c,
+						MathNode::Binary {
+							op: BinaryOp::Add | BinaryOp::Sub,
+							..
+						}
+					)
+				};
+				if *below || k > 6 || parts.len() > 4 || parts.iter().any(|(_, p)| calculus::holds(p, &sum)) {
+					return Ok(None);
+				}
+				sums += k;
+				own *= (1..=k).fold(1, |c, i| c * (parts.len() - 1 + i) / i);
+			}
+			opens |= sums > 1;
+			count += own;
+		}
+		if terms.len() < 2 || !opens || count > 200 {
+			return Ok(None);
+		}
+		let open = match self.symbolic(&MathNode::call("expand", vec![n.clone()]), s) {
+			Err(e) if e.code() == 180 => return Err(e),
+			r => r.ok(),
+		};
+		Ok(open.filter(|open| {
+			let mut left = Vec::new();
+			signed_terms(open, false, &mut left);
+			left.len() < count && !mentions_call(open, "expand")
+		}))
 	}
 
 	/// The number of an `nInt`, before anything else works on its function: `normPdf(x)` alone is an error, and Giac
