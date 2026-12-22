@@ -149,6 +149,44 @@ pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
 	c.h.shot("graphs-geometry-panned.png")?;
 	w.activate("undo");
 	c.wait("undo the pan", || window() == before)?;
+	// The end of a line goes alone too.
+	pick("line");
+	click_at(-9.0, -2.0)?;
+	click_at(-5.0, -2.0)?;
+	c.wait("a second line", || count("line_p") == 2)?;
+	pick("pointer");
+	let end = || -> Result<(Pt, Pt), String> {
+		let p = figure(&t.doc.borrow())?;
+		let (line, (fig, ti)) = (last("line_p")?.id, p.figure());
+		let shapes = fig.shapes();
+		let part = *p.line_parts(&shapes, &ti).get(&line).ok_or("no part")?;
+		match ti.iter().position(|t| *t == line).and_then(|i| shapes[i].clone()) {
+			Some(Shape::Line(a, b)) => (b - a)
+				.unit()
+				.map(|dir| (a + dir * part[1], dir))
+				.ok_or("no way".into()),
+			s => Err(format!("{s:?}")),
+		}
+	};
+	let (from, dir) = end()?;
+	let to = from + dir * -4.0;
+	let of_page = |p: Pt| {
+		figure(&t.doc.borrow())
+			.map(|g| g.to_graph([p.x, p.y]))
+			.map(|[x, y]| (x, y))
+	};
+	drag(of_page(from)?, of_page(to)?)?;
+	c.wait("a shorter line", || end().is_ok_and(|(at, _)| at.dist(to) < 0.2))
+		.map_err(|e| format!("{e}: {:?} not {to:?} from {from:?}", end()))?;
+	check(window() == before, || format!("the page panned to {:?}", window()))?;
+	w.activate("undo");
+	c.wait("the line as long as before", || {
+		end().is_ok_and(|(at, _)| at.dist(from) < 1e-9)
+	})?;
+	// Its point is a step of its own.
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("no second line", || count("line_p") == 1 && x_of() == x)?;
 
 	// Redefine puts P on the graph.
 	pick("redefine");

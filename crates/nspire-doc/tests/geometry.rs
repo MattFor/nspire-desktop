@@ -590,7 +590,7 @@ fn a_point_on_a_line_stays_on_it() {
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	assert!(xml.contains(&format!(
 		"<gg:line><gg:id>{line}</gg:id><gg:par>{a} </gg:par><gg:line_p><gg:ux>1</gg:ux><gg:uy>0</gg:uy></gg:line_p>\
-		<gg:smrt>1</gg:smrt><gg:sm1>0</gg:sm1><gg:sm2>8</gg:sm2>"
+		<gg:smrt>1</gg:smrt><gg:sm1>\u{2212}0.000001</gg:sm1><gg:sm2>8</gg:sm2>"
 	)));
 	let p = edit(
 		&mut doc,
@@ -762,8 +762,8 @@ fn constructions_are_written_as_ti_writes_them_and_follow_a_move() {
 	let line = |id: u32, par: &str, ctor: &str| {
 		format!(
 			"<gg:line><gg:id>{id}</gg:id><gg:par>{par}</gg:par><gg:{ctor}></gg:{ctor}><gg:smrt>1</gg:smrt>\
-			<gg:sm1>\u{2212}6</gg:sm1><gg:sm2>6</gg:sm2><gg:alco>65536</gg:alco><gg:acst>0</gg:acst><gg:apst>0</gg:apst>\
-			<gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:ales>0</gg:ales><gg:lbl></gg:lbl><gg:stat>0</gg:stat>"
+			<gg:sm1>\u{2212}6.000001</gg:sm1><gg:sm2>6.000001</gg:sm2><gg:alco>65536</gg:alco><gg:acst>0</gg:acst>\
+			<gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:ales>0</gg:ales><gg:lbl></gg:lbl><gg:stat>0</gg:stat>"
 		)
 	};
 	for want in [
@@ -3571,6 +3571,114 @@ fn a_failed_lock_keeps_the_history() {
 /// Version 1.0.1 wrote a length for a place on a line or ray through two points and on an image of such a line: points
 /// 27, 28 and 32 and the slope's text 30. They stay where they were, a move of the line keeps them on it, and the file
 /// then holds TI's fraction.
+/// The parts of the lines and rays that show, in whole page units.
+fn shown_parts(doc: &Document) -> std::collections::BTreeMap<u32, [i64; 2]> {
+	let g = page(doc);
+	let (fig, ti) = g.figure();
+	let parts = g.line_parts(&fig.shapes(), &ti);
+	parts
+		.into_iter()
+		.map(|(id, p)| (id, p.map(|t| t.round() as i64)))
+		.collect()
+}
+
+#[test]
+fn a_line_shows_the_part_that_the_document_gives_and_its_ends_move() {
+	let (mut doc, [a, b, c, ..]) = triangle();
+	let at = |id| point_at(&doc, id);
+	let far = at(a) + (at(b) - at(a)).unit().expect("two places") * 20.0;
+	let line = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Line,
+			parents: vec![a, b],
+		},
+	);
+	let ray = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Ray,
+			parents: vec![a, c],
+		},
+	);
+	let long = 2 + point_at(&doc, a).dist(point_at(&doc, b)).round() as i64;
+	assert_eq!(shown_parts(&doc)[&line], [-6, long.max(6)]);
+	assert_eq!(shown_parts(&doc)[&ray][0], 0, "a ray starts at its point");
+	// It goes on past a point on it, not past a mirror image.
+	edit(
+		&mut doc,
+		GeometryEdit::AddPointOn {
+			on: line,
+			at: [far.x, far.y],
+		},
+	);
+	let beside = edit(&mut doc, GeometryEdit::AddPoint { at: [90.0, 45.0] });
+	edit(
+		&mut doc,
+		GeometryEdit::Transform {
+			kind: Transform::Reflection,
+			of: beside,
+			by: line,
+			value: None,
+			at: [0.0, 0.0],
+		},
+	);
+	assert_eq!(shown_parts(&doc)[&line], [-6, 22]);
+	let before = doc.save().expect("saves");
+	edit(
+		&mut doc,
+		GeometryEdit::Extent {
+			id: line,
+			extent: [-15.0, 3.0],
+		},
+	);
+	assert_eq!(shown_parts(&doc)[&line], [-15, 3]);
+	let again = Document::open(&doc.save().expect("saves")).expect("opens");
+	assert_eq!(shown_parts(&again), shown_parts(&doc));
+	doc.undo().expect("undoes");
+	assert_eq!(doc.save().expect("saves"), before);
+	for (id, extent) in [(line, [3.0, 3.0]), (line, [0.0, f64::NAN]), (a, [0.0, 1.0])] {
+		let edit = GeometryEdit::Extent { id, extent };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+	}
+}
+
+#[test]
+fn lines_of_1_0_1_still_cross_the_page() {
+	let old = include_bytes!("geometry/lines-1.0.1.tns");
+	let mut doc = Document::open(old).expect("opens");
+	let parts = shown_parts(&doc);
+	assert_eq!((parts[&25], parts[&26]), ([-1000, 1000], [0, 1000]));
+	// A new line beside them is as long as TI's, also after the next opening.
+	let line = edit(
+		&mut doc,
+		GeometryEdit::AddLine {
+			from: 22,
+			toward: [45.0, 30.0],
+			ray: false,
+		},
+	);
+	let doc = Document::open(&doc.save().expect("saves")).expect("opens");
+	assert_eq!(shown_parts(&doc)[&line], [0, 6]);
+	assert_eq!(shown_parts(&doc)[&25], [-1000, 1000]);
+	// TI's software writes the same numbers and means them.
+	let mut pkg = nspire_tns::Package::read(old).expect("reads");
+	let e = pkg
+		.entries
+		.iter_mut()
+		.find(|e| e.name == "Document.xml")
+		.expect("Document.xml");
+	let xml = String::from_utf8(e.decode().expect("decodes")).expect("text");
+	let xml = xml.replacen(
+		"<settings>",
+		"<properties><product>28</product></properties><settings>",
+		1,
+	);
+	*e = nspire_tns::RawEntry::new_file("Document.xml", xml.as_bytes()).expect("packs");
+	let ti = Document::open(&pkg.write().expect("writes")).expect("opens");
+	assert_eq!(shown_parts(&ti)[&25][0], -6);
+}
+
 #[test]
 fn places_on_lines_of_1_0_1_stay_where_they_were() {
 	let mut doc = Document::open(include_bytes!("geometry/lines-1.0.1.tns")).expect("opens");

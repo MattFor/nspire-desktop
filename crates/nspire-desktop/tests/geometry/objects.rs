@@ -675,7 +675,7 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 		c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "3"])
 			.map(|_| ())
 	};
-	right(37.0, 53.55)?;
+	right(39.4, 51.87)?;
 	c.wait("the bisector's menu", || !items().is_empty())?;
 	c.h.shot("geometry-context-menu.png")?;
 	let shown = items();

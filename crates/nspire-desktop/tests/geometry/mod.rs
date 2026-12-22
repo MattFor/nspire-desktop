@@ -24,6 +24,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_ellipse", editor_geometry_ellipse),
 	("editor_geometry_hyperbola", editor_geometry_hyperbola),
 	("editor_geometry_trace", editor_geometry_trace),
+	("editor_geometry_line_ends", editor_geometry_line_ends),
 	("editor_geometry_parabola", editor_geometry_parabola),
 	("editor_geometry_smooth_conics", editor_geometry_smooth_conics),
 	("editor_geometry_analytic_window", editor_geometry_analytic_window),
@@ -231,7 +232,7 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		("circle", &[(44.0, 44.0), (46.0, 44.0)]),
 		("area", &[(42.0, 44.0), (38.0, 44.0)]),
 		("line", &[(40.0, 50.0), (44.0, 53.0)]),
-		("slope", &[(36.0, 47.0), (35.0, 46.0)]),
+		("slope", &[(43.0, 52.25), (35.0, 46.0)]),
 		("angle", &[(48.0, 50.0), (40.0, 50.0), (44.0, 44.0)]),
 		// Run 4: a triangle's area and perimeter, a circle's circumference, the distance between two points.
 		("triangle", &[(40.0, 50.0), (48.0, 50.0), (44.0, 44.0)]),
@@ -1433,6 +1434,59 @@ pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
 	c.h.shot("geometry-trace-segment.png")?;
 	w.activate_with("geometry-menu", "erase-trace");
 	c.wait("erased again", || v.trace_marks().is_empty())?;
+	Ok(())
+}
+
+/// A line shows from its point to 6 units on, and a click past its end takes nothing. A drag of an end makes it longer
+/// or shorter, also at the end that lies on a point; a ray keeps its start.
+pub fn editor_geometry_line_ends(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let extent = |class: &str| {
+		let g = figure(&t.doc.borrow()).ok()?;
+		g.objects.iter().find(|o| o.class == class)?.extent
+	};
+	let is = |class: &str, from: f64, to: f64| {
+		extent(class).is_some_and(|[a, b]| (a - from).abs() < 0.15 && (b - to).abs() < 0.15)
+	};
+	w.activate_with("geometry-menu", "line");
+	v.click_page(40.0, 50.0);
+	v.click_page(44.0, 50.0);
+	c.wait("a line", || is("line", 0.0, 6.0))?;
+	w.activate_with("geometry-menu", "ray");
+	v.click_page(40.0, 45.0);
+	v.click_page(44.0, 45.0);
+	c.wait("a ray", || is("ray", 0.0, 6.0))?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("pointer", || v.tool() == Tool::Pointer)?;
+	click(c, &v, 48.0, 50.0)?;
+	check(v.selected().is_none(), || "a click past the end takes the line".into())?;
+	drag(c, &v, [46.0, 50.0], [50.0, 50.4])?;
+	c.wait("a longer line", || is("line", 0.0, 10.0))?;
+	click(c, &v, 48.0, 50.0)?;
+	check(v.selected().is_some(), || {
+		"a click on the longer part takes nothing".into()
+	})?;
+	drag(c, &v, [40.7, 50.0], [37.0, 50.0])?;
+	c.wait("longer at its point too", || is("line", -3.0, 10.0))?;
+	drag(c, &v, [46.0, 45.0], [43.0, 45.0])?;
+	c.wait("a shorter ray", || is("ray", 0.0, 3.0))?;
+	c.h.shot("geometry-line-ends.png")?;
+	// Beside its start a ray still moves with its point.
+	drag(c, &v, [40.7, 45.0], [40.7, 43.0])?;
+	c.h.pump(200);
+	check(is("ray", 0.0, 3.0), || format!("{:?}", extent("ray")))?;
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("the ray back", || is("ray", 0.0, 6.0) && is("line", -3.0, 10.0))?;
 	Ok(())
 }
 

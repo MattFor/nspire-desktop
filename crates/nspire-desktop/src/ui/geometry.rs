@@ -227,6 +227,8 @@ struct Drag {
 	pan: Option<([f64; 2], (f64, f64))>,
 	/// A name or text goes alone: its id and its place on the drawing.
 	text: Option<(u32, (f64, f64))>,
+	/// An end of a line or ray: its id, 0 for where it begins or 1 for where it ends, and the part that shows.
+	end: Option<(u32, usize, [f64; 2])>,
 }
 
 /// A Geometry pane. Clones share it.
@@ -450,9 +452,9 @@ fn axes_shown(page: &Geometry) -> bool {
 	page.objects.iter().any(|o| o.class == "axes_system" && o.shown)
 }
 
-/// The ends of what is drawn of straight object `s` through `a` and `b`: a line or a ray leaves the widget, which lies
-/// about page point `c` and is less than `reach` wide.
-fn ends(s: &Shape, a: Pt, b: Pt, c: Pt, reach: f64) -> (Pt, Pt) {
+/// The ends of what is drawn of straight object `s` through `a` and `b`: a line or a ray without a `part` to show
+/// ([`Geometry::line_parts`]) leaves the widget, which lies about page point `c` and is less than `reach` wide.
+fn ends(s: &Shape, a: Pt, b: Pt, c: Pt, reach: f64, part: Option<&[f64; 2]>) -> (Pt, Pt) {
 	let d = b - a;
 	let span = reach / d.len().max(1e-9);
 	// The widget can lie far from both points.
@@ -462,7 +464,24 @@ fn ends(s: &Shape, a: Pt, b: Pt, c: Pt, reach: f64) -> (Pt, Pt) {
 		Shape::Ray(..) => ((near - span).max(0.0), (near + span).max(0.0)),
 		_ => (0.0, 1.0),
 	};
-	(a + d * lo, a + d * hi)
+	let Some([from, to]) = part
+		.map(|p| p.map(|t| t / d.len().max(1e-9)))
+		.filter(|[from, to]| from <= to)
+	else {
+		return (a + d * lo, a + d * hi);
+	};
+	(a + d * lo.clamp(from, to), a + d * hi.clamp(from, to))
+}
+
+/// The `part` of line or ray `s` that shows, as a segment; any other shape is itself.
+fn shown_part(s: &Shape, part: Option<&[f64; 2]>) -> Shape {
+	match (s, part) {
+		(Shape::Line(a, b) | Shape::Ray(a, b), Some([from, to])) => {
+			let dir = (*b - *a) * (1.0 / a.dist(*b).max(1e-9));
+			Shape::Segment(*a + dir * *from, *a + dir * *to)
+		}
+		_ => s.clone(),
+	}
 }
 
 /// The part of the way from `a` to `b` inside the box from (0, 0) to `(w, h)`.
@@ -552,14 +571,30 @@ fn shapes_far_larger_than_the_widget_show_their_part_in_it() {
 	assert_eq!(drawn(&|cr| arc_path(cr, map, centre, radius, (0.0, -3.0))), 0);
 	let (a, b) = (Pt::new(-6.0, 4.0), Pt::new(6.0, 0.0));
 	let line = Shape::Line(a, b);
-	let (from, to) = ends(&line, a, b, Pt::new(0.0, 2.0), 2e-5);
+	let (from, to) = ends(&line, a, b, Pt::new(0.0, 2.0), 2e-5, None);
 	assert!(from.dist(to) < 1e-3, "{from:?} {to:?}");
 	assert!(drawn(&|cr| path(cr, &[map.px(from), map.px(to)])) >= 100);
 	// A ray that begins behind the widget, and one that leads away from it.
-	let to = ends(&Shape::Ray(a, b), a, b, Pt::new(60.0, -18.0), 1.0).1;
+	let to = ends(&Shape::Ray(a, b), a, b, Pt::new(60.0, -18.0), 1.0, None).1;
 	assert!(to.x > 60.0, "{to:?}");
-	let to = ends(&Shape::Ray(b, a), b, a, Pt::new(60.0, -18.0), 1.0).1;
+	let to = ends(&Shape::Ray(b, a), b, a, Pt::new(60.0, -18.0), 1.0, None).1;
 	assert!(to.x > -7.0, "{to:?}");
+	// The part of a line that shows: in the widget, past its edges, and away from it.
+	let line = Shape::Line(Pt::new(0.0, 0.0), Pt::new(2.0, 0.0));
+	let part = |c: f64, part: [f64; 2]| {
+		let (from, to) = ends(
+			&line,
+			Pt::new(0.0, 0.0),
+			Pt::new(2.0, 0.0),
+			Pt::new(c, 0.0),
+			10.0,
+			Some(&part),
+		);
+		(from.x, to.x)
+	};
+	assert_eq!(part(0.0, [-6.0, 4.0]), (-6.0, 4.0));
+	assert_eq!(part(0.0, [-1000.0, 4.0]), (-10.0, 4.0));
+	assert_eq!(part(50.0, [-6.0, 4.0]), (4.0, 4.0));
 }
 
 #[test]
@@ -1026,6 +1061,7 @@ impl GeometryView {
 			let _ = cr.stroke();
 		}
 		let (centre, reach) = (self.page_at(w / 2.0, h / 2.0), (w + h) / map.kx.min(map.ky));
+		let parts = page.line_parts(&shapes, &self.ti.borrow());
 		for s in self.trail.borrow().iter() {
 			cr.new_sub_path();
 			match s {
@@ -1035,7 +1071,7 @@ impl GeometryView {
 					let _ = cr.fill();
 				}
 				Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
-					let (from, to) = ends(s, *a, *b, centre, reach);
+					let (from, to) = ends(s, *a, *b, centre, reach, None);
 					path(cr, &[self.px_of(from), self.px_of(to)]);
 				}
 				Shape::Circle { centre, radius } => arc_path(cr, map, *centre, *radius, ROUND),
@@ -1101,14 +1137,9 @@ impl GeometryView {
 						super::graphs::dot(cr, o.dot, (x, y), hh * if selected { 1.4 } else { 1.0 });
 					}
 					Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
-						// TI draws a tangent 3 units each side of its point, with arrows at both ends.
+						// TI draws a tangent with arrows at both ends.
 						let tangent = o.constructor == "tgline_p";
-						let (p0, p1) = if tangent {
-							let arm = (*b - *a) * (3.0 / a.dist(*b).max(1e-9));
-							(*a - arm, *a + arm)
-						} else {
-							ends(s, *a, *b, centre, reach)
-						};
+						let (p0, p1) = ends(s, *a, *b, centre, reach, parts.get(&o.id));
 						let ((x0, y0), (x1, y1)) = (self.px_of(p0), self.px_of(p1));
 						path(cr, &[(x0, y0), (x1, y1)]);
 						let _ = cr.stroke();
@@ -1448,6 +1479,12 @@ impl GeometryView {
 		let figure = self.figure.borrow();
 		let shapes = figure.shapes();
 		let ti = self.ti.borrow();
+		let parts = self
+			.page
+			.borrow()
+			.as_ref()
+			.map(|p| p.line_parts(&shapes, &ti))
+			.unwrap_or_default();
 		let mut found: Vec<(bool, f64, u32)> = shapes
 			.iter()
 			.enumerate()
@@ -1456,7 +1493,7 @@ impl GeometryView {
 			.map(|(i, t, s)| {
 				(
 					!matches!(s, Shape::Point(_)),
-					distance(&figure, &shapes, i, s, at) * k,
+					distance(&figure, &shapes, i, &shown_part(s, parts.get(&t)), at) * k,
 					t,
 				)
 			})
@@ -1464,6 +1501,55 @@ impl GeometryView {
 			.collect();
 		found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
 		found.into_iter().map(|(.., t)| t).collect()
+	}
+
+	/// The end of a line or ray at widget pixel `(x, y)` that a drag there takes, as in [`Drag::end`]: where the line
+	/// ends, or where it leaves the drawing. A point there goes first.
+	fn line_end_at(&self, x: f64, y: f64) -> Option<(u32, usize, [f64; 2])> {
+		if self.hit(x, y, true).is_some() {
+			return None;
+		}
+		let lines = self.near(x, y, &|t, s| {
+			matches!(s, Shape::Line(..) | Shape::Ray(..)) && self.clickable(t) && !self.pinned(t)
+		});
+		let shapes = self.figure.borrow().shapes();
+		let page = self.page.borrow();
+		let parts = page.as_ref()?.line_parts(&shapes, &self.ti.borrow());
+		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
+		lines.into_iter().find_map(|t| {
+			let (s, part) = (shapes.get(self.fig_id(t)?)?.as_ref()?, *parts.get(&t)?);
+			let Shape::Segment(from, to) = shown_part(s, Some(&part)) else {
+				return None;
+			};
+			let seen = inside(self.px_of(from), self.px_of(to), w, h)?;
+			let first = usize::from(matches!(s, Shape::Ray(..)));
+			let end = (first..2).find(|&i| {
+				let (ex, ey) = seen[i];
+				// An end on a point is taken beside it.
+				let reach = if self.hit(ex, ey, true).is_some() {
+					2.0 * NEAR
+				} else {
+					NEAR
+				};
+				(ex - x).hypot(ey - y) <= reach
+			})?;
+			Some((t, end, part))
+		})
+	}
+
+	/// The part of line `ti` that shows while its `end` is at page point `at`: at least one unit.
+	fn part_to(&self, (ti, end, mut part): (u32, usize, [f64; 2]), at: Pt) -> Option<[f64; 2]> {
+		let shapes = self.figure.borrow().shapes();
+		let Some(Shape::Line(a, b) | Shape::Ray(a, b)) = shapes.get(self.fig_id(ti)?)? else {
+			return None;
+		};
+		let t = (at - *a).dot((*b - *a).unit()?);
+		part[end] = if end == 0 {
+			t.min(part[1] - 1.0)
+		} else {
+			t.max(part[0] + 1.0)
+		};
+		Some(part)
 	}
 
 	/// The shown object nearest widget pixel `(x, y)` that a tool step can take; a point near enough wins over a
@@ -2244,6 +2330,20 @@ impl GeometryView {
 				moved: false,
 				pan: None,
 				text: at.map(|(l, _)| (id, self.marks.child_position(l))),
+				end: None,
+			});
+			return;
+		}
+		if self.tool.get() == Tool::Pointer
+			&& let Some(end) = self.line_end_at(x, y)
+		{
+			*self.drag.borrow_mut() = Some(Drag {
+				start: self.page_at(x, y),
+				points: Vec::new(),
+				moved: false,
+				pan: None,
+				text: None,
+				end: Some(end),
 			});
 			return;
 		}
@@ -2256,6 +2356,7 @@ impl GeometryView {
 					moved: false,
 					pan: Some((view, (x, y))),
 					text: None,
+					end: None,
 				});
 			}
 			return;
@@ -2298,6 +2399,7 @@ impl GeometryView {
 			moved: false,
 			pan: None,
 			text: None,
+			end: None,
 		});
 	}
 
@@ -2320,6 +2422,16 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
+		if let Some(end) = d.end.as_mut() {
+			let Some(part) = self.part_to(*end, now) else { return };
+			end.2 = part;
+			let mut page = self.page.borrow_mut();
+			if let Some(line) = page.as_mut().and_then(|p| p.objects.iter_mut().find(|o| o.id == end.0)) {
+				(line.extent, line.grows) = (Some(part), false);
+			}
+			self.area.queue_draw();
+			return;
+		}
 		let delta = now - d.start;
 		if let Some((id, (px, py))) = d.text {
 			let (from, to) = (self.px_of(d.start), (x, y));
@@ -2330,7 +2442,17 @@ impl GeometryView {
 		}
 		let mut fig = self.figure.borrow_mut();
 		// Geometry Trace leaves a copy of each traced object where it was (run 10: a copy at the drag's start too).
-		let at = |shapes: &[Option<Shape>], t: u32| self.fig_id(t).and_then(|i| shapes.get(i)?.clone());
+		let at = |shapes: &[Option<Shape>], t: u32| {
+			let parts = self
+				.page
+				.borrow()
+				.as_ref()
+				.map(|p| p.line_parts(shapes, &self.ti.borrow()));
+			let part = parts.as_ref().and_then(|p| p.get(&t));
+			self.fig_id(t)
+				.and_then(|i| shapes.get(i)?.as_ref())
+				.map(|s| shown_part(s, part))
+		};
 		let tracing = self.tool.get() == Tool::Trace && !self.traced.borrow().is_empty();
 		let before: Vec<Option<Shape>> = if tracing {
 			let shapes = fig.shapes();
@@ -2383,6 +2505,10 @@ impl GeometryView {
 				let by = self.page_at(x, y) - self.page_at(px, py);
 				self.apply("Move", GeometryEdit::MoveText { id, by: [by.x, by.y] });
 			}
+			return;
+		}
+		if let Some((id, _, extent)) = d.end {
+			self.apply("Move", GeometryEdit::Extent { id, extent });
 			return;
 		}
 		if d.pan.is_some() {

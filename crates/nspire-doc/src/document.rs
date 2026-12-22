@@ -433,6 +433,9 @@ impl Document {
 			sources.push(Source { raw, content });
 		}
 		let (doc_xml, doc_origin) = doc_xml.ok_or_else(|| structure("the document has no Document.xml"))?;
+		if doc_xml.root.child("properties").is_none() {
+			problems.iter_mut().for_each(|(_, p)| apps::mend_lines(&mut p.dom.root));
+		}
 		problems.sort_by_key(|(n, _)| *n);
 		if problems.windows(2).any(|w| w[0].0 == w[1].0) {
 			return Err(structure("two entries have the same problem number"));

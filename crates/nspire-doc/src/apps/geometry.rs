@@ -26,6 +26,7 @@ mod analytic;
 mod automatic;
 mod calculate;
 mod conditions;
+mod extent;
 mod labels;
 mod lengths;
 mod numbers;
@@ -41,6 +42,8 @@ use analytic::{is_placed_sequence, is_text};
 pub(crate) use automatic::apply;
 pub(crate) use conditions::follow_conditions;
 pub use conditions::{CONDITION_COLOURS, Conditions, Met};
+pub(crate) use extent::mend_lines;
+use extent::{NEW_END, NEW_START};
 use nspire_geo::{Conic, Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::{AngleMode, DisplayDigits};
 pub(crate) use store::store_numbers;
@@ -197,6 +200,10 @@ pub struct FigObject {
 	pub own_digits: bool,
 	/// Pinned (`pin`): a drag does not move it.
 	pub pinned: bool,
+	/// How far a line or ray shows before and after its first point, in page units (`sm1`, `sm2`).
+	pub extent: Option<[f64; 2]>,
+	/// The extent grows with the points on the line (`smrt`).
+	pub grows: bool,
 }
 
 impl FigObject {
@@ -396,6 +403,11 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.filter(|d| (0..=12).contains(d)),
 		own_digits: num("cpr") == Some(1.0),
 		pinned: num("pin").is_some_and(|p| p != 0.0),
+		extent: num("sm1")
+			.zip(num("sm2"))
+			.filter(|_| ns.is(e, "line") || ns.is(e, "ray"))
+			.map(|(from, to)| [from, to]),
+		grows: num("smrt").is_some_and(|s| s != 0.0),
 	}
 }
 
@@ -1728,6 +1740,14 @@ pub enum GeometryEdit {
 		/// How far, in page units.
 		by: [f64; 2],
 	},
+	/// Drags an end of a line or ray: it shows from `extent[0]` to `extent[1]` page units after its first point, and
+	/// no longer grows with the points on it.
+	Extent {
+		/// The line's or ray's id.
+		id: u32,
+		/// Where it begins and ends.
+		extent: [f64; 2],
+	},
 	/// Names a point; an empty name takes its label away.
 	Rename {
 		/// The point's id.
@@ -2886,7 +2906,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let (class, sm2) = (if ray { "ray" } else { "line" }, a.dist(to).max(6.0));
 			let body = format!(
 				"<{p}:{class}><{p}:id>{next}</{p}:id><{p}:par>{from} </{p}:par><{p}:{class}_p><{p}:ux>{ux}</{p}:ux>\
-				<{p}:uy>{uy}</{p}:uy></{p}:{class}_p><{p}:smrt>1</{p}:smrt><{p}:sm1>0</{p}:sm1><{p}:sm2>{sm2}</{p}:sm2>\
+				<{p}:uy>{uy}</{p}:uy></{p}:{class}_p><{p}:smrt>1</{p}:smrt><{p}:sm1>{NEW_START}</{p}:sm1><{p}:sm2>{sm2}</{p}:sm2>\
 				<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth>\
 				<{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:{class}>",
 				ux = n(dir.x),
@@ -2933,8 +2953,10 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				return append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &parents, &ctor_xml, at));
 			}
 			let straight = |smart: u8| {
+				let end = if smart == 1 { NEW_END } else { "6" };
 				format!(
-					"<{p}:smrt>{smart}</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1><{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco>\
+					"<{p}:smrt>{smart}</{p}:smrt><{p}:sm1>\u{2212}{end}</{p}:sm1><{p}:sm2>{end}</{p}:sm2>\
+					<{p}:alco>{LINE_COLOUR}</{p}:alco>\
 					<{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales>"
 				)
 			};
@@ -3080,6 +3102,19 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				}
 			}
 			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
+			Ok(())
+		}
+		GeometryEdit::Extent { id, extent } => {
+			if !page.objects.iter().any(|o| o.id == id && o.extent.is_some()) {
+				return Err(invalid(format!("no line or ray {id}")));
+			}
+			if finite(extent).is_none_or(|e| e.x >= e.y) {
+				return Err(invalid("a line needs two different ends"));
+			}
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			set_number(e, ns, "sm1", extent[0]);
+			set_number(e, ns, "sm2", extent[1]);
+			set_text(e, ns, "smrt", "0");
 			Ok(())
 		}
 		GeometryEdit::MoveText { id, by } => {
