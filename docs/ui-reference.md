@@ -2726,15 +2726,18 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   `Independent: Ask` the x cells are empty and take typed text (`1/2`, `a`); the values are approximate. With
   `Dependent: Ask` Enter shows the value of a cell and a second Enter hides it.
 
-#### 12.16.7 Summary Plot, TI run 10
+#### 12.16.7 Summary Plot, TI runs 10, 12 and 13
 
 - `Data ▸ Summary Plot` asks for `X List:`, `Summary List:` and `Display On:` (`Split Page` or `New Page`). All three are
   choices. Both lists start on the cursor's column.
 - A summary list of strings gives `Evaluation Error` and "Invalid summary list. The list must be numeric."
 - An x list of numbers gives a histogram whose bars are the sums of the summary list. The vertical axis has the name of
   that list, and its window ends at 1.15 times the highest bar.
-- An x list of strings gives a bar chart of the sums **[inferred]**. A sum below zero hangs from the zero line
-  **[inferred]**.
+- An x list of strings gives a bar chart of the sums. A sum below zero hangs from the zero line. The window holds the
+  sums and zero, and a tenth of that range more at each end.
+- `Graph Trace` and a click on a bar show the category, then the sum and its share of the total: `5 (58.8%)`.
+- A pie chart or a histogram with a sum below zero draws nothing but "Invalid Summary Plot data". The file keeps the
+  plot.
 - `Histogram Scale` is grey: TI's right-click menu on such a plot has no scale.
 - The file holds `AddFreqAttr` and `FreqAttr` with the name of the summary list.
 
