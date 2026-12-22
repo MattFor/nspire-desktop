@@ -175,7 +175,7 @@ pub fn block_value(kind: BlockKind, lines: &[String]) -> String {
 	let mut v = String::from(open);
 	for l in lines {
 		v.push_str("\r:");
-		v.push_str(l);
+		v.push_str(&nspire_math::ti_spelling(l));
 	}
 	v.push_str("\r:");
 	v.push_str(close);
@@ -222,8 +222,8 @@ pub fn valid_name(name: &str) -> bool {
 	}
 }
 
-/// Whether a new program may have this name: [`valid_name`], and none of TI's own names. A document may hold one with
-/// such a name all the same.
+/// Whether a new variable, function or program may have this name: [`valid_name`], and none of TI's own names. A
+/// document may hold one with such a name all the same.
 pub fn free_name(name: &str) -> bool {
 	valid_name(name) && nspire_math::reserved(name).is_none()
 }
@@ -327,6 +327,9 @@ pub(crate) fn set(root: &mut Element, var: &Variable) -> Result<(), Error> {
 			.and_then(names_in_entry)
 			.is_some_and(|n| same_name(&n, &var.name))
 	});
+	if existing.is_none() && !free_name(&var.name) {
+		return Err(invalid(format!("{:?} is a name of TI's own", var.name)));
+	}
 	let mut e = match existing.and_then(|i| sym.children[i].as_element()) {
 		Some(e) => e.clone(),
 		None => Element::new("e")

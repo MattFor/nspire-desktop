@@ -127,6 +127,34 @@ pub(crate) fn lex(src: &str) -> Vec<Token> {
 	lexer.out
 }
 
+/// A program line with TI's own characters where its software does not read what we do: in a document `1E5` is `1*e5`
+/// to TI, and `d(x^2,x)` a function of the user. The rest of the line stays as typed.
+pub fn ti_spelling(line: &str) -> String {
+	let (mut out, mut at) = (String::new(), 0);
+	for t in lex(line) {
+		let typed = &line[t.start..t.end];
+		// The rest is a comment.
+		if typed == "©" {
+			break;
+		}
+		let own = match (&t.tok, typed) {
+			(Tok::Name(n), "d") if n == crate::node::DERIVATIVE => n.clone(),
+			(Tok::Num(Number::Float(_)), n) => n.replace(['E', 'ᴇ'], &EE.to_string()),
+			(Tok::Op(Op::Store), _) => "→".into(),
+			(Tok::Op(Op::Star), _) => "*".into(),
+			(Tok::Op(Op::Convert), "►") => "▶".into(),
+			(Tok::Op(Op::Slash), _) => "/".into(),
+			(Tok::Const(Constant::E), "ℯ") => EULER.into(),
+			(Tok::Const(Constant::I), "𝒊" | "ⅈ") => IMAG.into(),
+			_ => continue,
+		};
+		out.push_str(&line[at..t.start]);
+		out.push_str(&own);
+		at = t.end;
+	}
+	out + &line[at..]
+}
+
 struct Lexer<'a> {
 	src: &'a str,
 	pos: usize,
@@ -599,6 +627,21 @@ mod tests {
 
 	fn toks(s: &str) -> Vec<Tok> {
 		lex(s).into_iter().map(|t| t.tok).collect()
+	}
+
+	#[test]
+	fn program_lines_get_the_characters_ti_reads() {
+		for (typed, ti) in [
+			("x:=1E5+2.5E-3", "x:=1\u{F000}5+2.5\u{F000}-3"),
+			("Disp  d(x^3,x), d,\"d(1E5)\"", "Disp  \u{F008}(x^3,x), d,\"d(1E5)\""),
+			("3=:a:ℯ^2×𝒊", "3→a:\u{F03F}^2*\u{F02F}"),
+			("If a<=0hE1 Then", "If a<=0hE1 Then"),
+			("E5:=1 © 1E5, d(x)", "E5:=1 © 1E5, d(x)"),
+			("1\u{F000}5", "1\u{F000}5"),
+			("", ""),
+		] {
+			assert_eq!(ti_spelling(typed), ti, "{typed}");
+		}
 	}
 
 	#[test]

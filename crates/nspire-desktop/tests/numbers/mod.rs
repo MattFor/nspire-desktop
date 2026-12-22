@@ -64,7 +64,7 @@ fn close(c: &Ctx) -> Result<(), String> {
 /// A list with a root or π, as the Calculator stores it, has its dots in a scatter plot.
 fn numbers_exact_lists_plot(c: &Ctx) -> Result<(), String> {
 	let list = |name: &str, value: &str| Variable::new(name, VarKind::List, value);
-	let vars = vec![list("n", "{1,2,3,4}"), list("root", "{1,√(2),√(3),π/2}")];
+	let vars = vec![list("n", "{1,2,3,4}"), list("roots", "{1,√(2),√(3),π/2}")];
 	let mut doc = Document::new(NewApp::Graphs);
 	for variable in vars {
 		doc.apply(Edit::SetVariable { problem: 0, variable })
@@ -73,7 +73,7 @@ fn numbers_exact_lists_plot(c: &Ctx) -> Result<(), String> {
 	let edit = GraphsEdit::SetScatter {
 		name: "s1".into(),
 		x: "n".into(),
-		y: "root".into(),
+		y: "roots".into(),
 	};
 	doc.apply(Edit::Graphs { pane: PANE, edit })
 		.map_err(|e| e.to_string())?;

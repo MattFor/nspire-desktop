@@ -12,7 +12,7 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{Slider, SliderEdit};
-use nspire_doc::sym::{VarKind, Variable, same_name, valid_name};
+use nspire_doc::sym::{VarKind, Variable, free_name, same_name};
 use nspire_doc::{Edit, PaneId};
 
 use super::dialogs;
@@ -1205,7 +1205,7 @@ fn bad_name(name: &str) -> String {
 
 /// The variable `name` if there is one, or TI's words about a name a slider cannot take.
 fn numeric_or_new(tab: &DocTab, problem: usize, name: &str) -> Result<Option<Variable>, String> {
-	if !valid_name(name) {
+	if !free_name(name) {
 		return Err(bad_name(name));
 	}
 	let var = variable(tab, problem, name);

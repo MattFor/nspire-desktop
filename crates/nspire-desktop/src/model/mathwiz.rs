@@ -156,7 +156,7 @@ pub fn derivative_at(variable: &str, value: &str, order: usize) -> Result<Row, R
 			));
 		}
 	}
-	if !nspire_doc::sym::valid_name(variable) {
+	if !nspire_doc::sym::free_name(variable) {
 		return Err(not_a_name(variable));
 	}
 	let chars = |s: &str| -> Row { s.chars().map(Elem::Char).collect() };

@@ -3165,6 +3165,24 @@ must be Handheld.
   with round corners (7), 10 and 11 circle (11), 12 and 13 circle (15). Of each pair the first is filled. The pen does not change them.
 - Under `SetWindow` y goes up, the corner of a box is its lower left one, and a circle is an ellipse when the axes have different scales.
 - `Request`, `RequestStr` and `Text` give errors 1440, 1450 and 1460 while the screen is open.
+- A dotted pen draws one pen width and leaves two free, a dashed pen draws three and leaves two free. The pens are 1, 3 and 5 pixels wide.
+
+**Names [TI].** No variable, function, program, parameter, local or label may have the name of a built-in function (error 680), a command
+or a word such as `and` (910), or a constant (620); more than 16 letters are error 990. `crates/nspire-math/src/reserved.rs` has the
+names. A document that holds such a name still opens: a value or list keeps working, a function or program gives way to the built-in one.
+
+**Locals and blocks [TI].** Measured on 2026-12-22:
+
+- The variable of the derivative, `∫`, `limit`, `nInt`, `nDeriv`, `zeros`, `nSolve`, `seq`, Σ, Π, `factor`, `expand` and their kind is
+  a name of its own, also when a local of that name has a value. The answer then takes the value: `d(x^3,x)` is 12 for x = 2. `solve`,
+  `fMin`, `fMax`, `impDif` and `deSolve` refuse such a variable (140).
+- `when` and `piecewise` evaluate the branch they pick and no other.
+- A `Func` may not hold `Try`, `Stop`, `ClrErr`, `PassErr`, `Request`, `Text` or `Wait` (450).
+- `Cycle` and `Exit` may not leave the `Try` part of a block (490, at the check), nor may `Goto` (490, when it runs). `Stop` there runs
+  the `Else` part with `errCode` 0.
+
+**Text in the file [TI].** TI reads the typed spellings of a program (`<=`, `sqrt(`, `pi`, `@i`) in a document, but not `1E5` and
+`d(x^2,x)`: the app stores the signs U+F000 and U+F008 for them.
 
 **Conditions [TI].** `x^2|x=5` is 25 whatever x holds. TI works out the right sides with the stored values (`x+1|x=x+3` is 6 for x = 2);
 then they count in place of these, in lists, matrices, strings and called functions too. They go in before the expression is worked out:

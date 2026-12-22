@@ -691,11 +691,12 @@ impl ProgramView {
 		glib::Propagation::Stop
 	}
 
-	/// The body lines as typed.
+	/// The body lines, in the characters TI reads.
 	pub fn body(&self) -> Vec<String> {
 		let (s, e) = self.buffer.bounds();
 		// An empty editor is one empty line, as TI stores it.
-		self.buffer.text(&s, &e, false).split('\n').map(str::to_owned).collect()
+		let text = self.buffer.text(&s, &e, false);
+		text.split('\n').map(nspire_math::ti_spelling).collect()
 	}
 
 	/// The program buffer (tests type through it).

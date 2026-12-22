@@ -827,7 +827,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		},
 		ListsEdit::SetColumnName { name, .. } => match name {
 			Some(n) => {
-				if !crate::sym::valid_name(&n) {
+				if !crate::sym::free_name(&n) {
 					return Err(invalid(format!("{n:?} is not a valid list name")));
 				}
 				set_child_text(col, ns, "globalName", &n, &[]);

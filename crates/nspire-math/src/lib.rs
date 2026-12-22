@@ -37,6 +37,7 @@ pub mod random;
 mod reserved;
 pub mod units;
 
+pub use lexer::ti_spelling;
 pub use node::{
 	BinaryOp, BlockKind, Constant, DERIVATIVE, Decimal, INTEGRAL, LibraryAccess, MathNode, Number, PRODUCT, PostfixOp,
 	PrefixOp, Radix, SQRT, SUM, Template, prec,

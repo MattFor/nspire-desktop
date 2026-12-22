@@ -354,7 +354,7 @@ function on.varChange(names)
   var.store('twice', math.eval('2*n')) var.store('shown', math.evalStr('1/3+1/3'))
   local v, e = math.eval('1+') var.store('syntax', e)
   local far = var.recall('far') var.store('ends', far[1] == 1/0 and far[2] == -1/0 and 1 or 0)
-  var.store('third', var.recall('exact'))
+  var.store('third', var.recall('part1'))
   var.store('refused', tostring(var.store('squares', 1)))
 end
 ";
@@ -366,7 +366,7 @@ function on.varChange(names) var.store('seen', var.recall(names[1])[3]) end
 	wait_value(c, "half", "0.5")?;
 	wait_value(c, "m", "[[1,2][3,4]]")?;
 	wait_value(c, "ready", "1")?;
-	set(c, "exact", "1/3")?;
+	set(c, "part1", "1/3")?;
 	set(c, "squares", "{1,4,16}")?;
 	wait_value(c, "seen", "16")?;
 	let lock = |name: &str| {
@@ -1185,12 +1185,12 @@ fn lua_floods(c: &Ctx) -> Result<(), String> {
 		&["local n = 0
 function on.timer()
   n = n + 1
-  if var.store('v' .. n, string.rep('x', 200000)) == 'cannot store' then timer.stop() var.store('count', n) end
+  if var.store('v' .. n, string.rep('x', 200000)) == 'cannot store' then timer.stop() var.store('stored', n) end
 end
 timer.start(0.01)
 "],
 	)?;
-	c.wait("a refused variable", || value(c, "count").is_some())?;
+	c.wait("a refused variable", || value(c, "stored").is_some())?;
 	let held: usize = {
 		let t = tab(c)?;
 		let doc = t.doc.borrow();
