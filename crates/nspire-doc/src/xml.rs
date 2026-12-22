@@ -594,7 +594,10 @@ impl<'a> Parser<'a, '_> {
 			} else if rest.starts_with("<!") || rest.starts_with("<?") {
 				return Err(self.err("comments, DOCTYPE and processing instructions are not supported"));
 			} else if rest.starts_with('<') {
-				let child = self.element(depth + 1)?;
+				let mut child = self.element(depth + 1)?;
+				// A `Vec` makes room for four at once; most elements hold one child, of 128 bytes.
+				child.children.shrink_to_fit();
+				child.attrs.shrink_to_fit();
 				e.children.push(Node::Element(child));
 			} else if rest.is_empty() {
 				return Err(self.err("unclosed element"));
@@ -773,6 +776,16 @@ mod tests {
 		}
 		let deep = format!("{}{}", "<a>".repeat(MAX_DEPTH + 1), "</a>".repeat(MAX_DEPTH + 1));
 		assert_eq!(parse(&deep).unwrap_err().reason, "elements nested too deeply");
+	}
+
+	#[test]
+	fn elements_keep_no_spare_room() {
+		fn spare(e: &Element) -> usize {
+			let own = e.children.capacity() - e.children.len() + e.attrs.capacity() - e.attrs.len();
+			own + e.elements().map(spare).sum::<usize>()
+		}
+		let dom = parse("<a><b x=\"1\">1</b><b><c>2</c><c>3</c><c>4</c><c>5</c><c>6</c></b></a>").unwrap();
+		assert_eq!(dom.root.elements().map(spare).sum::<usize>(), 0);
 	}
 
 	#[test]
