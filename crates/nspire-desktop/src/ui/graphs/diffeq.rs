@@ -435,8 +435,8 @@ impl GraphsView {
 			let inside = (0.0..=vp.width).contains(&px) && (0.0..=vp.height).contains(&py);
 			s.label.set_visible(inside && shows(&s.name, s.visible));
 			if inside {
-				self.marks
-					.move_(&s.label, px + s.offset[0] * unit, py - s.offset[1] * unit);
+				let at = (px + s.offset[0] * unit, py - s.offset[1] * unit);
+				self.put_label(&s.name, &s.label, at, vp);
 			}
 		}
 	}

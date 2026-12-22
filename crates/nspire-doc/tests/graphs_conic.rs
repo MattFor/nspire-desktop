@@ -219,3 +219,26 @@ fn a_graph_takes_a_line_colour() {
 	assert!(apply(&mut doc, set("f3", dodger)).is_err());
 	assert!(apply(&mut doc, set("f1", 0x100_0000)).is_err());
 }
+
+/// A drag of a label changes its offset from the graph's point and its place, nothing else.
+#[test]
+fn a_label_moves_from_its_point() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let mut apply = |edit: GraphsEdit| {
+		doc.apply(Edit::Graphs { pane: PANE, edit })?;
+		doc.pane(PANE).and_then(|p| p.app())
+	};
+	let label = |app: App| match app {
+		App::Graphs(g) => g.functions[0].label.expect("a label"),
+		other => panic!("not a Graphs page: {other:?}"),
+	};
+	let set = GraphsEdit::SetFunction {
+		name: "f1".into(),
+		expr: nspire_math::parse("x").expect("parses"),
+	};
+	let [t, dx, dy] = label(apply(set).expect("defined"));
+	let by = |name: &str, by: [f64; 2]| GraphsEdit::MoveLabel { name: name.into(), by };
+	let moved = label(apply(by("F1", [1.5, -2.0])).expect("moved"));
+	assert_eq!(moved, [t, dx + 1.5, dy - 2.0]);
+	assert!(apply(by("f2", [1.0, 0.0])).is_err() && apply(by("f1", [f64::NAN, 0.0])).is_err());
+}

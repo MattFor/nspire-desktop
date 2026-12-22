@@ -13,6 +13,7 @@ mod conic;
 mod diffeq;
 mod equation;
 mod image;
+mod label;
 mod relation;
 mod remove;
 mod sequence;
@@ -324,6 +325,13 @@ pub enum GraphsEdit {
 	Remove(String),
 	/// Takes a result of Analyze Graph off the page, by its id.
 	RemoveResult(u32),
+	/// Moves a graph's label.
+	MoveLabel {
+		/// The graph's first name.
+		name: String,
+		/// How far, in page units, y up.
+		by: [f64; 2],
+	},
 	/// Adds what an Analyze Conics item shows.
 	AddConic(ConicMark),
 	/// Adds a parametric graph `x(t)`, `y(t)`, named `xN`, `yN`. The problem's variables `xN` and `yN` follow.
@@ -1699,6 +1707,10 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 		GraphsEdit::RemoveResult(id) => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			remove::remove_result(w, ns, id)
+		}
+		GraphsEdit::MoveLabel { name, by } => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			label::move_label(w, ns, &name, by)
 		}
 		GraphsEdit::AddConic(mark) => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;

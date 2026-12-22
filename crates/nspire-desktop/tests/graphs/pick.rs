@@ -44,6 +44,45 @@ pub fn editor_graphs_delete(c: &Ctx) -> Result<(), String> {
 		c.h.pump(100);
 		Ok(())
 	};
+	// A drag takes the label of f2 along, and nothing else.
+	let label = || view().ok().and_then(|v| v.label_place("f2"));
+	let window = || {
+		let saved = t.doc.borrow().pane(PANE).and_then(|p| p.app());
+		saved.map(|a| match a {
+			App::Graphs(g) => g.window,
+			_ => None,
+		})
+	};
+	let (from, before) = (label().ok_or("no label")?, window().map_err(|e| e.to_string())?);
+	let place = |x: f64, y: f64| -> Result<[String; 2], String> {
+		let v = view()?;
+		let (width, height) = (f64::from(v.area.width()), f64::from(v.area.height()));
+		let at = gtk::graphene::Point::new(((x + 10.0) / 20.0 * width) as f32, ((6.67 - y) / 13.34 * height) as f32);
+		let p = v.area.compute_point(&w.win, &at).ok_or("no place")?;
+		Ok([p.x().round().to_string(), p.y().round().to_string()])
+	};
+	let [x, y] = place(from[0] + 0.5, from[1] - 0.3)?;
+	c.h.xdotool(&["mousemove", &x, &y])?;
+	c.h.pump(80);
+	c.h.xdotool(&["mousedown", "1"])?;
+	for i in 1..=5 {
+		let part = f64::from(i) / 5.0;
+		let [x, y] = place(from[0] + 0.5 - 12.0 * part, from[1] - 0.3 - 7.0 * part)?;
+		c.h.xdotool(&["mousemove", &x, &y])?;
+		c.h.pump(40);
+	}
+	c.h.xdotool(&["mouseup", "1"])?;
+	let near = |want: [f64; 2]| label().is_some_and(|l| (l[0] - want[0]).hypot(l[1] - want[1]) < 0.1);
+	c.wait("the label moved", || near([from[0] - 12.0, from[1] - 7.0]))
+		.map_err(|e| format!("{e}: {from:?} {:?}", label()))?;
+	check(window().map_err(|e| e.to_string())? == before, || {
+		"the page moved too".into()
+	})?;
+	c.h.shot("graphs-label-moved.png")?;
+	w.activate("undo");
+	c.wait("the label back", || near(from))?;
+	view()?.show_entry(false, true);
+	c.h.pump(300);
 	let names = || view().map(|v| v.values_at(0.0).len()).unwrap_or_default();
 	let foci = || view().map(|v| v.conic_texts().len()).unwrap_or_default();
 	let picked = || view().is_ok_and(|v| v.has_picked());

@@ -34,6 +34,7 @@ mod conic;
 mod diffeq;
 mod follow;
 mod image;
+mod label;
 mod pick;
 mod sequence;
 mod template;
@@ -87,6 +88,9 @@ impl Curve {
 	}
 }
 
+/// The points of a curve in order, `None` where it has none.
+type Points = Rc<Vec<Option<(f64, f64)>>>;
+
 /// A parametric or polar graph as drawn.
 struct ParamCurve {
 	/// `x1` and `y1`, or `r1`.
@@ -110,7 +114,7 @@ struct ParamCurve {
 	/// θ's unit: the document's angle, which the body is compiled in too (TI's Graphing Angle Auto follows it).
 	angle: AngleMode,
 	/// [`ParamCurve::points`] of the last redraw.
-	drawn: RefCell<Option<Rc<Vec<Option<(f64, f64)>>>>>,
+	drawn: RefCell<Option<Points>>,
 }
 
 impl ParamCurve {
@@ -453,6 +457,9 @@ pub struct Inner {
 	diffeq: DiffEqs,
 	/// Automatically hide plot labels, and the graph under the pointer while it is on.
 	hide_labels: Cell<bool>,
+	/// Where each graph's label is, and the one a drag moves with its place before.
+	label_spots: RefCell<Vec<label::Spot>>,
+	label_drag: RefCell<Option<(label::Spot, (f64, f64))>>,
 	under: RefCell<Option<String>>,
 	/// Automatically find points of interest: Trace names a zero or an extremum it passes.
 	find_points: Cell<bool>,
@@ -849,6 +856,8 @@ impl GraphsView {
 			template,
 			diffeq,
 			hide_labels: Cell::new(false),
+			label_spots: RefCell::default(),
+			label_drag: RefCell::default(),
 			under: RefCell::new(None),
 			find_points: Cell::new(true),
 			digits: Cell::new(DisplayDigits::FloatN(4)),
@@ -1999,6 +2008,7 @@ impl GraphsView {
 					.move_(l, px.min((vp.width - lw).max(0.0)), py.min((vp.height - lh).max(0.0)));
 			}
 		}
+		self.label_spots.take();
 		// Hide/Show shows hidden graphs' labels grey too (round 4, d19).
 		let hide_show = self.tool.get() == Tool::HideShow;
 		// With Automatically hide plot labels, only the graph under the pointer or traced has its label.
@@ -2028,10 +2038,7 @@ impl GraphsView {
 			grey(&c.label, c.visible);
 			c.label.set_visible(spot.is_some());
 			if let Some(((px, py), dx, dy)) = spot {
-				let (lw, lh) = size(c.label.upcast_ref());
-				let x = (px + dx * unit).clamp(0.0, (vp.width - lw).max(0.0));
-				let y = (py - dy * unit).clamp(0.0, (vp.height - lh).max(0.0));
-				self.marks.move_(&c.label, x, y);
+				self.put_label(&c.name, &c.label, (px + dx * unit, py - dy * unit), &vp);
 			}
 		}
 		// A relation's label stays where the page put it (TI places it again on open).
@@ -2042,13 +2049,8 @@ impl GraphsView {
 				.filter(|_| shows(&r.name, r.visible))
 				.map(|[x, y]| vp.to_px(x, y));
 			r.label.set_visible(spot.is_some());
-			if let Some((px, py)) = spot {
-				let (lw, lh) = size(r.label.upcast_ref());
-				self.marks.move_(
-					&r.label,
-					px.clamp(0.0, (vp.width - lw).max(0.0)),
-					py.clamp(0.0, (vp.height - lh).max(0.0)),
-				);
+			if let Some(at) = spot {
+				self.put_label(&r.name, &r.label, at, &vp);
 			}
 		}
 		for c in self.params.borrow().iter() {
@@ -2060,10 +2062,7 @@ impl GraphsView {
 				.map(|((x, y), dx, dy)| (vp.to_px(x, y), dx, dy));
 			c.label.set_visible(spot.is_some());
 			if let Some(((px, py), dx, dy)) = spot {
-				let (lw, lh) = size(c.label.upcast_ref());
-				let x = (px + dx * unit).clamp(0.0, (vp.width - lw).max(0.0));
-				let y = (py - dy * unit).clamp(0.0, (vp.height - lh).max(0.0));
-				self.marks.move_(&c.label, x, y);
+				self.put_label(&c.names[0], &c.label, (px + dx * unit, py - dy * unit), &vp);
 			}
 		}
 		for s in self.diffeq.solutions.borrow().iter() {
@@ -2083,10 +2082,7 @@ impl GraphsView {
 				.filter(|((px, _), ..)| (0.0..=vp.width).contains(px));
 			s.label.set_visible(spot.is_some());
 			if let Some(((px, py), dx, dy)) = spot {
-				let (lw, lh) = size(s.label.upcast_ref());
-				let x = (px + dx * unit).clamp(0.0, (vp.width - lw).max(0.0));
-				let y = (py - dy * unit).clamp(0.0, (vp.height - lh).max(0.0));
-				self.marks.move_(&s.label, x, y);
+				self.put_label(&s.name, &s.label, (px + dx * unit, py - dy * unit), &vp);
 			}
 		}
 		if let Some(f) = self.figure() {
@@ -2875,8 +2871,10 @@ impl GraphsView {
 				if v.tool.get().prompt().is_none() {
 					v.ask.set_visible(false);
 				}
-				if v.tool.get() == Tool::Image {
-					GraphsView(v).picture_down((x, y));
+				let v = GraphsView(v);
+				match v.tool.get() {
+					Tool::Image => v.picture_down((x, y)),
+					_ => v.label_down((x, y)),
 				}
 			}
 		});
@@ -2886,6 +2884,9 @@ impl GraphsView {
 			let Some(v) = weak.upgrade().map(GraphsView) else {
 				return;
 			};
+			if v.label_follows(dx, dy) {
+				return;
+			}
 			if v.tool.get() == Tool::Pointer {
 				let vp = v.viewport();
 				let w = s.get();
@@ -2903,7 +2904,12 @@ impl GraphsView {
 				return;
 			};
 			let moved = dx.hypot(dy) >= 4.0;
+			if !moved {
+				v.label_follows(0.0, 0.0);
+				v.label_drag.take();
+			}
 			match v.tool.get() {
+				Tool::Pointer if v.label_up(dx, dy) => {}
 				Tool::Pointer if moved => v.set_window(v.window.get()),
 				Tool::Pointer => v.pick((x, y)),
 				Tool::Image => v.picture_up(),

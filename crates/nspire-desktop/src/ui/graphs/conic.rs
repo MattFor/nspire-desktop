@@ -20,6 +20,12 @@ pub(super) struct Mark {
 	coordinates: Vec<gtk::Label>,
 }
 
+/// The centre of `c`, or a parabola's vertex: roots stand beside its coordinates.
+fn middle(c: Conic) -> Pt {
+	let vertex = || c.vertices().first().copied();
+	c.centre().or_else(vertex).unwrap_or(Pt::new(0.0, 0.0))
+}
+
 /// Whether TI writes the coordinates beside the points of `part`.
 fn has_coordinates(part: ConicPart) -> bool {
 	matches!(part, ConicPart::Center | ConicPart::Vertices | ConicPart::Foci)
@@ -76,7 +82,7 @@ impl GraphsView {
 			Some(name) => self
 				.conic_of(&name)
 				.and_then(|c| conic::value(c, part))
-				.map(|v| coordinate_text(v, self.digits.get())),
+				.map(|v| self.conic_number(v)),
 			None => under.map(|name| {
 				let what = if name.starts_with(['e', 'E']) {
 					"equation plot"
@@ -151,7 +157,7 @@ impl GraphsView {
 		let lines = shapes.lines.iter();
 		let lengths = shapes.segments.iter().filter(|_| part == ConicPart::LatusRectum);
 		let equations = lines
-			.map(|l| (conic::equation(*l), conic::on_line(*l, at, [w.xmin, w.xmax])))
+			.map(|l| (conic::equation(*l, middle(c)), conic::on_line(*l, at, [w.xmin, w.xmax])))
 			.chain(lengths.map(|s| conic::length(*s)))
 			.collect();
 		let mark = ConicMark {
@@ -196,7 +202,7 @@ impl GraphsView {
 				})
 				.collect(),
 			number: m.value.map(|(v, _)| {
-				let l = gtk::Label::new(Some(&coordinate_text(v, self.digits.get())));
+				let l = gtk::Label::new(Some(&self.conic_number(v)));
 				l.set_visible(false);
 				self.marks.put(&l, 0.0, 0.0);
 				l
@@ -216,6 +222,11 @@ impl GraphsView {
 			mark: m.clone(),
 		});
 		*self.conics.borrow_mut() = marks.collect();
+	}
+
+	/// A radius or an eccentricity as text.
+	fn conic_number(&self, v: f64) -> String {
+		conic::exact(v, 0.0, v.abs().max(1.0)).unwrap_or_else(|| coordinate_text(v, self.digits.get()))
 	}
 
 	/// The shapes of each mark whose graph shows, worked out anew.
@@ -253,11 +264,12 @@ impl GraphsView {
 		let w = vp.window;
 		for m in self.conics.borrow_mut().iter_mut() {
 			let shapes = self.conic_shapes(&m.mark);
+			let centre = shapes.as_ref().map_or(Pt::new(0.0, 0.0), |(c, _)| middle(*c));
 			for (i, (shown, l)) in m.equations.iter_mut().enumerate() {
 				let line = shapes.as_ref().and_then(|(_, s)| s.lines.get(i));
 				l.set_visible(line.is_some());
 				if let Some(line) = line {
-					let text = conic::equation(*line);
+					let text = conic::equation(*line, centre);
 					if *shown != text {
 						l.set_node(nspire_math::parse(&text).ok().as_ref());
 						*shown = text;
@@ -271,7 +283,11 @@ impl GraphsView {
 				let point = shapes.as_ref().and_then(|(_, s)| s.points.get(i));
 				let segment = shapes.as_ref().and_then(|(_, s)| s.segments.get(i));
 				let text = match (point, segment) {
-					(Some(p), _) => Some((point_text([p.x, p.y], &w, self.digits.get()), [p.x, p.y])),
+					(Some(p), _) => {
+						let at = [p.x, p.y];
+						let text = conic::point(*p, centre).unwrap_or_else(|| point_text(at, &w, self.digits.get()));
+						Some((text, at))
+					}
 					(None, s) => s.map(|s| conic::length(*s)),
 				};
 				if let Some((text, _)) = &text {
@@ -283,7 +299,7 @@ impl GraphsView {
 				let value = shapes.as_ref().and_then(|(c, _)| conic::value(*c, m.mark.part));
 				l.set_visible(value.is_some());
 				if let Some(v) = value {
-					l.set_label(&coordinate_text(v, self.digits.get()));
+					l.set_label(&self.conic_number(v));
 					let (px, py) = vp.to_px(at[0], at[1]);
 					self.marks.move_(l, px, py);
 				}

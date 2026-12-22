@@ -2327,14 +2327,16 @@ coordinates, and show under the pointer before the click. Asymptotes are blue li
 click or Enter places it.
 
 A latus rectum has its length beside it (`8/3 u`). A parabola has no centre, and one vertex, focus, axis, directrix and
-latus rectum. TI's texts are exact in the Auto setting (`√(13)+1`, `y=−2/3*x+8/3`). This app writes fractions, and
-decimals for a root.
+latus rectum. The texts are exact in the Auto setting (`√(13)+1`, `x=1-9*√(13)/13`, `y=−2/3*x+8/3`). TI draws the
+coordinates of a point as math; this app writes them in one line.
 
 **One graph with the pointer.** A click picks a graph, or a result of Analyze Graph; the graph shows thick. Delete or
 Backspace takes it off the page with its results, and the function goes from the problem unless another page draws it.
 Edit ▸ Color ▸ Line Color colours it with its label. A right-click, the Menu key and Shift+F10 open its menu:
 `Attributes`, `Hide`, `Delete`, `Color ▸`. On the empty page the menu has `Hide/Show`, `Window / Zoom ▸`, `Text` and
 `Delete all`. TI's menus have these items too.
+
+**Labels.** A drag with the pointer moves a graph's label. It keeps its offset from the graph's point.
 
 **Domains.** `f1(x)=x^2|x>0` and `f1(x)=x|0<x<3` draw only where the condition holds, and Trace shows `undef` outside.
 A relation may be limited in the same way: `x>1 and y<2` fills the common region and draws the line x = 1 only **[TI]**.

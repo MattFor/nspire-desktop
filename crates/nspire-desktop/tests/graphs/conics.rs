@@ -51,10 +51,10 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 		),
 		(
 			"conic-foci",
-			"Foci (\u{2212}2.4641, 0) (4.4641, 0) label (\u{2212}2.464, 0) label (4.464, 0)",
+			"Foci (\u{2212}2.4641, 0) (4.4641, 0) label (1-2*√(3), 0) label (2*√(3)+1, 0)",
 		),
 		("conic-axes", "Axes y=0 x=1"),
-		("conic-directrix", "Directrix x=\u{2212}3.619 x=5.619"),
+		("conic-directrix", "Directrix x=1-8*√(3)/3 x=8*√(3)/3+1"),
 		(
 			"conic-latus-rectum",
 			"LatusRectum (\u{2212}2.4641, \u{2212}1)-(\u{2212}2.4641, 1) (4.4641, \u{2212}1)-(4.4641, 1) label 2 u label 2 u",
@@ -95,7 +95,7 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 	view()?.area.grab_focus();
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("the eccentricity", || {
-		texts().last().is_some_and(|t| t == "Eccentricity 0.866")
+		texts().last().is_some_and(|t| t == "Eccentricity √(3)/2")
 	})
 	.map_err(|e| format!("{e}: {:?}", texts()))?;
 	c.h.xdotool(&["key", "Escape"])?;
@@ -109,7 +109,7 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 	c.wait("the parts follow", || {
 		let t = texts();
 		t.first().is_some_and(|t| t == "Center (1, 1) label (1, 1)")
-			&& t.last().is_some_and(|t| t == "Eccentricity 0.8")
+			&& t.last().is_some_and(|t| t == "Eccentricity 4/5")
 	})
 	.map_err(|e| format!("{e}: {:?}", texts()))?;
 	// Saved as TI makes them.

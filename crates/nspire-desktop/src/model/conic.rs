@@ -88,31 +88,26 @@ pub fn has(c: Conic, part: ConicPart) -> bool {
 	value(c, part).is_some() || shapes(c, part, Pt::new(1.0, 0.0)) != Shapes::default()
 }
 
-/// The equation of a line, its numbers as fractions where they are: `y=1/2*x-3`, `x=5`.
-pub fn equation((p, d): Line) -> String {
+/// The equation of a line of a conic around `centre`, its numbers exact where they are: `y=1/2*x-3`, `x=√(13)+1`.
+pub fn equation((p, d): Line, centre: Pt) -> String {
 	let size = p.len().max(1.0);
 	if d.x.abs() <= 1e-9 * d.len() {
-		return format!("x={}", number(p.x, size));
+		return format!("x={}", number(p.x, centre.x, size));
+	}
+	if d.y.abs() <= 1e-9 * d.len() {
+		return format!("y={}", number(p.y, centre.y, size));
 	}
 	let slope = d.y / d.x;
 	let at_zero = p.y - slope * p.x;
-	let m = number(slope, 1.0);
-	let constant = number(at_zero.abs(), size);
+	let along = match number(slope, 0.0, 1.0).as_str() {
+		"1" => "x".to_owned(),
+		"\u{2212}1" => "\u{2212}x".to_owned(),
+		m => format!("{m}*x"),
+	};
 	let sign = if at_zero < 0.0 { "-" } else { "+" };
-	match (m.as_str(), constant.as_str()) {
-		("0", c) => format!("y={}{c}", if at_zero < 0.0 && c != "0" { "\u{2212}" } else { "" }),
-		(m, c) => {
-			let along = match m {
-				"1" => "x".to_owned(),
-				"\u{2212}1" => "\u{2212}x".to_owned(),
-				m => format!("{m}*x"),
-			};
-			if c == "0" {
-				format!("y={along}")
-			} else {
-				format!("y={along}{sign}{c}")
-			}
-		}
+	match number(at_zero.abs(), 0.0, size).as_str() {
+		"0" => format!("y={along}"),
+		c => format!("y={along}{sign}{c}"),
 	}
 }
 
@@ -120,25 +115,65 @@ pub fn equation((p, d): Line) -> String {
 pub fn length([a, b]: [Pt; 2]) -> (String, [f64; 2]) {
 	let size = a.dist(b);
 	let middle = a + (b - a) * 0.5;
-	(format!("{} u", number(size, size.max(1.0))), [middle.x, middle.y])
+	(format!("{} u", number(size, 0.0, size.max(1.0))), [middle.x, middle.y])
 }
 
-/// `v` as a fraction with a small denominator, else with four digits; `size` is what rounding is measured against.
-fn number(v: f64, size: f64) -> String {
-	for q in 1..=100u32 {
-		let p = v * f64::from(q);
-		if (p - p.round()).abs() <= 1e-9 * size * f64::from(q) && p.abs() < 1e9 {
-			let p = p.round() as i64;
-			let sign = if p < 0 { "\u{2212}" } else { "" };
-			let p = p.unsigned_abs();
-			return if q == 1 {
-				format!("{sign}{p}")
-			} else {
-				format!("{sign}{p}/{q}")
-			};
-		}
+/// A point of a conic around `centre` as TI's Auto writes it, `(√(13)+1, 2)`; `None` when a coordinate has no such form.
+pub fn point(p: Pt, centre: Pt) -> Option<String> {
+	let size = p.len().max(1.0);
+	let (x, y) = (exact(p.x, centre.x, size)?, exact(p.y, centre.y, size)?);
+	Some(format!("({x}, {y})"))
+}
+
+/// [`exact`], else four digits.
+fn number(v: f64, centre: f64, size: f64) -> String {
+	exact(v, centre, size).unwrap_or_else(|| coordinate_text(v, DisplayDigits::FloatN(4)).replace('-', "\u{2212}"))
+}
+
+/// `v` as TI's Auto writes it: a fraction with a small denominator, or such a root beside `centre`: `√(13)/3`,
+/// `1-9*√(13)/13`. `size` is what rounding is measured against.
+pub fn exact(v: f64, centre: f64, size: f64) -> Option<String> {
+	let fraction = |v: f64| {
+		let (p, q) = ratio(v, 1e-9 * size)?;
+		let sign = if p < 0 { "\u{2212}" } else { "" };
+		Some(format!("{sign}{}", over(&p.unsigned_abs().to_string(), q)))
+	};
+	if let Some(text) = fraction(v) {
+		return Some(text);
 	}
-	coordinate_text(v, DisplayDigits::FloatN(4)).replace('-', "\u{2212}")
+	let beside = fraction(centre)?;
+	let d = v - centre;
+	// √(p/q) = √(p·q)/q, and the largest square goes before the root.
+	let (p, q) = ratio(d * d, 1e-11 * (d * d).max(1.0)).filter(|r| r.0 < 1_000_000)?;
+	let n = p * q;
+	let k = (1..=n).take_while(|k| k * k <= n).filter(|k| n % (k * k) == 0).last()?;
+	let common = (1..=q).rev().find(|g| k % g == 0 && q % g == 0)?;
+	let root = format!("√({})", n / (k * k));
+	let root = match k / common {
+		1 => root,
+		k => format!("{k}*{root}"),
+	};
+	let root = over(&root, q / common);
+	Some(match (beside.as_str(), beside.strip_prefix('\u{2212}')) {
+		("0", _) if d < 0.0 => format!("\u{2212}{root}"),
+		("0", _) => root,
+		(m, _) if d < 0.0 => format!("{m}-{root}"),
+		(_, Some(m)) => format!("{root}-{m}"),
+		(m, None) => format!("{root}+{m}"),
+	})
+}
+
+/// The fraction `v` is, but for `error`.
+fn ratio(v: f64, error: f64) -> Option<(i64, i64)> {
+	(1..=100).find_map(|q: i32| {
+		let p = v * f64::from(q);
+		let near = (p - p.round()).abs() <= error * f64::from(q) && p.abs() < 1e9;
+		near.then(|| (p.round() as i64, i64::from(q)))
+	})
+}
+
+fn over(p: &str, q: i64) -> String {
+	if q == 1 { p.to_owned() } else { format!("{p}/{q}") }
 }
 
 /// Where the equation of `line` stands: on it at x of `at`, an upright line's beside y of `at`; `x` is the window's.
@@ -171,13 +206,50 @@ mod tests {
 
 	#[test]
 	fn equations_of_lines_and_parts_of_conics() {
-		let line = |x: f64, y: f64, dx: f64, dy: f64| equation((Pt::new(x, y), Pt::new(dx, dy)));
+		let line = |x: f64, y: f64, dx: f64, dy: f64| equation((Pt::new(x, y), Pt::new(dx, dy)), Pt::new(1.0, 2.0));
 		assert_eq!(line(0.0, 0.0, 2.0, -1.0), "y=\u{2212}1/2*x");
 		assert_eq!(line(0.0, 0.0, 1.0, 1.0), "y=x");
 		assert_eq!(line(1.0, 0.0, 0.0, 3.0), "x=1");
 		assert_eq!(line(4.0, -2.0, -1.0, 0.0), "y=\u{2212}2");
 		assert_eq!(line(1.0, 0.0, 3.0, 1.0), "y=1/3*x-1/3");
-		assert_eq!(line(0.0, 2f64.sqrt(), 1.0, 0.0), "y=1.414");
+		assert_eq!(line(0.0, 2f64.cbrt(), 1.0, 0.0), "y=1.26");
+		assert_eq!(line(5.0, 2.0 - 5f64.sqrt(), 1.0, 0.0), "y=2-√(5)");
+		// TI's own texts for (x-1)²/3²-(y-2)²/2²=1.
+		let hyperbola = of(|x, y| (x - 1.0).powi(2) / 9.0 - (y - 2.0).powi(2) / 4.0 - 1.0).expect("a hyperbola");
+		let centre = hyperbola.centre().expect("a centre");
+		let mut texts: Vec<String> = Vec::new();
+		for part in [
+			ConicPart::Foci,
+			ConicPart::Directrix,
+			ConicPart::Asymptotes,
+			ConicPart::LatusRectum,
+		] {
+			let s = shapes(hyperbola, part, Pt::new(1.0, 0.0));
+			texts.extend(s.points.iter().filter_map(|p| point(*p, centre)));
+			texts.extend(s.lines.iter().map(|l| equation(*l, centre)));
+			texts.extend(s.segments.iter().map(|s| length(*s).0));
+		}
+		texts.sort();
+		let mut want = [
+			"(√(13)+1, 2)",
+			"(1-√(13), 2)",
+			"x=9*√(13)/13+1",
+			"x=1-9*√(13)/13",
+			"y=\u{2212}2/3*x+8/3",
+			"y=2/3*x+4/3",
+			"8/3 u",
+			"8/3 u",
+		];
+		want.sort_unstable();
+		assert_eq!(texts, want);
+		let e = value(hyperbola, ConicPart::Eccentricity).expect("a number");
+		assert_eq!(exact(e, 0.0, 1.0).as_deref(), Some("√(13)/3"));
+		assert_eq!(
+			exact(-3.0 - 8f64.sqrt(), -3.0, 6.0).as_deref(),
+			Some("\u{2212}3-2*√(2)")
+		);
+		assert_eq!(exact(0.5f64.sqrt() - 3.0, -3.0, 6.0).as_deref(), Some("√(2)/2-3"));
+		assert_eq!(exact(std::f64::consts::PI, 0.0, 1.0), None);
 		let circle = of(|x, y| (x + 5.0).powi(2) + (y - 3.0).powi(2) - 4.0).expect("a circle");
 		assert!(has(circle, ConicPart::Radius) && has(circle, ConicPart::Center));
 		assert!(!has(circle, ConicPart::Foci) && !has(circle, ConicPart::Asymptotes));
