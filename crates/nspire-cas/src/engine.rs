@@ -489,7 +489,16 @@ impl GiacCas {
 							MathNode::Symbol(v) => matches!(self.find(v), Some(Definition::Value(MathNode::Matrix(_)))),
 							a => matches!(a, MathNode::Matrix(_)),
 						};
-						if !*opens.entry(name_key(name)).or_insert_with(|| self.states(body))
+						let reaches = || {
+							let mut names = free_names(body);
+							names.retain(|k| !params.iter().any(|p| name_key(p) == *k));
+							names.iter().any(
+								|k| matches!(self.find(k), Some(Definition::Value(v)) if self.reaches(v, &counted)),
+							)
+						};
+						if !*opens
+							.entry(name_key(name))
+							.or_insert_with(|| self.states(body) || reaches())
 							&& !args.iter().any(matrix)
 						{
 							return None;
@@ -4437,15 +4446,15 @@ fn condition(n: &MathNode) -> Option<(&str, &MathNode)> {
 	}
 }
 
-/// The variables of `seq` in `n`: with `a:=x^2+1`, the x of `seq(a,x,1,3)` is not the stored x.
+/// The variables of the commands in `n`: with `a:=x^2+1`, the x of `seq(a,x,1,3)` is not the stored x, and with
+/// `x:=t+1`, `d(a,t)` is not 0.
 fn counted_variables(n: &MathNode) -> Vec<String> {
 	let mut names = Vec::new();
 	visit(n, &mut |c| {
-		if let MathNode::Call { name, args } = c
-			&& name.eq_ignore_ascii_case("seq")
-			&& let Some(MathNode::Symbol(v)) = args.get(1)
-		{
-			names.push(name_key(v));
+		if let MathNode::Call { name, args } = c {
+			for a in args.iter().skip(1).take(variable_arguments(name)) {
+				names.extend(free_names(a));
+			}
 		}
 	});
 	names

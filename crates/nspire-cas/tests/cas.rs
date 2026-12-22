@@ -1886,6 +1886,39 @@ fn a_function_may_have_an_equation_as_its_body() {
 }
 
 #[test]
+fn a_command_finds_its_variable_in_formulas_of_formulas() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("y:=x^2", "x^2"),
+			("x:=t+1", "t+1"),
+			("d(y,t)", "2*(t+1)"),
+			("∫(y,t)", "(t+1)^3/3"),
+			("t:=2", "2"),
+			("d(y,t)", "6"),
+			("∫(y,t)", "9"),
+			("∫(y,t,0,1)", "7/3"),
+			("Σ(y,t,1,3)", "29"),
+			("seq(y,t,1,3)", "{4,9,16}"),
+			("limit(y,t,5)", "36"),
+			("solve(y=9,t)", "t=-4 or t=2"),
+			("y|t=5", "36"),
+			("f(z):=y+z", "Done"),
+			("f(1)", "10"),
+			("d(f(1),t)", "6"),
+			("nInt(y,t,0,1)", "2.33333"),
+			("taylor(y,t,1)", "5"),
+			("zeros(y-9,t)", "{-4,2}"),
+			("x|t=5", "6"),
+			("d(x,t)", "1"),
+			("DelVar t", "Done"),
+			("d(y,t)", "2*(t+1)"),
+			("Σ(x,t,1,3)", "9"),
+		],
+	);
+}
+
+#[test]
 fn a_sum_too_long_for_the_stack_is_an_error() {
 	// What a program that calls itself leaves of the app's engine thread. 5456 terms.
 	let run = || {
