@@ -190,6 +190,8 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 	};
 	// 1 is the minimum, 2 the maximum.
 	let click = |i: usize| -> Result<(), String> {
+		// Undo builds a new control.
+		c.wait("the slider laid out", || slider().is_some_and(|s| s.root.width() > 0))?;
 		let s = slider().ok_or("no slider")?;
 		let at = label(i)
 			.ok_or("no label")?
