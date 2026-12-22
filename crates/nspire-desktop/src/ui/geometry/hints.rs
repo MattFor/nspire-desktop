@@ -8,7 +8,7 @@ pub(super) fn label() -> gtk::Label {
 		.halign(gtk::Align::Start)
 		.valign(gtk::Align::Start)
 		.margin_start(3)
-		.margin_top(4)
+		.margin_top(0)
 		.xalign(0.0)
 		.wrap(true)
 		.can_target(false)

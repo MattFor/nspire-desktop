@@ -232,6 +232,11 @@ pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 		|| format!("{at:?}"),
 	)?;
 	c.h.shot("graphs-mathdraw.png")?;
+	// The hint hides the whole end value of the y axis under it, not its lower half.
+	let hint = crate::common::find_class(t.root.upcast_ref(), "tool-hint")
+		.and_then(|h| h.compute_bounds(&g.area))
+		.ok_or("no hint")?;
+	check(hint.y() <= 0.0, || format!("the hint starts at {}", hint.y()))?;
 
 	w.activate_with("graphs-menu", "zoom-fit");
 	w.activate_with("graphs-menu", "mathdraw");
