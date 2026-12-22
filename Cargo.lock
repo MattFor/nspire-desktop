@@ -986,6 +986,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nspire-physics"
+version = "1.0.1"
+
+[[package]]
 name = "nspire-plot"
 version = "1.0.1"
 

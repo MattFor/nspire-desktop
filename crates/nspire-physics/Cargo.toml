@@ -1,0 +1,13 @@
+[package]
+name = "nspire-physics"
+description = "2D rigid body physics for the Lua scripts of Nspire Desktop: a port of Chipmunk 5.3.4 to safe Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
