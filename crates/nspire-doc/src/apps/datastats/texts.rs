@@ -38,7 +38,12 @@ pub(super) fn read(plot: &Element, ns: &Ns) -> Vec<UserText> {
 
 /// The number for a new text beside `texts`.
 pub fn new_text_id(texts: &[UserText]) -> u32 {
-	texts.iter().map(|t| t.id + 1).max().unwrap_or(FIRST).max(FIRST)
+	let used: std::collections::BTreeSet<u32> = texts.iter().map(|t| t.id).collect();
+	let next = used.last().map_or(Some(FIRST), |last| last.checked_add(1));
+	// A file can hold the last number there is: then the first free one.
+	next.or_else(|| (FIRST..).find(|n| !used.contains(n)))
+		.unwrap_or(FIRST)
+		.max(FIRST)
 }
 
 /// Writes `text`, or takes away the text `id`. A text that only moves, hides or shows keeps its stored format.
@@ -161,6 +166,22 @@ mod tests {
 	use super::*;
 
 	/// Run 9: `hello` on a scatter plot, then Hide Text; the text of several words and lines comes back.
+	#[test]
+	fn a_new_text_gets_a_free_number() {
+		let texts = |ids: &[u32]| -> Vec<UserText> {
+			let text = |&id| UserText {
+				id,
+				shown: true,
+				area: [0.0; 4],
+				text: String::new(),
+			};
+			ids.iter().map(text).collect()
+		};
+		assert_eq!(new_text_id(&[]), FIRST);
+		assert_eq!(new_text_id(&texts(&[0, FIRST + 4])), FIRST + 5);
+		assert_eq!(new_text_id(&texts(&[u32::MAX, FIRST, u32::MAX - 1])), FIRST + 1);
+	}
+
 	#[test]
 	fn texts_are_written_as_ti_writes_them() {
 		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
