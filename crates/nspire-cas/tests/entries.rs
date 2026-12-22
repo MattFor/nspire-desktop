@@ -1303,3 +1303,20 @@ fn odd_roots_of_negative_numbers_in_a_complex_format() {
 	}
 	auto(&[("(−8)^(1/3)", "−2"), ("root(−8,3)", "−2"), ("(−8)^(2/3)", "4")]);
 }
+
+/// Giac 1.9 took each of these conditions for true, and kept its own bound on the variable for later entries.
+#[test]
+fn a_root_that_is_positive_but_at_one_point() {
+	auto(&[
+		("when(√(x)>0,1,2)", "piecewise(1,√(x)≠0,2,√(x)=0)"),
+		("when(√(t-3)>0,1,2)", "piecewise(1,√(t-3)≠0,2,√(t-3)=0)"),
+		("when(√(x)≤0,1,2)", "piecewise(1,√(x)=0,2,√(x)≠0)"),
+		("when(√(x)>−1,1,2)", "1"),
+		("when(x=y,1,2)|x>y", "2"),
+		("h(y):=when(√(y)>0,1,2)", "Done"),
+		("h(0)", "2"),
+		("h(z)", "piecewise(1,√(z)≠0,2,√(z)=0)"),
+		("√(z^2)", "abs(z)"),
+		("√(x^2)", "abs(x)"),
+	]);
+}

@@ -2174,6 +2174,13 @@ impl GiacCas {
 			let MathNode::Call { name, args } = c else { return };
 			let lower = name.to_lowercase();
 			let solved = matches!(lower.as_str(), "solve" | "zeros" | "csolve" | "czeros");
+			// Nor does it forget that the x of √(x)>0 is not negative, also in a function. x>y is about y too.
+			if self.assumed.is_empty()
+				&& (matches!(lower.as_str(), "when" | "piecewise")
+					|| matches!(self.find(name), Some(Definition::Function { .. })))
+			{
+				bound.extend(free_names(c));
+			}
 			if let [_, MathNode::Symbol(v), _, _] = args.as_slice() {
 				bound.push(v.clone());
 			}
