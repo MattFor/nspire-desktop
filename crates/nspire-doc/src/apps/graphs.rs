@@ -527,22 +527,22 @@ pub fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> Strin
 	)
 }
 
-fn objs<'e>(w: &'e Element, ns: &Ns) -> Option<&'e Element> {
+pub(super) fn objs<'e>(w: &'e Element, ns: &Ns) -> Option<&'e Element> {
 	ns.child(w, "fig").and_then(|f| ns.child(f, "objs"))
 }
 
-fn id_of(e: &Element, ns: &Ns) -> Option<u32> {
+pub(super) fn id_of(e: &Element, ns: &Ns) -> Option<u32> {
 	ns.text(e, "id").and_then(|v| v.trim().parse().ok())
 }
 
-fn parents(e: &Element, ns: &Ns) -> Vec<u32> {
+pub(super) fn parents(e: &Element, ns: &Ns) -> Vec<u32> {
 	ns.text(e, "par")
 		.map(|p| p.split_whitespace().filter_map(|v| v.parse().ok()).collect())
 		.unwrap_or_default()
 }
 
 /// The first object named `local` for each id: one pass, so a foreign page of many objects reads in linear time.
-fn by_id<'e>(objs: &'e Element, ns: &Ns, local: &str) -> HashMap<u32, &'e Element> {
+pub(super) fn by_id<'e>(objs: &'e Element, ns: &Ns, local: &str) -> HashMap<u32, &'e Element> {
 	let mut map = HashMap::new();
 	for e in objs.elements().filter(|e| ns.is(e, local)) {
 		if let Some(id) = id_of(e, ns) {
@@ -1507,7 +1507,7 @@ impl LabelObject<'_> {
 }
 
 /// The first of `count` new object ids after the largest one; TI's ids are 32 bits.
-fn free_ids(objs: &Element, ns: &Ns, count: u32) -> Result<u32, Error> {
+pub(super) fn free_ids(objs: &Element, ns: &Ns, count: u32) -> Result<u32, Error> {
 	objs.elements()
 		.filter_map(|e| id_of(e, ns))
 		.max()
@@ -1531,7 +1531,7 @@ pub(crate) fn child_mut<'e>(e: &'e mut Element, ns: &Ns, local: &str) -> Option<
 	e.children[i].as_element_mut()
 }
 
-fn objs_mut<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
+pub(super) fn objs_mut<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
 	child_mut(w, ns, "fig")
 		.and_then(|f| child_mut(f, ns, "objs"))
 		.ok_or_else(|| structure("Graphs page without gg:fig/gg:objs"))
@@ -1546,7 +1546,7 @@ pub(super) fn set_text(e: &mut Element, ns: &Ns, local: &str, text: &str) {
 	}
 }
 
-fn object_mut<'e>(objs: &'e mut Element, ns: &Ns, id: u32) -> Option<&'e mut Element> {
+pub(super) fn object_mut<'e>(objs: &'e mut Element, ns: &Ns, id: u32) -> Option<&'e mut Element> {
 	objs.children
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
@@ -1581,6 +1581,7 @@ pub(crate) fn variables_of(w: &Element, ns: &Ns) -> Vec<String> {
 		.chain(relations.filter(|n| !equation::is_equation(n)))
 		.chain(sequences.flat_map(|s| [format!("{}.initialterms", s.name), s.name]))
 		.chain(diffeq::variables_of(w, ns))
+		.chain(super::threed::variables_of(w))
 		.collect()
 }
 
@@ -2071,7 +2072,7 @@ fn set_relation(
 }
 
 /// Bodies with their stored form (templates spelled out), both checked as document text.
-fn stored_bodies(exprs: Vec<MathNode>) -> Result<Vec<(MathNode, String)>, Error> {
+pub(super) fn stored_bodies(exprs: Vec<MathNode>) -> Result<Vec<(MathNode, String)>, Error> {
 	let mut bodies = Vec::new();
 	for e in exprs {
 		let stored = nspire_math::edit::Editor::from_node(&e).template_text();
@@ -2166,7 +2167,7 @@ fn set_curve(
 }
 
 /// Writes the `sym` colour of a function (`c`, plain `0xRRGGBB` in decimal).
-fn set_sym_colour(root: &mut Element, name: &str, colour: u32) {
+pub(super) fn set_sym_colour(root: &mut Element, name: &str, colour: u32) {
 	let entries = root
 		.children
 		.iter_mut()

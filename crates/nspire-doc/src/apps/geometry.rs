@@ -35,7 +35,7 @@ use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
 use analytic::{is_graph_sequence, is_text};
 pub(crate) use automatic::apply;
-pub use conditions::{CONDITION_COLOURS, Conditions};
+pub use conditions::{CONDITION_COLOURS, Conditions, Met};
 use nspire_geo::{Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::AngleMode;
 
@@ -319,11 +319,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 		colour: colour("alco").or_else(|| colour("acol")).or_else(|| colour("atco")),
 		fill: colour("afco"),
 		shown: text("asho").is_none_or(|s| s.trim() != "0"),
-		conditions: Conditions {
-			show_when: text("lhf").unwrap_or_default(),
-			line: text("dlc").unwrap_or_default(),
-			fill: text("dfc").unwrap_or_default(),
-		},
+		conditions: Conditions::read(e, ns),
 		typed: text("xx")
 			.zip(text("xy"))
 			.filter(|(x, y)| !(x.is_empty() && y.is_empty()))
@@ -2216,23 +2212,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 		}
 		GeometryEdit::Conditions { id, conditions: c } => {
 			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
-			for (field, text, logic) in [
-				("lhf", &c.show_when, true),
-				("dlc", &c.line, false),
-				("dfc", &c.fill, false),
-			] {
-				let stored = if text.trim().is_empty() {
-					String::new()
-				} else {
-					let node = formula(text, logic).ok_or_else(|| invalid(format!("{text}: not a condition")))?;
-					nspire_math::to_linear(&node)
-				};
-				if ns.find(e, field).is_none() {
-					return Err(structure("an object without its condition fields"));
-				}
-				set_text(e, ns, field, &stored);
-			}
-			Ok(())
+			c.write(e, ns)
 		}
 		GeometryEdit::AddTangent { on, at } => {
 			let at = finite(at).ok_or_else(|| invalid("a tangent needs a finite position"))?;

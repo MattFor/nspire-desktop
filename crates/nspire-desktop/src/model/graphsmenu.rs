@@ -1,7 +1,7 @@
 //! The Graphs application menu (ui-reference 12.15; labels and order as TI 6.3 shows them). Items the page has run
 //! `win.graphs-menu` with their command; the rest are shown insensitive.
 
-use super::calcmenu::Item::{self, Insert, Off, Separator, Sub};
+use super::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 use super::geometrymenu::{CONSTRUCTION, MEASUREMENT, SHAPES, TRANSFORMATION};
 
 /// Geometry ▸ Points & Lines: Geometry's, and Point by Coordinates.
@@ -90,7 +90,7 @@ pub const MENU: &[Item] = &[
 		&[
 			Off("Graphing"),
 			Insert("Plane Geometry", "plane-geometry"),
-			Off("3D Graphing"),
+			Action("3D Graphing", "threed-menu::open"),
 			Off("Hide Analytic Window"),
 			Insert("Hide Axes", "hide-axes"),
 			Sub(

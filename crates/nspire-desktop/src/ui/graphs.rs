@@ -559,7 +559,7 @@ pub(super) fn is_dark(fg: &gdk::RGBA) -> bool {
 }
 
 /// CSS classes for the label colours (`graph-RRGGBB`), lightened inside `.graphs-dark`.
-fn add_css() {
+pub(super) fn add_css() {
 	thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
 	if DONE.replace(true) {
 		return;
@@ -662,7 +662,7 @@ fn one_digit(raw: f64) -> f64 {
 }
 
 /// The problem's definitions as the numeric compiler reads them.
-struct Definitions(Vec<(String, Definition)>);
+pub(super) struct Definitions(pub(super) Vec<(String, Definition)>);
 
 impl Environment for Definitions {
 	fn variable(&self, name: &str) -> Option<Value> {

@@ -17,6 +17,7 @@ mod python;
 mod question;
 mod readonly;
 mod slider;
+mod threed;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
 pub(crate) use dataquest::apply as apply_vernier;
@@ -34,8 +35,8 @@ pub use datastats::{
 };
 pub use functable::{FunctionTable, MAX_TABLE_COLUMNS, TableColumn, function_table, graph_columns};
 pub use geometry::{
-	ANALYTIC, CONDITION_COLOURS, Conditions, Construct, FigObject, Geometry, GeometryEdit, Measurement, POINTS, Takes,
-	Transform, measurement_settings,
+	ANALYTIC, CONDITION_COLOURS, Conditions, Construct, FigObject, Geometry, GeometryEdit, Measurement, Met, POINTS,
+	Takes, Transform, measurement_settings,
 };
 pub use graphs::{
 	COLOURS, CURVE_RANGE, ConicMark, ConicPart, DiffEq, DiffEqSettings, Equation, Function, GraphObject, Graphs,
@@ -60,6 +61,11 @@ pub use question::{
 };
 pub use slider::{Slider, SliderEdit, slider_leaf, slider_number, slider_of};
 
+pub use threed::{
+	Body3d, Camera, ColourBy, Edit3d, Format3d, Graph3d, Look3d, MAX_GRAPHS_3D, Part3d, Show, Space, Trace3d, View3d,
+	palette, view_3d,
+};
+
 pub(crate) use calculator::apply as apply_calculator;
 pub(crate) use datastats::apply as apply_datastats;
 pub(crate) use datastats::share_sources as share_datastats_sources;
@@ -73,6 +79,7 @@ pub(crate) use program::apply as apply_program;
 pub(crate) use python::{file_name as python_file_name, normalise_source, set_dirf};
 pub(crate) use question::apply as apply_question;
 pub(crate) use slider::{apply as apply_slider, read_all as read_sliders};
+pub(crate) use threed::apply as apply_3d;
 
 use crate::document::Document;
 use crate::xml::{Element, Ns};

@@ -14,7 +14,7 @@ use nspire_doc::apps::{App, AppKind, MathBox, NewApp};
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip};
 
 use super::window::{WeakWindow, Window};
-use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python, slider};
+use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python, slider, threed};
 use crate::cas::{CasWorker, InUse};
 use crate::model::doc::{self as model, Steps};
 use crate::model::{errors, files};
@@ -51,6 +51,7 @@ enum View {
 	Shell(python::ShellView),
 	Graphs(graphs::GraphsView),
 	Geometry(geometry::GeometryView),
+	Space(threed::SpaceView),
 	Lists(lists::ListsView),
 	Program(program::ProgramView),
 	DataStats(datastats::DataStatsView),
@@ -69,6 +70,7 @@ impl View {
 			View::Shell(v) => v.root.clone().upcast(),
 			View::Graphs(v) => v.root.clone().upcast(),
 			View::Geometry(v) => v.root.clone().upcast(),
+			View::Space(v) => v.root.clone().upcast(),
 			View::Lists(v) => v.root.clone().upcast(),
 			View::Program(v) => v.root.clone().upcast(),
 			View::DataStats(v) => v.root.clone().upcast(),
@@ -93,6 +95,7 @@ impl View {
 				v.sliders.flush();
 				v.end_text();
 			}
+			View::Space(v) => v.flush(),
 			View::Question(v) => v.flush(),
 			View::DataQuest(v) => v.flush(),
 			_ => {}
@@ -792,6 +795,10 @@ impl DocTab {
 			match &v {
 				View::Graphs(g) if !entry_lines => g.sliders.flush(),
 				View::Geometry(g) if !entry_lines => g.sliders.flush(),
+				View::Space(g) if !entry_lines => {
+					g.sliders.flush();
+					g.store_camera();
+				}
 				View::Calc(_) if !entry_lines => {}
 				_ => v.flush(),
 			}
@@ -1209,7 +1216,12 @@ impl DocTab {
 			Ok(App::Graphs(g)) if matches!(g.mode.as_deref(), Some("2" | "0")) => {
 				View::Geometry(geometry::GeometryView::new(self, id))
 			}
-			Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
+			Ok(App::Graphs(g)) => {
+				let space = (g.mode.as_deref() == Some("3")).then(|| threed::SpaceView::new(self, id));
+				space
+					.flatten()
+					.map_or_else(|| View::Graphs(graphs::GraphsView::new(self, id)), View::Space)
+			}
 			Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s, table)),
 			Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 			Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
@@ -1349,6 +1361,7 @@ impl DocTab {
 			Some(View::Shell(v)) => v.focus(),
 			Some(View::Graphs(v)) => v.focus(),
 			Some(View::Geometry(v)) => v.focus(),
+			Some(View::Space(v)) => v.focus(),
 			Some(View::Lists(v)) => v.focus(),
 			Some(View::DataStats(v)) => v.focus(),
 			Some(View::Question(v)) => v.focus(),
@@ -1935,6 +1948,7 @@ impl DocTab {
 				}
 				View::Graphs(g) => g.reload(),
 				View::Geometry(g) => g.reload(),
+				View::Space(g) => g.reload(),
 				View::DataStats(d) => d.reload(),
 				_ => {}
 			}
@@ -1977,6 +1991,7 @@ impl DocTab {
 						g.recompile(self);
 					}
 				}
+				View::Space(g) => g.compute(self),
 				View::DataStats(d) => d.reload(),
 				_ => {}
 			}
@@ -2011,6 +2026,14 @@ impl DocTab {
 	pub fn geometry_view(&self) -> Option<geometry::GeometryView> {
 		match self.views.borrow().get(self.active.get()) {
 			Some(View::Geometry(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	/// The active 3D Graphing view, if it is one.
+	pub fn space_view(&self) -> Option<threed::SpaceView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Space(v)) => Some(v.clone()),
 			_ => None,
 		}
 	}
@@ -2161,6 +2184,7 @@ impl DocTab {
 				Some(calc_menu(&crate::model::mathbox::menu(hidden), "calc-menu"))
 			}
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
+			AppKind::Graphs if self.space_view().is_some() => self.space_view().map(|v| v.tools()),
 			AppKind::Graphs if self.geometry_view().is_some() => {
 				self.geometry_view().map(|v| calc_menu(&v.tools(), "geometry-menu"))
 			}

@@ -19,6 +19,7 @@ mod focus;
 mod frame;
 mod geometry;
 mod graphs;
+mod graphs3d;
 mod hostile;
 mod kept;
 mod large;
@@ -4404,6 +4405,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			explorer::TESTS,
 			focus::TESTS,
 			slider::TESTS,
+			graphs3d::TESTS,
 			// The last one closes the window.
 			&[
 				("watch_stream", watch_stream),

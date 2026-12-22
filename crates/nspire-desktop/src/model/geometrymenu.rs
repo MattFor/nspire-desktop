@@ -2,7 +2,7 @@
 //! page has run `win.geometry-menu` with their command; the rest are shown insensitive. While the analytic window
 //! shows, TI shows the Graphs menu with Geometry's menus 4 to 8 under its 8:Geometry (facts run 11).
 
-use super::calcmenu::Item::{self, Insert, Off, Separator, Sub};
+use super::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 
 const ACTIONS: Item = Sub(
 	"Actions",
@@ -34,7 +34,7 @@ const VIEW: [Item; 2] = [
 		&[
 			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
-			Off("3D Graphing"),
+			Action("3D Graphing", "threed-menu::open"),
 			Separator,
 			Insert("Show Analytic Window", "analytic-window"),
 			Insert("Hide Scale", "scale"),
@@ -47,7 +47,7 @@ const VIEW: [Item; 2] = [
 		&[
 			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
-			Off("3D Graphing"),
+			Action("3D Graphing", "threed-menu::open"),
 			Separator,
 			Insert("Show Analytic Window", "analytic-window"),
 			Insert("Show Scale", "scale"),
@@ -200,7 +200,7 @@ const WINDOW_VIEW: [Item; 2] = [
 		&[
 			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
-			Off("3D Graphing"),
+			Action("3D Graphing", "threed-menu::open"),
 			Separator,
 			Insert("Hide Analytic Window", "analytic-window"),
 			Insert("Hide Axes", "hide-axes"),
@@ -216,7 +216,7 @@ const WINDOW_VIEW: [Item; 2] = [
 		&[
 			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
-			Off("3D Graphing"),
+			Action("3D Graphing", "threed-menu::open"),
 			Separator,
 			Insert("Hide Analytic Window", "analytic-window"),
 			Insert("Hide Axes", "hide-axes"),

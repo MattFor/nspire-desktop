@@ -7,6 +7,7 @@ mod analyze;
 mod contour;
 pub mod ode;
 mod sample;
+pub mod space;
 mod zoom;
 
 pub use analyze::{Interest, locate, next_interest};

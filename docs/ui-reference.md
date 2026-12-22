@@ -3511,6 +3511,78 @@ moves, the page computes the newest value only, at most once a frame. The value 
 rests; spreadsheet formulas follow then. The values of an animation are no undo steps and are not saved; `Stop Animate`
 stores the one shown. A page shows its first 50 sliders and keeps the others.
 
+### 12.30 3D Graphing
+
+`View ▸ 3D Graphing` of a Graphs or Geometry page. Observed 2026-12-21 on a Handheld page with default settings.
+Labels as shown. Numbers come from saved documents and screenshots unless a line says **[TI]**.
+
+**Menu [TI].**
+
+- `1:Actions`: `1:Pointer`, `2:Rotate(r)`, `3:Hide/Show` | `4:Attributes`, `5:Set Conditions`, `6:Delete all` |
+  `7:Insert Slider` | `8:Auto Rotation(a)`.
+- `2:View`: `1:Graphing`, `2:Plane Geometry`, `3:3D Graphing` (disabled while current) | `4:Hide Box`, `5:Hide Axes`,
+  `6:Hide Legend`, `7:Show Entry Line(Ctrl+G)`, `8:Hide Box End Values` | `9:Orthographic Projection`,
+  `A:Perspective View`. The projection in use is disabled. A `Hide` item reads `Show` while its part is hidden.
+- `3:3D Graph Entry/Edit`: `1:Function`, `2:Parametric`.
+- `4:Range/Zoom`: `1:Range Settings...`, `2:Aspect Ratio...` | `3:Shrink Box(÷ or <)`, `4:Magnify Box(× or >)` |
+  `5:x-y-z Orientation(o)`, `6:x-y Orientation(z)`, `7:y-z Orientation(x)`, `8:x-z Orientation(y)`.
+- `5:Trace`: `1:z Trace`, `2:Trace Setup...`.
+- `6:Settings...`: `1:Settings...`.
+- Context menu of a graph: `1:Recent ▸`, `2:Hide Label`, `3:Attributes`, `4:Hide`, `5:Delete`, `6:Edit Relation`,
+  `7:Trace ▸`, `8:Color ▸` (`Line Color`, `Fill Color`, `Custom Plot Color`), `9:Conditions...`.
+- Context menu of the page: `Recent ▸`, `Hide/Show`, `Rotate`, `Auto Rotation`, `Range/Zoom ▸`, `Delete all`,
+  `Background Color...`.
+
+**Entry line.** A checkbox and `z1(x,y)=`, up to `z99`. Up at `z1` goes to `z99`. Enter draws the graph and hides the
+line. Ctrl+G shows it again with the first free name. The view opens with the line shown while the page has no 3D
+graph. The parametric form has three rows, `xp1(t,u)=`, `yp1(t,u)=` and `zp1(t,u)=`, and a button for the parameters.
+`3D Plot Parameters`: `tmin` `0.0`, `tmax` `2*π`, `umin` `0.0`, `umax` `π`. A wrong order gives
+`umin must be less than umax`.
+
+**Defaults.** Ranges −5 to 5, scales `Auto`, eye θ 35°, eye Φ 160°. The number in the name picks the colour, as for
+functions: `z1` blue, `z2` red, `z3` black, `z4` magenta, `z5` green, `z6` orange, `z7` brown, `z8` blue. The lines of a
+new surface are black. It has
+`Surface + Wire`, resolution 21 by 21, transparency 30, shading 50. Its label is hidden. `z Trace`: 20 steps,
+resolution 21, transparency 20, Dodger Blue.
+
+**Turning the box.** With `Rotate`, Right takes 0.05 rad from θ and Up adds 0.05 rad to Φ. A drag across the whole page
+is half a turn, and so is a drag up the whole page. The orientations are θ 0, Φ π/2 for x-y; θ π/2, Φ π for y-z; θ 0,
+Φ π for x-z; the default for x-y-z. Escape ends `Rotate`, `Auto Rotation` and `z Trace`.
+
+**Shrink and Magnify Box** step through a table of distances. The default is 1.9, number 4 in the table.
+
+**z Trace** cuts the graphs with a level plane and shows `z=0` at the bottom right. Shift+Up raises it by a step: the
+height of the box over the number of steps, 0.5 by default. The height is saved.
+
+**Projection.** θ (h) and Φ (v) give the directions to the right (cos h, sin h, 0), up (−sin h sin v, cos h sin v,
+−cos v) and towards the eye (−sin h cos v, cos h cos v, sin v). The centre of the box is at half the width and 0.4 of
+the height. A side of the box is its range times its part of the aspect ratio. TI scales the box so that its diagonal is
+always √3: a cube has sides of 1. A length of 1 is S / (0.1 + distance) pixels, where S is the smaller side of the page.
+The orthographic view divides by the distance of the eye, the perspective view by the distance of the point. The
+guidebook's figures agree within 2 pixels, and 20 boxes of other ranges, aspect ratios and distances within one pixel of
+the handheld.
+
+**Shading [TI].** The light stands over the right shoulder of the eye. Each channel gets 255 · shading · (n · l)³ more,
+with n the normal on the side that faces the eye. Faces are cut at the box.
+
+**Dialogs.** `3D Range Settings` has a minimum, a maximum and a scale for each axis, then eye θ°, eye Φ° and eye
+distance. An `Auto` scale has about ten marks: 0.5 on a range of 5, 0.1 on 1, 2 on 20. `Aspect Ratio` has one number
+for each axis. `3D Trace Setup` has the colour, the steps, the resolution from 2 to 200 and the transparency from 0 to
+100. Refused ranges give `Error: Invalid value(s).  Minimums must be smaller than maximums`. `Background Color...` opens
+the grid of 15 colours with `None` below it.
+
+**Colours.** The first graph is blue, the second red. The lines stay black.
+
+**Auto Rotation** takes about 30° a second from θ.
+
+**This app.** Drawn with cairo, at the scale of the Handheld page. Each turn, zoom and dialog is one undo step. The
+colour items open one dialog with the colours by name. `Settings...` opens `Graphs & Geometry Settings` (12.15). Its
+digits apply to `z=`, its Graphing Angle to the graphs. Auto Rotation is stored where it ends, so Undo takes back the
+step before it. The graphs of a page share 40 000 points, one graph at the finest resolution of TI, and fewer while the
+box turns. A new line takes the first name that the whole problem does not use. Up and Down also show the functions of
+other pages and pass a name that holds something else. In the parametric form Enter goes to the next empty row; TI
+answers `No function name specified`. Off: `Recent ▸`.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

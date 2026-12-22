@@ -1531,6 +1531,16 @@ impl Window {
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("geometry-menu", item);
+		let item = gio::SimpleAction::new("threed-menu", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		item.connect_activate(move |_, p| {
+			let tab = weak.upgrade().and_then(|w| w.current_tab());
+			if let (Some(t), Some(command)) = (tab, p.and_then(glib::Variant::str)) {
+				super::threed::menu(&t, command);
+			}
+		});
+		self.win.add_action(&item);
+		self.actions.borrow_mut().insert("threed-menu", item);
 		let item = gio::SimpleAction::new("datastats-menu", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		item.connect_activate(move |_, p| {
@@ -3318,6 +3328,7 @@ impl Window {
 			("lists-menu", editable && is(nspire_doc::AppKind::Lists)),
 			("data-capture", editable),
 			("geometry-menu", editable && is(nspire_doc::AppKind::Graphs)),
+			("threed-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			("datastats-menu", editable && is(nspire_doc::AppKind::DataStats)),
 			("question-menu", editable && is(nspire_doc::AppKind::Question)),
 			("dataquest-menu", editable && is(nspire_doc::AppKind::Vernier)),

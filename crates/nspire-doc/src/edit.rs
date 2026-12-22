@@ -1,8 +1,8 @@
 //! Every change the editor makes to a document, applied atomically and journaled for undo/redo.
 
 use crate::apps::{
-	self, App, AppKind, CalculatorEdit, DataStatsEdit, EvalContext, GeometryEdit, GraphsEdit, ListsEdit, LuaEdit,
-	NewApp, NotesEdit, ProgramEdit, PythonEdit, QuestionEdit, VernierEdit,
+	self, App, AppKind, CalculatorEdit, DataStatsEdit, Edit3d, EvalContext, GeometryEdit, GraphsEdit, ListsEdit,
+	LuaEdit, NewApp, NotesEdit, ProgramEdit, PythonEdit, QuestionEdit, VernierEdit,
 };
 use crate::deps::Dependent;
 use crate::document::{
@@ -248,6 +248,13 @@ pub enum Edit {
 		/// The change.
 		edit: GeometryEdit,
 	},
+	/// Changes the 3D view of a Graphs or Geometry page.
+	Graphs3d {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: Edit3d,
+	},
 	/// Changes a Data & Statistics page.
 	DataStats {
 		/// The pane.
@@ -298,6 +305,7 @@ impl Edit {
 			Edit::Lists { .. } => "Edit Spreadsheet",
 			Edit::Graphs { .. } => "Graph",
 			Edit::Geometry { .. } => "Geometry",
+			Edit::Graphs3d { .. } => "3D Graph",
 			Edit::DataStats { .. } => "Plot",
 			Edit::Slider { .. } => "Slider",
 		}
@@ -778,6 +786,12 @@ impl Document {
 					apps::apply_graphs(root, path, &ns, edit)?;
 					apps::follow_graphs(root, path, &ns, settings)
 				})
+			}
+			Edit::Graphs3d { pane, edit } => {
+				let path = self.pane_path(pane)?;
+				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
+				let settings = apps::geometry_settings(self);
+				self.mutate_problem(pane.problem, |root| apps::apply_3d(root, path, &ns, edit, settings))
 			}
 			Edit::Geometry { pane, edit } => {
 				let path = self.pane_path(pane)?;
