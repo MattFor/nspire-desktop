@@ -66,6 +66,9 @@
 - Document Settings ▸ Make Default gives new documents your settings.
 - A right click on a document tab offers Close, Close Others, Close All, Next and Previous.
 - Screen captures can be saved as GIF and TIFF.
+- F6 goes to Document Tools and back, and a digit or a letter takes an item.
+- A Python snippet field with fixed values opens their list. A copied Python page can be pasted into its own document,
+  with a program of its own.
 - Preferences ▸ Advanced has a TI compatibility mode, off by default. It repeats known errors of TI's software.
 
 ### Changed
@@ -107,6 +110,9 @@
 - Geometry and Graphs measurements keep their decimals at Fix n.
 - Cancel while a file goes to the handheld finishes that file, and the dialog says so.
 - The app starts faster.
+- Python: Check Syntax & Save says in the page header that the program is saved.
+- View Copyright Information is grey for a document without a copyright record. About names Giac and MicroPython.
+- `ClearAZ` also deletes one-letter functions and programs, and keeps letters such as é.
 
 ### Fixed
 
@@ -171,11 +177,14 @@
 - On Ubuntu 24.04 and other systems with GTK older than 4.18, the edge of the sidebar stays at the pointer when you drag
   it. Before, each drag left it 6 pixels short.
 - TI's software shows saved graph relations such as `y=2` and `x=3`.
-- Clear Answers leaves a choice or text question so that TI's software reads it as unanswered. A list question keeps the
-  list names of the teacher.
+- Clear Answers leaves a choice or text question so that TI's software reads it as unanswered.
 - A conversion such as `5▶sin(_m)`, stored formulas in a circle and an answer with thousands of terms give an error.
   Before, they could close the app or stop it for a long time.
 - Dead keys, Compose and input methods work in math fields, spreadsheet cells, point names and Lua pages.
+- `Define LibPub` and `Define LibPriv` on a Calculator page are saved with their library access.
+- `DelVar` and `ClearAZ` delete the other variables when one is locked.
+- A send to the handheld that you cancel and that the handheld does not confirm says to check the file there.
+- Ctrl+Page Up and Ctrl+Page Down stay in the document at its first and last page.
 
 ## [1.0.1] - 23:24 CET 19-12-2026
 
