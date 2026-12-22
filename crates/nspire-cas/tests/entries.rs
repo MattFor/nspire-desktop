@@ -1002,6 +1002,23 @@ fn relations_joined_with_or_and_open_integrals() {
 }
 
 #[test]
+fn logarithms_of_numbers_in_a_sum() {
+	auto(&[
+		("ln(10^30)", "30*ln(10)"),
+		("3*ln(2)+ln(5)", "ln(40)"),
+		("ln(5)+2*ln(10)", "ln(500)"),
+		("ln(100)-ln(8)", "ln(25/2)"),
+		("2*ln(2)-3*ln(3)", "ln(4/27)"),
+		("ln(50)-ln(2)", "2*ln(5)"),
+		("ln(50)+ln(20)", "3*ln(10)"),
+		("ln(5)-ln(10)", "−ln(2)"),
+		("ln(7)+7*ln(6)", "7*ln(6)+ln(7)"),
+		("ln(6)+x", "x+ln(6)"),
+		("ln(8)+x+ln(5)", "x+ln(40)"),
+	]);
+}
+
+#[test]
 fn elements_of_a_matrix_of_one_row() {
 	auto(&[
 		("[[a,b]][1]", "[[a,b]]"),

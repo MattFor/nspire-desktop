@@ -650,6 +650,7 @@ pub(crate) fn logarithms(t: &Tree) -> Tree {
 			let new = match (o.as_str(), args.as_slice()) {
 				("ln", _) => logarithm(&args),
 				("exp", [exponent]) => exponential(exponent),
+				("+", _) => joined_logarithms(&args),
 				_ => None,
 			};
 			new.unwrap_or_else(|| op(o, args))
@@ -703,6 +704,83 @@ fn exponential(exponent: &Tree) -> Option<Tree> {
 	})
 }
 
+/// `primes` of a number of any size whose factors above 1000 leave a small one: 10^30.
+fn large_primes(n: &BigInt) -> Option<Vec<(u64, i128)>> {
+	let (mut n, mut out) = (n.clone(), Vec::new());
+	let mut p = 2u64;
+	while n.bits() > 64 && p < 1000 {
+		let mut k = 0;
+		while (&n % p).is_zero() {
+			n /= p;
+			k += 1;
+		}
+		if k > 0 {
+			out.insert(0, (p, k));
+		}
+		p += 1;
+	}
+	let mut all = if n.is_one() { Vec::new() } else { primes(&n)? };
+	all.extend(out);
+	Some(all)
+}
+
+/// The logarithms of numbers in a sum as one: `ln(5)+2*ln(10)` is `ln(500)`. TI takes the logarithm of a number with a
+/// large power in it apart, `8*ln(5)+7*ln(2)`; a sum that would come to one stays.
+fn joined_logarithms(terms: &[Tree]) -> Option<Tree> {
+	let (mut value, mut count, mut rest) = (BigRational::one(), 0, Vec::new());
+	for t in terms {
+		let mut p = Product::new();
+		p.factor(t, 1);
+		let power = Some(p.number.1.to_integer())
+			.filter(|c| p.number.1 == BigRational::from(c.clone()) && p.number.0.is_empty() && p.sums.is_empty())
+			.and_then(|c| c.to_i32())
+			.filter(|c| c.abs() <= 64);
+		let base = match p.rest.as_slice() {
+			[Tree::Op(o, q)] if o == "ln" => match q.as_slice() {
+				[Tree::Int(n)] if n.is_positive() => Some(BigRational::from(n.clone())),
+				[Tree::Rat(n, d)] if n.is_positive() => Some(BigRational::new(n.clone(), d.clone())),
+				_ => None,
+			},
+			_ => None,
+		};
+		match (power, base) {
+			(Some(c), Some(q)) => {
+				value *= num_traits::pow::Pow::pow(q, c);
+				count += 1;
+			}
+			_ => rest.push(t.clone()),
+		}
+	}
+	let small = |n: &BigInt| {
+		let p = large_primes(n)?;
+		let power = |k: i128| {
+			p.iter()
+				.map(|(p, e)| (*p as f64).powi((e / k * k) as i32))
+				.product::<f64>()
+		};
+		(p.iter().all(|(_, e)| *e < 10) && (2..10).all(|k| power(k) < 65536.0)).then_some(())
+	};
+	if count < 2 {
+		return None;
+	}
+	let whole = logarithm(&[rational(&value)]);
+	if whole.is_none() {
+		small(value.numer()).and(small(value.denom()))?;
+	}
+	if !value.is_one() {
+		rest.push(match whole {
+			Some(whole) => whole,
+			None if value.numer().is_one() => op("-", vec![op("ln", vec![Tree::Int(value.denom().clone())])]),
+			None => op("ln", vec![rational(&value)]),
+		});
+	}
+	Some(match rest.len() {
+		0 => int(0),
+		1 => rest.remove(0),
+		_ => op("+", rest),
+	})
+}
+
 /// `ln(8)` is `3*ln(2)`, `ln(4/9)` is `2*ln(2/3)`.
 fn logarithm(args: &[Tree]) -> Option<Tree> {
 	let one = BigInt::from(1);
@@ -711,7 +789,7 @@ fn logarithm(args: &[Tree]) -> Option<Tree> {
 		[Tree::Rat(n, d)] if n.is_positive() => (n, d),
 		_ => return None,
 	};
-	let (n, d) = (primes(n)?, primes(d)?);
+	let (n, d) = (large_primes(n)?, large_primes(d)?);
 	let k = n.iter().chain(&d).fold(0, |mut a: i128, (_, e)| {
 		let mut b = *e;
 		while b != 0 {
