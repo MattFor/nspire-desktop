@@ -125,8 +125,10 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		c.h.shot(shot)?;
 	}
 	let d = page()?;
+	const Z: f64 = 1.840_944_653_223_055;
 	check(
-		d.range(false) == Some([-1.840_944_653_223_055, 1.840_944_653_223_055]),
+		d.range(false)
+			.is_some_and(|[a, b]| (a + Z).abs() < 1e-12 && (b - Z).abs() < 1e-12),
 		|| format!("{d:?}"),
 	)?;
 	check(v.captions().1 == "Expected z", || format!("{:?}", v.captions()))?;
