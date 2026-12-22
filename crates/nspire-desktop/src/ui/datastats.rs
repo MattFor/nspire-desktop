@@ -157,6 +157,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 	let split = page.as_ref().is_some_and(|p| p.split.is_some());
 	let has = page.as_ref().map_or([false; 2], |p| [p.x.is_some(), p.y.is_some()]);
 	let first = page.as_ref().and_then(|p| p.plots.first());
+	let sums = first.is_some_and(|p| p.summary.is_some());
 	let curved = first.is_some_and(|p| p.normal_pdf.is_some());
 	let extended = first.is_some_and(|p| p.extended);
 	let summed = first.is_some_and(|p| p.summary.is_some());
@@ -231,8 +232,12 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 			!split && !matches!(kind, Some(PlotKind::PieChart | PlotKind::Scatter | PlotKind::XyLine)),
 		)),
 		"add-y" => Some((label.to_owned(), !split)),
+		"add-y-summary" | "pick-y-summary" => {
+			let one = has[0] && !has[1] && !split && kind != Some(PlotKind::Case);
+			Some((label.to_owned(), one))
+		}
 		"remove-x" => Some((label.to_owned(), has[0])),
-		"remove-y" => Some((label.to_owned(), has[1])),
+		"remove-y" => Some((label.to_owned(), has[1] || sums)),
 		"split" => Some((
 			label.to_owned(),
 			!split && matches!(kind, Some(PlotKind::DotChart | PlotKind::BarChart)),
@@ -437,6 +442,18 @@ pub struct Inner {
 	state: RefCell<State>,
 }
 
+/// What a list of the open list of variables is taken for.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Pick {
+	/// An axis: true is the horizontal one.
+	Axis(bool),
+	/// Split Categories by Variable.
+	#[default]
+	Split,
+	/// Add Y Summary List.
+	Summary,
+}
+
 #[derive(Default)]
 struct State {
 	page: Option<DataStats>,
@@ -444,8 +461,8 @@ struct State {
 	/// The page's distribution curve (Lists & Spreadsheet's Draw), drawn instead of lists.
 	curve: Option<model::Curve>,
 	scene: Scene,
-	/// The axis whose variable list is open: true for the horizontal one, None for the split.
-	picking: Option<bool>,
+	/// What the open list of variables is for.
+	picking: Pick,
 	/// The rows of that list.
 	choices: Vec<String>,
 	/// The fits shown, as the engine computed them for the current lists.
@@ -1277,14 +1294,14 @@ impl DataStatsView {
 		if self.state.borrow().page.as_ref().is_some_and(|p| p.split.is_some()) {
 			return;
 		}
-		self.pick_for(Some(horizontal));
+		self.pick_for(Pick::Axis(horizontal));
 	}
 
-	/// Opens the list of variables for an axis (true: the horizontal one) or, with None, for the split.
-	fn pick_for(&self, axis: Option<bool>) {
+	/// Opens the list of variables for `pick`.
+	fn pick_for(&self, pick: Pick) {
 		self.close_popup();
-		let horizontal = axis != Some(false);
-		let stored = if axis.is_none() {
+		let horizontal = matches!(pick, Pick::Axis(true) | Pick::Split);
+		let stored = if pick == Pick::Split {
 			self.stored_lists()
 		} else {
 			Vec::new()
@@ -1295,15 +1312,22 @@ impl DataStatsView {
 			let y = s.page.as_ref().and_then(|p| p.y.clone());
 			let kind = s.page.as_ref().and_then(DataStats::kind).unwrap_or(PlotKind::Case);
 			let current = if horizontal { &x } else { &y };
-			let none = axis.is_some() && current.is_some() || s.columns.is_empty();
+			let none = matches!(pick, Pick::Axis(_)) && current.is_some() || s.columns.is_empty();
 			let mut choices: Vec<String> = none.then(|| model::NONE.to_owned()).into_iter().collect();
 			choices.extend(s.columns.iter().map(|c| c.name.clone()));
 			let usable: Vec<bool> = choices
 				.iter()
 				.map(|n| {
 					let n = (n != model::NONE).then_some(n.as_str());
-					if axis.is_none() {
-						return s.page.as_ref().is_some_and(|p| model::split(&stored, p, n).is_some());
+					match pick {
+						Pick::Axis(_) => {}
+						Pick::Split => {
+							return s.page.as_ref().is_some_and(|p| model::split(&stored, p, n).is_some());
+						}
+						Pick::Summary => {
+							let on = x.as_deref().zip(n);
+							return on.is_some_and(|(x, n)| model::summary_plot(&s.columns, x, n, kind).is_some());
+						}
 					}
 					let (x, y) = if horizontal {
 						(n, y.as_deref())
@@ -1353,7 +1377,7 @@ impl DataStatsView {
 		});
 		{
 			let mut s = self.state.borrow_mut();
-			s.picking = axis;
+			s.picking = pick;
 			s.choices = choices;
 		}
 		let b = if horizontal { &self.x_caption } else { &self.y_caption };
@@ -1399,11 +1423,25 @@ impl DataStatsView {
 		if let Some(p) = open {
 			p.popdown();
 		}
-		let axis = self.state.borrow().picking;
+		let pick = self.state.borrow().picking;
 		let name = (choice != model::NONE).then(|| choice.to_owned());
-		match axis {
-			Some(horizontal) => self.set_variable(horizontal, name),
-			None => self.split(name.as_deref()),
+		match pick {
+			Pick::Axis(horizontal) => self.set_variable(horizontal, name),
+			Pick::Split => self.split(name.as_deref()),
+			Pick::Summary => self.add_sums(choice),
+		}
+	}
+
+	/// The bars of the page become the sums of `list`, as one undo step.
+	fn add_sums(&self, list: &str) {
+		let edit = {
+			let s = self.state.borrow();
+			let kind = s.page.as_ref().and_then(DataStats::kind).unwrap_or(PlotKind::Case);
+			let x = s.page.as_ref().and_then(|p| p.x.as_deref());
+			x.and_then(|x| model::summary_plot(&s.columns, x, list, kind))
+		};
+		if let Some(edit) = edit {
+			self.step("Add Summary List", vec![edit]);
 		}
 	}
 
@@ -1414,7 +1452,9 @@ impl DataStatsView {
 			let mut x = s.page.as_ref().and_then(|p| p.x.clone());
 			let mut y = s.page.as_ref().and_then(|p| p.y.clone());
 			let axis = if horizontal { &mut x } else { &mut y };
-			if *axis == name {
+			// Remove Y Variable takes a summary list off.
+			let sums = !horizontal && s.page.as_ref().is_some_and(|p| model::summary(&s.columns, p).is_some());
+			if *axis == name && !sums {
 				return;
 			}
 			*axis = name;
@@ -1450,7 +1490,8 @@ impl DataStatsView {
 			"scale-0" => return self.set_scale(HistogramScale::Frequency),
 			"scale-1" => return self.set_scale(HistogramScale::Percent),
 			"scale-2" => return self.set_scale(HistogramScale::Density),
-			"split" => return self.pick_for(None),
+			"split" => return self.pick_for(Pick::Split),
+			"add-y-summary" | "pick-y-summary" => return self.pick_for(Pick::Summary),
 			"unsplit" => return self.split(None),
 			"force-x" => return self.force(true),
 			"force-y" => return self.force(false),

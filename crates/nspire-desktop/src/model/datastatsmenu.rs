@@ -76,6 +76,7 @@ const RESIDUAL_PLOT: Item = Insert("Show Residual Plot", "residual-plot");
 const CONNECT: Item = Insert("Connect Data Points", "connect-points");
 const ADD_X: Item = Insert("Add X Variable", "add-x");
 const ADD_Y: Item = Insert("Add Y Variable", "add-y");
+const ADD_SUMS: Item = Insert("Add Y Summary List", "add-y-summary");
 const REMOVE_X: Item = Insert("Remove X Variable", "remove-x");
 const REMOVE_Y: Item = Insert("Remove Y Variable", "remove-y");
 /// The app relabels these for what the page reads its lists as.
@@ -134,7 +135,10 @@ pub const fn empty_axis(horizontal: bool) -> &'static [Item] {
 	if horizontal {
 		&[Insert("Add Variable", "pick-x")]
 	} else {
-		&[Insert("Add Variable", "pick-y")]
+		&[
+			Insert("Add Variable", "pick-y"),
+			Insert("Add Summary List", "pick-y-summary"),
+		]
 	}
 }
 
@@ -161,7 +165,7 @@ pub const MENU: &[Item] = &[
 			Off("Add X Summary List"),
 			REMOVE_X,
 			ADD_Y,
-			Off("Add Y Summary List"),
+			ADD_SUMS,
 			REMOVE_Y,
 			Separator,
 			FORCE_X,

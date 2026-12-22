@@ -2961,8 +2961,12 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
     Shaded Region, Zoom.
   - On an axis with a list: Force, Add and Remove Variable, Split, the summary list, Zoom. On one without: Add Variable.
   - Every menu ends with Color.
-- The app has no Color, no Set Caption and no summary list in these menus yet. It opens them with the Menu key and
-  Shift+F10 too.
+- **Add Y Summary List** opens the lists beside the vertical axis: the bars become the sums of the list, with its name on
+  the axis. TI has it only with one list, on the horizontal axis. The app greys it on a split page and on a plot of
+  cases, greys lists that are not numeric, and takes the list off with Remove Y Variable. Graph Trace writes
+  `[2.000, 3.000) b1 = 8` there; TI's label is not seen. Add X Summary List needs a lying histogram and is grey.
+- The app has no Color and no Set Caption in these menus yet, and no summary list on a page without lists. It opens them
+  with the Menu key and Shift+F10 too.
 - **Settings...** opens `Data & Statistics Settings`: `Display Digits:` (`Auto`, `Float`, `Float 1`, and more) and
   `Diagnostics`. The document keeps both (`ds_dispdig`, `ds_diagnostics`). The labels of fits, movable lines and
   plotted values follow Display Digits at once; those of Graph Trace, bins and box plots do not. The `r²` or `R²` line

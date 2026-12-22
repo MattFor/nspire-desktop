@@ -27,6 +27,7 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_vertical_list", editor_datastats_vertical_list),
 	("editor_datastats_many_labels", editor_datastats_many_labels),
 	("editor_datastats_tools", editor_datastats_tools),
+	("editor_datastats_summary_list", editor_datastats_summary_list),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -996,5 +997,60 @@ pub fn editor_datastats_tools(c: &Ctx) -> Result<(), String> {
 	p.menu("remove-x")?;
 	c.wait("no tools", || on() == [false; 3])
 		.map_err(|e| format!("{e}: {:?}", on()))?;
+	p.close()
+}
+
+/// Add Y Summary List: grey without a list on x, sums as bars, Graph Trace over them, Undo, Remove Y Variable.
+pub fn editor_datastats_summary_list(c: &Ctx) -> Result<(), String> {
+	const ITEM: &str = "Add Y Summary List";
+	let lists = [
+		("a1", "{1,2,2,3,3,3,4,5,10}"),
+		("b1", "{2,4,4,6,8,9,12,13,15}"),
+		("e1", "{\"d\",\"b\"}"),
+	];
+	let p = Page::new(c, &lists, None, None)?;
+	let has = |item: &str| p.on().iter().any(|l| l == item);
+	check(!has(ITEM), || format!("{:?}", p.on()))?;
+	p.view()?.set_variable(true, Some("a1".into()));
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	check(has(ITEM) && !has("Remove Y Variable"), || format!("{:?}", p.on()))?;
+	let sums = || p.plot().summary;
+	let add = |list: &str| -> Result<(), String> {
+		p.menu("add-y-summary")?;
+		c.wait("the lists", || p.view().is_ok_and(|v| v.picking()))?;
+		p.view()?.choose(list);
+		Ok(())
+	};
+	add("b1")?;
+	c.wait("bars", || {
+		kind_of(&p) == Some(PlotKind::Histogram) && p.view().is_ok_and(|v| v.rects() == 6)
+	})?;
+	check(sums().as_deref() == Some("b1"), || format!("{:?}", sums()))?;
+	c.h.shot("datastats-summary-list.png")?;
+	p.menu("graph-trace")?;
+	let label = || p.view().ok().and_then(|v| v.trace_label()).unwrap_or_default();
+	c.wait("the first sum", || label() == "[1.000, 2.000) b1 = 2")
+		.map_err(|e| format!("{e}: {}", label()))?;
+	c.h.xdotool(&["key", "Right"])?;
+	c.wait("the second sum", || label() == "[2.000, 3.000) b1 = 8")
+		.map_err(|e| format!("{e}: {}", label()))?;
+	c.h.shot("datastats-summary-trace.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("no trace", || label().is_empty())?;
+	// A list of strings has no sums: the page stays.
+	add("e1")?;
+	c.h.pump(200);
+	check(sums().as_deref() == Some("b1"), || format!("{:?}", sums()))?;
+	c.w.activate("undo");
+	c.wait("the dot plot again", || {
+		sums().is_none() && kind_of(&p) == Some(PlotKind::Dot)
+	})?;
+	add("b1")?;
+	c.wait("bars again", || sums().is_some())?;
+	check(has("Remove Y Variable"), || format!("{:?}", p.on()))?;
+	p.menu("remove-y")?;
+	c.wait("no sums", || {
+		sums().is_none() && p.page().is_ok_and(|d| d.x.as_deref() == Some("a1"))
+	})?;
 	p.close()
 }
