@@ -943,6 +943,7 @@ impl Document {
 		self.begin(label);
 		let mark = self.journal.open.as_ref().map_or(0, |(s, _)| s.ops.len());
 		let outer_changes = std::mem::take(&mut self.changes);
+		let locked = self.journal.locked;
 		match f(self) {
 			Ok(r) => {
 				self.commit();
@@ -961,6 +962,7 @@ impl Document {
 					None => Vec::new(),
 				};
 				self.revert(undone);
+				self.journal.locked = locked;
 				self.commit();
 				self.changes = outer_changes;
 				Err(e)
