@@ -601,9 +601,11 @@ pub fn editor_datastats_shade(c: &Ctx) -> Result<(), String> {
 	c.wait("gone", || shades().is_empty())?;
 	c.w.activate("undo");
 	c.wait("back", || shades().len() == 1)?;
+	// Undo computes the fit again: without a curve the menu item is off.
+	c.wait("a curve to shade under", || p.view().is_ok_and(|v| v.shade_ready()))?;
 	// The box near the left end takes the edge to −∞.
 	p.menu("shade")?;
-	// A move while the page is drawn anew after Undo is lost, so the pointer goes on as a hand does.
+	// A move while the page is drawn anew is lost, so the pointer goes on as a hand does.
 	for i in 0..20 {
 		let [x, y] = p.on_screen((w * 0.15 + f64::from(i), h * 0.2))?;
 		c.h.xdotool(&["mousemove", &x, &y])?;
