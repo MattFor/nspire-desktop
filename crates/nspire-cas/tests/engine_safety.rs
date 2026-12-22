@@ -19,6 +19,9 @@ fn document_text_runs_no_engine_code() {
 	std::env::set_current_dir(&dir).unwrap();
 	// Control: Giac's write leaves a file there, so an entry that got through would show.
 	let mut control = Command::new(&giac)
+		// As the app starts it: with a display, Giac asks it for its windows and waits when the desktop hangs.
+		.env_remove("DISPLAY")
+		.env_remove("WAYLAND_DISPLAY")
 		.stdin(Stdio::piped())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
