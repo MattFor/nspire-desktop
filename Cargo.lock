@@ -999,6 +999,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nspire-sensor"
+version = "1.0.1"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "nspire-sim"
 version = "1.0.0"
 dependencies = [

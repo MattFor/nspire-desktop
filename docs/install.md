@@ -218,6 +218,7 @@ next to this repo, as the path dependencies expect.
 | [nspire-lua](../crates/nspire-lua)         | sandboxed Lua 5.1 runner (`nspire-lua-host`) with part of TI's Lua API    |
 | [nspire-basic](../crates/nspire-basic)     | TI-Basic parser, Check Syntax and interpreter                             |
 | [nspire-geo](../crates/nspire-geo)         | geometry objects that follow their parents                                |
+| [nspire-sensor](../crates/nspire-sensor)   | Vernier's Go! sensors on USB, and a simulated one (experimental)          |
 
 TI's interface as observed and the editor's design are in [ui-reference.md](ui-reference.md) and
 [editor-design.md](editor-design.md).
