@@ -300,6 +300,25 @@ fn statistics_write_stat_variables() {
 }
 
 #[test]
+fn deviations_of_a_list_in_a_variable() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("xs:={1,2,4}", "{1,2,4}"),
+			("stDevSamp(xs)", "√(21)/3"),
+			("varSamp(xs)", "7/3"),
+			("stDevPop(xs)", "√(14)/3"),
+			("varPop(xs)", "14/9"),
+			("varPop(seq(n,n,1,5))", "2"),
+			("ys:={1.,2,4}", "{1.,2,4}"),
+			("stDevSamp(ys)", "1.52753"),
+			("a:=2", "2"),
+			("varSamp({a,3})", "1/2"),
+		],
+	);
+}
+
+#[test]
 fn locals_shadow_and_restore() {
 	if !giac() {
 		return;
