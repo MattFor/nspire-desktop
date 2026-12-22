@@ -1,7 +1,6 @@
 //! A statistical test drawn on a Data & Statistics page (Shade P Value in Lists & Spreadsheet's test dialogs): the
 //! curve of its statistic with the P value shaded.
 
-use super::datastats::curve_window;
 use nspire_doc::apps::StatCurve;
 
 /// A test's result on the curve of its statistic.
@@ -52,11 +51,13 @@ pub fn test(subtype: u32, args: &[String]) -> Option<Test> {
 		17 => vec![if stat < 1.0 { below } else { above }],
 		_ => vec![[f64::NEG_INFINITY, -stat.abs()], [stat.abs(), f64::INFINITY]],
 	};
-	let [lo, hi, _, top] = curve_window(curve, &params)?;
+	super::datastats::density(curve, &params, 0.0)?;
+	// TI's own windows, whatever the degrees of freedom are.
 	let window = match curve {
 		14 => [-3.0, 3.0, 0.0, 0.5],
-		// The curve's top and a fifth more, up to the next twentieth: 0.45 for t with 2 degrees of freedom.
-		_ => [lo, hi, 0.0, (top * 20.0).ceil() / 20.0],
+		15 => [-5.0, 5.0, 0.0, 0.45],
+		16 => [0.0, 15.0, 0.0, 0.5],
+		_ => [0.0, 10.0, 0.0, 1.0],
 	};
 	let fixed = |v: f64| nspire_plot::number(v, 4);
 	Some(Test {
@@ -95,9 +96,11 @@ mod tests {
 		assert_eq!(one.shade[0][0], f64::NEG_INFINITY);
 		let gof = run(24, &["{16,25,22,8,10}", "{16.2,21.6,16.2,14.4,12.6}", "4"]);
 		assert_eq!((gof.curve, &gof.params[..]), (16, &[4.0][..]));
+		assert_eq!(gof.window, [0.0, 15.0, 0.0, 0.5]);
 		assert!(gof.label.starts_with("χ² = "));
 		let f = run(25, &["2", "5", "1", "9", "1"]);
 		assert_eq!((f.curve, &f.params[..]), (17, &[4.0, 8.0][..]));
+		assert_eq!(f.window, [0.0, 10.0, 0.0, 1.0]);
 		// The pooled flag follows the hypothesis.
 		let pooled = run(21, &["{1,2,3}", "{2,3,5}", "1", "1", "1", "1"]);
 		assert_eq!((pooled.shade.len(), &pooled.params[..]), (1, &[4.0][..]));

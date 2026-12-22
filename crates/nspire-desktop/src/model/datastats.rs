@@ -1973,8 +1973,6 @@ pub struct Curve {
 	pub label: String,
 }
 
-/// The probability below TI's right end of a χ² or F window (run 8: 15.6969 for χ² with df 3).
-const CURVE_TAIL: f64 = 0.998_691_7;
 /// TI's vertical axis band beside a curve, in handheld pixels (run 8).
 const BAND_CURVE: f64 = 60.0;
 
@@ -2003,30 +2001,27 @@ fn area(subtype: u32, params: &[f64], [a, b]: [f64; 2]) -> Option<f64> {
 	})
 }
 
-/// TI's window for a new curve (run 8): μ ± 3.5σ for the normal, −5 to 5 for t, 0 to [`CURVE_TAIL`] for χ² and
-/// F; up to 1.2 times the curve's top.
+/// TI's window for a new curve: μ ± 3.5σ for the normal, −5 to 5 for t, 0 to the mode and 6σ for χ² and F, up to 1.2
+/// times the curve's top. With degrees of freedom that give no mode or no σ, χ² ends at 12 and F at 10.
 pub fn curve_window(subtype: u32, params: &[f64]) -> Option<[f64; 4]> {
-	use nspire_cas::commands::distributions as d;
-	density(subtype, params, 0.0)?;
-	let (lo, hi, mode) = match (subtype, params) {
-		(14, &[mu, sigma]) => (mu - 3.5 * sigma, mu + 3.5 * sigma, Some(mu)),
-		(15, _) => (-5.0, 5.0, Some(0.0)),
-		(16, &[df]) => (0.0, d::inv_chi2(CURVE_TAIL, df), (df > 2.0).then_some(df - 2.0)),
-		(17, &[a, b]) => (
-			0.0,
-			d::inv_f(CURVE_TAIL, a, b),
-			(a > 2.0).then(|| (a - 2.0) / a * b / (b + 2.0)),
-		),
+	let top = |mode: f64| Some(1.2 * density(subtype, params, mode)?);
+	let [lo, hi, top] = match (subtype, params) {
+		(14, &[mu, sigma]) => [mu - 3.5 * sigma, mu + 3.5 * sigma, top(mu)?],
+		(15, _) => [-5.0, 5.0, top(0.0)?],
+		(16, &[df]) if df > 2.0 => [0.0, df - 2.0 + 6.0 * (2.0 * df).sqrt(), top(df - 2.0)?],
+		// The curve starts at 0.5 with 2 degrees; with fewer it has no top.
+		(16, &[df]) => [0.0, 12.0, if df < 2.0 { 1.2 } else { top(0.0)? }],
+		(17, &[a, b]) if a > 2.0 => {
+			let mode = (a - 2.0) / a * b / (b + 2.0);
+			let variance = 2.0 * b * b * (a + b - 2.0) / (a * (b - 2.0).powi(2) * (b - 4.0));
+			let end = if b > 4.0 { mode + 6.0 * variance.sqrt() } else { 10.0 };
+			[0.0, end, top(mode)?]
+		}
+		(17, _) => [0.0, 10.0, 1.0],
 		_ => return None,
 	};
-	// Where the top is not at a mode (χ² and F with few degrees), the highest finite point drawn.
-	let top = (0..=400)
-		.map(|i| lo + (hi - lo) * f64::from(i) / 400.0)
-		.chain(mode)
-		.filter_map(|x| density(subtype, params, x))
-		.filter(|y| y.is_finite())
-		.fold(0.0, f64::max);
-	(hi > lo && top > 0.0).then_some([lo, hi, 0.0, 1.2 * top])
+	density(subtype, params, 0.0)?;
+	(hi > lo && top > 0.0 && top.is_finite()).then_some([lo, hi, 0.0, top])
 }
 
 /// A value of the problem as a number (`2`, `0.5`, `-∞`).
@@ -3696,8 +3691,26 @@ mod tests {
 				16,
 				vec![3.0],
 				[0.0, 15.696_938_456_699_06, 0.0, 0.290_364_869_422_968],
-				1e-3,
+				1e-12,
 			),
+			(16, vec![1.0], [0.0, 12.0, 0.0, 1.2], 1e-12),
+			(16, vec![1.5], [0.0, 12.0, 0.0, 1.2], 1e-12),
+			(16, vec![2.0], [0.0, 12.0, 0.0, 0.6], 1e-12),
+			(
+				17,
+				vec![10.0, 20.0],
+				[0.0, 4.671_325_916_005_804, 0.0, 1.001_788_274_330_627],
+				1e-12,
+			),
+			(17, vec![1.0, 7.0], [0.0, 10.0, 0.0, 1.0], 1e-12),
+			(
+				17,
+				vec![5.0, 7.0],
+				[0.0, 10.166_151_189_052_38, 0.0, 0.797_457_866_592_252],
+				1e-12,
+			),
+			(17, vec![5.0, 3.0], [0.0, 10.0, 0.0, 0.722_348_957_884_584], 1e-12),
+			(17, vec![2.0, 7.0], [0.0, 10.0, 0.0, 1.0], 1e-12),
 		];
 		for (subtype, params, ti, tol) in cases {
 			let got = curve_window(subtype, &params).expect("window");
@@ -3705,7 +3718,6 @@ mod tests {
 		}
 		assert!(curve_window(14, &[0.0, 0.0]).is_none());
 		assert!(curve_window(13, &[0.0, 1.0]).is_none());
-		assert!(curve_window(17, &[5.0, 7.0]).is_some_and(|w| w[1] > 1.0 && w[3] > 0.0));
 		assert_eq!(area_text(0.539_787_825_328_8), "Area: .539788");
 	}
 
