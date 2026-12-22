@@ -940,7 +940,8 @@ fn calculate_finds_the_variables_in_order() {
 	for _ in 0..WORK / 2000 {
 		assert!(calculate(&long, &[1.0]).is_some_and(|r| r.1.is_some()));
 	}
-	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+	// About a second; four times as long with the slower allocator of musl, and more on a busy machine.
+	assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 /// A measurement worked out from the figure, or a Calculate result worked out from numbers.

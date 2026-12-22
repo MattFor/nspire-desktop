@@ -1,6 +1,7 @@
 //! Analyze Graph's bounds from the keyboard, and its results after a graph changed.
 
 use super::*;
+use crate::giac;
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -56,21 +57,26 @@ pub fn editor_graphs_analyze_follow(c: &Ctx) -> Result<(), String> {
 	c.wait("upper", || asks("upper bound?"))?;
 	typed("5")?;
 	shows(&["(2, 0)"], &[])?;
-	menu("analyze-dydx")?;
-	c.wait("position", || asks("position?"))?;
-	focus_main(c)?;
-	typed("1")?;
-	shows(&["(2, 0)"], &["2"])?;
+	// The CAS gives dy/dx.
+	let cas = giac("editor_graphs_analyze_follow");
+	let slope = |s: &'static str| if cas { vec![s] } else { Vec::new() };
+	if cas {
+		menu("analyze-dydx")?;
+		c.wait("position", || asks("position?"))?;
+		focus_main(c)?;
+		typed("1")?;
+	}
+	shows(&["(2, 0)"], &slope("2"))?;
 	t.apply(function("x^3-27")?);
-	shows(&["(3, 0)"], &["3"])?;
+	shows(&["(3, 0)"], &slope("3"))?;
 	c.h.pump(200);
 	c.h.shot("graphs-follow.png")?;
 	t.apply(function("x^2+1")?);
 	c.wait("the zero is gone", || {
-		view().is_ok_and(|v| v.shown_point_texts().is_empty() && v.measure_texts() == ["2"])
+		view().is_ok_and(|v| v.shown_point_texts().is_empty() && v.measure_texts() == slope("2"))
 	})?;
 	w.activate("undo");
-	shows(&["(3, 0)"], &["3"])?;
+	shows(&["(3, 0)"], &slope("3"))?;
 	// A function of a function with a variable: the integral follows the variable.
 	let store = |name: &str, kind: VarKind, params: Option<&str>, value: &str| {
 		let mut variable = Variable::new(name, kind, value);
@@ -83,18 +89,20 @@ pub fn editor_graphs_analyze_follow(c: &Ctx) -> Result<(), String> {
 	c.wait("2x²−1 is drawn", || {
 		view().is_ok_and(|v| v.values_at(3.0).first().is_some_and(|f| f.2 == Some(17.0)))
 	})?;
-	menu("analyze-integral")?;
-	c.wait("lower", || asks("lower bound?"))?;
-	focus_main(c)?;
-	typed("0")?;
-	c.wait("upper", || asks("upper bound?"))?;
-	typed("3")?;
-	let numbers = || view().map(|v| v.measure_texts()).unwrap_or_default();
-	c.wait("the integral", || numbers().last().is_some_and(|n| n == "15"))
-		.map_err(|e| format!("{e}: {:?}", numbers()))?;
-	store("a", VarKind::Number, None, "1");
-	c.wait("the integral with a = 1", || numbers().last().is_some_and(|n| n == "6"))
-		.map_err(|e| format!("{e}: {:?}", numbers()))?;
+	if cas {
+		menu("analyze-integral")?;
+		c.wait("lower", || asks("lower bound?"))?;
+		focus_main(c)?;
+		typed("0")?;
+		c.wait("upper", || asks("upper bound?"))?;
+		typed("3")?;
+		let numbers = || view().map(|v| v.measure_texts()).unwrap_or_default();
+		c.wait("the integral", || numbers().last().is_some_and(|n| n == "15"))
+			.map_err(|e| format!("{e}: {:?}", numbers()))?;
+		store("a", VarKind::Number, None, "1");
+		c.wait("the integral with a = 1", || numbers().last().is_some_and(|n| n == "6"))
+			.map_err(|e| format!("{e}: {:?}", numbers()))?;
+	}
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

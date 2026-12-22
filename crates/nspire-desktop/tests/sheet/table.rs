@@ -150,8 +150,14 @@ pub fn editor_lists_table_menu(c: &Ctx) -> Result<(), String> {
 	keys(&["Return"])?;
 	c.h.xdotool(&["type", "--delay", "40", "a"])?;
 	keys(&["Return"])?;
+	// Only the CAS works with a letter.
+	let letter = if giac("editor_lists_table_menu") {
+		"a|2.*a"
+	} else {
+		"a|undef"
+	};
 	c.wait("values at the typed x", || {
-		row(2) == "3|6." && row(3) == "1/2|1." && row(4) == "a|2.*a"
+		row(2) == "3|6." && row(3) == "1/2|1." && row(4) == letter
 	})
 	.map_err(|e| format!("{e}: {} {} {}", row(2), row(3), row(4)))?;
 	check(
