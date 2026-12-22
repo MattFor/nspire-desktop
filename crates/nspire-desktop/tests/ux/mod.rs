@@ -96,7 +96,7 @@ fn ux_shortcuts(c: &Ctx) -> Result<(), String> {
 		("File \u{25b8} Save Document", "Ctrl+S"),
 		("Edit \u{25b8} Rename", "F2"),
 		("Refresh", "F5"),
-		("Python: Run", "Ctrl+R"),
+		("Python: Run, Rerun Last Program in the Shell", "Ctrl+R"),
 	] {
 		check(shown.iter().any(|t| t == what), || format!("{what:?} not in {shown:?}"))?;
 		check(shown.iter().any(|t| t.split(", ").any(|k| k == key)), || {

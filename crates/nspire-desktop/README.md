@@ -308,7 +308,7 @@ is copied in as the scratch home's `gtk.css`.
   - the Math Templates palette: our drawings with empty fields instead of TI's icons; the wizards' spin
     ranges (1 to 99) and that their dialogs open with `Wizards On` cleared too (TI's did in the one run
     observed);
-  - Notes: the format bar's `x²` and `x₂` buttons; that a deactivated box ignores Enter; that Evaluate Selection
+  - Notes: the format bar's `x²` and `x₂` buttons; that Evaluate Selection
     replaces the selection with the displayed result; Actions ▸ Evaluate keeps its label with a selection (TI's
     reads `Evaluate Selection (Enter)`); that a box evaluated with Ctrl+Enter stays approximated when it is
     evaluated again for display;

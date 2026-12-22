@@ -2143,12 +2143,18 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", stored_notes(&t).map(|n| boxes(&n)))
 	})?;
 	focus_main(c)?;
-	c.h.xdotool(&["key", "End", "BackSpace", "5", "Return"])?;
-	c.h.pump(300);
-	w.activate("notes-evaluate");
-	c.h.pump(300);
-	check(m.text() == "6+5" && v.results().is_empty(), || {
-		format!("{} {:?}", m.text(), v.results())
+	c.h.xdotool(&["key", "End", "BackSpace", "4"])?;
+	c.wait("the input changed", || m.text() == "6+4")?;
+	check(v.results().is_empty(), || format!("typed: {:?}", v.results()))?;
+	// Enter runs it, and it stays deactivated.
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("a deactivated box evaluated", || v.results() == ["10"])?;
+	check(boxes(&stored_notes(&t)?) == [("6+4".to_owned(), false)], || {
+		format!("{:?}", stored_notes(&t).map(|n| boxes(&n)))
+	})?;
+	c.h.xdotool(&["key", "End", "BackSpace", "5"])?;
+	c.wait("the input changed again", || {
+		m.text() == "6+5" && v.results().is_empty()
 	})?;
 	w.activate("notes-activate");
 	c.wait("activated box evaluated", || v.results() == ["11"])?;

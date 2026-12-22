@@ -3014,16 +3014,12 @@ impl NotesView {
 		})
 	}
 
-	/// Enter (Ctrl+Enter with `approx`) in the box of `entry`: an active box is evaluated and its result stored.
+	/// Enter (Ctrl+Enter with `approx`) in the box of `entry`: it is evaluated and its result stored. As in TI's Notes,
+	/// a deactivated box too.
 	fn evaluate_entry(&self, entry: &MathEdit, approx: bool) {
 		self.flush();
 		let result = self.anchors.borrow().iter().find_map(|(_, a)| match a {
-			Anchor::Math {
-				entry: e,
-				result,
-				active: true,
-				..
-			} if e == entry => Some(result.clone()),
+			Anchor::Math { entry: e, result, .. } if e == entry => Some(result.clone()),
 			_ => None,
 		});
 		if let Some(r) = result {
@@ -3086,7 +3082,7 @@ impl NotesView {
 	}
 
 	/// Actions ▸ Deactivate (`false`) and Activate: the math box that last had the keyboard. A deactivated box
-	/// keeps the result it shows and is not evaluated again until it is activated.
+	/// keeps the result it shows when a variable changes. Only Enter or Evaluate runs it.
 	pub fn set_active(&self, active: bool) {
 		let Some(entry) = mathview::last_focused() else { return };
 		let Some(v) = self.part_of(&entry) else { return };
