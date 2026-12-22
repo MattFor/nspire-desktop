@@ -1233,8 +1233,19 @@ impl DataStatsView {
 			}
 			paint(from..lines.len(), 0);
 		};
-		self.pictures
-			.draw(cr, self.area.width().into(), self.area.height().into());
+		let (width, height) = (self.area.width().into(), self.area.height().into());
+		let _ = cr.save();
+		// As in TI's software the picture ends at the bands; all of it shows while Select Image is on.
+		if s.imaging.is_none() {
+			cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+			for &(x, y, w, h) in &s.scene.bands {
+				cr.rectangle(0.0, 0.0, width, height);
+				cr.rectangle(x, y, w, h);
+				cr.clip();
+			}
+		}
+		self.pictures.draw(cr, width, height);
+		let _ = cr.restore();
 		// TI's grey bands and grid (#E0E0E0 on white) as a faint shade of the text colour.
 		ink(0.12);
 		for &(x, y, w, h) in &s.scene.bands {

@@ -715,8 +715,7 @@ pub enum DataStatsEdit {
 	},
 	/// Set Caption on the case plot: the list whose values label the cases.
 	Caption(String),
-	/// Puts a picture behind the plot ([`crate::Edit::AddImage`] adds its attachment).
-	// The place in the file follows TI's Graphs pages; no Data & Statistics page of TI with a picture was seen.
+	/// Puts a picture behind the plot, in place of the one there ([`crate::Edit::AddImage`] adds its attachment).
 	AddImage {
 		/// The attachment's name.
 		name: String,
@@ -1410,8 +1409,19 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 		plots,
 		attributes: attrs.into_iter().map(Element::text).collect(),
 		axes,
-		images: graphs::images_of(w, ns),
+		images: root
+			.and_then(|r| ns.child(r, "Image"))
+			.map_or(Vec::new(), |i| graphs::images_of(i, ns)),
 	}
+}
+
+/// The element that holds the page's pictures, the last one of the plot **[TI]**.
+fn pictures_of<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
+	let root = child_mut(w, ns, "DG_WIDGET").ok_or_else(|| structure("DG_WIDGET"))?;
+	if ns.child(root, "Image").is_none() {
+		root.children.push(Node::Element(Element::new(&ns.name("Image"))));
+	}
+	child_mut(root, ns, "Image").ok_or_else(|| structure("Image"))
 }
 
 /// A new, empty Data & Statistics page in the form TI 6.3 writes it on a handheld page.
@@ -1983,9 +1993,25 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::BinList(list, edge) => return set_bin_list(w, ns, &list, edge),
 		DataStatsEdit::NormalPdf(pdf) => return set_normal_pdf(w, ns, pdf.as_ref()),
 		DataStatsEdit::Colour { of, name } => return colour::set(w, ns, &of, &name),
-		DataStatsEdit::AddImage { name, size, at } => return graphs::add_image(w, ns, &name, size, at),
-		DataStatsEdit::PlaceImage { index, at } => return graphs::place_image(w, ns, index, at),
-		DataStatsEdit::RemoveImage(index) => return graphs::remove_image(w, ns, index),
+		DataStatsEdit::AddImage { name, size, at } => {
+			// TI's software keeps one picture on a page: the last **[TI]**.
+			let pictures = pictures_of(w, ns)?;
+			pictures.children.clear();
+			return graphs::add_image(pictures, ns, &name, size, at);
+		}
+		DataStatsEdit::PlaceImage { index, at } => {
+			return graphs::place_image(pictures_of(w, ns)?, ns, index, at);
+		}
+		DataStatsEdit::RemoveImage(index) => {
+			let pictures = pictures_of(w, ns)?;
+			graphs::remove_image(pictures, ns, index)?;
+			if pictures.elements().next().is_none() {
+				let root = child_mut(w, ns, "DG_WIDGET").ok_or_else(|| structure("DG_WIDGET"))?;
+				root.children
+					.retain(|c| c.as_element().is_none_or(|e| !ns.is(e, "Image")));
+			}
+			return Ok(());
+		}
 		DataStatsEdit::Caption(list) => {
 			if !crate::sym::valid_name(&list) {
 				return Err(invalid("a caption is the name of a list"));

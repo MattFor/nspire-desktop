@@ -383,7 +383,7 @@ fn colours_are_shared_and_captions_stay() {
 			.expect("edit");
 	};
 	assert_eq!(page(&doc).caption(), Some("zcat"));
-	// A picture lies first among the page's widgets; its attachment comes and goes with it.
+	// A picture lies last in the plot, where TI reads it; its attachment comes and goes with it.
 	let image = nspire_doc::image::Image {
 		width: 2,
 		height: 1,
@@ -398,18 +398,39 @@ fn colours_are_shared_and_captions_stay() {
 		at,
 	};
 	edit(&mut doc, add);
-	let xml = doc.problem(0).expect("problem").element().to_xml();
-	let first = xml.split_once("</dg:value>").expect("page").1;
+	let xml = |doc: &nspire_doc::Document| doc.problem(0).expect("problem").element().to_xml();
+	let stored = xml(&doc);
+	let last = stored.split_once("</dg:DG_GRAPH>").expect("page").1;
 	assert!(
-		first.starts_with("<dg:wdgt type=\"Image\"><dg:path></dg:path>"),
-		"{first}"
+		last.starts_with("<dg:Image><dg:wdgt type=\"Image\"><dg:path></dg:path>"),
+		"{last}"
 	);
+	assert!(last.contains("</dg:wdgt></dg:Image></dg:DG_WIDGET>"), "{last}");
 	let index = 0;
 	let at = [0.0, 0.5, 0.5, 0.5];
 	edit(&mut doc, DataStatsEdit::PlaceImage { index, at });
 	assert_eq!(page(&doc).images[0].at, at);
+	// A second picture takes the place of the first.
+	let image = nspire_doc::image::Image {
+		width: 1,
+		height: 1,
+		rgba: vec![9; 4],
+	};
+	let second = doc.next_image_name(&image).expect("encodes");
+	doc.apply(Edit::AddImage { image }).expect("added");
+	let add = DataStatsEdit::AddImage {
+		name: second.clone(),
+		size: (1, 1),
+		at,
+	};
+	edit(&mut doc, add);
+	let names: Vec<_> = page(&doc).images.iter().map(|i| i.name.clone()).collect();
+	assert_eq!(names, std::slice::from_ref(&second));
+	assert!(doc.file(&name).is_none() && doc.file(&second).is_some());
+	let name = second;
 	edit(&mut doc, DataStatsEdit::RemoveImage(index));
 	assert!(page(&doc).images.is_empty() && doc.file(&name).is_none());
+	assert!(!xml(&doc).contains("dg:Image"));
 
 	edit(&mut doc, DataStatsEdit::Caption("num2".into()));
 	let kind = PlotKind::Box;

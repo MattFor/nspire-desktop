@@ -906,7 +906,7 @@ impl Document {
 			Edit::DataStats { pane, edit } => {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::DataStats)?;
-				if matches!(edit, DataStatsEdit::RemoveImage(_)) {
+				if matches!(edit, DataStatsEdit::AddImage { .. } | DataStatsEdit::RemoveImage(_)) {
 					let named = self.files_named_in(self.pane(pane)?.element());
 					self.journal.sweep.extend(named);
 				}
