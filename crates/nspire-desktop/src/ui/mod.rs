@@ -277,6 +277,8 @@ pub fn setup_display() {
 	gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	let content = gtk::CssProvider::new();
 	content.load_from_string(CONTENT_CSS);
+	// A page that opens gives the keyboard to its first text: the text is not marked for that.
+	gtk::Settings::for_display(&display).set_gtk_label_select_on_focus(false);
 	gtk::style_context_add_provider_for_display(&display, &content, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
 	gtk::Window::set_default_icon_name(APP_ID);
 }
