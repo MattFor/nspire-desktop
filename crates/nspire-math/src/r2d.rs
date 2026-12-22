@@ -171,10 +171,18 @@ fn collect_text(n: Node, out: &mut String) {
 	for c in n.children() {
 		if c.is_text() {
 			unescape_into(c.text().unwrap_or_default(), out);
+		} else if is_named(c, "0mline") {
+			out.push_str(&string_text(c));
 		} else if c.is_element() && !matches!(c.tag_name().name(), "mbox" | "cursor" | "formatManager") {
 			collect_text(c, out);
 		}
 	}
+}
+
+/// The linear text of a string template, which holds a quote in the string once; the linear text doubles it.
+fn string_text(n: Node) -> String {
+	let text: String = rows_of(n).into_iter().map(row_text).collect();
+	format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// A piece of a 2D row: linear text, or a finished subtree that stays atomic.
@@ -216,12 +224,14 @@ pub(crate) fn parse_segments(segments: Vec<Segment>) -> Result<Option<MathNode>,
 	Ok(Some(parser::parse_tokens(tokens)?))
 }
 
-fn push_text(out: &mut Vec<Segment>, text: &str) {
+/// The text run at the end of a row; a new one after a subtree.
+fn text_run(out: &mut Vec<Segment>) -> &mut String {
 	if !matches!(out.last(), Some(Segment::Text(_))) {
 		out.push(Segment::Text(String::new()));
 	}
-	if let Some(Segment::Text(t)) = out.last_mut() {
-		unescape_into(text, t);
+	match out.last_mut() {
+		Some(Segment::Text(t)) => t,
+		_ => unreachable!("a text run is last"),
 	}
 }
 
@@ -243,7 +253,7 @@ fn rows_of<'a, 'i>(n: Node<'a, 'i>) -> Vec<Node<'a, 'i>> {
 fn collect_segments(n: Node, out: &mut Vec<Segment>) -> Result<(), R2dError> {
 	for c in n.children() {
 		if c.is_text() {
-			push_text(out, c.text().unwrap_or_default());
+			unescape_into(c.text().unwrap_or_default(), text_run(out));
 			continue;
 		}
 		if !c.is_element() || matches!(c.tag_name().name(), "mbox" | "cursor" | "formatManager") {
@@ -256,6 +266,8 @@ fn collect_segments(n: Node, out: &mut Vec<Segment>) -> Result<(), R2dError> {
 			};
 			let part = |r: &Node| decode_row(*r)?.ok_or_else(|| R2dError::Structure("empty fraction part".into()));
 			out.push(Segment::Node(MathNode::binary(BinaryOp::Div, part(num)?, part(den)?)));
+		} else if is_named(c, "0mline") {
+			text_run(out).push_str(&string_text(c));
 		} else if is_named(c, "0mlstatement") {
 			out.push(Segment::Node(statement(c)?));
 		} else if is_named(c, "0prgm") {
@@ -403,7 +415,7 @@ impl Sink for Row {
 				Printer { out: &mut row, o }.list(items);
 				format!("<node name=\"0list\">{{{}}}</node>", row.finish())
 			}
-			MathNode::Str(s) if !s.contains('"') => {
+			MathNode::Str(s) => {
 				let mut text = String::new();
 				escape_into(s, &mut text);
 				format!(
@@ -475,6 +487,20 @@ mod tests {
 		);
 		let library = r#"<node name="0el"><leaf name="0text">linalgcas\\rank</leaf><leaf name="0paren" data="0">(</leaf><leaf name="0paren" data="2147483648">)</leaf></node>"#;
 		assert_eq!(from_xml(library).ok().flatten(), parse("linalgcas\\rank()").ok());
+	}
+
+	#[test]
+	fn a_string_template_holds_a_quote_once() {
+		let xml = r#"<node name="0el"><leaf name="0text"/><node name="0mline">"<node name="0el"><leaf name="0text">say "hi"</leaf></node>"</node><leaf name="0text">&amp;x</leaf></node>"#;
+		let node = parse(r#""say ""hi"""&x"#).expect("valid");
+		assert_eq!(from_xml(xml), Ok(Some(node.clone())));
+		assert_eq!(to_xml(&node).replace("&quot;", "\""), xml);
+		assert_eq!(math_boxes(xml).expect("valid")[0].text, r#""say ""hi"""&x"#);
+		// A string of quotes only, and one in the text of a row, as 1.0 wrote it.
+		let node = parse(r#"{"""","a"}"#).expect("valid");
+		assert_eq!(from_xml(&to_xml(&node)), Ok(Some(node)));
+		let xml = r#"<node name="0el"><leaf name="0text">"say ""hi"""</leaf></node>"#;
+		assert_eq!(from_xml(xml).ok().flatten(), parse(r#""say ""hi""""#).ok());
 	}
 
 	#[test]
