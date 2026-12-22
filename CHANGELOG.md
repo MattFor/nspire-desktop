@@ -11,6 +11,13 @@
 - Graphs: View ▸ Graphing and Plane Geometry switch the page between the two views.
 - Sliders on Graphs, Geometry, Notes and Data & Statistics pages, with TI's settings and animation. A graph with
   undefined names offers to create them.
+- Graphs: a click picks one graph to hide, delete or colour. Domains such as `x^2|x>0` and relations such as
+  `x>1 and y<2` work.
+- Graphs and Geometry: MathDraw turns shapes that you draw by hand into objects, and Select ▸ Region takes what lies in
+  a box.
+- Graphs: Path Plot draws a function, parametric or polar graph step by step.
+- Geometry: type the coordinates of a point, use the side of a shape as a segment, and see the name of the object under
+  the pointer. A right click on an object opens its menu.
 - Geometry: Show Analytic Window graphs functions in the window and has the Graphs page's own tools.
 - Geometry: Actions ▸ Redefine moves a point onto another object, and Set Conditions shows or colours objects by a
   condition.
@@ -24,7 +31,10 @@
   the table settings. It also works beside a graph.
 - Program Editor: TI's whole menu, with Open, Import, View and Create Copy, the Draw commands and the TI-Innovator Hub
   commands. Programs draw on a screen over the page. Hub commands run as with no hub connected.
-- Insert ▸ Vernier DataQuest adds a page. The page collects no data yet.
+- An error in a program opens TI's Error dialog, where View and Edit go to the line.
+- Insert ▸ Vernier DataQuest adds a page. You can type data, compute columns, strike readings, play a recorded run back
+  and send the lists to a new page. The page collects no data yet.
+- Question pages take expressions, numbers, equations, points, lists and chemistry, and Check Answer marks them.
 - Group joins up to four applications on a page.
 - Document Settings ▸ Make Default gives new documents your settings.
 - A right click on a document tab offers Close, Close Others, Close All, Next and Previous.
@@ -63,11 +73,18 @@
   added to the name.
 - A file opens in one tab only, so two tabs cannot overwrite each other's changes.
 - Save keeps a Calculator entry that is still being computed.
+- A second Graphs page starts with the next free name. Before, it offered `f1` and replaced the function of the first
+  page.
 - Logging out and shutting down ask about unsaved documents, as closing the window does. The Flatpak cannot ask when
   you log out of XFCE. Script text that is not set yet counts as unsaved.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
 - `solve` answers equations with decimals, and systems in Approximate mode. Before, it gave `false` or zeros. It also
   finds every root of a cubic or quartic.
+- Regressions over years and other large x values give the right coefficients. Very small probabilities and P values
+  keep their digits.
+- A function follows later changes of the names in its body, also in `solve` and `factor`. It can be defined again after
+  `DelVar`.
+- `dbd` reads US dates in the year 2000, and `countIf` counts 3 and 3. as the same number.
 - Strings in a program keep their quotes when TI's software stores the program again. For a program from an older
   version, use Check Syntax & Store once.
 - Python: `store_value` and `store_list` keep very small and very large numbers, such as `1e-7`. Before, the document got
@@ -75,7 +92,7 @@
 - Print and PDF hold the graphs, regression lines and Lua drawings of every page. Before, a page that you had not looked
   at could be empty.
 - A text that evaluates itself, such as `s:="expr(s)"`, ends with an error. Before, it closed the app.
-- A slow Lua script no longer blocks the window.
+- A slow Lua script or a page of slow graphs no longer blocks the window.
 - An edit in a long document is quick while the Page Sorter shows.
 - A name typed into the Content Explorer is no longer lost when the list refreshes.
 - On Ubuntu 24.04 and other systems with GTK older than 4.18, the edge of the sidebar stays at the pointer when you drag
