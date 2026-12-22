@@ -57,7 +57,7 @@ fn whole_angles(a: Pt, b: Pt, c: Pt, unit: f64) -> Option<Pt> {
 }
 
 /// Applies `edit` to the Geometry pane at `path`; `settings` are the document's ([`super::settings`]).
-pub(crate) fn apply(
+pub(super) fn apply(
 	root: &mut Element,
 	path: [usize; 2],
 	ns: &Ns,

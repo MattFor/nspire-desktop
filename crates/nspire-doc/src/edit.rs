@@ -881,11 +881,13 @@ impl Document {
 				let settings = apps::geometry_settings(self);
 				let mut stored = Vec::new();
 				self.mutate_problem(pane.problem, |root| {
-					apps::apply_graphs(root, path, &ns, edit)?;
-					if let Some(w) = root.element_mut(&path) {
-						apps::set_picture_place(w, &ns)?;
-					}
-					apps::follow_graphs(root, path, &ns, settings)?;
+					apps::keep_attached(root, path, &ns, settings, |root| {
+						apps::apply_graphs(root, path, &ns, edit)?;
+						if let Some(w) = root.element_mut(&path) {
+							apps::set_picture_place(w, &ns)?;
+						}
+						apps::follow_graphs(root, path, &ns, settings)
+					})?;
 					stored = apps::store_numbers(root, path, &ns, settings)?;
 					Ok(())
 				})?;
@@ -1066,7 +1068,9 @@ impl Document {
 			let ns = self.widget_ns(pane, &AppKind::Graphs)?;
 			let mut stored = Vec::new();
 			self.mutate_problem(problem, |root| {
-				apps::set_value(root, path, &ns, var, settings)?;
+				apps::keep_attached(root, path, &ns, settings, |root| {
+					apps::set_value(root, path, &ns, var, settings)
+				})?;
 				stored = apps::store_numbers(root, path, &ns, settings)?;
 				Ok(())
 			})?;

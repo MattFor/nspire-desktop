@@ -23,6 +23,7 @@
 //! a shape makes (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64. Free texts: `text_` without `par`.
 
 mod analytic;
+mod attach;
 mod automatic;
 mod calculate;
 mod conditions;
@@ -39,7 +40,8 @@ use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
 use analytic::{is_placed_sequence, is_text};
-pub(crate) use automatic::apply;
+pub use attach::Side;
+pub(crate) use attach::{apply, keep_attached};
 pub(crate) use conditions::follow_conditions;
 pub use conditions::{CONDITION_COLOURS, Conditions, Met};
 pub(crate) use extent::mend_lines;
@@ -207,6 +209,10 @@ pub struct FigObject {
 	pub grows: bool,
 	/// A number and its variable `name` follow each other (8192 in `stat`).
 	pub linked: bool,
+	/// The text that this one hangs on (Attach), and at which side of it.
+	pub hung: Option<(u32, Side)>,
+	/// A text's width and height as stored (`w`, `h`).
+	pub size: [f64; 2],
 }
 
 impl FigObject {
@@ -333,6 +339,12 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		.map(|o| o.elements().map(|e| object(e, ns)).collect())
 		.unwrap_or_default();
 	numbers::read(&mut objects);
+	let objs = fig.and_then(|f| ns.child(f, "objs"));
+	for l in objs.map(|o| attach::links(o, ns)).unwrap_or_default() {
+		if let Some(o) = objects.iter_mut().find(|o| o.id == l.text) {
+			o.hung = Some((l.on, l.side));
+		}
+	}
 	let scale_bar = fig
 		.and_then(|f| ns.child(f, "tool"))
 		.and_then(|t| ns.child(t, "ToolScale"))
@@ -412,6 +424,8 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.map(|(from, to)| [from, to]),
 		grows: num("smrt").is_some_and(|s| s != 0.0),
 		linked: num("stat").is_some_and(|s| s as u32 & 8192 != 0),
+		hung: None,
+		size: [num("w").unwrap_or(0.0), num("h").unwrap_or(0.0)],
 	}
 }
 
@@ -1243,12 +1257,14 @@ impl Geometry {
 	/// point has no place now.
 	pub fn texts(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, (String, Pt)> {
 		let places = self.text_places(shapes, ti).into_iter();
-		places
+		let mut places = places
 			.map(|(id, (text, at, attached))| {
 				let at = if attached { self.inside(at, &text) } else { at };
 				(id, (text, at))
 			})
-			.collect()
+			.collect();
+		self.hang(&mut places);
+		places
 	}
 
 	/// [`Geometry::texts`] with whether each is attached; an attached one can lie outside the page here.
