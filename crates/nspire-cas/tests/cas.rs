@@ -3053,3 +3053,39 @@ fn a_store_takes_no_built_in_name() {
 		session_step(&mut cas, &s, &format!("{name}:={name}+1"), "5");
 	}
 }
+
+/// Giac takes a vector for a polynomial, so that vector+5 changes its last element only.
+#[test]
+fn a_number_goes_to_each_element_of_a_list_that_a_function_gives() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("seq(y^i,i,1,3)+5", "{y+5,y^2+5,y^3+5}"),
+			("5-seq(y^i,i,1,3)", "{5-y,5-y^2,5-y^3}"),
+			("seq(y^i,i,1,3)^2", "{y^2,y^4,y^6}"),
+			("2/seq(y^i,i,1,3)", "{2/y,2/y^2,2/y^3}"),
+			("zeros(x^2-a,x)+y", "{y+√(a),y-√(a)}"),
+			("polyRoots(x^2-3*x+2,x)+y", "{y+1,y+2}"),
+			("newList(3)+y", "{y,y,y}"),
+			("ΔList({y,2,5})+1", "{3-y,4}"),
+			("∫({x^2,x},x)+1", "{x^3/3+1,x^2/2+1}"),
+			("factor({y^2-1,2})+1", "{(y-1)*(y+1)+1,3}"),
+			("w(t):=seq(t^i,i,1,3)", "Done"),
+			("w(y)+5", "{y+5,y^2+5,y^3+5}"),
+			("g(t):=t+1", "Done"),
+			("g(w(y))", "{y+1,y^2+1,y^3+1}"),
+			("g(seq(y^i,i,1,2))", "{y+1,y^2+1}"),
+			("seq(seq(i*j*y,i,1,2),j,1,2)+1", "[[y+1,2*y][2*y,4*y+1]]"),
+			// A number goes to the diagonal of a square matrix and to no other matrix.
+			("[[x,1][1,x]]-1", "[[x-1,1][1,x-1]]"),
+			("[[x,x+1]]+1", "Error: Dimension mismatch"),
+			("1-[[x][1]]", "Error: Dimension mismatch"),
+			("q:=[[1,x]]", "[[1,x]]"),
+			("2*q+1", "Error: Dimension mismatch"),
+			("2*q-[[x,1]]", "[[2-x,2*x-1]]"),
+		],
+	);
+}

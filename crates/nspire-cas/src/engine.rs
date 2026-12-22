@@ -19,7 +19,7 @@ use crate::giac::back::{Back, common_root, factored, has_imaginary};
 use crate::giac::conditions::{mirrored, negated, undecided, without_point};
 use crate::giac::process::{BreakHandle, Failure, GiacProcess, Reply, locate_giac};
 use crate::giac::radicals::{logarithms, signs_out, simplified, split_roots};
-use crate::giac::translate::{Translator, mangle};
+use crate::giac::translate::{Translator, as_list, is_oblong, mangle};
 use crate::giac::tree::{Tree, parse_tree};
 use crate::{Cas, Definition, Outcome};
 use nspire_math::eval::{Environment, EvalError, NoEnvironment, Num, UserFunction, Value, evaluate};
@@ -247,6 +247,22 @@ impl GiacCas {
 	/// Whether an engine process is running now.
 	pub fn engine_running(&self) -> bool {
 		self.process.is_some()
+	}
+
+	/// A sum of an entry has its matrices written out where they are not square: the translator looks at their shape.
+	fn with_rows(&self, n: &MathNode) -> MathNode {
+		match n {
+			MathNode::Binary {
+				op: op @ (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div),
+				lhs,
+				rhs,
+			} => MathNode::binary(*op, self.with_rows(lhs), self.with_rows(rhs)),
+			MathNode::Symbol(v) => match self.find(v) {
+				Some(Definition::Value(m)) if is_oblong(m) => m.clone(),
+				_ => n.clone(),
+			},
+			_ => n.clone(),
+		}
 	}
 
 	fn find(&self, name: &str) -> Option<&Definition> {
@@ -2073,7 +2089,7 @@ impl GiacCas {
 			let _ = self.raw(&format!("assume({v},complex)"));
 		}
 		let held = self.held_variables(n);
-		let mut code = t.expr(n)?;
+		let mut code = t.expr(&self.with_rows(n))?;
 		// d(), tangentLine and normalLine take their variable free, then put its stored value into the result (guide,
 		// d(): x:=3 then tangentLine(x^2,x,1) is 5). zeros and the like only take it free.
 		for (v, value, put_back) in &held {
@@ -4513,7 +4529,8 @@ fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<S
 				params.join(",")
 			};
 			// Not as an equation: Giac would run y=x^2 as an assignment.
-			let body = t.condition(&working_body(body)).ok()?;
+			let body = working_body(body);
+			let body = as_list(&body, t.condition(&body).ok()?);
 			Some(format!("{}:=quote(({params})->({body}))", mangle(key)))
 		}
 		Definition::Program { .. } => None,

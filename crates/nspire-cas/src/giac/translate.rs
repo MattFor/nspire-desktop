@@ -124,7 +124,7 @@ impl<'a> Translator<'a> {
 			MathNode::Index { base, indices } => format!("({})[{}]", self.expr(base)?, self.list(indices)?),
 			MathNode::Prefix { op: PrefixOp::Not, .. } => self.condition(n)?,
 			MathNode::Prefix { op, arg } => {
-				let a = self.expr(arg)?;
+				let a = as_list(arg, self.expr(arg)?);
 				match op {
 					PrefixOp::Neg => format!("(-({a}))"),
 					PrefixOp::PlusMinus => return Err(unsupported("±")),
@@ -325,9 +325,9 @@ impl<'a> Translator<'a> {
 				_ => format!("ie__({l},{r})"),
 			});
 		}
-		let l = self.expr(lhs)?;
+		let l = as_list(lhs, self.expr(lhs)?);
 		// The 2 of x^2 stays whole in Approximate mode: √(x^2.) would be x, and x^3.+1. no polynomial.
-		let r = if op == Pow { self.whole(rhs) } else { self.expr(rhs) }?;
+		let r = as_list(rhs, if op == Pow { self.whole(rhs) } else { self.expr(rhs) }?);
 		Ok(match op {
 			// TI's .+ and .- with a matrix and a scalar act on every element (Giac's + adds to the diagonal).
 			// (Giac's map would take whole rows, which it adds as polynomials.)
@@ -368,6 +368,8 @@ impl<'a> Translator<'a> {
 			Mul if matches!(lhs, MathNode::Binary { op: Mul, .. }) && l.starts_with(&"(".repeat(200)) => {
 				format!("{}*({r}))", &l[..l.len() - 1])
 			}
+			// Giac would add a number to the last element of one row, or to a diagonal.
+			Add | Sub if is_oblong(lhs) || is_oblong(rhs) => sum_of_rows(op, &l, &r),
 			Add | DotAdd => format!("(({l})+({r}))"),
 			Sub | DotSub => format!("(({l})-({r}))"),
 			// b^M of a square matrix is TI's matrix exponential, computed numerically.
@@ -1111,7 +1113,7 @@ impl<'a> Translator<'a> {
 				return Err(unsupported(name));
 			}
 			// A user function (or an unknown one, which TI also shows unevaluated).
-			_ => format!("{}({all})", primed(name)),
+			_ => user_call(name, args, a),
 		})
 	}
 
@@ -1348,6 +1350,65 @@ fn exact_decimal(d: &Decimal) -> String {
 	} else {
 		format!("({}/{})", d.digits, BigUint::from(10u32).pow((-d.exponent) as u32))
 	}
+}
+
+fn sum_of_rows(op: BinaryOp, l: &str, r: &str) -> String {
+	format!("sm__({l},{r},{})", if op == BinaryOp::Add { 1 } else { -1 })
+}
+
+fn user_call(name: &str, args: &[MathNode], codes: Vec<String>) -> String {
+	let codes: Vec<String> = args.iter().zip(codes).map(|(n, code)| as_list(n, code)).collect();
+	format!("{}({})", primed(name), codes.join(","))
+}
+
+/// A matrix with more rows than columns, or fewer.
+pub(crate) fn is_oblong(n: &MathNode) -> bool {
+	match n {
+		MathNode::Matrix(rows) => rows.first().is_some_and(|r| r.len() != rows.len()),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => is_oblong(arg),
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => match (lhs.as_ref(), rhs.as_ref()) {
+			(MathNode::Number(_), m) | (m, MathNode::Number(_)) => is_oblong(m),
+			_ => false,
+		},
+		_ => false,
+	}
+}
+
+/// Functions whose answer is a list.
+const LISTS: &[&str] = &[
+	"seq",
+	"zeros",
+	"czeros",
+	"polycoeffs",
+	"polyroots",
+	"cpolyroots",
+	"newlist",
+	"deltalist",
+	"\u{3B4}list",
+	"\u{394}list",
+	"cumulativesum",
+	"mat\u{25B6}list",
+	"exp\u{25B6}list",
+];
+
+/// The code of `n` for a place that takes a list element by element. A call that can answer with a list gives Giac a
+/// vector, and vector+5 is a polynomial there.
+pub(crate) fn as_list(n: &MathNode, code: String) -> String {
+	let mut found = false;
+	if matches!(n, MathNode::Call { .. }) {
+		crate::engine::visit(n, &mut |c| {
+			found |= match c {
+				MathNode::List(_) => true,
+				MathNode::Call { name, .. } => LISTS.contains(&name.to_lowercase().as_str()),
+				_ => false,
+			}
+		});
+	}
+	if found { format!("vl__({code})") } else { code }
 }
 
 /// Whole numbers and what +, −, · and / make of them.
