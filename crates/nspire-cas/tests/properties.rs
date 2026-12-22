@@ -102,7 +102,7 @@ fn node() -> impl Strategy<Value = MathNode> {
 }
 
 proptest! {
-	#![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+	#![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
 	/// Without an engine every entry still gets an answer or an error, never a panic.
 	#[test]

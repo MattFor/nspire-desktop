@@ -672,6 +672,10 @@ impl GiacCas {
 				lhs,
 				rhs,
 			} => {
+				// 5▶sin(_m) would come back here without an end.
+				if matches!(rhs.as_ref(), MathNode::Call { .. }) && has_unit(rhs) {
+					return Err(CasError::ti(605).into());
+				}
 				let q = self.count(lhs, s)?;
 				if let MathNode::Symbol(_) | MathNode::Call { .. } = rhs.as_ref() {
 					return each(q, &mut |v, d| {
