@@ -74,6 +74,16 @@ fn read_all(doc: &Document) {
 	}
 }
 
+/// Whether a page of `data` has no application: only there does saving add something, TI's placeholder.
+fn has_bare_page(data: &[u8]) -> bool {
+	let pkg = nspire_tns::Package::read(data).unwrap();
+	pkg.entries.iter().filter(|e| e.name.starts_with("Problem")).any(|e| {
+		let root = nspire_doc::xml::parse(&e.xml().unwrap()).unwrap().root;
+		root.elements()
+			.any(|c| c.local_name() == "card" && !c.elements().any(|w| w.local_name() == "wdgt"))
+	})
+}
+
 proptest! {
 	#![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -85,7 +95,13 @@ proptest! {
 	) {
 		let Some(data) = mutate::damaged(&mutate::seed(), entry, &ops) else { return Ok(()) };
 		let Ok(mut doc) = Document::open(&data) else { return Ok(()) };
-		prop_assert_eq!(doc.save().unwrap(), data.clone(), "an unedited damaged document saves as it came");
+		let came = doc.save().unwrap();
+		if has_bare_page(&data) {
+			prop_assert!(!has_bare_page(&came), "each page has a placeholder");
+			prop_assert_eq!(Document::open(&came).unwrap().save().unwrap(), came.clone(), "once is enough");
+		} else {
+			prop_assert_eq!(came.clone(), data, "an unedited damaged document saves as it came");
+		}
 		read_all(&doc);
 		// Edits on what opened: each failed edit changes nothing, undo returns to the bytes that came.
 		for (kind, a, b) in edits {
@@ -105,7 +121,7 @@ proptest! {
 		while doc.redo().is_some() {}
 		let last = doc.save().unwrap();
 		while doc.undo().is_some() {}
-		prop_assert_eq!(doc.save().unwrap(), data);
+		prop_assert_eq!(doc.save().unwrap(), came);
 		while doc.redo().is_some() {}
 		prop_assert_eq!(doc.save().unwrap(), last);
 	}
