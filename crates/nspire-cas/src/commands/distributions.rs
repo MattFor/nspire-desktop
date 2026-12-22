@@ -91,7 +91,7 @@ pub fn check_freedom(all: f64) -> Result<(), CasError> {
 
 /// Most steps of a series or continued fraction with the parameter `a`: near the mean it needs up to `9·√a`.
 fn steps(a: f64) -> u32 {
-	3000 + (10.0 * a.sqrt()) as u32
+	((10.0 * a.sqrt()) as u32).saturating_add(3000)
 }
 
 /// Regularized lower incomplete gamma function `P(a, x)`.

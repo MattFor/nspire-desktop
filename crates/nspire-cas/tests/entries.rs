@@ -1570,6 +1570,8 @@ fn arguments_of_another_kind() {
 		("norm(2)", "Error 40"),
 		("norm(x)", "Error 40"),
 		("trace(x)", "Error 40"),
+		("series(2.5)", "Error 930"),
+		("poissCdf(1,10^30)", "1."),
 		("norm({3,4})", "5"),
 		("m:=[1,2;3,4]", "[[1,2][3,4]]"),
 		("norm(m)", "√(30)"),

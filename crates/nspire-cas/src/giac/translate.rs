@@ -819,7 +819,8 @@ impl<'a> Translator<'a> {
 				return Err(CasError::ti(40));
 			}
 			"impdif" if n == 3 => format!("implicitdiff({},{},{})", a[0], a[2], a[1]),
-			"series" | "taylor" if n >= 3 => {
+			"series" | "taylor" if n < 3 => return Err(CasError::ti(930)),
+			"series" | "taylor" => {
 				let point = a.get(3).cloned().unwrap_or_else(|| "0".into());
 				// At ±∞ Giac's order counts the remainder term too.
 				let infinite = matches!(args.get(3), Some(MathNode::Constant(Constant::Infinity)))
@@ -861,7 +862,7 @@ impl<'a> Translator<'a> {
 			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "augment" | "simult"
 			| "string" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac" | "comdenom" | "fmax"
 			| "fmin" | "round" | "rowswap" | "rowadd" | "mrow" | "mrowadd" | "submat" | "newlist" | "newmat"
-			| "unitv" | "exact" | "domain" | "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => {
+			| "unitv" | "exact" | "domain" | "dominantterm" | "desolve" | "cfactor" => {
 				format!("{}({all})", giac_case(&lower))
 			}
 			// TI's tCollect answers over one denominator: (cos(2*x)+1)/2.
@@ -1015,6 +1016,7 @@ impl<'a> Translator<'a> {
 				let step = self.expr(&step)?;
 				format!("seq({body},{},0,fl__((({})-({}))/({step})))", a[1], a[3], a[2])
 			}
+			"seq" if n < 4 => return Err(CasError::ti(930)),
 			"seq" => format!("seq({all})"),
 			"sum" | "product" if n == 3 || n == 2 => {
 				let l = arg(0)?;
