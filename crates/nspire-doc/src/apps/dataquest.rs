@@ -3,12 +3,14 @@
 //! → `vst:dataSetPrettyName` + `vst:dataSet` per run → `vst:dataColumnPrettyName` + `vst:dataColumn` per column,
 //! cells in `vst:cels` as `0-1;"1.000000000",…` **[files]**. Objects refer to each other by `vst:stamp`.
 
+mod collect;
 mod columns;
 mod edit;
 
+pub use collect::{Collection, Recorded};
 pub use columns::{ColumnSpec, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, check_formula, column_style};
-pub use edit::VernierEdit;
 pub(crate) use edit::apply;
+pub use edit::{VernierEdit, autoscale};
 
 use crate::xml::{Element, Ns};
 
@@ -165,6 +167,8 @@ pub struct DataWorld {
 	pub interval: Option<f64>,
 	/// `vst:tbd`: the duration in seconds.
 	pub duration: Option<f64>,
+	/// Nobody chose the interval and the duration yet: a sensor brings its own.
+	pub untouched: bool,
 	/// `vst:slopeoffset`: the points a slope is taken over.
 	pub derivative_points: u32,
 	/// Experiment ▸ Replay.
@@ -535,11 +539,16 @@ pub fn data_world(problem: &Element) -> DataWorld {
 		})
 		.collect();
 	let dc = ns.child(controller, "dataCollection");
+	let interval = dc.and_then(|d| number(d, &ns, "tbi"));
+	let duration = dc.and_then(|d| number(d, &ns, "tbd"));
 	let mut out = DataWorld {
 		sensors,
 		mode: dc.and_then(|d| ns.text(d, "mode")?.trim().parse().ok()),
-		interval: dc.and_then(|d| number(d, &ns, "tbi")),
-		duration: dc.and_then(|d| number(d, &ns, "tbd")),
+		// `usetyp` stays 1 in TI's documents after a choice, so the values of a new experiment count too **[TI]**.
+		untouched: (interval, duration) == (Some(0.2), Some(40.0))
+			&& dc.is_some_and(|d| whole(d, &ns, "usetyp") == Some(1)),
+		interval,
+		duration,
 		derivative_points: whole(controller, &ns, "slopeoffset").unwrap_or(5),
 		..DataWorld::default()
 	};

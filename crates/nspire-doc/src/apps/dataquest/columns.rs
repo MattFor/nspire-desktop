@@ -206,7 +206,7 @@ pub fn check_formula(run: &Run, column: Option<usize>, formula: &str, angle: Ang
 }
 
 /// `vst:cels` of a column.
-fn stored_cells(values: &[Option<f64>], struck: impl Fn(usize) -> bool) -> String {
+pub(super) fn stored_cells(values: &[Option<f64>], struck: impl Fn(usize) -> bool) -> String {
 	values
 		.iter()
 		.enumerate()
@@ -218,7 +218,7 @@ fn stored_cells(values: &[Option<f64>], struck: impl Fn(usize) -> bool) -> Strin
 }
 
 /// The `vst:dataColumn` with stamp `id` of a `vst:dataSet`.
-fn column_mut<'e>(set: &'e mut Element, ns: &Ns, id: u32) -> Result<&'e mut Element, Error> {
+pub(super) fn column_mut<'e>(set: &'e mut Element, ns: &Ns, id: u32) -> Result<&'e mut Element, Error> {
 	set.children
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
@@ -294,7 +294,7 @@ pub fn column_style(n: i32) -> (i32, i32) {
 }
 
 /// The meter of a column is a variable too: `meter.x`. A renamed column takes the value along.
-fn store_meter(root: &mut Element, old: Option<&str>, column: &str) -> Result<(), Error> {
+pub(super) fn store_meter(root: &mut Element, old: Option<&str>, column: &str) -> Result<(), Error> {
 	let Some(name) = variable_name("meter", column) else {
 		return Ok(());
 	};
@@ -340,39 +340,18 @@ pub(super) fn add_column(root: &mut Element, spec: &ColumnSpec, values: &[Option
 		stamps += 1;
 		tracker += 1;
 		added.push((run.columns.last().and_then(|c| c.id), stamps));
+		let manual = spec.formula.is_none();
+		let cels = if newest == Some(id) {
+			stored_cells(values, |_| false)
+		} else {
+			String::new()
+		};
 		edit_run(root, id, |set, ns| {
-			push(
-				set,
-				ns,
-				Element::with_text(&ns.name("dataColumnPrettyName"), &spec.name),
-			);
-			let manual = spec.formula.is_none();
-			let on = |b: bool| u8::from(b).to_string();
-			let cels = if newest == Some(id) {
-				stored_cells(values, |_| false)
-			} else {
-				String::new()
-			};
-			let mut fields: Vec<(&str, String)> = vec![("snst", "0".into()), ("edit", on(manual)), ("del", "1".into())];
-			fields.extend([("usrvsbl", "1".into()), ("usf", on(spec.significant))]);
-			fields.extend([("prec", spec.precision.to_string()), ("scno", "0".into())]);
-			fields.extend([("dcam", "0".into()), ("dcat", "0".into())]);
-			fields.extend([("color", spec.colour.to_string()), ("PPType", spec.marker.to_string())]);
-			fields.extend([("calccoll", "1".into()), ("singleValue", "0".into())]);
-			fields.extend([("trackerId", tracker.to_string()), ("linkToSt", "1".into())]);
-			fields.extend([("gvsv", decimal(1.0)), ("gvev", decimal(100.0)), ("gviv", decimal(1.0))]);
-			fields.extend([("rmin", decimal(0.0)), ("rmax", decimal(5.0))]);
-			fields.extend([("unit", spec.unit.clone()), ("shnm", spec.short.clone())]);
-			fields.extend([
-				("LinkedList", String::new()),
-				("expr", spec.formula.clone().unwrap_or_default()),
-			]);
-			fields.push(("cels", cels));
 			// 32 marks a manual column, 16 a calculated one **[TI]**.
 			let class = if manual { "32" } else { "16" };
-			let mut column = object(ns, "dataColumn", "18", stamps, fields).attr_with("dataColumnFlags", class);
-			child_mut(&mut column, ns, "mFlags")?.set_text("0");
-			push(set, ns, column);
+			for e in column_elements(ns, spec, (stamps, tracker), class, (manual, true), cels)? {
+				push(set, ns, e);
+			}
 			Ok(())
 		})?;
 		store_lists(root, id)?;
@@ -380,13 +359,44 @@ pub(super) fn add_column(root: &mut Element, spec: &ColumnSpec, values: &[Option
 	if added.is_empty() {
 		return Err(structure("problem without a DataQuest data set"));
 	}
-	show_in_tables(root, &added, 0);
+	show_in_tables(root, &added, 1, 0);
 	store_meter(root, None, &spec.name)
 }
 
-/// Adds columns to the tables of the problem's pages, each after its neighbour or at the end: `COLUMN shown width
-/// new 0`, where `new` is 1 for the columns of a new data set **[TI]**.
-pub(super) fn show_in_tables(e: &mut Element, columns: &[(Option<u32>, u32)], new: u8) {
+/// The name and the empty or filled column of a `vst:dataSet`, with its stamp and its tracker id. `edit` and `del`
+/// tell whether its cells are typed and whether it may go.
+pub(super) fn column_elements(
+	ns: &Ns,
+	spec: &ColumnSpec,
+	(stamp, tracker): (u32, u32),
+	flags: &str,
+	(edit, del): (bool, bool),
+	cels: String,
+) -> Result<[Element; 2], Error> {
+	let on = |b: bool| u8::from(b).to_string();
+	let mut fields: Vec<(&str, String)> = vec![("snst", "0".into()), ("edit", on(edit)), ("del", on(del))];
+	fields.extend([("usrvsbl", "1".into()), ("usf", on(spec.significant))]);
+	fields.extend([("prec", spec.precision.to_string()), ("scno", "0".into())]);
+	fields.extend([("dcam", "0".into()), ("dcat", "0".into())]);
+	fields.extend([("color", spec.colour.to_string()), ("PPType", spec.marker.to_string())]);
+	fields.extend([("calccoll", "1".into()), ("singleValue", "0".into())]);
+	fields.extend([("trackerId", tracker.to_string()), ("linkToSt", "1".into())]);
+	fields.extend([("gvsv", decimal(1.0)), ("gvev", decimal(100.0)), ("gviv", decimal(1.0))]);
+	fields.extend([("rmin", decimal(0.0)), ("rmax", decimal(5.0))]);
+	fields.extend([("unit", spec.unit.clone()), ("shnm", spec.short.clone())]);
+	fields.extend([
+		("LinkedList", String::new()),
+		("expr", spec.formula.clone().unwrap_or_default()),
+	]);
+	fields.push(("cels", cels));
+	let mut column = object(ns, "dataColumn", "18", stamp, fields).attr_with("dataColumnFlags", flags);
+	child_mut(&mut column, ns, "mFlags")?.set_text("0");
+	Ok([Element::with_text(&ns.name("dataColumnPrettyName"), &spec.name), column])
+}
+
+/// Adds columns to the tables of the problem's pages, each `side` places after its neighbour (0 is before it) or at
+/// the end: `COLUMN shown width new 0`, where `new` is 1 for the columns of a new data set **[TI]**.
+pub(super) fn show_in_tables(e: &mut Element, columns: &[(Option<u32>, u32)], side: usize, new: u8) {
 	if e.local_name() == "table" {
 		let info = |c: &Node| {
 			c.as_element()
@@ -398,20 +408,21 @@ pub(super) fn show_in_tables(e: &mut Element, columns: &[(Option<u32>, u32)], ne
 				let first = info(c).and_then(|t| t.split_whitespace().next()?.parse().ok());
 				first.is_some() && first == *neighbour
 			};
-			let after = e.children.iter().position(is_neighbour);
-			let Some(at) = after.or_else(|| e.children.iter().rposition(|c| info(c).is_some())) else {
+			let beside = e.children.iter().position(is_neighbour).map(|i| (i, i + side));
+			let last = || e.children.iter().rposition(|c| info(c).is_some()).map(|i| (i, i + 1));
+			let Some((like, at)) = beside.or_else(last) else {
 				return;
 			};
-			let Some(name) = e.children[at].as_element().map(|c| c.name.clone()) else {
+			let Some(name) = e.children[like].as_element().map(|c| c.name.clone()) else {
 				return;
 			};
 			let added = Element::with_text(&name, &format!("{id} 1 65 {new} 0"));
-			e.children.insert(at + 1, Node::Element(added));
+			e.children.insert(at, Node::Element(added));
 		}
 		return;
 	}
 	for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
-		show_in_tables(c, columns, new);
+		show_in_tables(c, columns, side, new);
 	}
 }
 
@@ -571,7 +582,7 @@ pub(super) fn new_run(root: &mut Element) -> Result<(), Error> {
 	// The runs have the same columns in the same order.
 	let moved = world.runs.iter().flat_map(|r| r.columns.iter().zip(&new));
 	follow(root, &moved.filter_map(|(c, n)| Some((c.id?, n.1))).collect());
-	show_in_tables(root, &new, 1);
+	show_in_tables(root, &new, 1, 1);
 	store_lists(root, id)
 }
 

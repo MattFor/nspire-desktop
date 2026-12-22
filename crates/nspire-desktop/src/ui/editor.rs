@@ -128,6 +128,11 @@ impl WeakTab {
 	pub fn upgrade(&self) -> Option<DocTab> {
 		self.0.upgrade().map(DocTab)
 	}
+
+	/// Whether both are the same tab.
+	pub fn is(&self, other: &WeakTab) -> bool {
+		self.0.ptr_eq(&other.0)
+	}
 }
 
 /// The tab's state and widgets.

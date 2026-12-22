@@ -38,7 +38,7 @@ pub(super) fn check(label: &str, on: bool) -> (String, Input) {
 }
 
 /// Why a collection cannot be set up with this interval and duration, in seconds.
-fn collection_fault(interval: Option<f64>, duration: Option<f64>) -> Option<String> {
+pub(super) fn collection_fault(interval: Option<f64>, duration: Option<f64>) -> Option<String> {
 	let (Some(i), Some(d)) = (interval, duration) else {
 		return Some(NOT_A_NUMBER.into());
 	};
@@ -49,6 +49,13 @@ fn collection_fault(interval: Option<f64>, duration: Option<f64>) -> Option<Stri
 	(d / i + 1.0 > MAX_DATA_ROWS as f64).then(|| {
 		format!("A Data Set holds at most {MAX_DATA_ROWS} points. Use a longer interval or a shorter duration.")
 	})
+}
+
+/// The texts that set the interval and the duration of a collection.
+pub(super) fn timing_texts(interval: f64, duration: f64) -> Vec<(String, String)> {
+	[("tbi", interval), ("tbd", duration)]
+		.map(|(name, n)| (format!("dataCollection/{name}"), format!("{n:.16}")))
+		.to_vec()
 }
 
 impl DataQuestView {
@@ -249,8 +256,8 @@ impl DataQuestView {
 	pub(super) fn ask_collection(&self) {
 		self.with_window(|v, win| async move {
 			const TITLE: &str = "Collection Setup";
-			let world = v.world();
-			let interval = world.interval.filter(|i| *i > 0.0).unwrap_or(1.0);
+			let (interval, duration) = v.timing();
+			let interval = interval.filter(|i| *i > 0.0).unwrap_or(1.0);
 			let rate = entry(&analysis::plain(1.0 / interval));
 			let between = entry(&analysis::plain(interval));
 			for (from, to) in [(&rate, &between), (&between, &rate)] {
@@ -264,7 +271,7 @@ impl DataQuestView {
 					}
 				});
 			}
-			let duration = analysis::plain(world.duration.unwrap_or(180.0));
+			let duration = analysis::plain(duration.unwrap_or(180.0));
 			let rows = vec![
 				("Rate (samples/second):".to_owned(), Input::Plain(rate)),
 				("Interval (seconds/sample):".to_owned(), Input::Plain(between)),
@@ -275,12 +282,11 @@ impl DataQuestView {
 			let Some(got) = form(&win, TITLE, rows, checked).await else {
 				return;
 			};
-			let texts = [("tbi", &got[1]), ("tbd", &got[2])];
-			let texts = texts.map(|(name, t)| {
-				let n = number(t).unwrap_or(1.0);
-				(format!("dataCollection/{name}"), format!("{n:.16}"))
-			});
-			v.edit(VernierEdit::Data(texts.to_vec()));
+			let [interval, duration] = [&got[1], &got[2]].map(|t| number(t).unwrap_or(1.0));
+			let mut texts = timing_texts(interval, duration);
+			// A sensor brings its own values no more.
+			texts.push(("dataCollection/usetyp".into(), "0".into()));
+			v.edit(VernierEdit::Data(texts));
 		});
 	}
 

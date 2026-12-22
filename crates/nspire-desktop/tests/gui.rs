@@ -4346,6 +4346,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			files::TESTS,
 			geometry::TESTS,
 			dataquest::TESTS,
+			dataquest::sensors::TESTS,
 			question::TESTS,
 			datastats::plots::TESTS,
 			hostile::TESTS,

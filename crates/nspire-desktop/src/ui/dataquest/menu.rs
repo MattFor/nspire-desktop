@@ -12,17 +12,17 @@ use crate::model::calcmenu::key;
 /// The action the items run, with the command as its target.
 const ACTION: &str = "win.dataquest-menu";
 
-/// TI's menu. An empty submenu is filled from the page ([`listed`]). An `Off` item runs or prepares a collection,
-/// which needs a sensor.
+/// TI's menu. An empty submenu is filled from the page ([`listed`]). An `Off` item needs a sensor or a collection
+/// that is not supported.
 pub const MENU: &[Item] = &[
 	Sub(
 		"Experiment",
 		&[
 			Insert("New Experiment", "new-experiment"),
-			Off("Start Collection"),
+			Insert("Start Collection", "collect"),
 			Insert("Store Data Set", "store"),
-			Off("Keep Current Reading"),
-			Off("Extend Collection"),
+			Insert("Keep Current Reading", "keep"),
+			Insert("Extend Collection", "extend"),
 			Sub(
 				"Replay",
 				&[
@@ -44,7 +44,7 @@ pub const MENU: &[Item] = &[
 				],
 			),
 			Insert("Collection Setup", "collection-setup"),
-			Off("Set Up Sensors"),
+			Insert("Set Up Sensors", "sensors"),
 			Sub(
 				"Advanced Setup",
 				&[
@@ -224,6 +224,9 @@ fn listed(v: &DataQuestView, label: &str) -> Vec<Listed> {
 
 /// Whether TI's software would let the command run on this page now.
 pub fn enabled(v: &DataQuestView, command: &str) -> bool {
+	if let Some(on) = v.sensor_command(command) {
+		return on;
+	}
 	let page = v.page();
 	let graph = v.shown_graphs()[0];
 	let drawn = page.graphs.get(graph);
@@ -265,6 +268,7 @@ pub fn enabled(v: &DataQuestView, command: &str) -> bool {
 fn label(v: &DataQuestView, item: &'static str, command: &str) -> String {
 	let page = v.page();
 	let on = match command {
+		"collect" if v.is_collecting() => return "Stop Collection".into(),
 		"details" if !v.details_shown() => return "Show Details".into(),
 		"tick-labels" if !page.tick_labels => return "Show Tick Labels".into(),
 		"replay-start" if v.is_playing() => return "Stop Playback".into(),

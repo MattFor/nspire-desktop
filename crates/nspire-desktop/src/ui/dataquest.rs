@@ -1,15 +1,17 @@
 //! Vernier DataQuest on recorded runs (TI 6.3, ui-reference 12.26). The left column holds Start Collection, the
 //! details of the view (collection settings for Meter, the runs, readings and analyses for Graph and Table) and the
-//! three view buttons; the rest of the page shows the view. Collection needs a sensor on the handheld, so every item
-//! that records data is shown insensitive with TI's wording.
+//! three view buttons; the rest of the page shows the view. A Go! sensor on the computer collects live data; items for
+//! other sensors are shown insensitive with TI's wording.
 
 mod analysis;
+mod collect;
 mod columns;
 mod dialogs;
 mod graph;
 mod menu;
 mod replay;
 mod send;
+mod sensors;
 mod table;
 
 use std::cell::{Cell, RefCell};
@@ -27,6 +29,7 @@ use self::columns::Target;
 use self::dialogs::Make;
 use self::graph::{Tool, Trace};
 pub use self::menu::tools_menu;
+pub use self::sensors::simulate_sensors;
 use self::table::Table;
 use super::editor::{DocTab, WeakTab};
 
@@ -34,9 +37,6 @@ use super::editor::{DocTab, WeakTab};
 const PRINT_SHOWN: u8 = 1;
 /// See [`PRINT_SHOWN`].
 const PRINT_ALL: u8 = (METER | GRAPH | TABLE) << 1;
-
-/// The tooltip of the collection buttons.
-pub const NEEDS_SENSOR: &str = "Collection needs a sensor on the handheld.";
 
 /// A DataQuest pane. Clones share it.
 #[derive(Clone)]
@@ -52,8 +52,9 @@ pub struct Inner {
 	pub buttons: [gtk::ToggleButton; 3],
 	/// The left column.
 	side: gtk::Box,
-	/// Start Collection.
-	start: gtk::Button,
+	/// Start Collection, and Stop Collection while one goes on.
+	pub start: gtk::Button,
+	live: collect::Live,
 	/// Pause, Stop and Advance One in its place while a run plays back.
 	pub player: [gtk::Button; 3],
 	/// The details of the view shown.
@@ -141,8 +142,6 @@ impl DataQuestView {
 		side.set_size_request(150, -1);
 		side.set_hexpand(false);
 		let start = gtk::Button::with_label("Start Collection");
-		start.set_sensitive(false);
-		start.set_tooltip_text(Some(NEEDS_SENSOR));
 		start.set_margin_top(6);
 		start.set_margin_start(6);
 		start.set_margin_end(6);
@@ -202,6 +201,7 @@ impl DataQuestView {
 			buttons,
 			side,
 			start,
+			live: collect::Live::default(),
 			player,
 			details,
 			area,
@@ -221,6 +221,7 @@ impl DataQuestView {
 			drawn: RefCell::default(),
 		}));
 		v.connect_graph();
+		v.resume_collection();
 		v.fill_meters();
 		v.fill_table();
 		v.show(stored_view(page));
@@ -235,7 +236,8 @@ impl DataQuestView {
 				}
 			});
 		}
-		for (b, command) in v.player.iter().zip(["replay-pause", "replay-start", "replay-step"]) {
+		let commands = ["replay-pause", "replay-start", "replay-step", "collect"];
+		for (b, command) in v.player.iter().chain([&v.start]).zip(commands) {
 			let weak = Rc::downgrade(&v.0);
 			b.connect_clicked(move |_| {
 				if let Some(v) = weak.upgrade().map(DataQuestView) {
@@ -244,17 +246,21 @@ impl DataQuestView {
 			});
 		}
 		v.quiet.set(false);
+		sensors::attach(&v);
+		v.start_changed();
 		v
 	}
 
 	/// The page as the document stores it.
 	pub fn page(&self) -> Rc<Vernier> {
-		self.page.borrow().clone()
+		self.live_page().unwrap_or_else(|| self.page.borrow().clone())
 	}
 
-	/// The data the views show: the recorded data of the page's problem, or what has played back of it.
+	/// The data the views show: the recorded data of the page's problem, what has played back of it, or a collection
+	/// that goes on.
 	pub fn world(&self) -> Rc<DataWorld> {
-		self.played_world().unwrap_or_else(|| self.recorded())
+		let live = self.live_world().or_else(|| self.played_world());
+		live.unwrap_or_else(|| self.recorded())
 	}
 
 	/// The recorded data of the page's problem.
@@ -267,8 +273,9 @@ impl DataQuestView {
 		self.cells.borrow().as_ref().map(|t| t.view.clone())
 	}
 
-	/// Stores a cell still being typed.
+	/// Stores a cell still being typed, and what a collection has read.
 	pub fn flush(&self) {
+		self.store_collection();
 		let table = self.cells.borrow().clone();
 		if let Some(t) = table.filter(|_| !self.detached.get()) {
 			t.flush(self);
@@ -279,6 +286,7 @@ impl DataQuestView {
 	pub fn detach(&self) {
 		self.detached.set(true);
 		self.stop_playback();
+		self.leave_collection();
 	}
 
 	/// The region of x selected on the graph.
@@ -322,6 +330,7 @@ impl DataQuestView {
 		if runs {
 			self.stop_playback();
 		}
+		self.collection_reloaded();
 		if meters {
 			self.fill_meters();
 		}
@@ -332,6 +341,7 @@ impl DataQuestView {
 		if runs {
 			self.fill_table();
 		}
+		self.start_changed();
 		self.area.queue_draw();
 	}
 
@@ -376,6 +386,7 @@ impl DataQuestView {
 
 	/// Shows the menu for the state the page is in now; edits do it themselves.
 	fn menu_changed(&self) {
+		self.start_changed();
 		if let Some(tab) = self.tab.upgrade()
 			&& let Some(win) = tab.window()
 		{
@@ -425,11 +436,11 @@ impl DataQuestView {
 				Some(5) => "Drop Counting",
 				_ => "",
 			};
-			let rate = world
-				.interval
+			let (interval, duration) = self.timing();
+			let rate = interval
 				.filter(|i| *i > 0.0)
 				.map(|i| format!("{} samples/s", analysis::plain(1.0 / i)));
-			let duration = world.duration.map(|d| format!("{} s", analysis::plain(d)));
+			let duration = duration.map(|d| format!("{} s", analysis::plain(d)));
 			for (head, value) in [("Mode", Some(mode.into())), ("Rate", rate), ("Duration", duration)] {
 				add(head, "dataquest-detail-head");
 				add(&value.unwrap_or_default(), "");
@@ -758,6 +769,10 @@ impl DataQuestView {
 				| "new-experiment"
 				| "mode-time"
 				| "collection-setup"
+				| "collect"
+				| "keep"
+				| "extend"
+				| "sensors"
 		) && !["column:", "replay-", "send-", "print-"]
 			.iter()
 			.any(|p| command.starts_with(p));
@@ -790,6 +805,10 @@ impl DataQuestView {
 			"mode-time" => {
 				self.edit(VernierEdit::Data(vec![("dataCollection/mode".into(), "1".into())]));
 			}
+			"collect" => self.collect(),
+			"keep" => self.keep(),
+			"extend" => self.extend(),
+			"sensors" => self.ask_sensors(),
 			"collection-setup" => self.ask_collection(),
 			"print-current" => self.set_print(PRINT_SHOWN),
 			"print-all" => self.set_print(PRINT_ALL),
@@ -923,7 +942,8 @@ impl DataQuestView {
 		self.buttons[i].grab_focus();
 	}
 
-	/// The Meter view: each sensor's unit and name. With no sensor attached the reading stays empty, as in TI.
+	/// The Meter view: the sensors connected, then each other one's unit and name. Without its sensor a reading stays
+	/// empty, as in TI.
 	fn fill_meters(&self) {
 		if let Some(old) = self.stack.child_by_name("meter") {
 			self.stack.remove(&old);
@@ -933,8 +953,13 @@ impl DataQuestView {
 		b.set_margin_end(16);
 		b.set_margin_start(16);
 		let (world, page) = (self.world(), self.page());
+		let connected = if self.is_playing() {
+			Vec::new()
+		} else {
+			self.add_meters(&b)
+		};
 		for s in &world.sensors {
-			if s.column.is_some_and(|c| page.hidden_meters.contains(&c)) {
+			if s.column.is_some_and(|c| page.hidden_meters.contains(&c)) || connected.contains(&s.name) {
 				continue;
 			}
 			let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -947,7 +972,7 @@ impl DataQuestView {
 			row.append(&name);
 			b.append(&row);
 		}
-		if world.sensors.is_empty() {
+		if world.sensors.is_empty() && b.first_child().is_none() {
 			b.append(&label("No sensors set up.", "dim-label"));
 		}
 		self.stack.add_named(&b, Some("meter"));

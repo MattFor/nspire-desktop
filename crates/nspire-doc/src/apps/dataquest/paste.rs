@@ -239,7 +239,7 @@ pub(crate) fn paste_data(root: &mut Element, copied: &mut Element, data: &Elemen
 	for id in world.runs.iter().filter_map(|r| r.id) {
 		store_lists(root, id)?;
 	}
-	show_in_tables(root, &import.added, 1);
+	show_in_tables(root, &import.added, 1, 1);
 	let ids: Vec<u32> = world
 		.runs
 		.iter()

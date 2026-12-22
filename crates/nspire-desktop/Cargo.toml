@@ -21,6 +21,7 @@ nspire-lua = { path = "../nspire-lua" }
 nspire-math = { path = "../nspire-math" }
 nspire-plot = { path = "../nspire-plot" }
 nspire-python = { path = "../nspire-python" }
+nspire-sensor = { path = "../nspire-sensor" }
 nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
 nspire-update = { path = "../../../nspire-driver/crates/nspire-update" }
 nspired = { path = "../../../nspire-driver/crates/nspired", default-features = false }

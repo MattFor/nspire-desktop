@@ -136,6 +136,24 @@ hand.
 
 Without the rule the app shows the rule and these commands when it cannot open the calculator.
 
+## Live sensors
+
+DataQuest pages can read Vernier's Go!Temp, Go!Link and Go!Motion on a USB port (Linux only). This is experimental: it
+is tested with a simulated sensor only, not yet with a real one. If you own one of these sensors, please
+[report](https://github.com/MattFor/nspire-desktop/issues) how it works, good or bad.
+
+The udev rule above covers the sensors too, from the version of nspire-driver that names Vernier in it. Without it,
+the page says that you may not open the sensor. After you install the rule, plug the sensor in again.
+
+To try live collection without a sensor, close the app and start it with simulated ones:
+
+```sh
+NSPIRE_SIM_SENSOR=temperature,motion nspire-desktop
+```
+
+The names are `temperature` (a cup that cools), `motion` (a weight on a spring) and `pressure` (a syringe). Everything
+they give is named `Simulated` on the page and in the document.
+
 ## Build from source
 
 ### Requirements

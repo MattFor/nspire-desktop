@@ -470,6 +470,11 @@ impl DataQuestView {
 		let _ = cr.save();
 		cr.translate(16.0, (f.top + f.bottom) / 2.0);
 		cr.rotate(-std::f64::consts::FRAC_PI_2);
+		// A long label of one graph must not run into the label of the next.
+		let long = cr.text_extents(&ylabel).map_or(0.0, |e| e.width()) / (f.bottom - f.top + 24.0);
+		if long > 1.0 {
+			cr.scale(1.0 / long, 1.0 / long);
+		}
 		text(&ylabel, 0.0, 0.0, true);
 		let _ = cr.restore();
 		if let Some(title) = graph.map(|g| &g.title).filter(|t| !t.is_empty()) {

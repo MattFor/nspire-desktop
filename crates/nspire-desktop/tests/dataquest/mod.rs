@@ -1,5 +1,7 @@
 //! GUI cases for the menus of a DataQuest page.
 
+pub mod sensors;
+
 use gtk::prelude::*;
 use nspire_desktop::ui::dataquest::DataQuestView;
 use nspire_doc::apps::{App, DataWorld, HelperKind, METER, Vernier, data_world};

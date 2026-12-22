@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use nspire_math::format::AngleMode;
 
 use super::{
-	CONTROLLER, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, columns, data_world,
-	new, raw_cells, stamp,
+	CONTROLLER, Collection, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, collect,
+	columns, data_world, new, raw_cells, stamp,
 };
 use crate::sym::{FLAG_DATAQUEST, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -83,6 +83,8 @@ pub enum VernierEdit {
 	NewExperiment,
 	/// Data ▸ New Data Set: an empty run with the columns of the newest one.
 	NewRun,
+	/// Readings of sensors, or none yet when a collection starts.
+	Collect(Collection),
 	/// Data ▸ New Manual Column (no formula) or New Calculated Column, in every run.
 	AddColumn {
 		/// What Column Options set.
@@ -122,6 +124,7 @@ impl VernierEdit {
 			VernierEdit::Strike { struck: false, .. } => "Restore Data",
 			VernierEdit::NewExperiment => "New Experiment",
 			VernierEdit::NewRun => "New Data Set",
+			VernierEdit::Collect(_) => "Collection",
 			VernierEdit::AddColumn { spec, .. } if spec.formula.is_some() => "New Calculated Column",
 			VernierEdit::AddColumn { .. } => "New Manual Column",
 			VernierEdit::SetColumns { .. } => "Column Options",
@@ -219,7 +222,7 @@ fn tick_step(span: f64) -> (f64, f64) {
 
 /// The range and the ticks Autoscale gives readings from `lo` to `hi`: 70 to 170 with a tick each 20 for 72 to 163.4,
 /// 50 to 350 with a tick each 50 for 86 to 305, 0 to 600 with a tick each 200 for 1 to 600 **[TI]**.
-fn autoscale((lo, hi): (f64, f64)) -> ((f64, f64), Vec<f64>) {
+pub fn autoscale((lo, hi): (f64, f64)) -> ((f64, f64), Vec<f64>) {
 	let (step, digit) = tick_step(hi - lo);
 	let unit = if digit == 2.0 { step / 2.0 } else { step };
 	let (a, b) = ((lo / unit).floor() * unit, (hi / unit).ceil() * unit);
@@ -447,6 +450,10 @@ pub(crate) fn apply(
 		}
 		VernierEdit::NewExperiment => new::new_experiment(root, path)?,
 		VernierEdit::NewRun => columns::new_run(root)?,
+		VernierEdit::Collect(c) => {
+			collect::collect(root, path, ns, &c, angle)?;
+			columns::recalculate(root, angle)?;
+		}
 		VernierEdit::AddColumn { spec, values } => {
 			columns::add_column(root, &spec, &values)?;
 			columns::recalculate(root, angle)?;
@@ -545,7 +552,7 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 }
 
 /// A number of a stored list: `1.`, `0.25`, `−3.5`.
-fn list_number(v: f64) -> String {
+pub(super) fn list_number(v: f64) -> String {
 	let s = nspire_plot::number(v, 13);
 	if s.contains(['.', '\u{F000}']) {
 		s

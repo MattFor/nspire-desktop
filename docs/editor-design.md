@@ -615,7 +615,8 @@ p.156-157]`.
 ### 7.8 Vernier DataQuest: honest scope
 
 **Live data collection needs Vernier sensors** (USB, Lab Cradle, Go Direct over Bluetooth). There is no simulation
-mode and no file import in TI's software `[guide SS p.367-421]`.
+mode and no file import in TI's software `[guide SS p.367-421]`. This app reads the Go! sensors on USB, and simulated
+ones for tests (experimental).
 
 **We build** the offline workspace:
 
@@ -626,8 +627,11 @@ mode and no file import in TI's software `[guide SS p.367-421]`.
 - Analyze: integral, tangent, interpolate, statistics, 11 curve fits, model, draw prediction;
 - strike/restore; Replay; Send To Graphs / Lists & Spreadsheet / Data & Statistics.
 
-**We do not build** live collection, calibration, triggering, Motion Match, photogate or drop counter. A later
-Go Direct driver is possible only if Vernier's protocol documentation and licence allow it (unverified).
+**Live collection** is the crate `nspire-sensor`: Go!Temp, Go!Link and Go!Motion through the kernel's `hidraw` nodes,
+with the protocol Vernier publishes in its GoIO SDK (BSD licence). `usbhid` holds these devices, so `nusb` would have to
+take them away from it. The app opens a node only after sysfs says that it is Vernier's.
+
+**We do not build** calibration, triggering, event modes, photogate, drop counter, the Lab Cradle or Go Direct.
 
 **The `vst` XML is not decoded:** generate samples with the TI oracle (9.3) before building the save path.
 

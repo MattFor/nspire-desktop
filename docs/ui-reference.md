@@ -3210,7 +3210,7 @@ are typed as numbers; the graph to drop them on is not drawn. An image question 
 software and shows its text only. Format text... is grey: TI's saved response holds no formatting. Authoring
 (Teacher Software) is left out.
 
-### 12.26 Vernier DataQuest (recorded data)
+### 12.26 Vernier DataQuest
 
 Observed 2026-12-12 in 6.3.0.119 on Getting Started 5.7 and 5.9; menu read from `phoenix.dll` **[TI]**.
 Stored form: the module comment of `crates/nspire-doc/src/apps/dataquest.rs`.
@@ -3308,9 +3308,25 @@ Pause or Resume, with Stop and Advance One. The settings are the `vst:replay_…
 **Greyed without a sensor [TI].** Start Collection, Keep Current Reading, Extend Collection, Photogate Timing, Drop
 Counting, Triggering ▸ Set Up, Enabled and Disabled, and Calibrate.
 
-**This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. The items
-that TI greys without a sensor stay grey. Events With Entry, Selected Events, Set Up Sensors and Configure Sensor are
-grey too: they only prepare a collection. In a replay by a base column, its values count as seconds; by row numbers,
+**Live collection (experimental).** It is tested with a simulated sensor only, not yet with a real one. On Linux the
+app reads a Go!Temp, a Go!Link with an analog sensor, or a Go!Motion on a USB port of the computer. The sensor shows on
+the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how to give a user access to it.
+
+- Start Collection becomes Stop Collection. The run starts with a reading at 0 and ends after the duration of
+  Collection Setup. Until somebody sets one, the sensor brings its own rate and duration: 0.5 s and 180 s for Go!Temp,
+  0.05 s and 5 s for Go!Motion **[TI]**.
+- With readings in the newest run, `Unsaved Data` asks to Store or Discard them **[TI]**. Discard fills that run again.
+- Keep Current Reading puts one reading in a run of its own. Extend Collection goes on with the newest run for the
+  duration once more; during a collection it adds that time.
+- Set Up Sensors, or a click on a meter, sets the unit, Zero and Reverse of each sensor. Zero is not offered for
+  temperature, pH and concentrations.
+- A reading that was lost is an empty cell. When a sensor is unplugged, the run keeps what was read.
+- Two sensors fill two columns and a graph each. A page that is left ends its collection.
+- The readings are stored as TI stores them: columns `Time` and `Temperature` before `x` and `y`, their lists, the
+  sensor with its calibration, and `meter.temperature`.
+
+**This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. Events With
+Entry, Selected Events, Photogate Timing, Drop Counting, Triggering, Configure Sensor and Calibrate stay grey. In a replay by a base column, its values count as seconds; by row numbers,
 one row comes each second. The playback boxes have no Start button. Zoom In and Zoom Out halve
 and double the ranges exactly, where TI rounds them. Send To gives a sheet the columns of every run, Data & Statistics
 a scatter plot of Graph 1's first trace, and Graphs a scatter plot of each trace of Graph 1. Print puts each view that

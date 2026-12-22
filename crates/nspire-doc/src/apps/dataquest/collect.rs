@@ -1,0 +1,544 @@
+//! A collection: the readings of sensors go into a run, as TI stores them.
+
+use nspire_math::format::AngleMode;
+
+use super::columns::{
+	self, MAX_DATA_ROWS, column_elements, column_mut, column_style, highest, same, show_in_tables, store_meter,
+	stored_cells,
+};
+use super::edit::{apply, child_mut, controller_mut, decimal, edit_run, last_stamp, list_number, object, push};
+use super::edit::{set_text, store_lists};
+use super::{ColumnSpec, DataColumn, Run, VernierEdit, data_world, variable_name, vernier};
+use crate::sym::{VarKind, Variable};
+use crate::xml::{Element, Node, Ns};
+use crate::{Error, invalid};
+
+/// `dataColumnFlags` of the column that a run is recorded over **[TI]**.
+const BASE: &str = "386";
+/// The same of a sensor's column.
+const SENSOR: &str = "1";
+
+/// A sensor and what it gave.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Recorded {
+	/// TI's name of the sensor type: `USB_TMP` is Go!Temp **[TI]**.
+	pub id: String,
+	/// Vernier's number of the sensor type.
+	pub number: u8,
+	/// The name of the sensor.
+	pub sensor: String,
+	/// Its column. A name that a typed column has gets a number.
+	pub spec: ColumnSpec,
+	/// The calibration for degrees Celsius, or the sensor's own unit.
+	pub k: [f64; 3],
+	/// The readings are turned over.
+	pub reversed: bool,
+	/// The lowest and the highest value it usually gives.
+	pub range: (f64, f64),
+	/// One reading for each row; `None` is a lost one.
+	pub values: Vec<Option<f64>>,
+}
+
+/// A collection that starts (no rows yet) or ended.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Collection {
+	/// The run it goes into, by stamp. Without it, or when it is gone, a new run.
+	pub run: Option<u32>,
+	/// The column of the times.
+	pub base: ColumnSpec,
+	/// The time of each row.
+	pub at: Vec<Option<f64>>,
+	/// The sensors.
+	pub sensors: Vec<Recorded>,
+	/// How long the collection takes.
+	pub duration: f64,
+}
+
+/// A column that a collection writes.
+fn is_recorded(c: &DataColumn) -> bool {
+	!c.manual && c.formula.is_none()
+}
+
+/// The names of the columns the collection writes, the base first: the one of an earlier collection, or a free name.
+fn names(run: &Run, c: &Collection) -> Vec<String> {
+	let mut out: Vec<String> = Vec::new();
+	for (i, spec) in std::iter::once(&c.base)
+		.chain(c.sensors.iter().map(|s| &s.spec))
+		.enumerate()
+	{
+		let fits = |name: &String| {
+			let own = |o: &&DataColumn| same(&o.name, name);
+			!out.iter().any(|n| same(n, name))
+				&& run
+					.columns
+					.iter()
+					.find(own)
+					.is_none_or(|o| is_recorded(o) && o.base == (i == 0))
+		};
+		let numbered = (2..).map(|n| format!("{} {n}", spec.name));
+		let free = std::iter::once(spec.name.clone()).chain(numbered).find(fits);
+		out.extend(free);
+	}
+	out
+}
+
+/// Gives every run the columns the collection needs, in front of the typed and the calculated ones.
+fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(), Error> {
+	let mut stamps = last_stamp(root);
+	let mut tracker = highest(root, "trackerId");
+	let mut style = highest(root, "PPType") as i32;
+	let specs = std::iter::once(&c.base).chain(c.sensors.iter().map(|s| &s.spec));
+	let wanted: Vec<(&String, &ColumnSpec)> = names.iter().zip(specs).collect();
+	for run in data_world(root).runs {
+		let Some(id) = run.id else { continue };
+		let next = run.columns.iter().find(|c| !is_recorded(c)).and_then(|c| c.id);
+		let mut added = Vec::new();
+		edit_run(root, id, |set, ns| {
+			for (i, (name, spec)) in wanted.iter().enumerate() {
+				if run.columns.iter().any(|c| same(&c.name, name)) {
+					continue;
+				}
+				stamps += 1;
+				tracker += 1;
+				added.push((next, stamps));
+				let (flags, (colour, marker)) = if i == 0 {
+					(BASE, (1, -1))
+				} else {
+					style += 1;
+					(SENSOR, column_style(style))
+				};
+				let spec = ColumnSpec {
+					name: (*name).clone(),
+					colour,
+					marker,
+					..(*spec).clone()
+				};
+				let new = column_elements(ns, &spec, (stamps, tracker), flags, (false, false), String::new())?;
+				let is_next = |c: &Node| {
+					let c = c.as_element().filter(|c| ns.is(c, "dataColumn"));
+					c.is_some_and(|c| super::stamp(c, ns) == next)
+				};
+				// The name of a column stands before it.
+				let place = next.and_then(|_| set.children.iter().position(is_next));
+				let place = place.and_then(|end| {
+					let head = |c: &Node| c.as_element().is_some_and(|c| ns.is(c, "dataColumnPrettyName"));
+					set.children[..end].iter().rposition(head)
+				});
+				match place {
+					Some(at) => {
+						set.children.splice(at..at, new.map(Node::Element));
+					}
+					None => new.into_iter().for_each(|e| push(set, ns, e)),
+				}
+			}
+			Ok(())
+		})?;
+		show_in_tables(root, &added, 0, 0);
+		store_lists(root, id)?;
+	}
+	Ok(())
+}
+
+/// Lists the sensors in the problem, each with its column, and gives their stamps.
+fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<u32>, Error> {
+	let mut stamps = last_stamp(root);
+	let (controller, ns) = controller_mut(root)?;
+	set_text(controller, &ns, "dataCollection/time", &ids[0].to_string())?;
+	let list = child_mut(controller, &ns, "snsw")?;
+	let old = |e: &Node| {
+		let e = e.as_element();
+		e.is_some_and(|e| ns.is(e, "devc") || ns.is(e, "snsr"))
+	};
+	list.children.retain(|e| !old(e));
+	let mut out = Vec::new();
+	for (s, id) in c.sensors.iter().zip(&ids[1..]) {
+		stamps += 2;
+		out.push(stamps);
+		let fields = vec![
+			("id", s.id.clone()),
+			("dchn", "1".into()),
+			// 11 is a Go!Temp; TI's numbers of the others are not known.
+			("dtyp", "11".into()),
+			("dstm", (stamps - 1).to_string()),
+			("col", id.to_string()),
+			("auto", s.number.to_string()),
+			("savecal", "0".into()),
+			("reversed", u8::from(s.reversed).to_string()),
+			("roc", "1".into()),
+			("unit", unit_code(&s.spec.unit).to_string()),
+			("k0", decimal(s.k[0])),
+			("k1", decimal(s.k[1])),
+			("k2", decimal(s.k[2])),
+			("k3", "0".into()),
+			("sensorname", s.sensor.clone()),
+			("sensorcolnamelng", s.spec.name.clone()),
+			("sensorcolnameshrt", s.spec.short.clone()),
+			("sensordispunit", s.spec.unit.clone()),
+		];
+		for mut e in [
+			object(&ns, "devc", "11", stamps - 1, Vec::new()),
+			object(&ns, "snsr", "8", stamps, fields),
+		] {
+			set_text(&mut e, &ns, "mFlags", "0")?;
+			push(list, &ns, e);
+		}
+	}
+	Ok(out)
+}
+
+/// TI's number of a unit, as far as it is known **[TI]**. 1 is no unit.
+fn unit_code(unit: &str) -> u8 {
+	match unit {
+		"V" => 2,
+		"°C" => 3,
+		"°F" => 4,
+		"m" => 6,
+		"kPa" => 16,
+		_ => 1,
+	}
+}
+
+/// Starts or ends a collection: the runs get its columns, the run its readings, the problem its sensors, and the page
+/// shows them.
+pub(super) fn collect(
+	root: &mut Element,
+	path: &[usize],
+	ns: &Ns,
+	c: &Collection,
+	angle: AngleMode,
+) -> Result<(), Error> {
+	let rows = c.at.len();
+	if c.sensors.is_empty() || rows > MAX_DATA_ROWS || c.sensors.iter().any(|s| s.values.len() > rows) {
+		return Err(invalid(format!("no collection of {rows} rows")));
+	}
+	let world = data_world(root);
+	let Some(newest) = world.runs.last() else {
+		return Err(invalid("no data set to collect into"));
+	};
+	let names = names(newest, c);
+	add_columns(root, c, &names)?;
+	if !world.runs.iter().any(|r| r.id.is_some() && r.id == c.run) {
+		columns::new_run(root)?;
+	}
+	let world = data_world(root);
+	let run = world.runs.iter().find(|r| r.id.is_some() && r.id == c.run);
+	let Some((run, stamp)) = run.or(world.runs.last()).and_then(|r| Some((r, r.id?))) else {
+		return Err(invalid("a data set without a number"));
+	};
+	let find = |n: &String| run.columns.iter().find(|c| same(&c.name, n)).and_then(|c| c.id);
+	let ids: Vec<u32> = names.iter().filter_map(find).collect();
+	if ids.len() != names.len() {
+		return Err(invalid("a collection without its columns"));
+	}
+	let sensors = store_sensors(root, c, &ids)?;
+	edit_run(root, stamp, |set, ns| {
+		for old in run.columns.iter().filter(|c| is_recorded(c)) {
+			if let Some(id) = old.id {
+				set_text(column_mut(set, ns, id)?, ns, "cels", "")?;
+			}
+		}
+		let base = (&c.base, &c.at, (0.0, c.duration), 0);
+		let others = c.sensors.iter().zip(&sensors);
+		let others = others.map(|(s, stamp)| (&s.spec, &s.values, s.range, *stamp));
+		for (id, (spec, values, range, sensor)) in ids.iter().zip(std::iter::once(base).chain(others)) {
+			let mut cells = values.clone();
+			// Every column of a run has all its rows.
+			cells.resize(rows, None);
+			// A run that goes on keeps its struck readings.
+			let old = run.columns.iter().find(|c| c.id == Some(*id));
+			let struck = |i: usize| old.is_some_and(|c| c.is_struck(i) && c.values.get(i) == cells.get(i));
+			let column = column_mut(set, ns, *id)?;
+			for (name, text) in [
+				("snst", sensor.to_string()),
+				("prec", spec.precision.to_string()),
+				("rmin", decimal(range.0)),
+				("rmax", decimal(range.1)),
+				("unit", spec.unit.clone()),
+				("shnm", spec.short.clone()),
+				("cels", stored_cells(&cells, struck)),
+			] {
+				set_text(column, ns, name, &text)?;
+			}
+		}
+		Ok(())
+	})?;
+	store_lists(root, stamp)?;
+	let last = |values: &[Option<f64>]| values.iter().rev().flatten().next().copied();
+	let lasts = std::iter::once(last(&c.at)).chain(c.sensors.iter().map(|s| last(&s.values)));
+	for (name, value) in names.iter().zip(lasts) {
+		store_meter(root, None, name)?;
+		if let Some((name, v)) = variable_name("meter", name).zip(value) {
+			crate::sym::set(root, &Variable::new(&name, VarKind::Number, &list_number(v)))?;
+		}
+	}
+	show(root, path, ns, c, (&names, &ids), angle)
+}
+
+/// Puts the collection on the page: a meter for each sensor, a graph for the first two, and axes that fit.
+fn show(
+	root: &mut Element,
+	path: &[usize],
+	ns: &Ns,
+	c: &Collection,
+	(names, ids): (&[String], &[u32]),
+	angle: AngleMode,
+) -> Result<(), Error> {
+	let page = vernier(root.element(path).ok_or_else(|| invalid("no page"))?, ns);
+	let heading = |i: usize, spec: &ColumnSpec| {
+		let column = DataColumn {
+			name: names[i].clone(),
+			unit: spec.unit.clone(),
+			..DataColumn::default()
+		};
+		column.heading()
+	};
+	let mut edits = Vec::new();
+	if page.base != Some(ids[0]) {
+		edits.push(VernierEdit::Page(vec![
+			("graphView/baseId".into(), ids[0].to_string()),
+			("graphView/axis/label".into(), heading(0, &c.base)),
+		]));
+	}
+	let traced = |g: usize| page.graphs.get(g).is_some_and(|p| p.traces.contains(&ids[g + 1]));
+	let shown = c.sensors.len().min(page.graphs.len()).min(2);
+	if !(0..shown).all(traced) {
+		edits.push(VernierEdit::ShowGraphs([true, shown > 1]));
+	}
+	let started = c.at.is_empty();
+	let ends = |values: &[Option<f64>]| {
+		let v = values.iter().flatten();
+		let ends = v.fold(None, |r: Option<(f64, f64)>, v| {
+			Some(r.map_or((*v, *v), |(a, b)| (a.min(*v), b.max(*v))))
+		});
+		ends.map(|(a, b)| if a < b { (a, b) } else { (a - 1.0, b + 1.0) })
+	};
+	let fitted = |data: Option<(f64, f64)>| match page.autoscale_after {
+		_ if started => None,
+		0 => data,
+		1 => data.map(|(a, b)| (a.min(0.0), b.max(0.0))),
+		_ => None,
+	};
+	let span = if started {
+		Some((0.0, c.duration))
+	} else {
+		fitted(ends(&c.at))
+	};
+	edits.extend(
+		span.filter(|(a, b)| a < b)
+			.map(|data| VernierEdit::Autoscale { graph: None, data }),
+	);
+	for (g, s) in c.sensors.iter().enumerate().take(shown) {
+		if !traced(g) {
+			edits.push(VernierEdit::Traces {
+				graph: g,
+				columns: vec![ids[g + 1]],
+				label: heading(g + 1, &s.spec),
+			});
+		} else if page.graphs[g].traces.len() == 1 {
+			// The unit may be another one now.
+			let label = heading(g + 1, &s.spec);
+			edits.push(VernierEdit::Page(vec![(
+				format!("graphView/graph.{g}/axis/label"),
+				label,
+			)]));
+		}
+		let data = if started {
+			Some(s.range)
+		} else {
+			fitted(ends(&s.values))
+		};
+		edits.extend(
+			data.filter(|(a, b)| a < b)
+				.map(|data| VernierEdit::Autoscale { graph: Some(g), data }),
+		);
+	}
+	for e in edits {
+		apply(root, path, ns, e, angle)?;
+	}
+	let mut stamps = last_stamp(root);
+	let app = child_mut(root.element_mut(path).ok_or_else(|| invalid("no page"))?, ns, "app")?;
+	let meters = child_mut(app, ns, "mtrv")?;
+	for id in &ids[1..] {
+		let id = id.to_string();
+		if !ns
+			.children(meters, "mtr")
+			.any(|m| m.attr("cstm").as_deref() == Some(&id))
+		{
+			stamps += 1;
+			let meter = object(ns, "mtr", "38", stamps, Vec::new()).attr_with("cstm", &id);
+			push(meters, ns, meter);
+		}
+	}
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::super::new::new_page;
+	use super::super::{DataWorld, Vernier};
+	use super::*;
+	use crate::xml;
+
+	const PATH: [usize; 2] = [2, 0];
+
+	fn page_ns() -> Ns {
+		Ns::fixed("vst", "urn:TI.vstAppC1W")
+	}
+
+	fn experiment() -> Element {
+		let mut root = xml::parse("<prob xmlns=\"urn:TI.Problem\"><sym></sym><card></card></prob>")
+			.unwrap()
+			.root;
+		let page = new_page(&mut root).unwrap();
+		root.element_mut(&[2]).unwrap().children.push(Node::Element(page));
+		root
+	}
+
+	fn edit(root: &mut Element, e: VernierEdit) -> Result<(DataWorld, Vernier), Error> {
+		apply(root, &PATH, &page_ns(), e, AngleMode::Radian)?;
+		Ok((data_world(root), vernier(root.element(&PATH).unwrap(), &page_ns())))
+	}
+
+	fn spec(name: &str, short: &str, unit: &str, precision: usize) -> ColumnSpec {
+		ColumnSpec {
+			name: name.into(),
+			short: short.into(),
+			unit: unit.into(),
+			precision,
+			..ColumnSpec::default()
+		}
+	}
+
+	fn sensor(id: &str, spec: ColumnSpec, values: &[Option<f64>]) -> Recorded {
+		Recorded {
+			id: id.into(),
+			number: 60,
+			sensor: "Go!Temp".into(),
+			spec,
+			k: [-256.0, 102.4, 0.0],
+			range: (0.0, 50.0),
+			values: values.to_vec(),
+			..Recorded::default()
+		}
+	}
+
+	fn collection(run: Option<u32>, rows: usize, sensors: Vec<Recorded>) -> VernierEdit {
+		VernierEdit::Collect(Collection {
+			run,
+			base: spec("Time", "Time", "s", 1),
+			at: (0..rows).map(|i| Some(i as f64 / 2.0)).collect(),
+			sensors,
+			duration: 10.0,
+		})
+	}
+
+	fn names(run: &Run) -> Vec<&str> {
+		run.columns.iter().map(|c| c.name.as_str()).collect()
+	}
+
+	fn value(root: &Element, name: &str) -> Option<String> {
+		let all = crate::sym::read(root).into_iter();
+		all.filter(|v| v.name == name).map(|v| v.value).next()
+	}
+
+	/// The start makes the columns, the graph and the meter; the end fills the same run and no other.
+	#[test]
+	fn a_collection_starts_and_ends_in_one_run() {
+		let mut root = experiment();
+		let temperature = || spec("Temperature", "Temp", "°C", 1);
+		let start = collection(None, 0, vec![sensor("USB_TMP", temperature(), &[])]);
+		let first = data_world(&root).runs[0].id;
+		let (world, page) = edit(&mut root, start).unwrap();
+		// A new run, because none was named.
+		assert_eq!(world.runs.len(), 2);
+		assert_eq!(world.runs[0].id, first);
+		for r in &world.runs {
+			assert_eq!(names(r), ["Time", "Temperature", "x", "y"]);
+		}
+		let run = &world.runs[1];
+		assert!(run.columns[0].base && !run.columns[1].base && !run.columns[1].manual);
+		assert_eq!(
+			(page.base, page.graphs[0].traces.clone()),
+			(run.columns[0].id, vec![run.columns[1].id.unwrap()])
+		);
+		assert_eq!((world.sensors.len(), world.sensors[0].column), (1, run.columns[1].id));
+
+		let values = [Some(21.5), None, Some(23.25)];
+		let end = collection(run.id, 4, vec![sensor("USB_TMP", temperature(), &values)]);
+		let (world, _) = edit(&mut root, end).unwrap();
+		let run = &world.runs[1];
+		assert_eq!(world.runs.len(), 2);
+		assert_eq!(run.columns[0].values, [Some(0.0), Some(0.5), Some(1.0), Some(1.5)]);
+		// A lost reading and a missing last one are empty cells.
+		assert_eq!(run.columns[1].values, [Some(21.5), None, Some(23.25), None]);
+		assert!(world.runs[0].columns.iter().all(|c| c.values.is_empty()));
+		assert_eq!(value(&root, "meter.temperature").as_deref(), Some("23.25"));
+		let list = value(&root, "run2.temperature").unwrap();
+		assert!(list.contains("21.5") && list.contains("23.25"), "{list}");
+
+		// The run goes on: its struck reading stays struck. Other readings in its place are not.
+		let (id, rows) = (run.id, vec![0]);
+		let strike = VernierEdit::Strike {
+			run: id.unwrap(),
+			rows,
+			struck: true,
+		};
+		edit(&mut root, strike).unwrap();
+		for (first, struck) in [(21.5, true), (9.0, false)] {
+			let values = [Some(first), None, Some(23.25), Some(24.0), Some(25.0)];
+			let more = collection(id, 5, vec![sensor("USB_TMP", temperature(), &values)]);
+			let (world, _) = edit(&mut root, more).unwrap();
+			let c = &world.runs[1].columns[1];
+			assert_eq!((c.values.as_slice(), c.is_struck(0)), (values.as_slice(), struck));
+			assert!((1..5).all(|i| !c.is_struck(i)));
+		}
+	}
+
+	/// A typed column keeps its name and its cells; a second sensor of the same sort gets a number and a graph.
+	#[test]
+	fn names_in_use_get_a_number() {
+		let mut root = experiment();
+		let typed = VernierEdit::AddColumn {
+			spec: spec("Temperature", "T", "", 2),
+			values: vec![Some(7.0)],
+		};
+		let run = edit(&mut root, typed).unwrap().0.runs[0].id;
+		let temperature = |v: f64| sensor("USB_TMP", spec("Temperature", "Temp", "°C", 1), &[Some(v)]);
+		let both = || vec![temperature(20.0), temperature(30.0)];
+		for _ in 0..2 {
+			let (world, page) = edit(&mut root, collection(run, 1, both())).unwrap();
+			let r = &world.runs[0];
+			assert_eq!(world.runs.len(), 1);
+			assert_eq!(
+				names(r),
+				["Time", "Temperature 2", "Temperature 3", "x", "y", "Temperature"]
+			);
+			let cell = |i: usize| r.columns[i].values.first().copied().flatten();
+			assert_eq!((cell(1), cell(2), cell(5)), (Some(20.0), Some(30.0), Some(7.0)));
+			assert_eq!(world.sensors.len(), 2);
+			let traces: Vec<_> = page.graphs.iter().map(|g| g.traces.clone()).collect();
+			assert_eq!(traces, [vec![r.columns[1].id.unwrap()], vec![r.columns[2].id.unwrap()]]);
+		}
+	}
+
+	#[test]
+	fn a_collection_needs_a_sensor_and_room() {
+		let mut root = experiment();
+		let before = root.clone();
+		let one = || {
+			vec![sensor(
+				"USB_TMP",
+				spec("Temperature", "Temp", "°C", 1),
+				&[Some(1.0), Some(2.0)],
+			)]
+		};
+		for bad in [
+			collection(None, 1, Vec::new()),
+			collection(None, 1, one()),
+			collection(None, MAX_DATA_ROWS + 1, one()),
+		] {
+			assert!(edit(&mut root, bad).is_err());
+			assert_eq!(root, before);
+		}
+	}
+}

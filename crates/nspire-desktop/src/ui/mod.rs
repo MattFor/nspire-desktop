@@ -350,6 +350,12 @@ pub fn run() -> glib::ExitCode {
 		setup_display();
 		set_accels(app);
 		dragout::prune(&dragout::base(), dragout::KEEP);
+		if let Ok(list) = std::env::var("NSPIRE_SIM_SENSOR") {
+			match dataquest::simulate_sensors(&list) {
+				Ok(()) => eprintln!("NSPIRE_SIM_SENSOR is set: DataQuest pages show simulated sensors"),
+				Err(e) => eprintln!("NSPIRE_SIM_SENSOR: {e}"),
+			}
+		}
 	});
 	let main: Rc<RefCell<Option<Window>>> = Rc::default();
 	let new = |app: &gtk::Application| {

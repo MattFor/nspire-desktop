@@ -921,6 +921,7 @@ dependencies = [
  "nspire-math",
  "nspire-plot",
  "nspire-python",
+ "nspire-sensor",
  "nspire-sim",
  "nspire-test",
  "nspire-tns",
