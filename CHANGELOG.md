@@ -22,8 +22,8 @@
 - Geometry: type the coordinates of a point, use the side of a shape as a segment, and see the name of the object under
   the pointer. A right click on an object opens its menu.
 - Geometry: Show Analytic Window graphs functions in the window and has the Graphs page's own tools.
-- Geometry: Actions ▸ Redefine moves a point onto another object, and Set Conditions shows or colours objects by a
-  condition.
+- Geometry: Actions ▸ Redefine moves a point onto another object.
+- Graphs and Geometry: Set Conditions shows or colours graphs and objects by a condition.
 - Data & Statistics: Window/Zoom has Window Settings, Zoom - Data, Zoom - In and Zoom - Out, and Analyze ▸ Residuals has
   Show Residual Plot.
 - Data & Statistics: histogram scales, bins of variable width, Show Normal PDF, Extend Box Plot Whiskers, Sort, Split
