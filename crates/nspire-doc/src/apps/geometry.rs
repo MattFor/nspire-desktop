@@ -185,6 +185,8 @@ pub struct FigObject {
 	pub value: Option<f64>,
 	/// A number's digits (`apre`, 0 to 12), significant ones or decimals as [`Geometry::digits`] is.
 	pub precision: Option<u8>,
+	/// A number's digits are its own (`cpr`): the settings leave them.
+	pub own_digits: bool,
 	/// Pinned (`pin`): a drag does not move it.
 	pub pinned: bool,
 }
@@ -366,6 +368,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 		precision: text("apre")
 			.and_then(|t| t.trim().parse().ok())
 			.filter(|d| (0..=12).contains(d)),
+		own_digits: num("cpr") == Some(1.0),
 		pinned: num("pin").is_some_and(|p| p != 0.0),
 	}
 }
@@ -396,6 +399,16 @@ impl Geometry {
 			.find(|o| o.id == id && analytic::is_free_text(o))?
 			.text
 			.as_deref()
+	}
+
+	/// Whether Attributes gives number `id` digits of its own: a measurement or a result, unless Fix n rules them all.
+	pub fn takes_digits(&self, id: u32) -> bool {
+		!matches!(self.digits, DisplayDigits::Fix(_))
+			&& self.objects.iter().any(|o| {
+				o.id == id
+					&& o.class == "number"
+					&& (o.constructor == "calc" || Measurement::of_ctor(&o.constructor).is_some())
+			})
 	}
 
 	/// Actions ▸ Calculate: the variables of free text `id` read as an expression, in the order Calculate asks for
@@ -2148,6 +2161,78 @@ pub(crate) fn follow_graphs(root: &mut Element, path: [usize; 2], ns: &Ns, setti
 	Ok(())
 }
 
+/// Settings: the measurements of `page` and its Calculate results get `digits` and `angle`; with `only` that number
+/// alone, the page's own digits staying.
+fn set_digits(
+	w: &mut Element,
+	ns: &Ns,
+	page: &Geometry,
+	(fig, ti): (&Figure, &[u32]),
+	(digits, angle): (DisplayDigits, u8),
+	only: Option<u32>,
+) -> Result<(), Error> {
+	// What follows the settings now; the rest keeps its digits.
+	let mut live = page.measured(&fig.shapes(), ti);
+	if let Some(id) = only {
+		live.retain(|&n, _| n == id);
+		if live.is_empty() {
+			return Err(invalid(format!("object {id} is no measurement")));
+		}
+	}
+	let mut after = page.clone();
+	after.angle = angle;
+	if only.is_none() {
+		after.digits = digits;
+	}
+	let texts: HashMap<u32, u32> = page
+		.objects
+		.iter()
+		.filter(|o| is_text(&o.constructor))
+		.filter_map(|o| Some((*o.parents.first()?, o.id)))
+		.collect();
+	let mut new_texts = HashMap::new();
+	// Run 8: a change of Display Digits gives every number the new digits; another change keeps each its own.
+	let new_digits = only.is_some() || digits != page.digits;
+	// Digits that Attributes gave a number stay, but under Fix n all have n.
+	let fix = matches!(digits, DisplayDigits::Fix(_));
+	let changes = |o: &FigObject| new_digits && (only.is_some() || fix || !o.own_digits);
+	let changed: Vec<u32> = (page.objects.iter())
+		.filter(|o| live.contains_key(&o.id) && changes(o))
+		.map(|o| o.id)
+		.collect();
+	for o in after.objects.iter_mut().filter(|o| live.contains_key(&o.id)) {
+		let kind = live[&o.id].kind;
+		let v = o.value.unwrap_or_default();
+		// Back to degrees, then into the new unit.
+		let v = kind.map_or(v, |k| k.in_unit(v / k.in_unit(1.0, page.angle), angle));
+		o.value = Some(v);
+		if changes(o) {
+			o.precision = Some(stored_digits(digits));
+		}
+		let d = match digits {
+			DisplayDigits::Fix(_) => digits,
+			_ => DisplayDigits::FloatN(o.precision.unwrap_or(4)),
+		};
+		let text = kind.map_or_else(|| float(v, d), |k| k.text(v, &page.unit, d, angle));
+		if let Some(&t) = texts.get(&o.id) {
+			new_texts.insert(t, text);
+		}
+	}
+	for o in after.objects.iter_mut() {
+		if let Some(t) = new_texts.remove(&o.id) {
+			o.text = Some(t);
+		}
+	}
+	let objs = objs_mut(w, ns)?;
+	for id in changed {
+		if let Some(e) = object_mut(objs, ns, id) {
+			set_text(e, ns, "apre", &stored_digits(digits).to_string());
+		}
+	}
+	write_positions(objs, ns, &after, fig, ti);
+	Ok(())
+}
+
 /// [`apply`] without what the settings add of themselves.
 fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, settings: Settings) -> Result<(), Error> {
 	let vars = sym::read(root);
@@ -3228,51 +3313,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			}
 			// Angles on a Graphs page do not follow Geometry Angle.
 			let angle = if page.graphing { page.angle } else { angle };
-			// What follows the settings now; the rest keeps its digits.
-			let live = page.measured(&shapes, &ti);
-			let mut after = page.clone();
-			after.angle = angle;
-			after.digits = digits;
-			let texts: HashMap<u32, u32> = page
-				.objects
-				.iter()
-				.filter(|o| is_text(&o.constructor))
-				.filter_map(|o| Some((*o.parents.first()?, o.id)))
-				.collect();
-			let mut new_texts = HashMap::new();
-			// Run 8: a change of Display Digits gives every number the new digits; another change keeps each its own.
-			let new_digits = digits != page.digits;
-			for o in after.objects.iter_mut().filter(|o| live.contains_key(&o.id)) {
-				let kind = live[&o.id].kind;
-				let v = o.value.unwrap_or_default();
-				// Back to degrees, then into the new unit.
-				let v = kind.map_or(v, |k| k.in_unit(v / k.in_unit(1.0, page.angle), angle));
-				o.value = Some(v);
-				if new_digits {
-					o.precision = Some(stored_digits(digits));
-				}
-				let d = match digits {
-					DisplayDigits::Fix(_) => digits,
-					_ => DisplayDigits::FloatN(o.precision.unwrap_or(4)),
-				};
-				let text = kind.map_or_else(|| float(v, d), |k| k.text(v, &page.unit, d, angle));
-				if let Some(&t) = texts.get(&o.id) {
-					new_texts.insert(t, text);
-				}
-			}
-			for o in after.objects.iter_mut() {
-				if let Some(t) = new_texts.remove(&o.id) {
-					o.text = Some(t);
-				}
-			}
-			let objs = objs_mut(w, ns)?;
-			for id in live.keys().filter(|_| new_digits) {
-				if let Some(e) = object_mut(objs, ns, *id) {
-					set_text(e, ns, "apre", &stored_digits(digits).to_string());
-				}
-			}
-			write_positions(objs, ns, &after, &fig, &ti);
-			Ok(())
+			set_digits(w, ns, &page, (&fig, &ti), (digits, angle), None)
 		}
 		GeometryEdit::Pin { id: Some(id), on } => pin::pin_object(w, ns, id, on),
 		GeometryEdit::Pin { id: None, on } => pin::pin_page(w, ns, pin::PLANE, on),
@@ -3297,6 +3338,20 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			if !coloured {
 				return Err(invalid("these objects have no such colour"));
 			}
+			Ok(())
+		}
+		GeometryEdit::Attributes { id, values } if page.takes_digits(id) => {
+			let &[("apre", own)] = values.as_slice() else {
+				return Err(invalid("a measurement has its digits only"));
+			};
+			let digits = match own {
+				0 => page.digits,
+				1..=12 => DisplayDigits::FloatN(own as u8),
+				_ => return Err(invalid("Display Digits is Float 1 to 12")),
+			};
+			set_digits(w, ns, &page, (&fig, &ti), (digits, page.angle), Some(id))?;
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			set_text(e, ns, "cpr", if own == 0 { "0" } else { "1" });
 			Ok(())
 		}
 		GeometryEdit::Attributes { id, values } => {

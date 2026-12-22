@@ -63,6 +63,27 @@ const DOT: Row = (
 	],
 );
 
+/// Digits of its own for a measurement: 0 for those of the settings, else Float n.
+const DIGITS: Row = (
+	"apre",
+	"Display digits",
+	&[
+		"As in the settings",
+		"Float 1",
+		"Float 2",
+		"Float 3",
+		"Float 4",
+		"Float 5",
+		"Float 6",
+		"Float 7",
+		"Float 8",
+		"Float 9",
+		"Float 10",
+		"Float 11",
+		"Float 12",
+	],
+);
+
 /// The rows of an object of the kind `class`, in TI's order.
 fn rows(class: &str) -> &'static [Row] {
 	match class {
@@ -71,12 +92,17 @@ fn rows(class: &str) -> &'static [Row] {
 		"graphseq" => &[DOT, PARAMETERS, CONNECTED_TERMS, WEIGHT, STYLE],
 		"scatter_plot" | "graphphs" => &[DOT, CONNECTED],
 		"point" => &[DOT],
+		"number" => &[DIGITS],
 		_ => &[WEIGHT, STYLE],
 	}
 }
 
 /// The field of `g` as a choice: a number TI does not have is the first one.
 fn choice(g: &Element, ns: &Ns, field: &str, count: usize) -> Option<usize> {
+	// Without `cpr` a number has the digits of the settings.
+	if field == "apre" && ns.text(g, "cpr").is_none_or(|c| c.trim() != "1") {
+		return Some(0);
+	}
 	let v: usize = ns.text(g, field)?.trim().parse().unwrap_or(0);
 	Some(if v < count { v } else { 0 })
 }

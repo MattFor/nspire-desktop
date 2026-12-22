@@ -1471,9 +1471,11 @@ impl GeometryView {
 		self.turned(&self.hits_fitting(x, y, want))
 	}
 
-	/// The point, or else the line or shape, whose Attributes a click at `(x, y)` asks for.
+	/// The point, measurement, or else the line or shape, whose Attributes a click at `(x, y)` asks for.
 	fn hit_attributes(&self, x: f64, y: f64) -> Option<u32> {
+		let digits = |id: &u32| self.page.borrow().as_ref().is_some_and(|p| p.takes_digits(*id));
 		self.hit_fitting(x, y, Takes::Point)
+			.or_else(|| self.hit_number(x, y).filter(digits))
 			.or_else(|| self.hit_fitting(x, y, Takes::Lined))
 	}
 
@@ -2029,6 +2031,12 @@ impl GeometryView {
 	/// Actions ▸ Attributes of object `id`.
 	fn ask_attributes(&self, id: u32) {
 		let Some(tab) = self.tab.upgrade() else { return };
+		// A measurement's text stands for its number.
+		let number = self.page.borrow().as_ref().and_then(|p| {
+			let n = *self.object(p, id)?.parents.first()?;
+			p.takes_digits(n).then_some(n)
+		});
+		let id = number.unwrap_or(id);
 		let name = self
 			.page
 			.borrow()
@@ -2037,7 +2045,10 @@ impl GeometryView {
 			.and_then(|o| {
 				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
 				// TI names a conic without its class's `geo` (`ellipse`, [str: phoenix/geog] 305).
-				(!mark).then(|| o.class.trim_start_matches("geo").to_string())
+				(!mark).then(|| match o.class.as_str() {
+					"number" => "measurement".to_owned(),
+					class => class.trim_start_matches("geo").to_owned(),
+				})
 			});
 		let now = tab
 			.doc

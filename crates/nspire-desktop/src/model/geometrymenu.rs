@@ -270,7 +270,7 @@ pub const TEXT_CONTEXT: &[Item] = &[
 
 /// The menu of the text of a number, below Recent.
 pub const NUMBER_CONTEXT: &[Item] = &[
-	Off("Attributes"),
+	Insert("Attributes", "picked-attributes"),
 	Insert("Hide", "picked-hide"),
 	Insert("Delete", "picked-delete"),
 	Off("Store"),

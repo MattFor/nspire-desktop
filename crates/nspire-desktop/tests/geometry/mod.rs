@@ -977,6 +977,42 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 		})
 	};
 	c.wait("thick and dotted", || pen() == Some((2, 1)))?;
+	// A measurement has digits of its own.
+	let length = || {
+		figure(&t.doc.borrow())
+			.ok()
+			.and_then(|g| {
+				let n = g
+					.objects
+					.iter()
+					.find(|o| o.class == "number" && o.constructor.starts_with("length"))?
+					.id;
+				g.objects
+					.iter()
+					.find(|o| o.parents.first() == Some(&n) && o.class == "text")?
+					.text
+					.clone()
+			})
+			.unwrap_or_default()
+	};
+	let (lx, ly) = v.mark_place(&length()).ok_or("the length has no place")?;
+	click_px(c, &v, lx + 6.0, ly + 6.0)?;
+	let (dlg, _) = c.h.dialog("Attributes", 10)?;
+	crate::find_named(dlg.upcast_ref(), "display-digits")
+		.and_then(|w| w.downcast::<gtk::DropDown>().ok())
+		.ok_or("no display-digits")?
+		.set_selected(2);
+	crate::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.wait("the length with 2 digits", || {
+		length() == "7 cm" || length() == "7.0 cm"
+	})
+	.map_err(|e| format!("{e}: {}", length()))?;
+	w.activate("undo");
+	c.wait("its digits back", || length().len() > 6)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	w.activate_with("geometry-menu", "attributes");
 	// A point has a style in place of a line.
 	click(c, &v, 40.0, 46.0)?;
 	let (dlg, body) = c.h.dialog("Attributes", 10)?;

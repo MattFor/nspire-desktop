@@ -3226,6 +3226,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 - Actions ▸ Attributes takes a point, line, segment, ray, vector, circle, arc, triangle or polygon. A line has weight
   (`apth` 0 to 2: 1, 3 and 5 pixels) and style (`apst` 0 to 2: continuous, dotted, dashed). A point has one of 13 styles
   (`adst` 0 to 12). TI steps through the rows with the arrow keys; this app shows them in a dialog, as on a Graphs page.
+- Attributes of a measurement or a Calculate result: here the digits, those of the settings or Float 1 to 12 of its own.
+  The number then has `cpr` 1 and its digits in `apre`. TI's row was not seen; its texts name it `Custom Precision`.
 - Attributes on a Graphs page **[TI]**: a function has weight, style, label style (`alas`: `f1`, `f1(x)`, `f1(x)=…`,
   `y=f1(x)`, `y=…`), names or values in the label (`alps`), and continuous or discrete (`adsc`) with step size and number
   of points. A parametric or polar graph can also be discrete with its points connected (`adsp`). A sequence and a
@@ -3372,7 +3374,7 @@ This app differs:
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
   and not in TI: Label of anything but a point, a circle's equation, `Convert to geometric`, `Attach`,
-  `Variables`, a measurement's `Attributes`, and `Window / Zoom` on a page without graphs, where it has nothing to show.
+  `Variables`, and `Window / Zoom` on a page without graphs, where it has nothing to show.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
   the pointer rests on it.
 - Path Plot steps every 0.1 s; TI's pace was not measured.

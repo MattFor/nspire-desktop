@@ -2390,6 +2390,28 @@ fn measurements_follow_display_digits_and_geometry_angle() {
 		shown(&doc),
 		[("7.2111 cm".to_owned(), 6), ("62.5666 grad".to_owned(), 6)]
 	);
+	// Attributes gives the length digits of its own: the settings leave them, until it follows the settings again.
+	{
+		let mut doc = Document::open(&doc.save().expect("saves")).expect("opens");
+		let id = |doc: &Document, ctor: &str| {
+			let g = page(doc);
+			g.objects.iter().find(|o| o.constructor == ctor).expect("a number").id
+		};
+		let length = id(&doc, "length_pp");
+		let own = |doc: &mut Document, digits| {
+			let values = vec![("apre", digits)];
+			edit(doc, GeometryEdit::Attributes { id: length, values });
+		};
+		own(&mut doc, 2);
+		assert_eq!(shown(&doc)[0], ("7.2 cm".to_owned(), 2));
+		doc.apply(settings(float(5), 3)).expect("applies");
+		assert_eq!(shown(&doc), [("7.2 cm".to_owned(), 2), ("62.567 grad".to_owned(), 5)]);
+		own(&mut doc, 0);
+		assert_eq!(shown(&doc)[0], ("7.2111 cm".to_owned(), 6));
+		let values = vec![("apth", 1)];
+		let edit = GeometryEdit::Attributes { id: length, values };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+	}
 	let angle = page(&doc)
 		.objects
 		.iter()
