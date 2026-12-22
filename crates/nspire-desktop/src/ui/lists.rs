@@ -2138,10 +2138,13 @@ pub fn enabled(view: Option<ListsView>) -> impl Iterator<Item = (&'static str, b
 		.into_iter()
 }
 
-/// Ctrl+. (TI's Data Capture key): each Manual capture column of the active problem records its variable's value into
-/// its next row, from any page of the problem (TI run 6).
-pub fn capture_now(tab: &DocTab) {
-	let problem = tab.active_pane().problem;
+/// Data Capture on every page of `problem`: with `None` (Ctrl+., TI's key) each Manual column records its variable's
+/// value into its next row; else each Automatic column of a variable in `names`, which moves in the engine and is not
+/// in the document yet (TI runs 6 and 12).
+pub fn capture(tab: &DocTab, problem: usize, names: Option<&[String]>) {
+	if tab.is_read_only() {
+		return;
+	}
 	let mut runs = Vec::new();
 	if let Ok(p) = tab.doc.borrow().problem(problem) {
 		for pane in p.pages().flat_map(|page| page.panes().collect::<Vec<_>>()) {
@@ -2151,9 +2154,11 @@ pub fn capture_now(tab: &DocTab) {
 		}
 	}
 	for (pane, sheet) in runs {
-		let jobs = model::captures(&sheet, None);
+		let jobs = model::captures(&sheet, names);
 		if !jobs.is_empty() {
-			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+			let mut run = model::Run::new(&sheet, jobs, Vec::new());
+			run.live = names.is_some();
+			spawn(tab, pane, Weak::new(), run);
 		}
 	}
 }

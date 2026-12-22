@@ -187,11 +187,13 @@ async fn drive(tab: &DocTab, problem: usize, name: String, text: &str) {
 	let settings = tab.doc.borrow().display_settings();
 	let cas = tab.cas(problem);
 	let engine = cas.clone();
+	let names = [name.clone()];
 	cas.call(move |c| {
 		let _ = c.define(&name, Definition::Value(node), &settings);
 	})
 	.await;
 	tab.follow_engine();
+	super::lists::capture(tab, problem, Some(&names));
 	// A task of its own: it runs after the ones the views just started, and the engine answers in order.
 	let _ = glib::spawn_future_local(async move { engine.call(|_| ()).await }).await;
 }

@@ -3,6 +3,7 @@
 mod clip;
 mod context;
 mod full_page;
+mod live;
 mod open_cell;
 mod pvalue;
 mod rows;
@@ -26,6 +27,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_context_menu", context::editor_lists_context_menu),
 	("editor_lists_full_page", full_page::editor_lists_full_page),
 	("editor_lists_undo", undo::editor_lists_undo),
+	("editor_lists_live_capture", live::editor_lists_live_capture),
 	("editor_lists_summary_plot", summary::editor_lists_summary_plot),
 ];
 

@@ -19,6 +19,9 @@ use crate::model::lists::{self as model, DrawnTest};
 /// How long Save, Close and Undo wait for the values of what was just typed.
 const WAIT: Duration = Duration::from_secs(5);
 
+/// The undo step of the values a moving slider records.
+const LIVE: &str = "Data Capture";
+
 /// What the engine answers: the edits, the statistics variables before and after, and a drawn test's values.
 struct Answer {
 	result: Result<Vec<ListsEdit>, String>,
@@ -36,6 +39,8 @@ struct Waiting {
 	cells: Vec<(usize, Cell)>,
 	/// The run records values of Data Capture columns.
 	captures: bool,
+	/// See [`model::Run::live`].
+	live: bool,
 	/// The edits went into the document without the values.
 	stored: Option<Vec<ListsEdit>>,
 }
@@ -60,6 +65,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		after,
 		show,
 		test,
+		live,
 	} = run;
 	let cells = jobs.iter().filter_map(|j| match j {
 		model::Job::Cell(column, row, formula) => Some((
@@ -75,6 +81,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	let waiting = Waiting {
 		cells: cells.collect(),
 		captures: jobs.iter().any(|j| matches!(j, model::Job::Capture(..))),
+		live,
 		edits,
 		after,
 		show,
@@ -207,14 +214,21 @@ impl Pending {
 				{
 					v.reload(tab);
 				}
-				if commit(tab, pane, view.as_ref(), "Edit Spreadsheet", edits, variables, later)
-					&& let Some(page) = show
-				{
-					tab.go_to(page);
+				let label = if w.live { LIVE } else { "Edit Spreadsheet" };
+				// One undo takes a run of recorded values back.
+				let run = w.live && tab.doc.borrow().undo_label() == Some(LIVE);
+				let before = tab.newest_step().filter(|_| run);
+				if commit(tab, pane, view.as_ref(), label, edits, variables, later) {
+					tab.join(before);
+					if let Some(page) = show {
+						tab.go_to(page);
+					}
 				}
 				if let Some(sheet) = self.sheet(tab).filter(|_| !moved.is_empty()) {
 					let jobs = model::dependents(&sheet, &moved);
-					spawn(tab, pane, self.view.clone(), model::Run::new(&sheet, jobs, Vec::new()));
+					let mut run = model::Run::new(&sheet, jobs, Vec::new());
+					run.live = w.live;
+					spawn(tab, pane, self.view.clone(), run);
 				}
 			}
 			Err(msg) => {

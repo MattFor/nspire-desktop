@@ -1516,7 +1516,7 @@ impl Window {
 		let weak = self.downgrade();
 		item.connect_activate(move |_, _| {
 			if let Some(t) = weak.upgrade().and_then(|w| w.current_tab()) {
-				super::lists::capture_now(&t);
+				super::lists::capture(&t, t.active_pane().problem, None);
 			}
 		});
 		self.win.add_action(&item);

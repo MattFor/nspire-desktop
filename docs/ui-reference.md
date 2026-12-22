@@ -2613,7 +2613,7 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
   nothing.
 - While a slider moves its variable, Automatic records each value on the way, by keys and by a drag. A captured cell is
   stored as `=2.` with the value `2.`. Undo moves the slider back and leaves the captured rows; the value that comes back
-  is recorded too (TI run 12).
+  is recorded too (TI run 12). In this app the rows of one move are one undo step, which the next Undo takes back.
 - Manual records nothing on Enter. Ctrl+. records the value into the next row of each Manual column of the problem,
   the same value too; it does not record into Automatic columns (TI run 6). In this app Ctrl+. is tested on the
   Lists page only, not from a Calculator page.

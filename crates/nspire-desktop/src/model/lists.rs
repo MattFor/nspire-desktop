@@ -1690,6 +1690,8 @@ pub struct Run {
 	pub show: Option<nspire_doc::PageId>,
 	/// Shade P Value: the test whose column this run fills.
 	pub test: Option<DrawnTest>,
+	/// Records values of a variable that moves (a slider): one undo step for all that come in a row.
+	pub live: bool,
 }
 
 /// A test dialog's command with Shade P Value checked.
@@ -1722,6 +1724,7 @@ impl Run {
 			after: Vec::new(),
 			show: None,
 			test: None,
+			live: false,
 		}
 	}
 }
