@@ -381,6 +381,55 @@ mod tests {
 		}
 	}
 
+	/// A function has a label, which counts among the texts, and a linked number changes the width of its text.
+	#[test]
+	fn a_hung_text_stays_when_a_function_goes_or_a_variable_changes() {
+		use crate::apps::GraphsEdit;
+		use crate::sym::{VarKind, Variable};
+		let mut doc = Document::new(NewApp::Graphs);
+		let function = GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr: nspire_math::parse("x").expect("an expression"),
+		};
+		let graphs = |edit| Edit::Graphs { pane: PANE, edit };
+		let store = |value: &str| Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new("a", VarKind::Number, value),
+		};
+		doc.apply(graphs(function)).expect("draws");
+		doc.apply(store("2")).expect("stores");
+		let on = edit(
+			&mut doc,
+			GeometryEdit::AddText {
+				at: [40.0, 50.0],
+				text: "2".into(),
+			},
+		);
+		let text = edit(
+			&mut doc,
+			GeometryEdit::AddText {
+				at: [40.0, 45.0],
+				text: "text".into(),
+			},
+		);
+		edit(
+			&mut doc,
+			GeometryEdit::Link {
+				id: on,
+				name: "a".into(),
+			},
+		);
+		let side = Side::Right;
+		edit(&mut doc, GeometryEdit::Attach { text, on, side });
+		doc.apply(graphs(GraphsEdit::Remove("f1".into()))).expect("removes");
+		let (link, before) = hung(&doc, text);
+		assert_eq!(link, Some((on, side)));
+		doc.apply(store("2.12345")).expect("stores");
+		let (link, after) = hung(&doc, text);
+		assert_eq!(link, Some((on, side)));
+		assert!(after[0] > before[0] + 1.0, "{before:?} {after:?}");
+	}
+
 	#[test]
 	fn attach_writes_what_ti_writes_and_detach_leaves_the_texts_in_place() {
 		for app in [NewApp::Geometry, NewApp::Graphs] {
