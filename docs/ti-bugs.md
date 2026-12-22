@@ -57,10 +57,10 @@ The mode does not repeat these: the rule behind TI's answers is not known, or is
 
 Nspire Desktop works in another way here on purpose, in both states of the mode.
 
-| Where                                | TI 6.3                                             | Nspire Desktop                                  |
-|--------------------------------------|----------------------------------------------------|-------------------------------------------------|
-| Undo after a fourth Draw             | takes back the cell only                           | takes back the cell, the variables and the pane |
-| A picture over 10 MB                 | is refused                                         | is made smaller and inserted                    |
-| Save while the Script Editor is open | the text in the editor is not saved                | the text is saved                               |
-| `SinReg` on some data                | another curve; its rule for the start is not known | the curve with the smaller squared error        |
-| `sin(π/6.)=0.5`, `1/3*3.=1`          | false, from rounding to 14 digits                  | true                                            |
+| Where                                     | TI 6.3                                             | Nspire Desktop                                  |
+|-------------------------------------------|----------------------------------------------------|-------------------------------------------------|
+| Undo after a fourth Draw                  | takes back the cell only                           | takes back the cell, the variables and the pane |
+| A picture over 10 MB                      | is refused                                         | is made smaller and inserted                    |
+| Save while the Script Editor is open      | the text in the editor is not saved                | the text is saved                               |
+| `SinReg` and Show Sinusoidal on some data | another curve; its rule for the start is not known | the curve with the smaller squared error        |
+| `sin(π/6.)=0.5`, `1/3*3.=1`               | false, from rounding to 14 digits                  | true                                            |
