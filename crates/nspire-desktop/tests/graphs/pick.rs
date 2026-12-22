@@ -33,6 +33,8 @@ pub fn editor_graphs_delete(c: &Ctx) -> Result<(), String> {
 	c.h.pump(300);
 	// A real click at a graph point.
 	let click = |x: f64, y: f64| -> Result<(), String> {
+		// An undo makes the page anew: its graphs show when the engine has answered.
+		c.wait("the graphs", || view().is_ok_and(|v| v.is_drawn()))?;
 		let v = view()?;
 		let (width, height) = (f64::from(v.area.width()), f64::from(v.area.height()));
 		let at = gtk::graphene::Point::new(((x + 10.0) / 20.0 * width) as f32, ((6.67 - y) / 13.34 * height) as f32);
@@ -114,6 +116,10 @@ pub fn editor_graphs_delete(c: &Ctx) -> Result<(), String> {
 	c.h.pump(300);
 	click(4.0, 1.0)?;
 	c.wait("f1 picked after the undo", picked)?;
+	// The page is read again when a variable changes elsewhere, and when the engine answers late.
+	t.refresh_math();
+	c.h.pump(100);
+	check(picked() && enabled(), || "a new reading let the graph go".into())?;
 	press("Escape")?;
 	c.wait("let go", || !picked())?;
 	click(0.0, -2.0)?;

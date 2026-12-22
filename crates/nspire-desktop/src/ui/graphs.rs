@@ -524,6 +524,8 @@ pub struct Inner {
 	fresh: Cell<bool>,
 	/// Bumped on every compile request; a late answer to an older one is dropped.
 	generation: Cell<u64>,
+	/// The engine has not answered to the last [`GraphsView::recompile`].
+	compiling: Cell<bool>,
 	/// The page is dark: colours are drawn lighter.
 	dark: Cell<bool>,
 	/// View ▸ Hide Axes, Hide Axes End Values and Grid as the page stores them: axes, end values, grid style.
@@ -905,6 +907,7 @@ impl GraphsView {
 			slot: Cell::new(1),
 			fresh: Cell::new(false),
 			generation: Cell::new(0),
+			compiling: Cell::new(false),
 			dark: Cell::new(false),
 			view: Cell::new((true, true, 0)),
 		}));
@@ -1043,7 +1046,7 @@ impl GraphsView {
 			Ok(App::Graphs(g)) => g,
 			_ => return,
 		};
-		self.set_picked(None);
+		let picked = self.picked.take();
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
 		self.surface.set(graphs.surface);
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
@@ -1290,6 +1293,7 @@ impl GraphsView {
 		}
 		self.sliders.reload();
 		self.show_current(true);
+		self.keep_picked(picked);
 		self.recompile(&tab);
 		self.place_marks();
 		self.area.queue_draw();
@@ -1302,6 +1306,7 @@ impl GraphsView {
 	pub(super) fn recompile(&self, tab: &DocTab) {
 		let generation = self.generation.get() + 1;
 		self.generation.set(generation);
+		self.compiling.set(true);
 		self.stop_sampling();
 		self.compute_sequences(tab);
 		self.compute_diffeq(tab);
@@ -1353,12 +1358,16 @@ impl GraphsView {
 					(functions, params, relations)
 				})
 				.await;
-			let (Some(v), Some((compiled, params, relations))) = (weak.upgrade().map(GraphsView), compiled) else {
+			let Some(v) = weak.upgrade().map(GraphsView) else {
 				return;
 			};
 			if v.generation.get() != generation {
 				return;
 			}
+			v.compiling.set(false);
+			let Some((compiled, params, relations)) = compiled else {
+				return;
+			};
 			v.stop_sampling();
 			for (c, f) in v.curves.borrow_mut().iter_mut().zip(compiled) {
 				c.drawn.defined(f.is_some());

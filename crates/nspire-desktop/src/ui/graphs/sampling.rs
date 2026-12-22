@@ -393,12 +393,20 @@ impl GraphsView {
 		});
 	}
 
-	/// Whether the page still waits for pictures of its view.
+	/// Whether the page still waits for the engine or for pictures of its view.
 	pub fn is_sampling(&self) -> bool {
 		match &*self.sampling.borrow() {
 			Some(job) => !job.failed.get(),
-			None => self.area.is_mapped() && !self.to_sample(&self.viewport(), false).is_empty(),
+			None => {
+				let to_do = || !self.to_sample(&self.viewport(), false).is_empty();
+				self.area.is_mapped() && (self.compiling.get() || to_do())
+			}
 		}
+	}
+
+	/// For tests: whether the page is on the screen with all pictures of its view.
+	pub fn is_drawn(&self) -> bool {
+		self.area.is_mapped() && self.area.width() > 1 && !self.is_sampling()
 	}
 }
 

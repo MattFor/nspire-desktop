@@ -1,5 +1,6 @@
 //! Pages whose graphs take long to work out.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -17,10 +18,11 @@ fn cpu() -> Duration {
 	Duration::from_nanos(ns.unwrap_or(0))
 }
 
-/// Runs the main loop until `done` and returns the most CPU time one turn of it took.
+/// Runs the main loop until `done` and returns the most CPU time one turn of it took. How long it all takes says
+/// nothing on a busy machine: the limit only ends a test that would never end.
 fn longest_turn(done: impl Fn() -> bool) -> Duration {
 	let ctx = gtk::glib::MainContext::default();
-	let end = Instant::now() + Duration::from_secs(120);
+	let end = Instant::now() + Duration::from_secs(300);
 	let mut longest = Duration::ZERO;
 	while Instant::now() < end && !done() {
 		let start = cpu();
@@ -81,7 +83,11 @@ pub fn editor_graphs_slow(c: &Ctx) -> Result<(), String> {
 		w.open_computer_document(path);
 		c.wait("opened", || w.document_titles().len() == open + 1)?;
 		let t = tab(c)?;
-		c.wait("the page", || t.graphs_view().is_some())?;
+		// A page that is not on the screen yet has nothing to work out.
+		c.wait("the page", || {
+			t.graphs_view()
+				.is_some_and(|v| v.area.is_mapped() && v.area.width() > 1)
+		})?;
 		let v = t.graphs_view().ok_or("no Graphs view")?;
 		let mut longest = Duration::ZERO;
 		for _ in 0..3 {
@@ -93,11 +99,20 @@ pub fn editor_graphs_slow(c: &Ctx) -> Result<(), String> {
 			longest = longest.max(longest_turn(|| Instant::now() > until));
 		}
 		let start = Instant::now();
-		longest = longest.max(longest_turn(|| !v.is_sampling()));
-		println!("{what}: {longest:?} in one turn, all drawn after {:?}", start.elapsed());
-		c.h.pump(100);
+		// Done is done for good: a new layout or a late answer of the engine starts the work again.
+		let busy = Cell::new(start);
+		longest = longest.max(longest_turn(|| {
+			if !v.is_drawn() {
+				busy.set(Instant::now());
+			}
+			busy.get().elapsed() > Duration::from_millis(300)
+		}));
+		println!(
+			"{what}: {longest:?} in one turn, all drawn after {:?}",
+			busy.get() - start
+		);
+		check(v.is_drawn(), || format!("{what}: still at work"))?;
 		c.h.shot(&format!("graphs-slow-{}.png", what.replace(' ', "-")))?;
-		check(!v.is_sampling(), || format!("{what}: still at work"))?;
 		check(longest < Duration::from_secs(2), || {
 			format!("{what}: the window stopped for {longest:?}")
 		})?;

@@ -65,12 +65,8 @@ impl GraphsView {
 		if *self.picked.borrow() == picked {
 			return;
 		}
-		let index = |name: &String| self.curves.borrow().iter().position(|c| c.name == *name);
-		self.hover.set(match &picked {
-			Some(Picked::Graph(name)) => index(name),
-			_ => None,
-		});
 		*self.picked.borrow_mut() = picked;
+		self.hover_picked();
 		self.area.queue_draw();
 		// Edit ▸ Color follows, once the page is in place.
 		let weak = Rc::downgrade(&self.0);
@@ -78,6 +74,45 @@ impl GraphsView {
 			if let Some(w) = weak.upgrade().and_then(|v| v.tab.upgrade()).and_then(|t| t.window()) {
 				w.update_actions();
 			}
+		});
+	}
+
+	/// After the page was read again, for whatever reason: what was `picked` stays so while it shows.
+	pub(super) fn keep_picked(&self, picked: Option<Picked>) {
+		let shows = match &picked {
+			None => return,
+			Some(Picked::Graph(name)) => self.shows_graph(name),
+			Some(Picked::Result(id)) => {
+				self.points.borrow().iter().any(|(p, _)| p.id == *id)
+					|| self.measures.borrow().iter().any(|(m, _)| m.id == *id)
+					|| self.conics.borrow().iter().any(|m| m.mark.id == *id)
+			}
+		};
+		// Edit ▸ Color goes with it.
+		*self.picked.borrow_mut() = picked;
+		if shows {
+			self.hover_picked();
+		} else {
+			self.set_picked(None);
+		}
+	}
+
+	fn shows_graph(&self, name: &str) -> bool {
+		let is = |n: &str, visible: bool| visible && n == name;
+		self.curves.borrow().iter().any(|c| is(&c.name, c.visible))
+			|| (self.params.borrow().iter()).any(|c| c.names.first().is_some_and(|n| is(n, c.visible)))
+			|| self.relations.borrow().iter().any(|r| is(&r.name, r.visible))
+			|| self.sequences.borrow().iter().any(|s| is(&s.name, s.visible))
+			|| self.scatters.borrow().iter().any(|s| is(&s.name, s.visible))
+	}
+
+	/// The picked function draws as the one under the pointer does.
+	fn hover_picked(&self) {
+		let picked = self.picked.borrow();
+		let index = |name: &String| self.curves.borrow().iter().position(|c| c.name == *name);
+		self.hover.set(match &*picked {
+			Some(Picked::Graph(name)) => index(name),
+			_ => None,
 		});
 	}
 
@@ -99,16 +134,13 @@ impl GraphsView {
 		true
 	}
 
-	fn edit_picked(&self, edit: GraphsEdit) -> bool {
+	fn edit_picked(&self, edit: GraphsEdit) {
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
-			return false;
+			return;
 		};
-		let edit = Edit::Graphs { pane: self.pane, edit };
-		let done = tab.apply_from(edit, Some(self.pane));
-		if done {
+		if tab.apply_from(Edit::Graphs { pane: self.pane, edit }, Some(self.pane)) {
 			self.reload();
 		}
-		done
 	}
 
 	/// Take what is picked off the page, as one undo step.
@@ -117,8 +149,8 @@ impl GraphsView {
 		match picked {
 			Some(Picked::Graph(name)) => self.edit_picked(GraphsEdit::Remove(name)),
 			Some(Picked::Result(id)) => self.edit_picked(GraphsEdit::RemoveResult(id)),
-			None => return,
-		};
+			None => {}
+		}
 	}
 
 	/// The graph the pointer picked, by its first name.
@@ -143,14 +175,8 @@ impl GraphsView {
 
 	/// Edit ▸ Color ▸ Line Color: the picked graph in the palette's colour `name`; it stays picked.
 	pub fn set_line_colour(&self, name: &str) {
-		if let (Some(graph), Some(rgb)) = (self.picked_graph(), palette_colour(name)) {
-			let edit = GraphsEdit::SetColour {
-				name: graph.clone(),
-				rgb,
-			};
-			if self.edit_picked(edit) {
-				self.set_picked(Some(Picked::Graph(graph)));
-			}
+		if let (Some(name), Some(rgb)) = (self.picked_graph(), palette_colour(name)) {
+			self.edit_picked(GraphsEdit::SetColour { name, rgb });
 		}
 	}
 
