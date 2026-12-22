@@ -716,4 +716,24 @@ fn a_page_switches_between_graphing_and_plane_geometry() {
 	for p in [again, [40.0, 50.0]] {
 		assert!(both.iter().any(|q| near([q.x, q.y], p)), "{p:?} is not in {both:?}");
 	}
+	// Only the point made in Plane Geometry, and a circle round it, are of the plane.
+	let g = page(&doc);
+	let centre = |ctor: &str| g.objects.iter().find(|o| o.constructor == ctor).expect("a point").id;
+	let (plane, axes) = (centre("point_"), centre("pton_axes"));
+	assert_eq!(g.of_plane().into_iter().collect::<Vec<_>>(), [plane]);
+	edit(
+		&mut doc,
+		GeometryEdit::AddCircle {
+			centre: plane,
+			radius: 2.0,
+		},
+	);
+	edit(
+		&mut doc,
+		GeometryEdit::AddCircle {
+			centre: axes,
+			radius: 2.0,
+		},
+	);
+	assert_eq!(page(&doc).of_plane().len(), 2);
 }

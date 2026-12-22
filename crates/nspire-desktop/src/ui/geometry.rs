@@ -263,6 +263,8 @@ pub struct Inner {
 	index: RefCell<HashMap<u32, usize>>,
 	/// The objects the axes and graphs under the figure draw (TI ids).
 	of_graphs: RefCell<HashSet<u32>>,
+	/// What was made in Plane Geometry: faint over graphs.
+	of_plane: RefCell<HashSet<u32>>,
 	figure: RefCell<Figure>,
 	/// TI's id of each figure object, by figure id.
 	ti: RefCell<Vec<u32>>,
@@ -763,6 +765,7 @@ impl GeometryView {
 			page: RefCell::new(None),
 			index: RefCell::new(HashMap::new()),
 			of_graphs: RefCell::new(HashSet::new()),
+			of_plane: RefCell::new(HashSet::new()),
 			figure: RefCell::new(Figure::new()),
 			ti: RefCell::new(Vec::new()),
 			tool: Cell::new(Tool::Pointer),
@@ -863,6 +866,7 @@ impl GeometryView {
 			.flat_map(|p| p.objects.iter().enumerate().map(|(i, o)| (o.id, i)))
 			.collect();
 		*self.of_graphs.borrow_mut() = page.as_ref().map(Geometry::of_graphs).unwrap_or_default();
+		*self.of_plane.borrow_mut() = page.as_ref().map(Geometry::of_plane).unwrap_or_default();
 		*self.page.borrow_mut() = page;
 		let labels = self.labels.borrow();
 		let text = |id: u32| labels.iter().any(|(_, l)| *l == Some(id));
@@ -1034,13 +1038,25 @@ impl GeometryView {
 			}
 			let _ = cr.stroke();
 		}
+		// TI draws what was made in Plane Geometry under the graphs' own objects: faint in Graphing, and in the
+		// analytic window.
+		let of_plane = self.of_plane.borrow();
+		let fade = if page.graphing {
+			Some((0.0, 0.0, w, h))
+		} else {
+			self.window_px()
+		};
+		let fade = fade.filter(|_| !of_plane.is_empty());
 		// Shapes first, points over them.
-		for pass in [false, true] {
+		for (plane, pass) in [(true, false), (true, true), (false, false), (false, true)] {
+			if fade.is_some() && plane && !pass {
+				cr.push_group();
+			}
 			for (i, s) in shapes.iter().enumerate() {
 				let (Some(s), Some(o)) = (s, self.object(page, ti[i])) else {
 					continue;
 				};
-				if !self.drawn(o.id) || matches!(s, Shape::Point(_)) != pass {
+				if !self.drawn(o.id) || matches!(s, Shape::Point(_)) != pass || of_plane.contains(&o.id) != plane {
 					continue;
 				}
 				let colour = if o.held() == [true; 2] {
@@ -1141,7 +1157,16 @@ impl GeometryView {
 					}
 				}
 			}
+			if let Some((x, y, w, h)) = fade.filter(|_| plane && pass) {
+				cr.set_operator(gtk::cairo::Operator::DestOut);
+				cr.set_source_rgba(0.0, 0.0, 0.0, 0.5);
+				cr.rectangle(x, y, w, h);
+				let _ = cr.fill();
+				let _ = cr.pop_group_to_source();
+				let _ = cr.paint();
+			}
 		}
+		drop(of_plane);
 		// A selected text or name has a box.
 		let selected = self.selected.borrow();
 		for (l, _) in self

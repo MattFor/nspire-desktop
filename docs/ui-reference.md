@@ -3318,7 +3318,6 @@ This app differs:
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - The right-click menu has no `Recent`, `Window / Zoom` and `Pin`. On an object it has Attributes, Hide, Delete, Redefine
   and Conditions.
-- Graphing draws the objects made in Plane Geometry in full, not faint.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
   the pointer rests on it.
 - Path Plot steps every 0.1 s; TI's pace was not measured.

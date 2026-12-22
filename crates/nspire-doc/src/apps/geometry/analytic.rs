@@ -297,6 +297,17 @@ impl Geometry {
 		)
 	}
 
+	/// What was made in Plane Geometry, by id: the points of the page itself and all that is built on them.
+	pub fn of_plane(&self) -> std::collections::HashSet<u32> {
+		let mut out = std::collections::HashSet::new();
+		for o in &self.objects {
+			if o.constructor == "point_" || o.parents.iter().any(|p| out.contains(p)) {
+				out.insert(o.id);
+			}
+		}
+		out
+	}
+
 	/// The objects the Graphs view draws itself, by id: the axes, the graphs with their names, and what Analyze
 	/// Graph found with its texts. The rest of a page's construction is the figure drawn over them. Without axes on
 	/// the page, everything built on them too: Plane Geometry shows only what lies on the page itself.
