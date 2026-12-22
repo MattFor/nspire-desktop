@@ -495,6 +495,11 @@ fn integrals_with_a_list_and_stored_ones_have_their_values() {
 
 #[test]
 fn a_function_that_calls_itself_is_answered_or_stopped() {
+	let run = std::thread::Builder::new().stack_size(nspire_cas::STACK);
+	run.spawn(calls_itself).expect("a thread").join().expect("passes");
+}
+
+fn calls_itself() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {
 		return;
 	};
