@@ -263,8 +263,8 @@ pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed:
 	} = typed;
 	check_name(name, 'u')?;
 	check_terms([first, last, step])?;
+	let (expr, stored) = stored_bodies(vec![expr])?.remove(0);
 	let linear = nspire_math::to_linear(&expr);
-	let stored = stored_bodies(vec![expr])?.remove(0).1;
 	let terms: Vec<String> = initial.iter().map(nspire_math::to_linear).collect();
 	let terms = terms.join(",");
 	check_text(&terms)?;

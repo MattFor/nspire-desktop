@@ -452,7 +452,8 @@ pub fn value_of(cas: &mut impl Cas, text: &str, settings: &DisplaySettings) -> R
 
 /// Plot Function: `text` as the body of a function of x, as TI stores it (`x+1`).
 pub fn function_body(text: &str) -> Result<String, String> {
-	let body = typed(text)?;
+	let mut body = typed(text)?;
+	nspire_math::eval::domains_to_pieces(&mut body);
 	Ok(nspire_math::to_linear(&body))
 }
 
@@ -460,7 +461,8 @@ pub fn function_body(text: &str) -> Result<String, String> {
 pub fn plotted(name: &str, expression: &str, shown: &str, function: bool) -> Plotted {
 	Plotted {
 		name: name.to_owned(),
-		expression: expression.trim().to_owned(),
+		// A function's domain is in what it shows.
+		expression: if function { shown } else { expression.trim() }.to_owned(),
 		shown: shown.to_owned(),
 		function,
 	}

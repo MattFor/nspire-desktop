@@ -108,6 +108,24 @@ fn new_page_is_tis_empty_graphs_page() {
 	);
 }
 
+/// TI's software draws `x^2|x>0` without its condition and keeps `piecewise(x^2,x>0)`.
+#[test]
+fn a_domain_is_stored_as_a_piece() {
+	let mut doc = Document::new(NewApp::Graphs);
+	for (name, typed, stored, linear) in [
+		("f1", "x^2|x>0", "piecewise(x^(2),x>0)", "piecewise(x^2,x>0)"),
+		("f2", "x^(2|x>0)", "x^(piecewise(2,x>0))", "x^(piecewise(2,x>0))"),
+		("f3", "a*x|a=2", "a*x|a=2", "a*x|a=2"),
+	] {
+		define(&mut doc, name, typed);
+		let g = graphs(&doc);
+		let f = g.functions.iter().find(|f| f.name == name).expect("graphed");
+		assert_eq!(f.expr, stored);
+		let problem = doc.problem(0).expect("problem");
+		assert_eq!(problem.variable(name).expect("variable").value, linear);
+	}
+}
+
 #[test]
 fn functions_take_tis_colours_and_stored_forms() {
 	let mut doc = Document::new(NewApp::Graphs);

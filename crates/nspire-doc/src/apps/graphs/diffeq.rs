@@ -427,7 +427,10 @@ pub(super) fn set_diff_eq(root: &mut Element, path: [usize; 2], ns: &Ns, mut de:
 		let node = e.as_ref().map(|e| nspire_math::parse(&e.expr)).transpose();
 		let node: Option<MathNode> = node.map_err(|_| invalid("Invalid math expression"))?;
 		bodies.push(match node {
-			Some(n) => Some((nspire_math::to_linear(&n), stored_bodies(vec![n])?.remove(0).1)),
+			Some(n) => {
+				let (n, stored) = stored_bodies(vec![n])?.remove(0);
+				Some((nspire_math::to_linear(&n), stored))
+			}
 			None => None,
 		});
 	}

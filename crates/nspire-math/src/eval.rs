@@ -2804,7 +2804,7 @@ fn is_domain(cond: &MathNode) -> bool {
 	}
 }
 
-/// The function and the condition of `x²|x>0`: the CAS answers x² for the whole.
+/// The function and the condition of `x²|x>0` or `piecewise(x²,x>0)`: the CAS answers x² for the first.
 pub fn split_domain(body: &MathNode) -> Option<(&MathNode, &MathNode)> {
 	match body {
 		MathNode::Binary {
@@ -2812,7 +2812,32 @@ pub fn split_domain(body: &MathNode) -> Option<(&MathNode, &MathNode)> {
 			lhs,
 			rhs,
 		} if is_domain(rhs) => Some((lhs, rhs)),
+		MathNode::Call { name, args } if name.eq_ignore_ascii_case("piecewise") => match args.as_slice() {
+			[f, condition] if is_domain(condition) => Some((f, condition)),
+			_ => None,
+		},
 		_ => None,
+	}
+}
+
+/// Makes each `x²|x>0` in `body` the `piecewise(x²,x>0)` that TI keeps for a graph: its software draws the first
+/// without the condition. A `|` that puts a value in stays.
+pub fn domains_to_pieces(body: &mut MathNode) {
+	match body {
+		MathNode::List(items) | MathNode::Call { args: items, .. } => items.iter_mut().for_each(domains_to_pieces),
+		MathNode::Matrix(rows) => rows.iter_mut().flatten().for_each(domains_to_pieces),
+		MathNode::Index { base: arg, .. } | MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => {
+			domains_to_pieces(arg);
+		}
+		MathNode::Binary { op, lhs, rhs } => {
+			domains_to_pieces(lhs);
+			domains_to_pieces(rhs);
+			if *op == BinaryOp::With && is_domain(rhs) {
+				let parts = vec![(**lhs).clone(), (**rhs).clone()];
+				*body = MathNode::call("piecewise", parts);
+			}
+		}
+		_ => {}
 	}
 }
 

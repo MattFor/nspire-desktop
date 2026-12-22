@@ -1704,10 +1704,8 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			if !sym::valid_name(&name) {
 				return Err(invalid(format!("{name:?} is not a function name")));
 			}
+			let (expr, stored) = stored_bodies(vec![expr])?.remove(0);
 			let linear = nspire_math::to_linear(&expr);
-			let stored = nspire_math::edit::Editor::from_node(&expr).template_text();
-			check_text(&linear)?;
-			check_text(&stored)?;
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let colour = set_function(w, ns, &name, &expr, &stored, &linear)?;
 			let mut var = Variable::new(&name, VarKind::Function, &linear);
@@ -2063,7 +2061,7 @@ fn set_relation(
 	name: Option<String>,
 	relation: &MathNode,
 ) -> Result<(), Error> {
-	use nspire_math::BinaryOp::{Eq, Ge, Gt, Le, Lt};
+	use nspire_math::BinaryOp::{And, Eq, Ge, Gt, Le, Lt};
 	let variables = sym::read(root);
 	if !is_relation(relation, &variables) {
 		return Err(invalid("Invalid Input"));
@@ -2113,6 +2111,15 @@ fn set_relation(
 		}
 		None => (stored.clone(), "0", ""),
 	};
+	// TI shades the region without its conditions unless this field of a limited inequality has the comparison too;
+	// it draws nothing when that of an equation has one.
+	let relv = match &solved {
+		Some((var, op, body)) if !equation && matches!(relation, MathNode::Binary { op: And, .. }) => {
+			let whole = MathNode::binary(*op, MathNode::sym(var), body.clone());
+			nspire_math::edit::Editor::from_node(&whole).template_text()
+		}
+		_ => body.clone(),
+	};
 	let fill = |colour: u32| if equation { 268_435_199 } else { colour };
 	let existing = name
 		.as_deref()
@@ -2127,7 +2134,7 @@ fn set_relation(
 				.ok_or_else(|| structure("graph_r"))?;
 			// The form a new relation gets: TI's classification of the old text no longer holds.
 			let e = object_mut(objs, ns, eid).ok_or_else(|| structure("relation"))?;
-			for (k, v) in [("expr", typed.as_str()), ("relv", &body), ("xtpe", xtpe)] {
+			for (k, v) in [("expr", typed.as_str()), ("relv", &relv), ("xtpe", xtpe)] {
 				set_text(e, ns, k, v);
 			}
 			let gr = object_mut(objs, ns, gid).ok_or_else(|| structure("relation"))?;
@@ -2177,14 +2184,14 @@ fn set_relation(
 				"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
 			);
 			let (t, s, n) = (xml::escape(&typed), xml::escape(&stored), xml::escape(&name));
-			let b = xml::escape(&body);
+			let (b, r) = (xml::escape(&body), xml::escape(&relv));
 			// The label right of centre under the x axis, one row lower for each relation before it; TI places it
 			// again on open.
 			let [lx, ly] = page.to_page([win.xmin + 0.65 * (win.xmax - win.xmin), 0.0]);
 			let ly = ly - 3.0 * g.relations.len() as f64;
 			let body = format!(
 				"<{p}:expression><{p}:id>{eid}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{t}</{p}:expr><{p}:prms>x,y</{p}:prms>\
-				<{p}:xtpe>{xtpe}</{p}:xtpe><{p}:acol>{colour}</{p}:acol><{p}:relv>{b}</{p}:relv><{p}:lbl>{n}</{p}:lbl>\
+				<{p}:xtpe>{xtpe}</{p}:xtpe><{p}:acol>{colour}</{p}:acol><{p}:relv>{r}</{p}:relv><{p}:lbl>{n}</{p}:lbl>\
 				<{p}:stat>8208</{p}:stat>{tail}</{p}:expression>\
 				<{p}:graph_r><{p}:id>{gid}</{p}:id><{p}:par>1 {eid} </{p}:par><{p}:graph_rg><{p}:step>{step}</{p}:step>\
 				<{p}:nmpt>49</{p}:nmpt></{p}:graph_rg><{p}:rllb>{n}</{p}:rllb><{p}:rlst>{s}</{p}:rlst><{p}:rlfl>{flags}</{p}:rlfl>\
@@ -2218,7 +2225,8 @@ fn set_relation(
 /// Bodies with their stored form (templates spelled out), both checked as document text.
 pub(super) fn stored_bodies(exprs: Vec<MathNode>) -> Result<Vec<(MathNode, String)>, Error> {
 	let mut bodies = Vec::new();
-	for e in exprs {
+	for mut e in exprs {
+		nspire_math::eval::domains_to_pieces(&mut e);
 		let stored = nspire_math::edit::Editor::from_node(&e).template_text();
 		check_text(&stored)?;
 		check_text(&nspire_math::to_linear(&e))?;
@@ -2762,6 +2770,15 @@ mod tests {
 			"{xml}"
 		);
 		assert!(xml.contains("<gg:relv>x</gg:relv>"), "{xml}");
+		// Opened in TI's software: the inequality keeps its condition so, and the equation is drawn so.
+		for (text, relv) in [
+			("x>1 and y<2", "x&gt;piecewise(1,y&lt;2)"),
+			("y=x and x>0", "piecewise(x,x&gt;0)"),
+		] {
+			set(&mut root, text);
+			let xml = root.to_xml();
+			assert!(xml.contains(&format!("<gg:relv>{relv}</gg:relv>")), "{text}: {xml}");
+		}
 	}
 
 	#[test]
