@@ -103,6 +103,24 @@ pub fn editor_graphs_analyze_follow(c: &Ctx) -> Result<(), String> {
 		store("a", VarKind::Number, None, "1");
 		c.wait("the integral with a = 1", || numbers().last().is_some_and(|n| n == "6"))
 			.map_err(|e| format!("{e}: {:?}", numbers()))?;
+		// The file has that number too, and one Undo takes both back.
+		let kept = |want: f64| {
+			let Ok(doc) = t.doc.borrow().save().map(|b| Document::open(&b)) else {
+				return false;
+			};
+			let doc = doc.expect("opens");
+			let app = doc.pane(t.active_pane()).map(|p| p.app());
+			matches!(app, Ok(Ok(App::Graphs(g))) if g.measures.last().is_some_and(|m| (m.value - want).abs() < 1e-9))
+		};
+		c.wait("the number of now in the file", || kept(6.0))?;
+		w.activate("undo");
+		c.wait("the integral with a = 2 again", || {
+			numbers().last().is_some_and(|n| n == "15") && kept(15.0)
+		})?;
+		w.activate("redo");
+		c.wait("a = 1 again", || {
+			numbers().last().is_some_and(|n| n == "6") && kept(6.0)
+		})?;
 		let shown = || view().is_ok_and(|v| v.measures_shown());
 		check(shown(), || "the numbers are hidden".into())?;
 		t.apply(Edit::DeleteVariable {

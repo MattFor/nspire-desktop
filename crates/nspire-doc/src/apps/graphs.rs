@@ -319,6 +319,8 @@ pub enum GraphsEdit {
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
 	AddMeasure(Measure),
+	/// The values now of dy/dx, integrals and bounded areas, by [`Measure::id`]: their graphs changed.
+	SetMeasured(Vec<(u32, f64)>),
 	/// Puts a picture behind the page ([`crate::Edit::AddImage`] adds its attachment).
 	AddImage {
 		/// The attachment's name.
@@ -1863,6 +1865,24 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_measure(w, ns, &m)
 		}
+		GraphsEdit::SetMeasured(values) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			let objs = objs_mut(w, ns)?;
+			let mut texts = Vec::new();
+			for (id, value) in values {
+				let number = object_mut(objs, ns, id)
+					.filter(|e| value.is_finite() && MEASURES.iter().any(|m| ns.child(e, m.0).is_some()))
+					.ok_or_else(|| invalid(format!("no measurement {id}")))?;
+				set_text(number, ns, "num", &ti_number(value));
+				let digits = ns.text(number, "apre").and_then(|d| d.trim().parse().ok());
+				let digits = digits
+					.filter(|d| (1..=12).contains(d))
+					.map_or(FLOAT_4, DisplayDigits::FloatN);
+				texts.push((id, coordinate_text(value, digits)));
+			}
+			set_number_texts(objs, ns, &texts);
+			Ok(())
+		}
 		GraphsEdit::SetScatter { name, x, y } => {
 			for n in [&name, &x, &y] {
 				if !sym::valid_name(n) {
@@ -2521,6 +2541,13 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 			set_text(g, ns, "step", &ti_number((win.xmax - win.xmin) / 26.0));
 		}
 	}
+	set_number_texts(objs, ns, &texts);
+	place_labels(objs, ns, win);
+	Ok(())
+}
+
+/// The characters of the texts that show the numbers `texts` (by id).
+fn set_number_texts(objs: &mut Element, ns: &Ns, texts: &[(u32, String)]) {
 	for e in objs.children.iter_mut().filter_map(Node::as_element_mut) {
 		if !ns.is(e, "text") {
 			continue;
@@ -2535,8 +2562,6 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 			}
 		}
 	}
-	place_labels(objs, ns, win);
-	Ok(())
 }
 
 #[cfg(test)]

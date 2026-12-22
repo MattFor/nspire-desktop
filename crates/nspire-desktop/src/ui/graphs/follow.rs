@@ -1,5 +1,6 @@
 //! Analyze Graph's points and numbers follow their graphs: a changed function or variable finds and measures them
-//! again. The page shows them so; TI's software works them out itself when it opens the file.
+//! again. The page shows them so, and the file keeps the numbers of now; TI's software finds the points itself when
+//! it opens the file.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,7 +8,10 @@ use std::sync::Arc;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use nspire_cas::Cas;
-use nspire_doc::apps::{Interest, Measure, MeasureKind, PointOfInterest, coordinate_text, graph_settings, point_text};
+use nspire_doc::Edit;
+use nspire_doc::apps::{
+	App, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, coordinate_text, graph_settings, point_text,
+};
 use nspire_math::MathNode;
 use nspire_math::eval::CompiledFunction;
 
@@ -128,6 +132,26 @@ impl GraphsView {
 				}
 			}
 			v.place_marks();
+			v.keep_measured();
 		});
+	}
+
+	/// Stores the numbers of now in the newest step, which changed them. A document that only opened stays as it is.
+	fn keep_measured(&self) {
+		let Some(tab) = self.tab.upgrade().filter(|t| t.newest_step().is_some()) else {
+			return;
+		};
+		let stored = match tab.doc.borrow().pane(self.pane).map(|p| p.app()) {
+			Ok(Ok(App::Graphs(g))) => g.measures,
+			_ => return,
+		};
+		let changed: Vec<(u32, f64)> = (self.measures.borrow().iter())
+			.filter(|(m, _)| stored.iter().any(|s| s.id == m.id && !same(s.value, m.value)))
+			.map(|(m, _)| (m.id, m.value))
+			.collect();
+		if !changed.is_empty() {
+			let edit = GraphsEdit::SetMeasured(changed);
+			tab.store_followers(vec![Edit::Graphs { pane: self.pane, edit }], self.pane);
+		}
 	}
 }

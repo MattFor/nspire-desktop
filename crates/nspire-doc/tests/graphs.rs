@@ -622,6 +622,21 @@ fn measures_are_saved_as_ti_writes_them() {
 		})
 		.is_err()
 	);
+	// Its function changed: the number and its text do too.
+	let set = |id: u32, value: f64| Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetMeasured(vec![(id, value)]),
+	};
+	doc.apply(set(33, -4.0 / 3.0)).expect("the number of now");
+	let xml = problem_xml(&doc);
+	for part in [
+		"<gg:intg_g></gg:intg_g><gg:num>\u{2212}1.3333333333333</gg:num>",
+		"<gg:t>0.5</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 \u{2212}1.333\n</gg:chrs>",
+	] {
+		assert!(xml.contains(part), "missing {part}");
+	}
+	assert!(doc.apply(set(31, 1.0)).is_err(), "a point is no number");
+	assert!(doc.apply(set(33, f64::NAN)).is_err());
 }
 
 /// Parametric and polar graphs as TI 6.3 wrote `x1(t)=cos(t)`, `y1(t)=sin(t)` and `r1(θ)=2*cos(3*θ)`
