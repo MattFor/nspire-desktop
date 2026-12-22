@@ -170,7 +170,7 @@ NSPIRE_GUI_SOAK=600 NSPIRE_GUI_ONLY=editor_soak cargo test -p nspire-desktop --t
 The `NSPIRE_GUI_THEME` line runs the suite in a user's look: the variable becomes `GTK_THEME`, and `NSPIRE_GUI_CSS`
 is copied in as the scratch home's `gtk.css`.
 
-- **Unit tests** in `src/model` and `src/ui/preview.rs`.
+- **Unit tests** in `src`.
 - **Editor steps of the GUI suite** (`editor_*`): a new document, Calculator entries typed with real keys
   (exact results, `Ans`, Define, store, errors, Ctrl+Enter), undo and redo with the CAS following the document's
   variables, Document Settings (Degree, Float3), pages, problems and the Page Sorter, Notes with bold, italic and a
@@ -229,120 +229,78 @@ is copied in as the scratch home's `gtk.css`.
 
 ## Open issues
 
-- Cancel stops an upload inside a file only when the handheld pauses; a flowing file is sent to its end. A file that
-  replaces one on the handheld is always sent to its end, so the old file is never lost.
+### Limits
+
+- Cancel during an upload finishes the file that is on its way. It stops inside a file only when the handheld falls
+  silent.
 - The Flatpak does not ask about unsaved documents when you log out of XFCE: it cannot reach XFCE's session manager.
-- Inside a `Func` or `Prgm`, a local with a value that is also the variable of `∫`, `nInt`, `zeros`, `limit`,
-  `fMin` or `nSolve` is passed as its value. TI's answer there was not observed; `seq`, `Σ` and `Π` bind the name
-  as TI does.
-- TI's `Processing Request...` wait dialog is not shown; listings fill when the reply arrives.
-- Copies made for handheld files dragged to the file manager stay in `$XDG_RUNTIME_DIR` for an hour: the file
-  manager reads them after the drop, so they cannot be removed right away.
-- Cancel during an OS download returns at once, but the download thread stops only at its next 64 KB chunk (or at
-  the 30 s timeout when the connection hangs): `nspire-update` has no cancel API, so the app unwinds out of its
-  progress callback.
-- Not verified against TI:
-  - that an empty Notes math box gets `Ans` before a menu's postfix item or the exponent template, as an empty
-    Calculator line does;
-  - the New Folder numbering (`Folder1`);
+- Listings show no `Processing Request...` dialog. They fill when the reply arrives.
+- Copies made for files that you drag from the handheld to the file manager stay in `$XDG_RUNTIME_DIR` for an hour.
+  The file manager reads them after the drop.
+- `nspire-update` has no cancel call. After Cancel, the OS download thread stops at its next 64 KB chunk or at the
+  30 s timeout.
+- Inside a `Func` or `Prgm`, a local with a value is passed as its value when it is the variable of `∫`, `nInt`,
+  `zeros`, `limit`, `fMin` or `nSolve`. TI's answer there is not known.
+- Install as Python module sends a module document to `/PyLib` on a handheld. TI moves the open document there and
+  adds it to More Modules.
+
+### Editors
+
+- The math editor keeps its own rows of characters and templates, because `MathNode` cannot hold half-typed input.
+  Documents and the CAS get linear text. An unedited field saves the same bytes.
+- The Calculator stores its entry line when you leave the page or save or close the document, and only when the text
+  parses. Undo and Redo do not store it, so text there is lost when they change its page.
+- A math box stores a result after Enter, Ctrl+Enter, Evaluate or Approximate, and when a box that defines a variable
+  runs again. Other boxes show a new result but keep the stored one.
+- Undo right after Enter takes back the result and the variables of the box, and keeps its text.
+- A change of a box's text, Display Digits or Angle, or No Calculation, stores the box as never evaluated. Errors are
+  not stored.
+- Only bold among the Notes formats is confirmed on a handheld.
+- Calculator ▸ Mode ▸ Exact inserts `setMode(5,3)`. TI inserts `setMode(5,4)`, which fails
+  ([ti-bugs.md](../../docs/ti-bugs.md)). TI compatibility mode does as TI.
+
+### Not verified against TI
+
+- Files and pages:
+  - the New Folder numbering (`Folder1`), and that a drag between two computer folders copies;
   - whether Remove Border applies to saved images;
-  - the computer-to-computer drag (it copies);
-  - the exact wording and placement of the read-only document marker. The app shows `Read Only` in the document tab, page frame and window title;
-  - where Paste puts a page (after the current one) and the fresh GUIDs of pasted copies;
-  - that Convert to changes the open document (TI may open a converted copy) and which preview a document opens
-    in;
-  - renaming a problem in its Page Sorter row;
-  - on the Python drawing screen: F12 as Break and Esc as `get_key`'s `"esc"` once a program reads keys; the key
-    names other than `esc`, `enter`, the arrows and typed characters (`tab`, `del`); that only a key, not a click,
-    brings the Shell back; that each command starts on a blank screen; the font of `draw_text` (11 px sans) and
-    the dotted and dashed patterns;
-  - Python menus: the `Error` dialog with `Line N: SyntaxError: …` when Check Syntax & Save finds an error; that
-    Vars: All lists every global name after the last command, imported ones too, Vars: Last Run Program the names
-    when the last program run ended, and an empty list a grey `<none>`; Up and Down in the Shell's input line (TI
-    selects history entries instead); Actions ▸ New... opens the New dialog for a new page, as Insert ▸ Python ▸
-    New... does; the editor's last item stays TI Draw (TI shows the More Modules entry used last);
-  - Python snippets, where TI's resources and ui-reference 12.11 differ the resources were followed: a template
-    that ends in a line break (`print()`, `if..`, `plt.cls()` and most others) inserts it after the caret, where
-    12.11 shows none, and `int( )`-style templates insert the space between the brackets selected (typing replaces
-    it), where 12.11 shows an empty pair. A field with fixed values, such as `axes` or `pen`, opens their list;
-    new lines of a snippet keep the indentation of the line it is inserted on; in the Shell's one-line input a snippet's final line break is left out (Enter ends the line) and its other
-    line breaks stay in the line;
-  - Calculator: the order Up walks the history in (newest result, its entry, the result before); that Delete
-    selects the next item and Esc or typing ends the selection; that `Ans` follows the history (a deleted pair
-    or Clear History changes it, and `Done` is an answer);
-  - the Variables menu: names only, also for functions; sorted by name; that choosing a name in Recall
-    Definition inserts the name (TI may recall its definition);
-  - Calculator menu: the keys shown in the Document Tools list (`1:Define`); that a function item wraps the
-    selection for every function item (seen for `Zeros` only), and a postfix item on a filled line adds only its
-    operator; the 2D limit template reads `limit(` where TI's menu copies `lim(`; the Mode items insert
-    `setMode(m,v)` as TI's code computes it, but `Exact` inserts `setMode(5,3)` (TI's `setMode(5,4)` is an error,
-    see [ti-bugs.md](../../docs/ti-bugs.md)), and the CAS is not changed for them; the line breaks of `Func...EndFunc` and `Prgm...EndPrgm` are line feeds;
-    `Days between Dates` inserts `dbd_MDY({},{})` with the thin space (U+2009) after the comma that TI's
-    resources have, where ui-reference 12.8 shows none;
-  - Finance Solver: `tvm.pmtat` stored as `1` for `BEGIN` (only `0` was seen); the `▸` buttons beside the
-    fields are left out (what they do is not recorded); a solve that fails or a value that does not read as a
-    number changes nothing and shows no message (TI's error texts are not recorded); PpY and CpY range from 1
-    to 999; the full-precision form (14 significant digits, `ᴇ` from 10^14 and below 10^-4) for values other
-    than the one example;
-  - Utilities ▸ Catalog, Math Operators and Unit Conversions: double-click and Enter to insert, a function's
-    closing bracket after the caret (the menu's rule), no `Ans` before an operator; the syntax as a tooltip
-    (where TI shows it is not recorded); the Catalog's order is TI's index (`all.res`, as `docs/catalog.tsv`
-    has it), which ui-reference 12.9 describes as sorted case-insensitively ignoring a leading `▶` (the index
-    has `arcsec(` before `arcLen(` and `▶Base2` before `▶Base10`); Math Operators' categories
-    as headings with second-level ones indented; a unit's first description line beside it;
-  - the structural editor where `docs/editor-design.md` 4.3 is silent: Tab and the arrows walk a template's
-    fields in the order of its linear form (templates from the Math Templates palette and the menu start where
-    TI starts: the variable, the lower limit, the root's index, the log's base); Up and Down go to the end of the
-    field above or below, and only in fractions, nth roots, sums, products, definite integrals, piecewise, system
-    and matrix rows; Backspace at the start of any field removes the template and keeps the fields' contents in
-    order, and behind a filled template it moves into it; Shift+arrows select within one row and grow to a whole
-    template at its edge; typing replaces the selection, and `/` makes the selection the numerator; Ctrl+/ for an
-    empty fraction; the steady (not blinking) caret; `*` shown as typed; the limit template without a direction;
-    that templates nest at most 20 deep (keys that would nest deeper do nothing, and deeper pasted text stays
-    characters) and that text nesting deeper than 64 sub-expressions (21 levels of `1+x*(`, 64 of `(` or `f(`)
-    is a syntax error (`Too deeply nested`), as is an expression that builds a tree more than 1000 levels tall (a sum of more than 1000 terms);
-  - the Math Templates palette: our drawings with empty fields instead of TI's icons; the wizards' spin
-    ranges (1 to 99) and that their dialogs open with `Wizards On` cleared too (TI's did in the one run
-    observed);
-  - Notes: the format bar's `x²` and `x₂` buttons; that Evaluate Selection
-    replaces the selection with the displayed result; Actions ▸ Evaluate keeps its label with a selection (TI's
-    reads `Evaluate Selection (Enter)`); that a box evaluated with Ctrl+Enter stays approximated when it is
-    evaluated again for display;
-    Calculations is disabled with the caret in text, and a postfix item (`▶Decimal`) inserts no `Ans` into a
-    math box;
-  - Math Box Attributes: Display Digits values other than 0, 1, 2,
-    14 and 16 follow the list position (not seen in files). The dialog is a window over the document (TI draws
-    it in the page). How Hide Input lets the input be edited again is not known;
-  - Chem boxes: a digit after a letter, a bracket or another subscript digit becomes a subscript, a leading
-    coefficient stays as typed, and a charge is not formatted (only `H2O+O2` is recorded); a
-    new box's text has no format run of its own (TI's has one); the box is a plain text field: what TI's chem
-    box does with other keys (`^`, `-`) is not recorded; typing in a chem box from a TI document formats its
-    whole text, so a plain digit or an unspaced `+` already in it changes too;
-  - Stored math box results: a result stored in a box that had none before has no format entry of its own (TI's
-    results use one with `tc="32769"`), so its leaf has no format runs and the box no `attr id0`; a 2D result
-    (fraction, power, ...) is stored as its tree with `readonly="1"` on every leaf (tns-format 7.1 shows a
-    one-leaf result only);
-  - Insert ▸ Image...: the file filter, that a transparent image is laid on white, that large images are stored
-    at their own size too, and the size an image is drawn at (`width` and `height`; TI's own images also carry a
-    smaller `baseWidth` and `baseHeight`, not decoded);
-  - Install as Python module: TI moves the document into PyLib and adds the module to More Modules; here the
-    program is sent as a new module document to a handheld, the open document stays as it is and More Modules
-    keeps TI's five entries.
-- Editor, deliberate or not yet done:
-  - The structural editor keeps its own rows (characters and templates) because `MathNode` cannot hold half-typed
-    input; the linear text stays what is evaluated and stored, so documents and CAS results are unchanged. A math
-    field returns the text it was opened with until it is edited, so unedited documents save byte for byte.
-  - Typed characters come from key presses only: no input method (dead keys, Mozc) in math fields yet.
-  - The Calculator's entry line is stored when the page is left or the document saved or closed, and only when
-    its text parses: the document holds it as a math tree. Undo and Redo do not store it, and text typed there is
-    lost when they change the page it is on.
-  - A math box's result is stored when the box is evaluated with Enter, Ctrl+Enter, Evaluate or Approximate, and
-    when a box that defines a variable runs again because a variable it reads changed. Any other box that reads a
-    changed variable, or that is activated, shows the new result but keeps the stored one until it is evaluated
-    that way. Undo right after Enter takes back the result and the variables that the box
-    defined, and keeps its text. Editing a box's text, or changing its Display Digits or Angle
-    or choosing No Calculation, resets it to TI's never-evaluated form (`comp="1"`, no result). An evaluation
-    error is not stored (tns-format 7.1 records results only).
-  - Notes formats are bold, italic, underline, strikethrough, subscript and superscript (`formatEntry` `fst` 1
-    and 2, `feun`, `fest`, `fesub`, `fesup`), as TI's software writes them (tns-format 7.1). Bold was confirmed
-    on a CX II-T CAS (OS 6.4.0.74), the others not yet on hardware.
+  - the wording and place of the `Read Only` marker;
+  - where Paste puts a page (after the current one), and the new GUIDs of the copy;
+  - that Convert to changes the open document, and which preview a document opens in;
+  - renaming a problem in its Page Sorter row.
+- Python:
+  - on the drawing screen: F12 as Break, Esc as `get_key`'s `"esc"`, the key names `tab` and `del`, that only a key
+    brings the Shell back, that each command starts on a blank screen, the `draw_text` font and the dash patterns;
+  - the Vars lists and their grey `<none>`;
+  - Up and Down in the Shell recall commands (TI selects history entries);
+  - Actions ▸ New... opens the dialog for a new page, and the editor's last menu item stays TI Draw (TI shows the
+    module used last);
+  - snippets follow TI's resources where ui-reference 12.11 differs: a final line break is inserted, and `int( )`
+    selects the space in the brackets. New lines keep the indentation. The Shell drops a final line break.
+- Calculator:
+  - the order in which Up walks the history, and what Delete, Esc and typing do to the selection;
+  - that `Ans` follows the history after Delete or Clear History;
+  - the Variables menu: names only, sorted; Recall Definition inserts the name;
+  - the menu: the keys in the Document Tools list, how function and postfix items wrap or follow a selection, the
+    `limit(` template, the line breaks of `Func` and `Prgm`, and the thin space in `dbd_MDY({},{})`;
+  - an empty math box gets `Ans` before a postfix item or the exponent template, as the Calculator does.
+- Finance Solver: `tvm.pmtat` as `1` for `BEGIN`, the range 1 to 999 of PpY and CpY, and the form of long numbers.
+- Catalog, Math Operators and Unit Conversions: the keys that insert, the closing bracket, the syntax tooltip, the
+  Catalog's order (TI's index) and the layout of the lists.
+- Math editor, where `docs/editor-design.md` 4.3 says nothing:
+  - Tab, arrows, Backspace, selection and `/` in templates, Ctrl+/, the caret, `*`, and the limit template without a
+    direction;
+  - the depth limits: 20 templates, 64 sub-expressions of text, and a tree of 1000 levels (`Too deeply nested`).
+- Math Templates: our drawings in place of TI's icons, the wizards' range 1 to 99, and dialogs that open with
+  `Wizards On` cleared.
+- Notes:
+  - the `x²` and `x₂` buttons;
+  - Evaluate Selection puts the displayed result in place of the selection, and the menu label stays `Evaluate`;
+  - a box evaluated with Ctrl+Enter stays approximate;
+  - with the caret in text, Calculations is disabled; a postfix item inserts no `Ans` into a math box;
+  - Math Box Attributes: the stored Display Digits values other than 0, 1, 2, 14 and 16, the dialog as its own
+    window, and how Hide Input opens the input again.
+- Chem boxes: only `H2O+O2` is recorded. Digits become subscripts, and a charge is not formatted. The box is a plain
+  text field. An edit formats the whole text of a box from a TI document.
+- A math box result that is new to its box has no format entry, and a 2D result has `readonly="1"` on every leaf.
+- Insert ▸ Image: the file filter, and white behind a transparent image.
