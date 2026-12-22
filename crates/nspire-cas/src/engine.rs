@@ -1812,7 +1812,7 @@ impl GiacCas {
 		if let Some(kept) = with_tiny_numbers(n, s)? {
 			return Ok(kept);
 		}
-		match self.prepared(n, s)? {
+		match self.prepared(&self.split_powers(n), s)? {
 			ControlFlow::Break(answer) => Ok(answer),
 			ControlFlow::Continue(n) => match self.engine_answer_unchecked(&n, s) {
 				Err(e) => self.without_closed_form(&n, e, s),
@@ -1825,8 +1825,70 @@ impl GiacCas {
 					_ => Ok(MathNode::List(Vec::new())),
 				},
 				Ok(r) if self.inverts_a_singular_matrix(&n, &r) => Err(CasError::ti(890)),
-				Ok(r) => Ok(self.with_plain_numbers(&n, r, s)),
+				Ok(r) => {
+					let r = self.with_plain_numbers(&n, r, s);
+					// The body of f(x)=(1/x)^3 has the same powers.
+					let own = !matches!(&n, MathNode::Call { name, .. } if self.find(name).is_none());
+					match self.split_powers(&r) {
+						split if own && split != r => {
+							let again = self.engine_answer_unchecked(&split, s)?;
+							Ok(self.with_plain_numbers(&split, again, s))
+						}
+						_ => Ok(r),
+					}
+				}
 			},
+		}
+	}
+
+	/// TI writes (x/2)^3 as x^3/8: a whole power of a product goes to its factors, outside of commands.
+	fn split_powers(&self, n: &MathNode) -> MathNode {
+		use BinaryOp::{Add, Div, Mul, Pow, Sub};
+		fn raised(n: &MathNode, k: &MathNode) -> MathNode {
+			match n {
+				MathNode::Binary {
+					op: op @ (Mul | Div),
+					lhs,
+					rhs,
+				} => MathNode::binary(*op, raised(lhs, k), raised(rhs, k)),
+				n => MathNode::binary(Pow, n.clone(), k.clone()),
+			}
+		}
+		match n {
+			MathNode::Binary { op: Pow, lhs, rhs }
+				if matches!(lhs.as_ref(), MathNode::Binary { op: Mul | Div, .. })
+					&& matches!(rhs.as_ref(), MathNode::Number(nspire_math::Number::Integer(_)))
+					&& self.is_plain_term(lhs) =>
+			{
+				raised(lhs, rhs)
+			}
+			MathNode::Binary { op, .. } if matches!(op, Add | Sub | Mul | Div) || is_relation(*op) => {
+				map_children(n, |c| Ok(self.split_powers(c))).unwrap_or_else(|_| n.clone())
+			}
+			MathNode::Prefix { op: PrefixOp::Neg, .. } | MathNode::List(_) => {
+				map_children(n, |c| Ok(self.split_powers(c))).unwrap_or_else(|_| n.clone())
+			}
+			n => n.clone(),
+		}
+	}
+
+	/// Whether `n` is a number for numbers in its free names: (a*b)^2 of matrices is not a^2*b^2.
+	fn is_plain_term(&self, n: &MathNode) -> bool {
+		use BinaryOp::{Add, Div, Mul, Pow, Sub};
+		match n {
+			MathNode::Number(_) | MathNode::Constant(Constant::Pi | Constant::E | Constant::I) => true,
+			MathNode::Symbol(name) => self.find(name).is_none(),
+			MathNode::Prefix { op: PrefixOp::Neg, arg } => self.is_plain_term(arg),
+			MathNode::Binary {
+				op: Add | Sub | Mul | Div | Pow,
+				lhs,
+				rhs,
+			} => self.is_plain_term(lhs) && self.is_plain_term(rhs),
+			MathNode::Call { name, args } => {
+				["sin", "cos", "tan", "ln", "exp", "abs", nspire_math::SQRT].contains(&name.as_str())
+					&& args.iter().all(|a| self.is_plain_term(a))
+			}
+			_ => false,
 		}
 	}
 

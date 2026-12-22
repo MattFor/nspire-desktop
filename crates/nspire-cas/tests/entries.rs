@@ -893,6 +893,26 @@ fn systems_with_one_unknown_given_by_the_others() {
 }
 
 #[test]
+fn a_whole_power_goes_to_the_factors() {
+	auto(&[
+		("(1/x)^3", "1/x^3"),
+		("(x/y)^2", "x^2/y^2"),
+		("(2*x)^3", "8*x^3"),
+		("(x*y)^2", "x^2*y^2"),
+		("(−2*y)^4", "16*y^4"),
+		("{1/x,2}^2", "{1/x^2,4}"),
+		("f(x):=(1/x)^3", "Done"),
+		("f(t)", "1/t^3"),
+		("f(2)", "1/8"),
+		("(a/b)^n", "(a/b)^n"),
+		// Matrices do not commute.
+		("a:=[1,2;3,4]", "[[1,2][3,4]]"),
+		("b:=[1,1;0,1]", "[[1,1][0,1]]"),
+		("(a*b)^2-a*b*a*b", "[[0,0][0,0]]"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
