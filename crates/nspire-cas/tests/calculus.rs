@@ -377,6 +377,40 @@ fn a_pole_is_told_from_a_place_close_to_it() {
 	}
 }
 
+/// Two bounds in a list are two integrals, not the engine's two values for one.
+#[test]
+fn integrals_with_a_list_and_stored_ones_have_their_values() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for (entry, value) in [
+		("∫(t,t,0,{1,2})", "{1/2,2}"),
+		("∫(t,t,{0,1},2)", "{2,3/2}"),
+		("∫({t,2*t},t,0,1)", "{1/2,1}"),
+		("∫(ℯ^(−t^2),t,0,{1.,2.})", "{0.74682413281242,0.88208139076242}"),
+		("q(x):=∫(t,t,0,x)", "Done"),
+		("q({1,2})", "{1/2,2}"),
+		("q({1,2,3})", "{1/2,2,9/2}"),
+	] {
+		assert_eq!(session.text(entry), value, "{entry}");
+	}
+	for (formula, x, value) in [
+		("∫(ℯ^(−t^2),t,0,x)", "1.", "0.74682413281"),
+		("∫(1/ln(t),t,2,x)", "10.", "5.12043572466"),
+		("ln(x)+log(x,2)", "1", "0"),
+		("log(x)", "1000", "3"),
+	] {
+		session.text(&format!("s:={formula}"));
+		let given = session.text(&format!("s|x={x}"));
+		session.text(&format!("x:={x}"));
+		// The engines differ in the last digits.
+		for answer in [given, session.text("s")] {
+			assert!(answer.starts_with(value), "{formula} is {answer}");
+		}
+		session.text("DelVar x");
+	}
+}
+
 #[test]
 fn a_function_that_calls_itself_is_answered_or_stopped() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {

@@ -356,6 +356,13 @@ impl Back<'_> {
 				[Tree::Ident(f), Tree::Vec(1, items)] if f == "ig__" => {
 					MathNode::call(INTEGRAL, items.iter().map(conv).collect::<Result<_, _>>()?)
 				}
+				// The check of an integral, in a stored formula that is not worked out yet.
+				[Tree::Ident(f), Tree::Vec(1, items)] if f == "li__" && items.len() == 5 => conv(&items[4])?,
+				// A logarithm in one.
+				[Tree::Ident(f), x] if f == "ln__" => MathNode::call("ln", vec![conv(x)?]),
+				[Tree::Ident(f), Tree::Vec(1, items)] if f == "lg__" => {
+					MathNode::call("log", items.iter().map(conv).collect::<Result<_, _>>()?)
+				}
 				// A condition that the prelude leaves open.
 				[Tree::Ident(f), Tree::Vec(1, sides)] if (f == "qe__" || f == "qn__") && sides.len() == 2 => {
 					let op = if f == "qe__" { BinaryOp::Eq } else { BinaryOp::Ne };
