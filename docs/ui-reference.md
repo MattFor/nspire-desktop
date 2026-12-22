@@ -1524,7 +1524,8 @@ the page, with a vertical scrollbar; it scrolls to keep the focused field in vie
   leaves the field it shows `-1056.56`.
 - A value that is no number is refused when its field loses the focus: `Error` / `Input argument must be numeric` /
   `Only inputs containing numeric values are allowed.` After `OK` the field has the focus and its text is selected.
-  Enter without a solution says `Error` / `No sign change.`
+  Enter without a solution says `Error` and, in `I(%):`, `No sign change.`, in `N:` `Domain error` / `An argument must
+  be in a specified domain.`, in the others `No solution found`.
 - Escape closes the dialog. Opening it again shows the stored values, focus in `N:`.
 - Saved form: section 6.2 of the driver's `tns-format.md` (eight `tvm.*` variables in the problem).
 

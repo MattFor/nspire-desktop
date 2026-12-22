@@ -117,10 +117,13 @@ impl Fields {
 				return self.refuse(k, NUMERIC);
 			}
 		}
-		let Some(tab) = self.tab.upgrade() else { return };
+		// Escape meanwhile stops it.
+		let Some(tab) = self.tab.upgrade().filter(|_| self.entries[i].is_mapped()) else {
+			return;
+		};
 		let mut values = self.values();
 		let Some(x) = finance::solve(&values, i) else {
-			return self.refuse(i, finance::NO_SOLUTION);
+			return self.refuse(i, finance::NO_SOLUTION[i]);
 		};
 		values[i].clone_from(&x);
 		let edits = finance::edits(self.pane.problem, &values);

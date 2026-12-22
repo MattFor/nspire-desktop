@@ -63,8 +63,14 @@ const fn solved(label: &'static str, variable: &'static str, status: &'static st
 /// The status after a solve, two lines.
 pub const STORED: &str = "Finance Solver info stored into\ntvm.n, tvm.i, tvm.pv, tvm.pmt, ...";
 
-/// TI's error when no value of the field fits the others.
-pub const NO_SOLUTION: &str = "No sign change.";
+/// TI's errors when no value fits the others, for each of the five fields that Enter calculates.
+pub const NO_SOLUTION: [&str; 5] = [
+	"Domain error\n\nAn argument must be in a specified domain.",
+	"No sign change.",
+	"No solution found",
+	"No solution found",
+	"No solution found",
+];
 
 /// The values of a new dialog.
 pub fn defaults() -> [String; 8] {
@@ -160,7 +166,12 @@ pub fn edits(problem: usize, values: &[String; 8]) -> Vec<Edit> {
 			if decimal(&v).is_some() {
 				v = v.replace('-', "\u{2212}").replace(['e', 'E'], "\u{F000}");
 			}
-			Variable::new(f.variable, VarKind::Number, &v)
+			let kind = if super::lists::is_number(&v) {
+				VarKind::Number
+			} else {
+				VarKind::Expression
+			};
+			Variable::new(f.variable, kind, &v)
 		})
 		.collect();
 	vars.sort_by(|a, b| a.name.cmp(&b.name));
@@ -197,6 +208,9 @@ mod tests {
 		);
 		assert_eq!(solve(&v, 7), None);
 		assert_eq!(solve(&defaults(), 1), None);
+		let mut none = defaults();
+		(none[1], none[2]) = ("5".into(), "100".into());
+		assert_eq!((solve(&none, 0), solve(&none, 3)), (None, None));
 		let mut bad = v;
 		bad[2] = "x".into();
 		assert_eq!(solve(&bad, 3), None);
@@ -228,13 +242,23 @@ mod tests {
 		for no in ["", "abc", "3+\u{F02F}", "{1,2}", "1/0"] {
 			assert_eq!(number(no), None, "{no}");
 		}
-		let mut v = example();
-		v[2] = "\u{1D41E}^(2)".into();
-		let stored = edits(0, &v);
-		assert!(stored.iter().any(|e| matches!(
-			e,
-			Edit::SetVariable { variable, .. } if variable.name == "tvm.pv" && variable.value == v[2]
-		)));
+		for (typed, value, kind) in [
+			("√(2)", "√(2)", VarKind::Expression),
+			("e^(2)", "e^(2)", VarKind::Expression),
+			("1/3", "1/3", VarKind::Number),
+			("-2E4", "\u{2212}2\u{F000}4", VarKind::Number),
+			("0.", "0.", VarKind::Number),
+		] {
+			let mut v = example();
+			v[2] = typed.into();
+			let stored = edits(0, &v).into_iter().find_map(|e| match e {
+				Edit::SetVariable { variable, .. } if variable.name == "tvm.pv" => {
+					Some((variable.value, variable.kind))
+				}
+				_ => None,
+			});
+			assert_eq!(stored, Some((value.to_owned(), kind)), "{typed}");
+		}
 	}
 
 	#[test]

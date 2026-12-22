@@ -726,6 +726,19 @@ fn calculator_finance_errors(c: &Ctx) -> Result<(), String> {
 	let said = c.h.answer("Error", "OK")?;
 	check(said.starts_with("No sign change"), || said.clone())?;
 	c.wait("the field again", || has_keys(&rate))?;
+	// The number of payments and the payment have errors of their own.
+	entry("tvm.n")?.set_text("0");
+	rate.set_text("5");
+	entry("tvm.pv")?.set_text("100");
+	for (name, text) in [("tvm.pmt", "No solution found"), ("tvm.n", "Domain error")] {
+		let field = entry(name)?;
+		field.grab_focus();
+		field.emit_activate();
+		let said = c.h.answer("Error", "OK")?;
+		check(said.starts_with(text), || said.clone())?;
+		c.wait("the calculated field again", || has_keys(&field))?;
+	}
+	entry("tvm.n")?.set_text("360");
 	rate.set_text("6");
 	entry("tvm.pv")?.set_text("x");
 	entry("tvm.pmt")?.emit_activate();
