@@ -923,13 +923,17 @@ mod tests {
 			.map_while(Result::ok)
 			.find_map(|l| Some(l.split_once("pid ")?.1.trim().to_owned()))
 			.unwrap();
-		let interpreter = PathBuf::from(format!("/proc/{pid}/stat"));
+		// One that ended stays as a zombie where the first process of a container collects no orphans.
+		let runs = || {
+			std::fs::read_to_string(format!("/proc/{pid}/stat"))
+				.is_ok_and(|s| !s.rsplit(')').next().unwrap_or("").starts_with(" Z"))
+		};
 		std::thread::sleep(Duration::from_secs(2));
-		assert!(interpreter.exists(), "it loops while the app is there");
+		assert!(runs(), "it loops while the app is there");
 		app.kill().unwrap();
 		app.wait().unwrap();
 		let end = std::time::Instant::now() + Duration::from_secs(20);
-		while interpreter.exists() {
+		while runs() {
 			assert!(std::time::Instant::now() < end, "{pid} goes on without the app");
 			std::thread::sleep(Duration::from_millis(100));
 		}
