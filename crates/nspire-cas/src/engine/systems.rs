@@ -269,7 +269,11 @@ impl GiacCas {
 		self.constants = numbered;
 		let nothing = r == MathNode::Constant(Constant::False) || r == MathNode::List(Vec::new());
 		let Some(mut points) = points? else {
-			return Ok(if nothing { n.clone() } else { r });
+			return Ok(if nothing && self.assumed.is_empty() {
+				n.clone()
+			} else {
+				r
+			});
 		};
 		points.retain(|p| !self.has_solution(&r, unknowns, p, s));
 		let mut seen = Vec::new();

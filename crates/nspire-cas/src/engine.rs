@@ -1828,7 +1828,8 @@ impl GiacCas {
 			r => r,
 		};
 		let answer = answer.and_then(|r| self.with_real_points(n, r, s)).map(|r| match r {
-			r if self.is_not_whole(n, &r, s) => n.clone(),
+			// Under y>0 the answer leaves out solutions rightly.
+			r if self.assumed.is_empty() && self.is_not_whole(n, &r, s) => n.clone(),
 			r => r,
 		});
 		answer.map(|r| self.unless_lost(n, r))

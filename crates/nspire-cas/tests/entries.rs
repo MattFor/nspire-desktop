@@ -941,6 +941,9 @@ fn systems_with_real_points_among_complex_solutions() {
 	auto(&[
 		("solve(x^2+y^2=0 and x*(x^2+y^2)=0,{x,y})", "x=0 and y=0"),
 		("solve(x^2+y^2=0,{x,y})", "x=0 and y=0"),
+		("solve(x^2+y^2=0,{x,y})|x≥0", "x=0 and y=0"),
+		("solve(x^2+y^2=0,{x,y})|x>0", "false"),
+		("solve(x^3+x+1=0 and y=1/x,{x,y})|y>0", "false"),
 		("solve((x-1)^2+(y-2)^2=0,{x,y})", "x=1 and y=2"),
 		("solve(x^2+y^2+z^2=1 and x=1,{x,y,z})", "x=1 and y=0 and z=0"),
 		(
