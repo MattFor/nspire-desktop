@@ -1483,8 +1483,10 @@ impl ListsView {
 			return;
 		};
 		let field = |label: &str, text: &str| {
-			let e = gtk::Entry::builder().text(text).build();
-			(label.to_owned(), super::wizards::Input::Plain(e))
+			(
+				label.to_owned(),
+				super::wizards::Input::Plain(super::wizards::entry(text)),
+			)
 		};
 		let rows = vec![
 			field("Formula: u(n)=", ""),
@@ -1494,27 +1496,17 @@ impl ListsView {
 			field("nStep:", "1"),
 			field("Ceiling Value:", ""),
 		];
+		let check = |v: &[String]| {
+			model::seqgen(v)
+				.map(|_| ())
+				.map_err(|e| ("Sequence Error", e.to_owned()))
+		};
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
-			let Some(v) = super::wizards::form(&win, "Sequence", rows, |_| Ok(())).await else {
-				return;
-			};
-			match model::seqgen(&v) {
-				Some(formula) => {
-					if let Some(view) = weak.upgrade().map(ListsView) {
-						view.store_cells(Vec::new(), vec![(column, Some(formula))]);
-					}
-				}
-				None => {
-					dialogs::ask(
-						&win,
-						"Sequence Error",
-						"Type values for Formula, n0 and nMax.",
-						&["OK"],
-						0,
-					)
-					.await;
-				}
+			let v = super::wizards::form(&win, "Sequence", rows, check).await;
+			let formula = v.and_then(|v| model::seqgen(&v).ok());
+			if let (Some(view), Some(formula)) = (weak.upgrade().map(ListsView), formula) {
+				view.store_cells(Vec::new(), vec![(column, Some(formula))]);
 			}
 		});
 	}

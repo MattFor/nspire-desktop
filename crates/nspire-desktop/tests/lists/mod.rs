@@ -309,8 +309,17 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 			.and_then(|w| w.downcast::<gtk::Entry>().ok())
 			.ok_or_else(|| format!("no field {label}"))
 	};
-	entry("Formula: u(n)=")?.set_text("n^2");
+	// Enter is OK; a wrong formula says so and the dialog stays, with what was typed.
+	entry("Formula: u(n)=")?.set_text("n^");
 	entry("nMax:")?.set_text("5");
+	c.wait("Sequence is active", || dlg.is_active())?;
+	c.h.xdotool(&["key", "Return"])?;
+	let text = c.h.answer("Sequence Error", "OK")?;
+	check(text.contains("Invalid Formula"), || text.clone())?;
+	check(dlg.is_visible() && entry("nMax:")?.text() == "5", || {
+		"values lost".into()
+	})?;
+	entry("Formula: u(n)=")?.set_text("n^2");
 	c.h.shot("lists-sequence.png")?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	let seq = |s: &Spreadsheet| (s.columns[0].formula.clone(), data(s, 0));

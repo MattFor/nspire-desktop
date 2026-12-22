@@ -414,7 +414,6 @@ async fn confirm(parent: &gtk::Window, title: &str, child: &impl IsA<gtk::Widget
 	});
 	dialogs::add_escape(&dlg);
 	dlg.present();
-	child.child_focus(gtk::DirectionType::TabForward);
 	rx.recv().await.unwrap_or(false)
 }
 

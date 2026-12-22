@@ -11,7 +11,11 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "9"])?;
 	let (dlg, text) = c.h.dialog("New", 10)?;
 	check(text.contains("Library Access:"), || text.clone())?;
-	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("2x");
+	let name = find_entry(dlg.upcast_ref()).ok_or("name entry")?;
+	c.wait("New is active", || dlg.is_active())?;
+	c.h.xdotool(&["key", "2", "x"])?;
+	c.wait("typed name", || name.text() == "2x")
+		.map_err(|e| format!("{e}: {:?}", name.text()))?;
 	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
 	let text = c.h.answer("Error", "OK")?;
 	check(text.contains("Invalid name."), || text.clone())?;

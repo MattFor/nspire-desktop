@@ -600,14 +600,16 @@ pub fn parse_ref(text: &str) -> Option<Pos> {
 }
 
 /// The column formula TI's Sequence dialog writes from its fields (formula, initial terms, n0, nMax, nStep,
-/// ceiling): `=seqgen(n^2,n,u,{1,5},{},1)`. `None` when the formula, n0 or nMax is empty.
-pub fn seqgen(fields: &[String]) -> Option<String> {
+/// ceiling): `=seqgen(n^2,n,u,{1,5},{},1)`. TI's message when the formula, n0 or nMax is empty, or one does not
+/// parse.
+pub fn seqgen(fields: &[String]) -> Result<String, &'static str> {
+	const EMPTY: &str = "Type values for Formula, n0 and nMax.";
 	let f: Vec<&str> = fields.iter().map(|s| s.trim()).collect();
 	let [formula, init, n0, max, step, ceiling] = f[..] else {
-		return None;
+		return Err(EMPTY);
 	};
 	if formula.is_empty() || n0.is_empty() || max.is_empty() {
-		return None;
+		return Err(EMPTY);
 	}
 	let init = init.trim_start_matches('{').trim_end_matches('}');
 	let step = if step.is_empty() { "1" } else { step };
@@ -616,9 +618,11 @@ pub fn seqgen(fields: &[String]) -> Option<String> {
 	} else {
 		format!(",{ceiling}")
 	};
-	Some(format!(
-		"=seqgen({formula},n,u,{{{n0},{max}}},{{{init}}},{step}{ceiling})"
-	))
+	let text = format!("seqgen({formula},n,u,{{{n0},{max}}},{{{init}}},{step}{ceiling})");
+	match nspire_math::parse(&substitute(&text, |_| "1".into()).0) {
+		Ok(_) => Ok(format!("={text}")),
+		Err(_) => Err("Invalid Formula"),
+	}
 }
 
 /// Rewrites a formula with every reference replaced by `value(reference)`; `'name` loses its quote mark (a
@@ -2755,13 +2759,21 @@ mod tests {
 		let f = |v: [&str; 6]| seqgen(&v.map(String::from));
 		assert_eq!(
 			f(["n^2", "", "1", "5", "1", ""]).as_deref(),
-			Some("=seqgen(n^2,n,u,{1,5},{},1)")
+			Ok("=seqgen(n^2,n,u,{1,5},{},1)")
 		);
 		assert_eq!(
 			f(["u(n-1)*2", "{3}", "1", "10", "", "100"]).as_deref(),
-			Some("=seqgen(u(n-1)*2,n,u,{1,10},{3},1,100)")
+			Ok("=seqgen(u(n-1)*2,n,u,{1,10},{3},1,100)")
 		);
-		assert_eq!(f(["n", "", "", "5", "1", ""]), None);
+		assert_eq!(
+			f(["n*$b$1+sum(c[])", "", "a1", "5", "1", ""]).as_deref(),
+			Ok("=seqgen(n*$b$1+sum(c[]),n,u,{a1,5},{},1)")
+		);
+		assert_eq!(
+			f(["n", "", "", "5", "1", ""]),
+			Err("Type values for Formula, n0 and nMax.")
+		);
+		assert_eq!(f(["u(n-1)+", "", "1", "5", "1", ""]), Err("Invalid Formula"));
 		assert_eq!(parse_ref(" $B$12 "), Some(Pos::new(1, 12)));
 		assert_eq!(parse_ref("b12x"), None);
 	}
