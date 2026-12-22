@@ -4463,6 +4463,26 @@ mod tests {
 		);
 	}
 
+	/// A graph that sums many terms of another one is drawn without the engine, which would write out every term.
+	#[test]
+	fn sums_of_sums_have_a_graph() {
+		if nspire_cas::locate_giac().is_none() {
+			eprintln!("skipped: giac not installed");
+			return;
+		}
+		let s = nspire_math::format::DisplaySettings::default();
+		let mut cas = nspire_cas::GiacCas::new();
+		let f1 = "f1(x):=sum(seq(sin(k*x)/k,k,1,300))";
+		cas.evaluate(&nspire_math::parse(f1).expect(f1), &s).expect(f1);
+		let start = std::time::Instant::now();
+		let body = "sum(seq(f1(x+j),j,1,10))/10-3";
+		let f = compile(&mut cas, &nspire_math::parse(body).expect(body), "x", &s).expect(body);
+		let f1 = |x: f64| (1..=300).map(|k| (f64::from(k) * x).sin() / f64::from(k)).sum::<f64>();
+		let want = (1..=10).map(|j| f1(0.5 + f64::from(j))).sum::<f64>() / 10.0 - 3.0;
+		assert!((f.eval(0.5) - want).abs() < 1e-9, "{} not {want}", f.eval(0.5));
+		assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+	}
+
 	#[test]
 	fn polar_graphs_use_one_angle_unit() {
 		for (angle, quarter) in [

@@ -13,7 +13,9 @@
 
 use crate::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
 use crate::name_key;
-use crate::node::{BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PostfixOp, PrefixOp, SQRT};
+use crate::node::{
+	BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, PrefixOp, SQRT, SUM,
+};
 use crate::random::Random;
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
@@ -2352,10 +2354,57 @@ impl Compiler<'_> {
 		}))
 	}
 
+	/// `∑(e,k,a,b)` and `sum(seq(e,k,a,b))` of a graph, and the products, with whole numbers as bounds: the terms
+	/// are worked out at each point. The engine would write all of them out.
+	fn sum(&self, product: bool, args: &[MathNode]) -> Result<F, EvalError> {
+		let (body, var, lo, hi, step) = match args {
+			[body, MathNode::Symbol(var), lo, hi] => (body, var, lo, hi, None),
+			[body, MathNode::Symbol(var), lo, hi, step] => (body, var, lo, hi, Some(step)),
+			_ => return Err(CAS),
+		};
+		let whole = |n: &MathNode| self.rational_exponent(n).filter(|r| r.1 == 1).map(|r| r.0);
+		let (lo, hi) = (whole(lo).ok_or(CAS)?, whole(hi).ok_or(CAS)?);
+		let step = step.map_or(Some(1), whole).filter(|s| *s > 0).ok_or(CAS)?;
+		if lo > hi || lo.unsigned_abs().max(hi.unsigned_abs()) > 1 << 32 {
+			return Err(CAS);
+		}
+		let before = self.calls.get();
+		let body = self.within(std::iter::once(var.as_str())).compile(body)?;
+		// Ten terms cost as much as a call, and what the body calls runs once for each.
+		let terms = u32::try_from((hi - lo) / step + 1).map_err(|_| CAS)?;
+		let inside = self.calls.get() - before;
+		self.calls.set(
+			before
+				.saturating_add(inside.saturating_mul(terms))
+				.saturating_add(terms / 10),
+		);
+		count_call(self.calls, MAX_GRAPH_CALLS)?;
+		let place = 1 + self.params.len();
+		Ok(Box::new(move |x| {
+			let mut frame = x.to_vec();
+			frame.resize(place + 1, 0.0);
+			let terms = (0..i64::from(terms)).map(|i| {
+				frame[place] = (lo + i * step) as f64;
+				body(&frame)
+			});
+			if product { terms.product() } else { terms.sum() }
+		}))
+	}
+
 	fn call(&self, name: &str, args: &[MathNode]) -> Result<F, EvalError> {
 		let lower = name.to_lowercase();
 		if args.len() == 4 && (lower == "nint" || name == INTEGRAL) {
 			return self.integral(args);
+		}
+		// Only a graph: an answer keeps the digits of the engine.
+		if self.limit > 1e-6 {
+			match (lower.as_str(), args) {
+				(SUM | PRODUCT, _) => return self.sum(name == PRODUCT, args),
+				("sum" | "product", [MathNode::Call { name, args }]) if name.eq_ignore_ascii_case("seq") => {
+					return self.sum(lower == "product", args);
+				}
+				_ => {}
+			}
 		}
 		let compiled: Vec<F> = args.iter().map(|a| self.compile(a)).collect::<Result<_, _>>()?;
 		let mut it = compiled.into_iter();
@@ -3534,6 +3583,34 @@ mod tests {
 		assert_eq!(f.eval(1.0), 10.0);
 		y.set(-2.0);
 		assert_eq!(f.eval(1.0), 5.0);
+	}
+
+	#[test]
+	fn a_graph_works_out_sums_and_products() {
+		let vars = Vars(HashMap::from([("n".to_owned(), Value::int(4))]), HashMap::new());
+		let f = |text: &str| compile(&parse(text).expect("valid"), "x", &vars, AngleMode::Radian).map(|f| f.eval(2.0));
+		for (text, at_2) in [
+			("∑(x^k,k,0,n)", 31.0),
+			("sum(seq(k*x,k,1,3))", 12.0),
+			("sum(seq(k*x,k,1,6,2))", 18.0),
+			("product(seq(x+k,k,0,2))", 24.0),
+			("∏(k,k,1,n)*x", 48.0),
+			("∑(∑(j*k,j,1,2),k,1,3)", 18.0),
+			("sum(seq(x,x,1,3))+x", 8.0),
+		] {
+			assert_eq!(f(text).ok(), Some(at_2), "{text}");
+		}
+		assert!(f("∑(1/(k-x),k,1,3)").expect("compiles").is_nan());
+		// The engine knows a bound that is not a whole number, or depends on x, and a closed form of a long sum.
+		for text in [
+			"∑(k,k,1,x)",
+			"∑(k,k,3,1)",
+			"sum(seq(k,k,1,2.5))",
+			"∑(k*x,k,1,10^6)",
+			"∑(∑(j,j,1,900),k,1,900)",
+		] {
+			assert_eq!(f(text), Err(EvalError::NeedsCas), "{text}");
+		}
 	}
 
 	/// A document's functions that each call the next twice, 30 deep (2^30 calls), end at once: neither the
