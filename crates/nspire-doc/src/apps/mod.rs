@@ -53,8 +53,9 @@ pub use lists::{
 };
 pub use lua::{LuaEdit, LuaScript, MAX_TITLE, ScriptAccess};
 pub use notes::{
-	BLACK, Font, FormatEntry, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
-	Template, TextFormat, TextRun, TextStyle, chem_box, chem_text, new_format_id, r2d_plain_text, shape, shape_text,
+	BLACK, Font, FormatEntry, FormatRun, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph,
+	SHAPES, SIZES, Template, TextFormat, TextRun, TextStyle, chem_box, chem_text, new_format_id, r2d_plain_text, shape,
+	shape_runs,
 };
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};

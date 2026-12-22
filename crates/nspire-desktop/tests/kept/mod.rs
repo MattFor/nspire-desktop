@@ -435,7 +435,7 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 /// A form feed and a line break pasted into a Notes shape are dropped as they come in: the shape shows what it
 /// stores, on one line, and the text typed after it stores too.
 fn editor_notes_shape_control_char(c: &Ctx) -> Result<(), String> {
-	use nspire_doc::apps::{Inline, shape_text};
+	use nspire_doc::apps::{Inline, shape_runs};
 	let w = &c.w;
 	let t = w.new_document();
 	t.insert_app(NewApp::Notes);
@@ -458,7 +458,7 @@ fn editor_notes_shape_control_char(c: &Ctx) -> Result<(), String> {
 		.iter()
 		.flat_map(|p| &p.items)
 		.filter_map(|i| match i {
-			Inline::Other(e) => shape_text(e).map(|s| s.1),
+			Inline::Other(e) => shape_runs(e).map(|s| s.1.into_iter().map(|r| r.1).collect()),
 			_ => None,
 		})
 		.collect();

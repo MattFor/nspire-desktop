@@ -111,6 +111,7 @@
 - `impDif` takes a higher order, `dbd` takes lists of dates, and `avgRC` and `centralDiff` take a point (`x=3`).
 - Regressions, tests and intervals refuse data that have no answer. Distributions give Domain error past TI's largest
   parameters.
+- Notes: a part of the text in a shape can have its own size, colour and style.
 - The Finance Solver says why it finds no solution. Its fields take expressions such as `30*12` and variables, and a `▸`
   button beside a field lists the numbers of the problem.
 - Cancel while a file goes to the handheld finishes that file, and the dialog says so.

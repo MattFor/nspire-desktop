@@ -31,10 +31,13 @@ use super::editor::{DocTab, WeakTab};
 use super::mathview::{self, MathEdit, MathView};
 use super::window::WeakWindow;
 use crate::cas::{CasWorker, Cause};
-use crate::model::doc::{self as model, Piece};
+use crate::model::doc::{self as model, Piece, ShapeRun};
 use crate::model::mathbox;
 
+mod shape;
 mod slider;
+
+use shape::ShapeText;
 
 /// Typing is stored after this pause, and by each command before it runs. Not when the focus leaves: the store draws the
 /// Document Tools anew, and GTK hangs when the widget that gets the keyboard goes meanwhile.
@@ -57,7 +60,7 @@ enum Anchor {
 	/// A shape: its kind (index in `SHAPES`), its text field and the leaf it came from.
 	Shape {
 		kind: usize,
-		entry: gtk::Text,
+		text: ShapeText,
 		original: Option<nspire_doc::xml::Element>,
 	},
 	/// A slider and the leaf it is stored in.
@@ -108,7 +111,8 @@ fn box_text(text: &str, stored: Option<&MathBox>) -> String {
 fn plain(paras: &[Vec<Piece>], results: bool) -> String {
 	let text = |p: &Piece| match p {
 		Piece::Math { text, original, .. } => box_text(text, original.as_ref().filter(|_| results)),
-		Piece::Text { text, .. } | Piece::Shape { text, .. } => text.clone(),
+		Piece::Text { text, .. } => text.clone(),
+		Piece::Shape { runs, .. } => runs.iter().map(|r| r.text.as_str()).collect(),
 		Piece::Keep(Inline::Other(e)) => chem_text(e).unwrap_or_default(),
 		Piece::Keep(_) => String::new(),
 	};
@@ -424,6 +428,8 @@ pub struct Inner {
 	pending: RefCell<Vec<Edit>>,
 	/// A math box, not the text, had the keyboard last (Math Box Options are enabled).
 	in_box: Cell<bool>,
+	/// The shape whose text had the keyboard last, until the page's text or a box has it.
+	in_shape: RefCell<Option<ShapeText>>,
 	/// The page width that the math boxes are fitted to.
 	fitted: Cell<f64>,
 	/// The format bar; the answer of a Q&A page shares the question's.
@@ -1377,6 +1383,7 @@ impl NotesView {
 			running: Cell::new(0),
 			pending: RefCell::new(Vec::new()),
 			in_box: Cell::new(false),
+			in_shape: RefCell::new(None),
 			fitted: Cell::new(0.0),
 			bar: RefCell::new(controls),
 			template: notes.template,
@@ -1397,6 +1404,9 @@ impl NotesView {
 	/// The format the bar shows: that of the selection's first character, as TI's bar does, else of what is typed
 	/// next.
 	fn shown_format(&self) -> TextFormat {
+		if let Some(t) = self.current_shape() {
+			return t.formats()[0];
+		}
 		match self.buffer.selection_bounds() {
 			Some((start, _)) => attrs(&start).0,
 			None => self.typing.get().0,
@@ -1590,6 +1600,7 @@ impl NotesView {
 			{
 				let v = NotesView(v);
 				v.set_in_box(false);
+				v.in_shape.take();
 				v.sync();
 			}
 		});
@@ -1705,6 +1716,11 @@ impl NotesView {
 	/// What `pick` gives for every selected character, or for what is typed next with no selection; `None` when
 	/// the selected characters differ.
 	fn uniform<T: PartialEq>(&self, pick: impl Fn(TextFormat) -> T) -> Option<T> {
+		if let Some(t) = self.current_shape() {
+			let mut all = t.formats().into_iter().map(pick);
+			let first = all.next()?;
+			return all.all(|v| v == first).then_some(first);
+		}
 		let Some((start, end)) = self.buffer.selection_bounds() else {
 			return Some(pick(self.typing.get().0));
 		};
@@ -1807,6 +1823,31 @@ impl NotesView {
 		});
 	}
 
+	/// The shape that a format goes to: its text had the keyboard last.
+	fn current_shape(&self) -> Option<ShapeText> {
+		self.in_shape.borrow().clone().filter(|t| t.entry().root().is_some())
+	}
+
+	/// The shapes in the text from `start` to `end`.
+	fn shapes_between(&self, start: i32, end: i32) -> Vec<ShapeText> {
+		let anchors = self.anchors.borrow();
+		let shapes = anchors.iter().filter_map(|(at, a)| match a {
+			Anchor::Shape { text, .. } if !at.is_deleted() => (start..end)
+				.contains(&self.buffer.iter_at_child_anchor(at).offset())
+				.then(|| text.clone()),
+			_ => None,
+		});
+		shapes.collect()
+	}
+
+	/// Gives the text of the shape `t` another format and the keyboard back.
+	fn restyle_shape(&self, t: &ShapeText, change: &dyn Fn(TextFormat) -> TextFormat) {
+		t.change(false, change);
+		self.schedule_flush();
+		self.sync();
+		t.entry().grab_focus_without_selecting();
+	}
+
 	/// Applies `change` to the format of the selected text, or to that of what is typed next.
 	pub fn restyle(&self, change: impl Fn(TextFormat) -> TextFormat) {
 		let v = self.target();
@@ -1816,9 +1857,15 @@ impl NotesView {
 		if !self.view.is_editable() {
 			return;
 		}
+		if let Some(t) = self.current_shape() {
+			return self.restyle_shape(&t, &change);
+		}
 		if let Some((start, end)) = self.buffer.selection_bounds() {
 			// Run by run of one format, so each keeps its other attributes.
 			let (mut at, end) = (start.offset(), end.offset());
+			for t in self.shapes_between(at, end) {
+				t.change(true, &change);
+			}
 			while at < end {
 				let it = self.buffer.iter_at_offset(at);
 				let mut next = at + 1;
@@ -1990,8 +2037,8 @@ impl NotesView {
 			Piece::Math { text, original, active } => {
 				self.insert_math(it, &text, original, active);
 			}
-			Piece::Shape { kind, text, original } => {
-				self.insert_shape_box(it, kind, &text, original);
+			Piece::Shape { kind, runs, original } => {
+				self.insert_shape_box(it, kind, &runs, original);
 			}
 			Piece::Keep(Inline::Other(e)) if chem_text(&e).is_some() => {
 				self.insert_chem(it, Some(e));
@@ -2580,7 +2627,12 @@ impl NotesView {
 			match p {
 				// The other page's format entries are not this one's: the format itself finds or makes one here.
 				Piece::Text { id, .. } => *id = None,
-				Piece::Shape { original, .. } if !same => *original = None,
+				Piece::Shape { runs, original, .. } => {
+					runs.iter_mut().for_each(|r| r.id = None);
+					if !same {
+						*original = None;
+					}
+				}
 				Piece::Keep(Inline::Image(i)) => {
 					if let Some(new) = names.get(i.name.as_str()) {
 						let (own, shown) = ((i.width, i.height), i.shown_size());
@@ -2649,9 +2701,9 @@ impl NotesView {
 					Some(Anchor::Chem { entry, original }) => {
 						para.push(Piece::Keep(chem_box(original.as_ref(), &entry.text())));
 					}
-					Some(Anchor::Shape { kind, entry, original }) => para.push(Piece::Shape {
+					Some(Anchor::Shape { kind, text, original }) => para.push(Piece::Shape {
 						kind: *kind,
-						text: entry.text().into(),
+						runs: text.runs(),
 						original: original.clone(),
 					}),
 					Some(Anchor::Slider { control, original }) => para.push(slider::piece(control, original)),
@@ -2825,19 +2877,37 @@ impl NotesView {
 		if !self.view.is_editable() || !FORMAT_TAGS.contains(&which) {
 			return;
 		}
+		// Off only where every character has it.
+		let has = |f: &TextFormat| match which {
+			"bold" => f.bold,
+			"italic" => f.italic,
+			"underline" => f.underline,
+			"strike" => f.strike,
+			"subscript" => f.subscript,
+			_ => f.superscript,
+		};
+		let set = |f: TextFormat, on: bool| if has(&f) == on { f } else { toggled(f, which) };
+		if let Some(t) = self.current_shape() {
+			let on = !t.formats().iter().all(has);
+			return self.restyle_shape(&t, &|f| set(f, on));
+		}
 		if let Some((start, end)) = self.buffer.selection_bounds() {
+			let shapes = self.shapes_between(start.offset(), end.offset());
 			let table = self.buffer.tag_table();
 			let Some(tag) = table.lookup(which) else {
 				return;
 			};
 			let mut it = start;
-			let mut all = true;
+			let mut all = shapes.iter().flat_map(ShapeText::all_formats).all(|f| has(&f));
 			while it < end {
 				if it.char() != '\n' && it.child_anchor().is_none() && !it.has_tag(&tag) {
 					all = false;
 					break;
 				}
 				it.forward_char();
+			}
+			for t in shapes {
+				t.change(true, &|f| set(f, !all));
 			}
 			if all {
 				self.buffer.remove_tag(&tag, &start, &end);
@@ -2923,7 +2993,7 @@ impl NotesView {
 		}
 		let mut it = self.buffer.iter_at_mark(&self.buffer.get_insert());
 		self.buffer.place_cursor(&it);
-		let entry = self.insert_shape_box(&mut it, kind, "", None);
+		let entry = self.insert_shape_box(&mut it, kind, &[], None);
 		entry.grab_focus();
 		Some(entry)
 	}
@@ -2933,13 +3003,13 @@ impl NotesView {
 		&self,
 		it: &mut gtk::TextIter,
 		kind: usize,
-		text: &str,
+		runs: &[ShapeRun],
 		original: Option<nspire_doc::xml::Element>,
 	) -> gtk::Text {
 		let anchor = self.buffer.create_child_anchor(it);
 		// A bare text field: an entry's padding would lift the text off the line.
 		let entry = gtk::Text::builder()
-			.text(text)
+			.text(runs.iter().map(|r| r.text.as_str()).collect::<String>())
 			.editable(self.view.is_editable())
 			.build();
 		let fit = |e: &gtk::Text| e.set_width_chars(i32::try_from(e.text().chars().count()).unwrap_or(0).max(1));
@@ -2947,9 +3017,10 @@ impl NotesView {
 		let name = SHAPES.get(kind).map_or("Shape", |s| s.1);
 		entry.update_property(&[gtk::accessible::Property::Label(name)]);
 		keep_xml_chars_in(&entry);
-		let shape = if let Some(glyph) = SHAPE_GLYPHS.get(kind) {
+		let glyph = SHAPE_GLYPHS.get(kind).map(|g| gtk::Label::new(Some(g)));
+		let shape = if let Some(glyph) = &glyph {
 			let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-			b.append(&gtk::Label::new(Some(glyph)));
+			b.append(glyph);
 			b
 		} else {
 			let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2997,6 +3068,26 @@ impl NotesView {
 			glib::Propagation::Proceed
 		});
 		entry.add_controller(keys);
+		let text = ShapeText::new(&entry, glyph, runs, self.default_format.get());
+		// The format commands go to the shape while it has the keyboard, and the bar shows its format.
+		let show = |v: &std::rc::Weak<Inner>, e: &gtk::Text| {
+			if let Some(v) = v.upgrade().map(NotesView)
+				&& e.has_focus()
+			{
+				let own = v.anchors.borrow().iter().find_map(|(_, a)| match a {
+					Anchor::Shape { text, .. } if text.entry() == e => Some(text.clone()),
+					_ => None,
+				});
+				v.in_shape.replace(own);
+				v.sync();
+			}
+		};
+		let weak = Rc::downgrade(&self.0);
+		entry.connect_has_focus_notify(move |e| show(&weak, e));
+		let weak = Rc::downgrade(&self.0);
+		entry.connect_cursor_position_notify(move |e| show(&weak, e));
+		let weak = Rc::downgrade(&self.0);
+		entry.connect_selection_bound_notify(move |e| show(&weak, e));
 		let weak = Rc::downgrade(&self.0);
 		entry.connect_changed(move |e| {
 			fit(e);
@@ -3006,14 +3097,9 @@ impl NotesView {
 				v.schedule_flush();
 			}
 		});
-		self.anchors.borrow_mut().push((
-			anchor,
-			Anchor::Shape {
-				kind,
-				entry: entry.clone(),
-				original,
-			},
-		));
+		self.anchors
+			.borrow_mut()
+			.push((anchor, Anchor::Shape { kind, text, original }));
 		entry
 	}
 
@@ -3023,7 +3109,7 @@ impl NotesView {
 			.borrow()
 			.iter()
 			.filter_map(|(_, a)| match a {
-				Anchor::Shape { kind, entry, .. } => Some((*kind, entry.clone())),
+				Anchor::Shape { kind, text, .. } => Some((*kind, text.entry().clone())),
 				_ => None,
 			})
 			.collect()
@@ -3576,6 +3662,9 @@ impl NotesView {
 	}
 
 	fn set_in_box(&self, on: bool) {
+		if on {
+			self.in_shape.take();
+		}
 		if self.in_box.replace(on) != on {
 			self.update_actions();
 		}

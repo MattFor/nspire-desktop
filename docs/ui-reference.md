@@ -2204,7 +2204,8 @@ Ctrl+I does not insert a page from inside a template field (`Insert ▸ Page` do
 
 **Shapes [TI].** `Insert ▸ Shape ▸` `1:Angle`, `2:Triangle`, `3:Circle`, `4:Line`, `5:Segment`, `6:Ray`,
 `7:Vector`. `Angle` inserted an angle sign at the caret as a character of the text (clicks on the page drew
-nothing); all seven are described in 12.13.1.
+nothing); all seven are described in 12.13.1. The Format commands change the selected part of the text in a shape. The
+mark grows with the text, and takes its look where the whole text has one.
 
 **Image [TI].** `Insert ▸ Image...` opens a file dialog titled `Insert image`; the image is placed at the caret
 at its own size. Clicking the image selects it (saved as `isSelected="1"` with a `<cursorWidget/>`); a drag from

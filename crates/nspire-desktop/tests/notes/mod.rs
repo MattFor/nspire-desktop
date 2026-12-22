@@ -8,7 +8,7 @@ mod long;
 mod wrap;
 
 use super::*;
-use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, SHAPES, Template, TextFormat, shape_text};
+use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, SHAPES, Template, TextFormat, shape_runs};
 
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
@@ -17,6 +17,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_templates", editor_notes_templates),
 	("editor_notes_comments", editor_notes_comments),
 	("editor_notes_shapes", editor_notes_shapes),
+	("editor_notes_shape_formats", editor_notes_shape_formats),
 	("editor_notes_reopen_results", editor_notes_reopen_results),
 	("editor_notes_image_resize", editor_notes_image_resize),
 	("editor_notes_hide_answer", editor_notes_hide_answer),
@@ -294,10 +295,88 @@ fn stored_shapes(n: &Notes) -> Vec<String> {
 		.iter()
 		.flat_map(|p| &p.items)
 		.filter_map(|i| match i {
-			Inline::Other(e) if shape_text(e).is_some() => Some(e.to_xml()),
+			Inline::Other(e) if shape_runs(e).is_some() => Some(e.to_xml()),
 			_ => None,
 		})
 		.collect()
+}
+
+/// Bold and the size on a part of the text in a shape, by keys and for a selection of the page; Undo; TI's file with
+/// a bold part stays as it is and takes a change.
+fn editor_notes_shape_formats(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	activate_with(c, "notes-shape", "Triangle")?;
+	c.wait("the shape has the keyboard", || {
+		v.shapes().first().is_some_and(|(_, e)| e.has_focus())
+	})?;
+	// C is selected, made bold, and what follows it is bold too; then plain again.
+	let keys = |how: &str, what: &str| c.h.xdotool(&[how, what]).map(|_| c.h.pump(80));
+	keys("type", "ABC")?;
+	keys("key", "shift+Left")?;
+	w.activate("notes-bold");
+	keys("key", "End")?;
+	keys("type", "D")?;
+	w.activate("notes-bold");
+	keys("type", "E")?;
+	let now = || {
+		v.flush();
+		stored_notes(&t).map(|n| stored_shapes(&n)).unwrap_or_default()
+	};
+	c.wait("a bold part", || {
+		now().first().is_some_and(|s| {
+			s.contains("np=\"3\"") && s.contains("pp0=\"2\"") && s.contains("pp1=\"4\"") && s.contains(">ABCDE<")
+		})
+	})?;
+	c.h.shot("notes-shape-bold.png")?;
+	// The whole page: every character bold, then none.
+	v.view.grab_focus();
+	let b = v.buffer();
+	b.select_range(&b.start_iter(), &b.end_iter());
+	v.toggle("bold");
+	c.wait("all bold", || now().first().is_some_and(|s| s.contains("np=\"1\"")))?;
+	let bold = now();
+	b.select_range(&b.start_iter(), &b.end_iter());
+	v.toggle("bold");
+	c.wait("none bold", || {
+		now().first().is_some_and(|s| s.contains("np=\"1\"")) && now() != bold
+	})?;
+	w.activate("undo");
+	c.wait("bold again", || {
+		stored_notes(&t).is_ok_and(|n| stored_shapes(&n) == bold)
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	let ti_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_study/notes6/run/na-shapes.tns");
+	if !ti_file.exists() {
+		return Ok(());
+	}
+	w.open_computer_document(ti_file);
+	c.wait("TI's file", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let mut page = 0;
+	c.wait("TI's shapes", || {
+		page = (page + 1) % 8;
+		t.go_to(nspire_doc::PageId { problem: 0, page });
+		t.notes_view().is_some_and(|v| !v.shapes().is_empty())
+	})?;
+	let v = t.notes_view().ok_or("notes")?;
+	let before = stored_shapes(&stored_notes(&t)?);
+	c.h.shot("notes-shape-ti.png")?;
+	v.buffer().place_cursor(&v.buffer().end_iter());
+	v.buffer().insert_at_cursor("!");
+	v.flush();
+	let after = stored_shapes(&stored_notes(&t)?);
+	check(before == after && before.iter().any(|s| s.contains("np=\"2\"")), || {
+		format!("{before:?} became {after:?}")
+	})
 }
 
 /// Insert ▸ Shape (ui-reference 12.13.1): TI's keys for an Angle store TI's leaf and Right leaves the shape; all

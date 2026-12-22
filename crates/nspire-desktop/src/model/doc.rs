@@ -4,7 +4,7 @@
 
 use nspire_cas::{CasError, Definition, Outcome};
 use nspire_doc::apps::{
-	HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, TextStyle, new_format_id, shape, shape_text,
+	HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, TextStyle, new_format_id, shape, shape_runs,
 };
 use nspire_doc::image::Image;
 use nspire_doc::sym::{self, VarKind, Variable};
@@ -451,6 +451,17 @@ pub fn variable_edits(
 	edits
 }
 
+/// Text of one format in a shape, and the format entry it came with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapeRun {
+	/// The characters.
+	pub text: String,
+	/// Their format.
+	pub format: TextFormat,
+	/// The entry it came with (kept while the format is unchanged).
+	pub id: Option<u32>,
+}
+
 /// Part of a Notes paragraph as the editor holds it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
@@ -478,9 +489,9 @@ pub enum Piece {
 	Shape {
 		/// Index in `SHAPES`.
 		kind: usize,
-		/// The text typed in it.
-		text: String,
-		/// The leaf as loaded, kept while the text is unchanged.
+		/// The text typed in it, run by run of one format.
+		runs: Vec<ShapeRun>,
+		/// The leaf as loaded, kept while the text and its formats are unchanged.
 		original: Option<nspire_doc::xml::Element>,
 	},
 	/// Content the editor shows but does not change (images, chemistry boxes).
@@ -503,10 +514,17 @@ pub fn pieces_of(notes: &Notes, p: &Paragraph) -> Vec<Piece> {
 				original: Some(m.clone()),
 				active: m.active(),
 			},
-			Inline::Other(e) => match shape_text(e) {
-				Some((kind, text)) => Piece::Shape {
+			Inline::Other(e) => match shape_runs(e) {
+				Some((kind, runs)) => Piece::Shape {
 					kind,
-					text,
+					runs: runs
+						.into_iter()
+						.map(|(id, text)| ShapeRun {
+							text,
+							format: notes.format_of(id),
+							id,
+						})
+						.collect(),
 					original: Some(e.clone()),
 				},
 				None => Piece::Keep(i.clone()),
@@ -522,7 +540,7 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 	enum Key<'a> {
 		Text(String, TextFormat, TextStyle),
 		Math(&'a str, bool),
-		Shape(usize, &'a str),
+		Shape(usize, Vec<(String, TextFormat)>),
 		Keep(&'a Inline),
 	}
 	fn key(ps: &[Piece]) -> Vec<Key<'_>> {
@@ -537,7 +555,16 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 				},
 				Piece::Text { .. } => {}
 				Piece::Math { text, active, .. } => out.push(Key::Math(text, *active)),
-				Piece::Shape { kind, text, .. } => out.push(Key::Shape(*kind, text)),
+				Piece::Shape { kind, runs, .. } => {
+					let mut own: Vec<(String, TextFormat)> = Vec::new();
+					for r in runs.iter().filter(|r| !r.text.is_empty()) {
+						match own.last_mut() {
+							Some((t, f)) if *f == r.format => t.push_str(&r.text),
+							_ => own.push((r.text.clone(), r.format)),
+						}
+					}
+					out.push(Key::Shape(*kind, own));
+				}
 				Piece::Keep(i) => out.push(Key::Keep(i)),
 			}
 		}
@@ -551,6 +578,27 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 /// default format names the first format entry, as TI writes every run once a note has a `formatManager`.
 pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextFormat)>, explicit: bool) -> Paragraph {
 	let default_id = explicit.then(|| notes.formats.first().map_or(0, |f| f.id));
+	let mut entry_of = |format: &TextFormat, id: Option<u32>| {
+		if id.is_some_and(|i| notes.format_of(Some(i)) == *format) {
+			id
+		} else if notes.format_of(None) == *format {
+			default_id
+		} else if let Some(f) = notes.formats.iter().find(|f| f.plain && f.format == *format) {
+			Some(f.id)
+		} else if let Some((i, _)) = added.iter().find(|(_, f)| f == format) {
+			Some(*i)
+		} else {
+			let ids: Vec<u32> = notes
+				.formats
+				.iter()
+				.map(|f| f.id)
+				.chain(added.iter().map(|(i, _)| *i))
+				.collect();
+			let next = new_format_id(&ids).unwrap_or(1);
+			added.push((next, *format));
+			Some(next)
+		}
+	};
 	let mut items = Vec::new();
 	for p in pieces {
 		match p {
@@ -561,29 +609,10 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 				id,
 				style,
 			} => {
-				let format_id = if id.is_some_and(|i| notes.format_of(Some(i)) == *format) {
-					*id
-				} else if notes.format_of(None) == *format {
-					default_id
-				} else if let Some(f) = notes.formats.iter().find(|f| f.plain && f.format == *format) {
-					Some(f.id)
-				} else if let Some((i, _)) = added.iter().find(|(_, f)| f == format) {
-					Some(*i)
-				} else {
-					let ids: Vec<u32> = notes
-						.formats
-						.iter()
-						.map(|f| f.id)
-						.chain(added.iter().map(|(i, _)| *i))
-						.collect();
-					let next = new_format_id(&ids).unwrap_or(1);
-					added.push((next, *format));
-					Some(next)
-				};
 				items.push(Inline::Text(TextRun {
 					text: text.clone(),
 					style: *style,
-					format: format_id,
+					format: entry_of(format, *id),
 				}));
 			}
 			Piece::Math { text, original, active } => items.push(Inline::Math(
@@ -595,9 +624,28 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 				.with_active(*active),
 			)),
 			// An empty one too: TI keeps it as a self-closed leaf (TI session r2).
-			Piece::Shape { kind, text, original } => {
+			Piece::Shape { kind, runs, original } => {
+				// The leaf of a page without formats names none, whatever other text on the page has now.
+				let loaded = original.as_ref().and_then(shape_runs).map(|(_, r)| r);
+				let same = loaded.is_some_and(|l| {
+					let l: Vec<_> = l.iter().map(|(id, t)| (t.as_str(), notes.format_of(*id))).collect();
+					l == runs.iter().map(|r| (r.text.as_str(), r.format)).collect::<Vec<_>>()
+				});
+				if let Some(e) = original
+					&& same
+				{
+					items.push(Inline::Other(e.clone()));
+					continue;
+				}
 				// A new shape names the default format entry, as TI's do.
-				items.push(shape(original.as_ref(), *kind, text, default_id));
+				let mut own: Vec<_> = runs
+					.iter()
+					.map(|r| (entry_of(&r.format, r.id), r.text.clone()))
+					.collect();
+				if own.is_empty() {
+					own.push((default_id, String::new()));
+				}
+				items.push(shape(original.as_ref(), *kind, &own));
 			}
 			Piece::Keep(i) => items.push(i.clone()),
 		}
@@ -1260,7 +1308,7 @@ mod tests {
 		// An empty Triangle is kept, as TI keeps it (session r2).
 		let empty = [Piece::Shape {
 			kind: 1,
-			text: String::new(),
+			runs: Vec::new(),
 			original: None,
 		}];
 		let p = paragraph_of(&empty, &notes, &mut added, true);

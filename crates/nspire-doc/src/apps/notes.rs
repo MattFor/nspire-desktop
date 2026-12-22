@@ -765,37 +765,103 @@ pub const SHAPES: [(&str, &str); 7] = [
 	("1vector", "Vector"),
 ];
 
-/// The kind (index in [`SHAPES`]) and text of a shape with one run, which a paragraph keeps as
-/// [`Inline::Other`]; `None` for any other element.
-pub fn shape_text(e: &Element) -> Option<(usize, String)> {
-	let name = e.attr("name")?;
-	let kind = SHAPES.iter().position(|(n, _)| *n == name)?;
-	(e.name == "leaf" && e.attr("np").is_none_or(|n| n == "1") && e.elements().all(|c| c.name == "cursor"))
-		.then(|| (kind, e.text()))
+/// Text and the id of its format; `None` for the default.
+pub type FormatRun = (Option<u32>, String);
+
+/// The runs of a leaf's text, each with its format id. `np` counts them; `ppK` is where run K ends, counted from the
+/// start of the leaf.
+fn runs_of(e: &Element) -> Vec<FormatRun> {
+	let text = e.text();
+	let np = e.attr("np").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(64);
+	if np == 0 {
+		return vec![(None, text)];
+	}
+	let mut chars = text.chars();
+	let mut done = 0;
+	(0..np)
+		.map(|k| {
+			let num = |a: &str| e.attr(&format!("{a}{k}")).and_then(|v| v.trim().parse::<usize>().ok());
+			let end = num("pp").unwrap_or(0);
+			let part = if k + 1 == np {
+				chars.by_ref().collect()
+			} else {
+				chars.by_ref().take(end.saturating_sub(done)).collect()
+			};
+			done = done.max(end);
+			(num("id").map(|v| v as u32), part)
+		})
+		.collect()
 }
 
-/// A shape holding `text` (characters XML cannot hold are dropped). One edited from `old` keeps its attributes,
-/// its `pp0` following the text; a new one of `kind` is TI's form, naming `format` when given.
-pub fn shape(old: Option<&Element>, kind: usize, text: &str, format: Option<u32>) -> Inline {
-	let text: String = text.chars().filter(|&c| xml::is_xml_char(c)).collect();
+/// The kind (index in [`SHAPES`]) and the runs of text of a shape, which a paragraph keeps as [`Inline::Other`];
+/// `None` for any other element.
+pub fn shape_runs(e: &Element) -> Option<(usize, Vec<FormatRun>)> {
+	let name = e.attr("name")?;
+	let kind = SHAPES.iter().position(|(n, _)| *n == name)?;
+	(e.name == "leaf" && e.elements().all(|c| c.name == "cursor")).then(|| (kind, runs_of(e)))
+}
+
+/// A shape holding `runs`, each with its format id (characters XML cannot hold are dropped). One edited from `old`
+/// keeps its other attributes; a new one of `kind` is TI's form.
+pub fn shape(old: Option<&Element>, kind: usize, runs: &[FormatRun]) -> Inline {
+	let mut own: Vec<FormatRun> = Vec::new();
+	for (format, text) in runs {
+		let text: String = text.chars().filter(|&c| xml::is_xml_char(c)).collect();
+		match own.last_mut() {
+			Some((f, t)) if f == format => t.push_str(&text),
+			Some(_) if text.is_empty() => {}
+			Some((f, t)) if t.is_empty() => (*f, *t) = (*format, text),
+			_ => own.push((*format, text)),
+		}
+	}
+	if own.is_empty() {
+		own.push((None, String::new()));
+	}
 	if let Some(old) = old
-		&& shape_text(old).is_some_and(|(_, t)| t == text)
+		&& shape_runs(old).is_some_and(|(_, r)| r == own)
 	{
 		return Inline::Other(old.clone());
 	}
 	let mut e = old.cloned().unwrap_or_else(|| {
-		let mut e = leaf(TextStyle::Word, format, "");
+		let mut e = leaf(TextStyle::Word, None, "");
 		e.set_attr("name", SHAPES[kind.min(SHAPES.len() - 1)].0);
 		if kind < 3 {
 			e.set_attr("ef", "0");
 		}
 		e
 	});
+	// TI writes the runs right after the name.
+	let of_run = |n: &str| {
+		n == "np"
+			|| ["id", "pp"].iter().any(|p| {
+				n.strip_prefix(p)
+					.is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+			})
+	};
+	let (before, after): (Vec<_>, Vec<_>) = std::mem::take(&mut e.attrs)
+		.into_iter()
+		.filter(|a| !of_run(&a.name))
+		.partition(|a| a.name == "name");
+	e.attrs = before;
+	if own.iter().any(|(f, _)| f.is_some()) {
+		e.set_attr("np", &own.len().to_string());
+		let mut end = 0;
+		for (k, (format, text)) in own.iter().enumerate() {
+			end += text.chars().count();
+			e.set_attr(&format!("id{k}"), &format.unwrap_or(0).to_string());
+			e.set_attr(&format!("pp{k}"), &end.to_string());
+		}
+	}
+	e.attrs.extend(after);
+	// The mark has the format of the text where all of it has one.
+	if let [(Some(f), _)] = own[..]
+		&& e.attr("ef").is_some()
+	{
+		e.set_attr("ef", &f.to_string());
+	}
+	let text: String = own.into_iter().map(|(_, t)| t).collect();
 	e.set_text(&text);
 	e.self_closing = text.is_empty();
-	if e.attr("pp0").is_some() {
-		e.set_attr("pp0", &text.chars().count().to_string());
-	}
 	Inline::Other(e)
 }
 
@@ -1263,35 +1329,8 @@ fn read_inline(e: &Element, items: &mut Vec<Inline>) {
 	match (e.name.as_str(), name.as_deref()) {
 		("leaf", Some(n)) if TextStyle::of(n).is_some() => {
 			let style = TextStyle::of(n).unwrap_or(TextStyle::Word);
-			let text = e.text();
-			let runs: Vec<(Option<u32>, usize)> = match e.attr("np").and_then(|v| v.parse::<usize>().ok()) {
-				Some(np) if np > 0 => (0..np.min(64))
-					.map(|k| {
-						let num = |a: &str| e.attr(&format!("{a}{k}")).and_then(|v| v.trim().parse::<usize>().ok());
-						(num("id").map(|v| v as u32), num("pp").unwrap_or(0))
-					})
-					.collect(),
-				_ => vec![(None, usize::MAX)],
-			};
-			let mut chars = text.chars();
-			let last = runs.len() - 1;
-			// `ppK` is where run K ends, counted from the start of the leaf.
-			let mut done = 0;
-			for (k, (format, end)) in runs.into_iter().enumerate() {
-				let part: String = if k == last {
-					chars.by_ref().collect()
-				} else {
-					chars.by_ref().take(end.saturating_sub(done)).collect()
-				};
-				done = done.max(end);
-				push_text(
-					items,
-					TextRun {
-						text: part,
-						style,
-						format,
-					},
-				);
+			for (format, text) in runs_of(e) {
+				push_text(items, TextRun { text, style, format });
 			}
 		}
 		// A chem box (`flags="32"`) has no `mbox` and is never evaluated.
@@ -2101,9 +2140,10 @@ mod tests {
 		let ti = xml::parse("<leaf name=\"1tri\" np=\"1\" id0=\"0\" pp0=\"2\" ef=\"0\">in</leaf>")
 			.unwrap()
 			.root;
-		assert_eq!(shape_text(&ti), Some((1, "in".to_owned())));
-		assert_eq!(shape(Some(&ti), 0, "in", None), Inline::Other(ti.clone()));
-		let Inline::Other(e) = shape(Some(&ti), 0, "abc", None) else {
+		let one = |format: Option<u32>, text: &str| [(format, text.to_owned())];
+		assert_eq!(shape_runs(&ti), Some((1, one(Some(0), "in").to_vec())));
+		assert_eq!(shape(Some(&ti), 0, &one(Some(0), "in")), Inline::Other(ti.clone()));
+		let Inline::Other(e) = shape(Some(&ti), 0, &one(Some(0), "abc")) else {
 			panic!()
 		};
 		assert_eq!(
@@ -2111,7 +2151,7 @@ mod tests {
 			"<leaf name=\"1tri\" np=\"1\" id0=\"0\" pp0=\"3\" ef=\"0\">abc</leaf>"
 		);
 		// New shapes in TI's form; only the first three carry `ef`.
-		let new = |kind, format| match shape(None, kind, "in", format) {
+		let new = |kind, format| match shape(None, kind, &one(format, "in")) {
 			Inline::Other(e) => e.to_xml(),
 			_ => panic!(),
 		};
@@ -2125,19 +2165,35 @@ mod tests {
 		);
 		assert_eq!(new(3, None), "<leaf name=\"1line\">in</leaf>");
 		// TI's empty Triangle (session r2): self-closed, `pp0` 0.
-		let Inline::Other(e) = shape(None, 1, "", Some(0)) else {
+		let Inline::Other(e) = shape(None, 1, &one(Some(0), "")) else {
 			panic!()
 		};
 		assert_eq!(
 			e.to_xml(),
 			"<leaf name=\"1tri\" np=\"1\" id0=\"0\" pp0=\"0\" ef=\"0\"/>"
 		);
-		// A shape of several runs, and other leaves, are not edited as shapes.
-		let two = xml::parse("<leaf name=\"1ray\" np=\"2\" id0=\"0\" pp0=\"1\" id1=\"1\" pp1=\"2\">in</leaf>")
-			.unwrap()
-			.root;
-		assert_eq!(shape_text(&two), None);
-		assert_eq!(shape_text(&leaf(TextStyle::Word, None, "in")), None);
+		// TI's Triangle with a bold C, and what a change of its runs leaves.
+		let text = "<leaf name=\"1tri\" np=\"2\" id0=\"0\" pp0=\"2\" id1=\"1\" pp1=\"3\" ef=\"0\" ucf=\"1\" ucfa=\"1\">ABC</leaf>";
+		let two = xml::parse(text).unwrap().root;
+		let runs = |r: &[(u32, &str)]| r.iter().map(|(f, t)| (Some(*f), (*t).to_owned())).collect::<Vec<_>>();
+		assert_eq!(shape_runs(&two), Some((1, runs(&[(0, "AB"), (1, "C")]))));
+		assert_eq!(
+			shape(Some(&two), 1, &runs(&[(0, "A"), (0, "B"), (1, "C")])),
+			Inline::Other(two.clone())
+		);
+		let changed = |r: &[(u32, &str)]| match shape(Some(&two), 1, &runs(r)) {
+			Inline::Other(e) => e.to_xml(),
+			_ => panic!(),
+		};
+		assert_eq!(
+			changed(&[(1, "A"), (0, "B"), (1, "CD")]),
+			"<leaf name=\"1tri\" np=\"3\" id0=\"1\" pp0=\"1\" id1=\"0\" pp1=\"2\" id2=\"1\" pp2=\"4\" ef=\"0\" ucf=\"1\" ucfa=\"1\">ABCD</leaf>"
+		);
+		assert_eq!(
+			changed(&[(1, "ABC")]),
+			"<leaf name=\"1tri\" np=\"1\" id0=\"1\" pp0=\"3\" ef=\"1\" ucf=\"1\" ucfa=\"1\">ABC</leaf>"
+		);
+		assert_eq!(shape_runs(&leaf(TextStyle::Word, None, "in")), None);
 	}
 
 	#[test]
