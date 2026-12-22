@@ -35,6 +35,8 @@ mod imp {
 		pub layout: RefCell<Option<Rc<Layout>>>,
 		/// May be narrower than the expression: the rest is cut off ([`super::MathView::set_shrinkable`]).
 		pub shrink: Cell<bool>,
+		/// How wide a line may be, for an expression that wraps.
+		pub wrap: Cell<Option<i32>>,
 	}
 
 	#[glib::object_subclass]
@@ -89,6 +91,8 @@ mod imp {
 		pub faint: Cell<bool>,
 		/// Dead keys, Compose and input methods.
 		pub im: OnceCell<Im>,
+		/// How wide a line may be, for an expression that wraps.
+		pub wrap: Cell<Option<i32>>,
 	}
 
 	impl Default for MathEdit {
@@ -103,6 +107,7 @@ mod imp {
 				icon: Cell::new(false),
 				faint: Cell::new(false),
 				im: OnceCell::new(),
+				wrap: Cell::new(None),
 			}
 		}
 	}
@@ -495,6 +500,14 @@ impl MathView {
 		self.queue_resize();
 	}
 
+	/// Go on in the next line where the expression is wider than `width`; `None` keeps it on one line.
+	pub fn set_wrap(&self, width: Option<i32>) {
+		if self.imp().wrap.replace(width) != width {
+			self.imp().layout.borrow_mut().take();
+			self.queue_resize();
+		}
+	}
+
 	/// Show another expression.
 	pub fn set_node(&self, node: Option<&MathNode>) {
 		let label = node.map(nspire_math::to_linear).unwrap_or_default();
@@ -516,7 +529,10 @@ impl MathView {
 		}
 		let w: &gtk::Widget = self.upcast_ref();
 		let l = Rc::new(match self.imp().node.borrow().as_ref() {
-			Some(n) => nspire_math::layout::layout(n, &Metrics::new(w, false), font_px(w)),
+			Some(n) => {
+				let width = self.imp().wrap.get().map(|w| f64::from(w) - 2.0 * PAD);
+				nspire_math::layout::layout_lines(n, &Metrics::new(w, false), font_px(w), width)
+			}
 			None => Layout::default(),
 		});
 		*self.imp().layout.borrow_mut() = Some(l.clone());
@@ -688,7 +704,8 @@ impl MathEdit {
 			}
 			l
 		} else {
-			nspire_math::layout::layout_edit(&row, &Metrics::new(w, false), font_px(w))
+			let width = self.imp().wrap.get().map(|w| f64::from(w) - 2.0 * PAD - 1.0);
+			nspire_math::layout::layout_edit_lines(&row, &Metrics::new(w, false), font_px(w), width)
 		};
 		*self.imp().layout.borrow_mut() = Some(l.clone());
 		l
@@ -917,6 +934,14 @@ impl MathEdit {
 	/// Whether nothing is entered.
 	pub fn is_empty(&self) -> bool {
 		self.imp().editor.borrow().is_empty()
+	}
+
+	/// Go on in the next line where the expression is wider than `width`; `None` keeps it on one line.
+	pub fn set_wrap(&self, width: Option<i32>) {
+		if self.imp().wrap.replace(width) != width {
+			self.imp().layout.borrow_mut().take();
+			self.queue_resize();
+		}
 	}
 
 	/// How far an expression wider than the field is scrolled, in pixels.

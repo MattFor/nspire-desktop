@@ -417,6 +417,8 @@ pub struct Inner {
 	pending: RefCell<Vec<Edit>>,
 	/// A math box, not the text, had the keyboard last (Math Box Options are enabled).
 	in_box: Cell<bool>,
+	/// The page width that the math boxes are fitted to.
+	fitted: Cell<f64>,
 	/// The format bar; the answer of a Q&A page shares the question's.
 	bar: RefCell<Option<Rc<Bar>>>,
 	/// The page's template (the main view's; a template change draws the page again).
@@ -708,6 +710,9 @@ fn mark_active(entry: &MathEdit, active: bool) {
 	}
 }
 
+/// The room for a math box's frame, in pixels.
+const BOX_FRAME: i32 = 12;
+
 /// A math box's result area showing `symbol` and `w`, or nothing.
 fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 	while let Some(c) = r.first_child() {
@@ -717,6 +722,47 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 		r.append(&gtk::Label::new(Some(symbol)));
 		r.append(&w);
 	}
+	if let Some(b) = r.parent().and_downcast::<gtk::Box>() {
+		fit(&b);
+	}
+}
+
+/// Keeps the math box `b` inside the page (Wrap expressions): a long expression goes on in the next line, and the
+/// result stands under the input when the two do not fit beside each other.
+fn fit(b: &gtk::Box) {
+	let view = b.ancestor(gtk::TextView::static_type()).and_downcast::<gtk::TextView>();
+	let parts = b
+		.first_child()
+		.and_downcast::<MathEdit>()
+		.and_then(|e| Some((e.clone(), e.next_sibling().and_downcast::<gtk::Box>()?)));
+	let (Some(view), Some((entry, result))) = (view, parts) else {
+		return;
+	};
+	let page = view.hadjustment().map_or(0.0, |a| a.page_size()) as i32;
+	if page <= 0 {
+		return;
+	}
+	let width = |w: &gtk::Widget| {
+		if w.is_visible() {
+			w.measure(gtk::Orientation::Horizontal, -1).1
+		} else {
+			0
+		}
+	};
+	let wraps = !b.has_css_class("one-line");
+	let room = (page - view.left_margin() - view.right_margin() - BOX_FRAME).max(BOX_FRAME);
+	entry.set_wrap(wraps.then_some(room));
+	if let Some(shown) = result.last_child().and_downcast::<MathView>() {
+		let symbol = result.first_child().map_or(0, |s| width(&s)) + result.spacing();
+		shown.set_wrap(wraps.then_some(room - symbol));
+	}
+	let below = wraps && width(entry.upcast_ref()) + b.spacing() + width(result.upcast_ref()) > room;
+	b.set_orientation(if below {
+		gtk::Orientation::Vertical
+	} else {
+		gtk::Orientation::Horizontal
+	});
+	result.set_halign(if below { gtk::Align::Start } else { gtk::Align::Fill });
 }
 
 /// A math box's warning mark, which stands after the result area `r`: shown while the result came with a warning.
@@ -1318,6 +1364,7 @@ impl NotesView {
 			running: Cell::new(0),
 			pending: RefCell::new(Vec::new()),
 			in_box: Cell::new(false),
+			fitted: Cell::new(0.0),
 			bar: RefCell::new(controls),
 			template: notes.template,
 		}));
@@ -1432,6 +1479,7 @@ impl NotesView {
 	fn connect_signals(&self) {
 		self.connect_break();
 		self.connect_arrows();
+		self.connect_fit();
 		keep_xml_chars(&self.buffer);
 		let weak = Rc::downgrade(&self.0);
 		self.buffer.connect_insert_text(move |_, it, text| {
@@ -2130,6 +2178,9 @@ impl NotesView {
 		if !active {
 			b.add_css_class("deactivated");
 		}
+		if original.as_ref().and_then(|m| m.setting("wrap")) == Some("false") {
+			b.add_css_class("one-line");
+		}
 		b.append(&entry);
 		b.append(&result);
 		// A click on the mark shows the warning, as Math Box Options ▸ Show Warning Info... does.
@@ -2251,6 +2302,13 @@ impl NotesView {
 				v.schedule_flush();
 			}
 		});
+		let frame = b.downgrade();
+		entry.connect_changed(move |_| {
+			if let Some(b) = frame.upgrade() {
+				fit(&b);
+			}
+		});
+		fit(&b);
 		self.anchors.borrow_mut().push((
 			anchor,
 			Anchor::Math {
@@ -2261,6 +2319,36 @@ impl NotesView {
 			},
 		));
 		entry
+	}
+
+	/// Fits the boxes again when the page has another width.
+	fn connect_fit(&self) {
+		let weak = Rc::downgrade(&self.0);
+		let refit = move |a: &gtk::Adjustment| {
+			let (weak, width) = (weak.clone(), a.page_size());
+			// Not while the page is laid out.
+			glib::idle_add_local_once(move || {
+				let Some(v) = weak.upgrade().filter(|v| v.fitted.replace(width) != width) else {
+					return;
+				};
+				for (_, a) in v.anchors.borrow().iter() {
+					if let Anchor::Math { result, .. } = a
+						&& let Some(b) = result.parent().and_downcast::<gtk::Box>()
+					{
+						fit(&b);
+					}
+				}
+			});
+		};
+		let follow = move |v: &gtk::TextView| {
+			if let Some(a) = v.hadjustment() {
+				refit(&a);
+				a.connect_page_size_notify(refit.clone());
+			}
+		};
+		follow(&self.view);
+		// The scrolled window gives the view another one.
+		self.view.connect_hadjustment_notify(follow);
 	}
 
 	/// Where the box of `entry` stands in the text.

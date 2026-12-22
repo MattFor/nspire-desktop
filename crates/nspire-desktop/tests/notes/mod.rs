@@ -5,6 +5,7 @@ mod clipboard;
 mod defines;
 pub mod focus;
 mod long;
+mod wrap;
 
 use super::*;
 use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, SHAPES, Template, TextFormat, shape_text};
@@ -41,6 +42,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_tool_after_typing", focus::editor_notes_tool_after_typing),
 	("editor_notes_click_in_box", focus::editor_notes_click_in_box),
 	("editor_notes_box_enter", focus::editor_notes_box_enter),
+	("editor_notes_wrap", wrap::editor_notes_wrap),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through

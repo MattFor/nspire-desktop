@@ -107,23 +107,33 @@ pub struct CaretStop {
 
 /// Lay out `node` at font size `size`.
 pub fn layout(node: &MathNode, metrics: &dyn FontMetrics, size: f64) -> Layout {
+	layout_lines(node, metrics, size, None)
+}
+
+/// [`layout`] on lines at most `width` wide, when given.
+pub fn layout_lines(node: &MathNode, metrics: &dyn FontMetrics, size: f64, width: Option<f64>) -> Layout {
 	Ctx {
 		m: metrics,
 		size,
 		icon: false,
 	}
-	.node(node)
+	.wrapped_node(node, width)
 	.into_layout()
 }
 
 /// Lay out the structural editor's top row at font size `size`.
 pub fn layout_edit(row: &[Elem], metrics: &dyn FontMetrics, size: f64) -> Layout {
+	layout_edit_lines(row, metrics, size, None)
+}
+
+/// [`layout_edit`] on lines at most `width` wide, when given.
+pub fn layout_edit_lines(row: &[Elem], metrics: &dyn FontMetrics, size: f64, width: Option<f64>) -> Layout {
 	Ctx {
 		m: metrics,
 		size,
 		icon: false,
 	}
-	.edit_row(row, &[])
+	.edit_row(row, &[], width)
 	.into_layout()
 }
 
@@ -134,7 +144,7 @@ pub fn layout_icon(row: &[Elem], metrics: &dyn FontMetrics, size: f64) -> Layout
 		size,
 		icon: true,
 	}
-	.edit_row(row, &[])
+	.edit_row(row, &[], None)
 	.into_layout()
 }
 
@@ -158,9 +168,63 @@ struct LBox {
 	d: f64,
 	items: Vec<Item>,
 	carets: Vec<CaretStop>,
+	split: Split,
+}
+
+/// Whether a line of a wrapped expression may start with a box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Default)]
+enum Split {
+	/// Never: an exponent, a bracket.
+	#[default]
+	No,
+	/// When the line holds no operator.
+	Any,
+	/// First choice: an operator.
+	Operator,
+}
+
+/// The boxes of each line when no line is wider than `width`; a single box may be.
+fn lines(boxes: &[LBox], width: f64) -> Vec<std::ops::Range<usize>> {
+	let mut out = Vec::new();
+	let (mut start, mut w, mut at) = (0, 0.0, 0);
+	while at < boxes.len() {
+		w += boxes[at].w;
+		if w > width && at > start {
+			let best = |s: Split| (start + 1..=at).rev().find(|&i| boxes[i].split >= s);
+			let end = best(Split::Operator).or_else(|| best(Split::Any)).unwrap_or(at);
+			out.push(start..end);
+			(start, w, at) = (end, 0.0, end);
+			continue;
+		}
+		at += 1;
+	}
+	out.push(start..boxes.len());
+	out
 }
 
 impl LBox {
+	fn splits(self, split: Split) -> LBox {
+		LBox { split, ..self }
+	}
+
+	/// Left-aligned lines, `gap` between them; the first one keeps the baseline.
+	fn stack(lines: &[LBox], gap: f64) -> LBox {
+		let mut out = LBox {
+			a: lines.first().map_or(0.0, |l| l.a),
+			..LBox::default()
+		};
+		let mut y = 0.0;
+		for (i, l) in lines.iter().enumerate() {
+			if i > 0 {
+				y += lines[i - 1].d + gap + l.a;
+			}
+			l.place(0.0, y, &mut out);
+			out.w = out.w.max(l.w);
+			out.d = y + l.d;
+		}
+		out
+	}
+
 	fn place(&self, dx: f64, dy: f64, out: &mut LBox) {
 		for item in &self.items {
 			out.items.push(match item {
@@ -275,6 +339,7 @@ impl Ctx<'_> {
 			w: e.width,
 			a: e.ascent,
 			d: e.descent,
+			split: Split::No,
 			items: vec![Item::Text {
 				x: 0.0,
 				y: 0.0,
@@ -298,8 +363,13 @@ impl Ctx<'_> {
 	}
 
 	fn node(self, n: &MathNode) -> LBox {
+		self.wrapped_node(n, None)
+	}
+
+	fn wrapped_node(self, n: &MathNode, width: Option<f64>) -> LBox {
 		let mut sink = RowSink {
 			c: self,
+			width,
 			boxes: Vec::new(),
 			parens: Vec::new(),
 			lines: Vec::new(),
@@ -412,6 +482,7 @@ impl Ctx<'_> {
 			w,
 			a,
 			d,
+			split: Split::No,
 			items: vec![Item::Polyline {
 				points,
 				width: self.stroke(),
@@ -712,6 +783,7 @@ impl Ctx<'_> {
 			w,
 			a,
 			d,
+			split: Split::No,
 			items: vec![Item::Polyline {
 				points: vec![(i, -a + i), (w - i, -a + i), (w - i, d - i), (i, d - i), (i, -a + i)],
 				width,
@@ -722,47 +794,75 @@ impl Ctx<'_> {
 	}
 
 	/// An editor row at `path`, with a caret stop before each element and at the end.
-	fn edit_row(self, row: &[Elem], path: &[(usize, usize)]) -> LBox {
+	fn edit_row(self, row: &[Elem], path: &[(usize, usize)], width: Option<f64>) -> LBox {
 		let mut boxes: Vec<LBox> = Vec::with_capacity(row.len());
 		let looks = looks(row);
 		for (k, e) in row.iter().enumerate() {
 			let b = match e {
-				Elem::Char('*') if looks[k] != Look::Quoted => self.plain("·"),
-				Elem::Char(c) => self.text(
-					&chars::to_unicode(c.encode_utf8(&mut [0; 4])),
-					TextStyle {
-						italic: looks[k] == Look::Variable,
-					},
-				),
+				Elem::Char('*') if looks[k] != Look::Quoted => self.plain("·").splits(Split::Operator),
+				Elem::Char(c) => self
+					.text(
+						&chars::to_unicode(c.encode_utf8(&mut [0; 4])),
+						TextStyle {
+							italic: looks[k] == Look::Variable,
+						},
+					)
+					.splits(match c {
+						_ if looks[k] == Look::Quoted => Split::Any,
+						'+' | '-' | '\u{2212}' | '=' | '<' | '>' | '≠' | '≤' | '≥' => Split::Operator,
+						'(' | ')' | ',' | '!' => Split::No,
+						_ => Split::Any,
+					}),
 				Elem::Tpl(t) => {
 					let base = boxes.last().map_or(self.size * 0.7, |b| b.a);
-					self.edit_template(t, path, k, base)
+					let split = if matches!(t.kind, Kind::Power) {
+						Split::No
+					} else {
+						Split::Any
+					};
+					self.edit_template(t, path, k, base).splits(split)
 				}
 			};
 			boxes.push(b);
 		}
 		let field = row.is_empty() && !path.is_empty();
-		let mut out = if field { self.placeholder() } else { LBox::row(&boxes) };
-		// An icon's field keeps only its box's height, so the icon stays compact.
-		if !(field && self.icon) {
-			let strut = self.m.measure("0", TextStyle::default(), self.size);
-			out.a = out.a.max(strut.ascent);
-			out.d = out.d.max(strut.descent);
+		let on_line = |span: std::ops::Range<usize>, last: bool| {
+			let boxes = &boxes[span.clone()];
+			let mut out = if field { self.placeholder() } else { LBox::row(boxes) };
+			// An icon's field keeps only its box's height, so the icon stays compact.
+			if !(field && self.icon) {
+				let strut = self.m.measure("0", TextStyle::default(), self.size);
+				out.a = out.a.max(strut.ascent);
+				out.d = out.d.max(strut.descent);
+			}
+			let mut x = if field { self.size * 0.12 } else { 0.0 };
+			// The caret between two lines stands at the start of the second one.
+			for pos in span.start..span.end + usize::from(last) {
+				out.carets.push(CaretStop {
+					at: Caret {
+						path: path.to_vec(),
+						pos,
+					},
+					x,
+					top: -out.a,
+					bottom: out.d,
+				});
+				x += boxes.get(pos - span.start).map_or(0.0, |b| b.w);
+			}
+			out
+		};
+		match width.map(|w| lines(&boxes, w)) {
+			Some(spans) if spans.len() > 1 => {
+				let end = spans.len() - 1;
+				let rows: Vec<LBox> = spans
+					.into_iter()
+					.enumerate()
+					.map(|(i, s)| on_line(s, i == end))
+					.collect();
+				LBox::stack(&rows, self.size * 0.25)
+			}
+			_ => on_line(0..boxes.len(), true),
 		}
-		let mut x = if field { self.size * 0.12 } else { 0.0 };
-		for pos in 0..=row.len() {
-			out.carets.push(CaretStop {
-				at: Caret {
-					path: path.to_vec(),
-					pos,
-				},
-				x,
-				top: -out.a,
-				bottom: out.d,
-			});
-			x += boxes.get(pos).map_or(0.0, |b| b.w);
-		}
-		out
 	}
 
 	/// Template `t`, element `k` of the row at `path`; `base` is the ascent of the element before it.
@@ -771,7 +871,10 @@ impl Ctx<'_> {
 		let field = |c: Ctx, s: usize| {
 			let mut p = path.to_vec();
 			p.push((k, s));
-			let b = t.slots.get(s).map_or_else(|| c.placeholder(), |r| c.edit_row(r, &p));
+			let b = t
+				.slots
+				.get(s)
+				.map_or_else(|| c.placeholder(), |r| c.edit_row(r, &p, None));
 			// TI draws the fields that may stay empty light grey.
 			let optional = match &t.kind {
 				Kind::Dms => s > 0,
@@ -970,6 +1073,8 @@ fn looks(row: &[Elem]) -> Vec<Look> {
 /// Collects one row of boxes from the printer.
 struct RowSink<'a> {
 	c: Ctx<'a>,
+	/// How wide a line may be.
+	width: Option<f64>,
 	boxes: Vec<LBox>,
 	/// Where each open bracket goes (index into `boxes`).
 	parens: Vec<usize>,
@@ -984,27 +1089,17 @@ impl RowSink<'_> {
 			let b = self.c.plain("(");
 			self.boxes.insert(i, b);
 		}
-		let last = LBox::row(&self.boxes);
-		if self.lines.is_empty() {
-			return last;
+		self.end_line();
+		if self.lines.len() == 1 {
+			return self.lines.remove(0);
 		}
-		// Left-aligned under each other; the first line keeps the baseline.
-		self.lines.push(last);
-		let gap = self.c.size * 0.25;
-		let mut out = LBox {
-			a: self.lines[0].a,
-			..LBox::default()
-		};
-		let mut y = 0.0;
-		for (i, l) in self.lines.iter().enumerate() {
-			if i > 0 {
-				y += self.lines[i - 1].d + gap + l.a;
-			}
-			l.place(0.0, y, &mut out);
-			out.w = out.w.max(l.w);
-			out.d = y + l.d;
-		}
-		out
+		LBox::stack(&self.lines, self.c.size * 0.25)
+	}
+
+	fn end_line(&mut self) {
+		let boxes = std::mem::take(&mut self.boxes);
+		let spans = self.width.map_or_else(|| vec![0..boxes.len()], |w| lines(&boxes, w));
+		self.lines.extend(spans.into_iter().map(|s| LBox::row(&boxes[s])));
 	}
 }
 
@@ -1015,8 +1110,7 @@ impl Sink for RowSink<'_> {
 			"\n" => {}
 			// A block's line break; the colon only separates lines in the text form.
 			"\r:" if self.parens.is_empty() => {
-				let row = LBox::row(&std::mem::take(&mut self.boxes));
-				self.lines.push(row);
+				self.end_line();
 			}
 			_ if !s.is_empty() => {
 				let b = self.c.plain(&chars::to_unicode(s));
@@ -1027,6 +1121,14 @@ impl Sink for RowSink<'_> {
 	}
 
 	fn styled(&mut self, s: &str, kind: TextKind) {
+		// A long number goes on in the next line.
+		if self.width.is_some() && s.len() > 8 && s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+			for c in s.chars() {
+				let b = self.c.plain(c.encode_utf8(&mut [0; 4])).splits(Split::Any);
+				self.boxes.push(b);
+			}
+			return;
+		}
 		let text = match (kind, s) {
 			(TextKind::Operator, "*") => "·".to_owned(),
 			(TextKind::Operator, op)
@@ -1039,7 +1141,12 @@ impl Sink for RowSink<'_> {
 		let style = TextStyle {
 			italic: kind == TextKind::Variable && !upright(s),
 		};
-		let b = self.c.text(&text, style);
+		let split = if kind == TextKind::Operator {
+			Split::Operator
+		} else {
+			Split::Any
+		};
+		let b = self.c.text(&text, style).splits(split);
 		self.boxes.push(b);
 	}
 
@@ -1071,7 +1178,7 @@ impl Sink for RowSink<'_> {
 		let Some(t) = n.template() else { return false };
 		match self.c.template(t) {
 			Some(b) => {
-				self.boxes.push(b);
+				self.boxes.push(b.splits(Split::Any));
 				true
 			}
 			None => false,
@@ -1274,6 +1381,32 @@ mod tests {
 			e.type_char(c);
 		}
 		e
+	}
+
+	#[test]
+	fn long_rows_wrap_before_an_operator_and_numbers_anywhere() {
+		let line = |l: &Layout, y: f64| -> String {
+			let text = |i: &Item| match i {
+				Item::Text { y: at, text, .. } if (at - y).abs() < 0.01 => Some(text.clone()),
+				_ => None,
+			};
+			l.items.iter().filter_map(text).collect()
+		};
+		// 60 wide: ten characters.
+		let wrapped = |t: &str| layout_lines(&parse(t).expect("valid"), &Mono, 10.0, Some(60.0));
+		let l = wrapped("aaaa+bbbb+cc");
+		assert_eq!((line(&l, 0.0), line(&l, 12.5)), ("aaaa+bbbb".into(), "+cc".into()));
+		assert_eq!((l.width, l.ascent, l.descent), (54.0, 7.5, 15.0));
+		let l = wrapped("123456789012345");
+		assert_eq!((line(&l, 0.0), line(&l, 12.5)), ("1234567890".into(), "12345".into()));
+		assert_eq!(wrapped("a+b"), lay("a+b"), "a short one keeps its line");
+		// The editor breaks at the same places, and the caret between two lines stands on the second one.
+		let e = edit("aaaa+bbbb+cc");
+		let l = layout_edit_lines(e.row(), &Mono, 10.0, Some(60.0));
+		assert_eq!(line(&l, 12.5), "+cc");
+		assert_eq!(l.carets.len(), 13);
+		assert_eq!((l.carets[8].x, l.carets[9].x, l.carets[12].x), (48.0, 0.0, 18.0));
+		assert!(l.carets[8].bottom <= l.carets[9].top);
 	}
 
 	#[test]

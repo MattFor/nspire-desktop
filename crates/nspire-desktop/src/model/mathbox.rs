@@ -365,7 +365,7 @@ pub const ACTIONS: &[Item] = &[
 ];
 
 /// One field of the dialog: the `mbox/attr` attribute, TI's label and its choices as (text, saved value), in the
-/// dialog's order. Choices whose saved value is not recorded are left out (`None` and `≡` of Insert Symbol).
+/// dialog's order.
 pub type Field = (&'static str, &'static str, Vec<(String, String)>);
 
 /// The dialog's fields in TI's order.
@@ -400,12 +400,13 @@ pub fn fields() -> Vec<Field> {
 			"symbol",
 			"Insert Symbol:",
 			list(&[
-				("\u{21d2}", "6"),
+				("None", "0"),
 				("\u{25b8}", "1"),
 				("=", "2"),
 				("\u{2260}", "3"),
-				("\u{2245}", "5"),
 				("\u{2248}", "4"),
+				("\u{2245}", "5"),
+				("\u{21d2}", "6"),
 			]),
 		),
 		("digits", "Display Digits:", digits),
@@ -431,6 +432,7 @@ pub fn default(name: &str) -> &'static str {
 /// The symbol shown between input and result for a saved `symbol` value; `▸` for values not recorded.
 pub fn symbol(value: Option<&str>) -> &'static str {
 	match value {
+		Some("0") => "",
 		Some("2") => "=",
 		Some("3") => "\u{2260}",
 		Some("4") => "\u{2248}",
@@ -841,7 +843,7 @@ mod tests {
 		};
 		assert_eq!(value("iomode", "No Calculation"), Some("4"));
 		assert_eq!(value("symbol", "\u{2248}"), Some("4"));
-		assert_eq!(value("symbol", "None"), None, "its saved value is not recorded");
+		assert_eq!((value("symbol", "None"), symbol(Some("0"))), (Some("0"), ""));
 		// The values seen in TI's files: 0, 1, 2, 14, 16.
 		assert_eq!(value("digits", "Use Document Settings"), Some("0"));
 		assert_eq!(value("digits", "Float"), Some("1"));
