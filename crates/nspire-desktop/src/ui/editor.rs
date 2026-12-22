@@ -225,6 +225,8 @@ pub struct TabInner {
 	pub own_boxes: RefCell<Vec<MathBox>>,
 	/// The changes of variables whose math boxes have to run, or ran for a later step.
 	pub(super) follows: RefCell<Vec<notes::Follow>>,
+	/// How often in a row the results of math boxes led spreadsheets on.
+	rounds: Cell<u8>,
 	/// How often variables changed, but for what ran on their engine.
 	pub(super) sets: Cell<u64>,
 	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
@@ -270,6 +272,24 @@ fn angle_text(doc: &Document) -> &'static str {
 		nspire_math::format::AngleMode::Gradian => "GRAD",
 	}
 }
+
+/// What reads the variables of a step again.
+#[derive(Clone, Copy)]
+enum Follow {
+	/// The math boxes that define from them, and the formulas of spreadsheets.
+	All,
+	/// Both, after math boxes that followed a change stored their results.
+	Ran,
+	/// The math boxes: a spreadsheet stored its own values.
+	Boxes,
+	/// The spreadsheets: the math boxes of a document that opened stored their results.
+	Sheets,
+	/// Undo and Redo bring the results along, and a document that opens keeps its own.
+	Nothing,
+}
+
+/// A math box and a cell that read each other stop after this many rounds.
+const MAX_ROUNDS: u8 = 8;
 
 impl DocTab {
 	/// A tab for `doc`, named `name` (the file name without `.tns`, or `Document1`).
@@ -377,6 +397,7 @@ impl DocTab {
 			vars_changed: Cell::new(false),
 			own_boxes: RefCell::default(),
 			follows: RefCell::default(),
+			rounds: Cell::default(),
 			sets: Cell::default(),
 			entry_lines: RefCell::default(),
 			program_back: RefCell::default(),
@@ -919,14 +940,15 @@ impl DocTab {
 		origin: Option<PaneId>,
 		cas_sync: bool,
 	) -> bool {
-		// A spreadsheet's values go to a page by its number.
-		if edits.iter().any(moves_panes) {
-			super::sheetstore::settle(self);
-		}
-		self.store_step(label, edits, then, origin, cas_sync, true)
+		self.store_step(label, edits, then, origin, cas_sync, Follow::All)
 	}
 
-	/// With `follow`, the math boxes that define from a changed variable run after it.
+	/// Stores what a spreadsheet computed; it has the values of its own cells already. `origin` is the page the user
+	/// edits, none for a page that follows a change.
+	pub(super) fn store_sheet(&self, label: &str, edits: Vec<Edit>, origin: Option<PaneId>) -> bool {
+		self.store_step(label, edits, |_| Vec::new(), origin, false, Follow::Boxes)
+	}
+
 	fn store_step(
 		&self,
 		label: &str,
@@ -934,10 +956,14 @@ impl DocTab {
 		then: impl FnOnce(&Document) -> Vec<Edit>,
 		origin: Option<PaneId>,
 		cas_sync: bool,
-		follow: bool,
+		follow: Follow,
 	) -> bool {
 		if edits.is_empty() {
 			return true;
+		}
+		// A spreadsheet's values go to a page by its number.
+		if edits.iter().any(moves_panes) {
+			super::sheetstore::settle(self);
 		}
 		let result = {
 			let mut doc = self.doc.borrow_mut();
@@ -1013,7 +1039,8 @@ impl DocTab {
 			None
 		};
 		let Some(changes) = amended else {
-			let stored = self.store_ran("Evaluate", edits, Some(origin));
+			let stored = self.store_step("Evaluate", edits, |_| Vec::new(), Some(origin), true, Follow::Ran);
+			self.sets.set(sets);
 			if stored {
 				self.join(step);
 			}
@@ -1021,7 +1048,7 @@ impl DocTab {
 		};
 		self.steps.borrow_mut().amended();
 		self.newest_was(step);
-		self.changed(&changes, Some(origin), true, true);
+		self.changed(&changes, Some(origin), true, Follow::Ran);
 		self.sets.set(sets);
 		true
 	}
@@ -1078,7 +1105,7 @@ impl DocTab {
 		}
 		if self.doc.borrow().can_undo() {
 			let step = self.newest_step();
-			if self.store_step("Evaluate", edits, |_| Vec::new(), None, true, false) {
+			if self.store_step("Evaluate", edits, |_| Vec::new(), None, true, Follow::Sheets) {
 				self.join(step);
 			}
 			return;
@@ -1094,7 +1121,7 @@ impl DocTab {
 		}
 		doc.clear_history();
 		drop(doc);
-		self.changed(&changes, None, true, false);
+		self.changed(&changes, None, true, Follow::Nothing);
 	}
 
 	/// Applies what the script on `pane` stores. Several in a row are one undo step. An edit that does not fit gives
@@ -1130,7 +1157,7 @@ impl DocTab {
 		if let Some(v) = view {
 			v.variables_changed(true);
 		}
-		self.changed(&changes, Some(pane), true, true);
+		self.changed(&changes, Some(pane), true, Follow::All);
 		true
 	}
 
@@ -1199,7 +1226,7 @@ impl DocTab {
 		let changes = self.doc.borrow_mut().undo();
 		if let Some(c) = changes {
 			self.steps.borrow_mut().undid();
-			self.changed(&c, None, false, false);
+			self.changed(&c, None, false, Follow::Nothing);
 		}
 	}
 
@@ -1210,7 +1237,7 @@ impl DocTab {
 		let changes = self.doc.borrow_mut().redo();
 		if let Some(c) = changes {
 			self.steps.borrow_mut().redid();
-			self.changed(&c, None, false, false);
+			self.changed(&c, None, false, Follow::Nothing);
 		}
 	}
 
@@ -1229,10 +1256,10 @@ impl DocTab {
 	pub fn calculate_again(&self) {
 		self.flush();
 		self.vars_changed.set(true);
-		self.changed(&[Change::Settings], None, true, false);
+		self.changed(&[Change::Settings], None, true, Follow::Nothing);
 	}
 
-	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool, follow: bool) {
+	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool, follow: Follow) {
 		let page = self.page.get();
 		let mut rerender = false;
 		let mut variables = false;
@@ -1321,8 +1348,19 @@ impl DocTab {
 			}
 		}
 		// A list or variable stored elsewhere: the Lists formulas that read it follow (TI recalculates them too).
-		let outside = origin.is_some_and(|o| self.doc.borrow().pane(o).is_ok_and(|p| p.kind() != AppKind::Lists));
-		if outside {
+		let rounds = match follow {
+			Follow::All | Follow::Nothing => 0,
+			Follow::Boxes if origin.is_some() => 0,
+			Follow::Boxes => self.rounds.get(),
+			Follow::Ran | Follow::Sheets => self.rounds.get().saturating_add(1),
+		};
+		self.rounds.set(rounds);
+		let sheets = matches!(follow, Follow::All | Follow::Ran | Follow::Sheets) && rounds <= MAX_ROUNDS;
+		// Without an origin it is a program, or an edit of the pages, which stores nothing.
+		let outside = origin.map_or(variables, |o| {
+			(self.doc.borrow().pane(o)).is_ok_and(|p| p.kind() != AppKind::Lists)
+		});
+		if sheets && outside {
 			let (tab, changes) = (self.downgrade(), changes.to_vec());
 			let step = self.steps.borrow().newest();
 			glib::idle_add_local_once(move || {
@@ -1338,7 +1376,7 @@ impl DocTab {
 		// So do the math boxes that define a variable from it. Undo and Redo bring theirs along.
 		if variables {
 			self.sets.set(self.sets.get() + 1);
-			notes::follow(self, changes, !follow);
+			notes::follow(self, changes, matches!(follow, Follow::Sheets | Follow::Nothing));
 		}
 		// DataQuest views read their page and data again in place: the selected region and the examined reading stay.
 		let edits_only = changes

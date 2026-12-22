@@ -11,7 +11,7 @@ fn menu(c: &Ctx, command: &str) -> Result<(), String> {
 	crate::activate_with(c, "lists-menu", command)
 }
 
-fn typed(v: &ListsView, text: &str) {
+pub(super) fn typed(v: &ListsView, text: &str) {
 	v.begin_edit(Some(text.into()));
 	v.end_edit(true);
 }

@@ -2081,7 +2081,7 @@ pub(super) fn commit(
 	let mut edits: Vec<Edit> = edit.map(|edit| Edit::Lists { pane, edit }).into_iter().collect();
 	edits.extend(variables);
 	edits.extend(after);
-	let stored = tab.transaction(label, edits, view.map(|_| pane), false);
+	let stored = tab.store_sheet(label, edits, view.map(|_| pane));
 	if let Some(v) = view {
 		v.reload(tab);
 	}

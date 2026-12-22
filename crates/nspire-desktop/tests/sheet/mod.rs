@@ -5,6 +5,7 @@ mod context;
 mod full_page;
 mod live;
 mod open_cell;
+mod outside;
 mod pvalue;
 mod regression;
 mod rows;
@@ -33,6 +34,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_undo", undo::editor_lists_undo),
 	("editor_lists_live_capture", live::editor_lists_live_capture),
 	("editor_lists_save_regression", regression::editor_lists_save_regression),
+	("editor_lists_follows_programs", outside::editor_lists_follows_programs),
+	("editor_lists_box_circle", outside::editor_lists_box_circle),
 	("editor_lists_summary_plot", summary::editor_lists_summary_plot),
 ];
 
