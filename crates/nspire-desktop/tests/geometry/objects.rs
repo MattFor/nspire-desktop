@@ -657,12 +657,13 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 		"Redefine",
 		"Coordinates and Equations",
 		"Measurement",
-		"Length",
-		"Area",
 		"Geometry Trace",
 		"Pin",
 		"Color",
 		"Conditions...",
+		// The submenu's page comes after the menu's own.
+		"Length",
+		"Area",
 	] {
 		check(at.any(|i| i == want), || format!("no {want} in its place: {shown:?}"))?;
 	}
