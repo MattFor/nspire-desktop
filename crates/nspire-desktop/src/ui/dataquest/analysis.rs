@@ -2,7 +2,10 @@
 //! lines TI's boxes and details show for them.
 
 use nspire_cas::commands::stats::{Point, logistic_fit, sin_fit};
-use nspire_doc::apps::{DataColumn, GraphHelper, HelperKind};
+use nspire_doc::apps::{
+	App, AppKind, DataColumn, DataWorld, GraphHelper, HelperKind, Run, Vernier, VernierEdit, data_world,
+};
+use nspire_doc::{Document, Edit, PaneId};
 use nspire_math::eval::{self, CompiledFunction};
 use nspire_math::format::AngleMode;
 
@@ -45,6 +48,64 @@ pub fn points(x: &DataColumn, y: &DataColumn, range: (f64, f64)) -> Vec<(f64, f6
 		.collect();
 	p.sort_by(|a, b| a.0.total_cmp(&b.0));
 	p
+}
+
+/// The column of `run` that a page plots against: its base column, or the one of the same name.
+pub fn base_column(page: &Vernier, world: &DataWorld, run: &Run) -> usize {
+	let own = run.columns.iter().position(|c| c.id.is_some() && c.id == page.base);
+	own.or_else(|| {
+		let (_, base) = world.column(page.base?)?;
+		run.columns.iter().position(|c| c.name == base.name)
+	})
+	.unwrap_or(0)
+}
+
+/// Runs with more readings than this start a sinusoidal fit from its last period: the search for one takes seconds.
+const SEARCHED: usize = 600;
+
+/// The fits of the problem's DataQuest pages that `old`, the data before an edit, no longer gives, worked out again
+/// **[TI]**. One that the readings do not fix keeps no figures and is not drawn.
+pub fn refits(doc: &Document, problem: usize, old: &DataWorld) -> Vec<Edit> {
+	let Ok(root) = doc.problem(problem) else {
+		return Vec::new();
+	};
+	let new = data_world(root.element());
+	let mut out = Vec::new();
+	for (page, card) in root.pages().enumerate() {
+		for (pane, app) in card.panes().enumerate().filter(|(_, p)| p.kind() == AppKind::Vernier) {
+			let Ok(App::Vernier(v)) = app.app() else { continue };
+			let read = |world: &DataWorld, h: &GraphHelper| {
+				let (run, y) = world.column(h.trace)?;
+				Some(points(&run.columns[base_column(&v, world, run)], y, h.range))
+			};
+			for (graph, g) in v.graphs.iter().enumerate() {
+				let mut helpers = g.helpers.clone();
+				for h in &mut helpers {
+					let HelperKind::Fit { curve, coef, .. } = &h.kind else {
+						continue;
+					};
+					let Some(p) = read(&new, h).filter(|p| read(old, h).as_ref() != Some(p)) else {
+						continue;
+					};
+					let period = coef.get(1).map(|b| std::f64::consts::TAU / b.abs());
+					let period = period.filter(|t| p.len() > SEARCHED && t.is_finite());
+					h.kind = fit_from(*curve, &p, period).unwrap_or(HelperKind::Fit {
+						curve: *curve,
+						coef: Vec::new(),
+						r: None,
+						r2: None,
+						rmse: None,
+					});
+				}
+				if helpers != g.helpers {
+					let pane = PaneId { problem, page, pane };
+					let edit = VernierEdit::Helpers { graph, helpers };
+					out.push(Edit::Vernier { pane, edit });
+				}
+			}
+		}
+	}
+	out
 }
 
 /// The slope of the least squares line through `p`.
@@ -295,6 +356,11 @@ fn sine_period(p: &[(f64, f64)]) -> Option<f64> {
 
 /// Analyze ▸ Curve Fit: curve number `curve` through `p`, `None` when the points do not fix it.
 pub fn fit(curve: u8, p: &[(f64, f64)]) -> Option<HelperKind> {
+	fit_from(curve, p, None)
+}
+
+/// The same; a sinusoidal fit starts from `period` when there is one.
+fn fit_from(curve: u8, p: &[(f64, f64)], period: Option<f64>) -> Option<HelperKind> {
 	let weighed = || -> Vec<Point> { p.iter().map(|&(x, y)| Point { x, y, w: 1.0 }).collect() };
 	let (mut r, mut r2, mut rmse) = (None, None, None);
 	let coef = match curve {
@@ -315,7 +381,7 @@ pub fn fit(curve: u8, p: &[(f64, f64)]) -> Option<HelperKind> {
 				_ => vec![icpt.exp(), -slope],
 			}
 		}
-		7 if p.len() >= 4 => sin_fit(&weighed(), Some(sine_period(p)?))?.to_vec(),
+		7 if p.len() >= 4 => sin_fit(&weighed(), Some(period.or_else(|| sine_period(p))?))?.to_vec(),
 		8 if p.len() >= 4 => logistic_fit(&weighed(), true)?,
 		10 => {
 			let xx: f64 = p.iter().map(|q| q.0 * q.0).sum();

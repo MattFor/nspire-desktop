@@ -262,6 +262,11 @@ fn dataquest_analyze(c: &Ctx) -> Result<(), String> {
 		run("fit-natural");
 		c.h.answer("Fit: Natural Exponential", "OK")?;
 		c.wait("fit stored", || now().graphs[0].helpers.len() == 2)?;
+		let figures = selectable(v.root.upcast_ref()).ok_or("no figures to copy")?;
+		figures.grab_focus();
+		check(figures.selection_bounds().is_none(), || {
+			"the figures are marked when they get the keyboard".into()
+		})?;
 		c.h.shot("dataquest-model.png")?;
 		run("remove:0");
 		c.wait("model removed", || {
@@ -285,8 +290,37 @@ fn dataquest_analyze(c: &Ctx) -> Result<(), String> {
 			g.prediction.is_empty() && g.motion.is_empty()
 		})?;
 		w.activate("undo");
-		c.wait("match back", || !now().graphs[0].motion.is_empty())
+		c.wait("match back", || !now().graphs[0].motion.is_empty())?;
+
+		// The fit follows the data; with no reading left in its range it has no figures and no line.
+		let fit = || now().graphs[0].helpers[0].kind.clone();
+		let figures = || match fit() {
+			HelperKind::Fit { coef, .. } => coef.len(),
+			_ => 0,
+		};
+		let first = fit();
+		drag(c, v, &[(5.1, 120.0), (6.0, 120.0), (9.0, 130.0)])?;
+		run("strike-in");
+		c.wait("fitted again", || fit() != first && figures() == 2)
+			.map_err(|e| format!("{e}: {:?}", fit()))?;
+		w.activate("undo");
+		c.wait("the first fit", || fit() == first)?;
+		drag(c, v, &[(1.0, 100.0), (4.0, 100.0), (20.0, 100.0)])?;
+		run("strike-in");
+		c.wait("no fit", || figures() == 0)?;
+		c.h.shot("dataquest-no-fit.png")?;
+		run("restore-all");
+		c.wait("the fit is back", || fit() == first)
+			.map_err(|e| format!("{e}: {:?}", fit()))
 	})
+}
+
+/// The first label whose text can be marked.
+fn selectable(w: &gtk::Widget) -> Option<gtk::Label> {
+	if let Some(l) = w.downcast_ref::<gtk::Label>().filter(|l| l.is_selectable()) {
+		return Some(l.clone());
+	}
+	std::iter::successors(w.first_child(), |c| c.next_sibling()).find_map(|c| selectable(&c))
 }
 
 /// The widget of a box that has the label `name`, or stands beside it.

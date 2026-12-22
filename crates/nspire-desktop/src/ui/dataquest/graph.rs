@@ -237,7 +237,6 @@ impl DataQuestView {
 			y,
 		};
 		let stored = page.graphs.get(graph).map(|g| g.traces.clone()).unwrap_or_default();
-		let base = page.base.and_then(|b| world.column(b)).map(|(_, c)| c.name.clone());
 		let found: Vec<Trace> = stored
 			.iter()
 			.filter_map(|id| {
@@ -247,13 +246,7 @@ impl DataQuestView {
 					.enumerate()
 					.find(|(_, r)| r.columns.iter().any(|c| c.id == Some(*id)))?;
 				let y = r.columns.iter().position(|c| c.id == Some(*id))?;
-				let x = r
-					.columns
-					.iter()
-					.position(|c| c.id.is_some() && c.id == page.base)
-					.or_else(|| r.columns.iter().position(|c| Some(&c.name) == base.as_ref()))
-					.unwrap_or(0);
-				Some(trace(i, x, y))
+				Some(trace(i, analysis::base_column(&page, &world, r), y))
 			})
 			.collect();
 		let played = self.playing_run();
@@ -528,7 +521,7 @@ impl DataQuestView {
 	/// A fit or a model as a function of x.
 	pub(super) fn curve(&self, kind: &HelperKind) -> Option<Box<dyn Fn(f64) -> f64>> {
 		match kind {
-			HelperKind::Fit { curve, coef, .. } => {
+			HelperKind::Fit { curve, coef, .. } if !coef.is_empty() => {
 				let (curve, coef) = (*curve, coef.clone());
 				Some(Box::new(move |x| analysis::curve_at(curve, &coef, x)))
 			}

@@ -3258,7 +3258,9 @@ the next), every analysis and the run's lists, where they are `_` (an empty cell
 brings back every row of every run. A selected region is also the range of Integral, Statistics and Curve Fit.
 
 **Analyses on the page [TI].** Each analysis is a `vst:graphHelper` of its graph: kind, traced column, range, fold
-state, and for a fit its coefficients, `r`, `r²` and `RMSE`. The details show three digits, the box nine. `r`, `r²`
+state, and for a fit its coefficients, `r`, `r²` and `RMSE`. A fit follows the data: each edit of the readings in its
+range computes it again. With all of them struck it stays in the list without coefficients and without its line, and
+Restore Data brings it back. The details show three digits, the box nine. `r`, `r²`
 and `RMSE` have significant digits without trailing zeros. RMSE is √SSE. Only Sinusoidal, Logistic and Proportional
 show it.
 

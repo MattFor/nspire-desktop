@@ -786,6 +786,18 @@ impl DocTab {
 
 	/// Apply edits as one undo step `label`. `cas_sync` marks variable edits that mirror the CAS (its engine stays).
 	pub fn transaction(&self, label: &str, edits: Vec<Edit>, origin: Option<PaneId>, cas_sync: bool) -> bool {
+		self.transaction_then(label, edits, |_| Vec::new(), origin, cas_sync)
+	}
+
+	/// The same, and in the same step the edits that `then` finds in the document after `edits`.
+	pub fn transaction_then(
+		&self,
+		label: &str,
+		edits: Vec<Edit>,
+		then: impl FnOnce(&Document) -> Vec<Edit>,
+		origin: Option<PaneId>,
+		cas_sync: bool,
+	) -> bool {
 		if edits.is_empty() {
 			return true;
 		}
@@ -793,22 +805,19 @@ impl DocTab {
 			let mut doc = self.doc.borrow_mut();
 			doc.begin(label);
 			let mut all = Vec::new();
-			let mut failed = None;
-			for e in edits {
-				match doc.apply(e) {
-					Ok(c) => all.extend(c),
-					Err(e) => {
-						failed = Some(e.to_string());
-						break;
-					}
-				}
-			}
-			match failed {
-				Some(msg) => {
+			let mut apply = |doc: &mut Document, edits: Vec<Edit>| {
+				edits.into_iter().try_for_each(|e| doc.apply(e).map(|c| all.extend(c)))
+			};
+			let done = apply(&mut doc, edits).and_then(|()| {
+				let more = then(&doc);
+				apply(&mut doc, more)
+			});
+			match done {
+				Err(e) => {
 					doc.rollback();
-					Err(msg)
+					Err(e.to_string())
 				}
-				None => {
+				Ok(()) => {
 					doc.commit();
 					Ok(all)
 				}

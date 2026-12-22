@@ -20,7 +20,7 @@ use gtk::prelude::*;
 use nspire_doc::apps::{
 	App, DataWorld, GRAPH, GraphHelper, HelperKind, METER, NewApp, Run, TABLE, Vernier, VernierEdit, data_world,
 };
-use nspire_doc::{Edit, PaneId};
+use nspire_doc::{Document, Edit, PaneId};
 use nspire_math::format::AngleMode;
 
 use self::columns::Target;
@@ -346,17 +346,32 @@ impl DataQuestView {
 
 	/// Applies one edit of the page or its data.
 	fn edit(&self, edit: VernierEdit) -> bool {
-		let Some(tab) = self.tab.upgrade() else { return false };
 		let pane = self.pane;
-		tab.apply_from(Edit::Vernier { pane, edit }, Some(pane))
+		let label = Edit::Vernier {
+			pane,
+			edit: edit.clone(),
+		}
+		.label();
+		self.edits(label, vec![edit])
 	}
 
 	/// Applies several as the one undo step `label`.
 	fn edits(&self, label: &str, edits: Vec<VernierEdit>) -> bool {
 		let Some(tab) = self.tab.upgrade() else { return false };
 		let pane = self.pane;
+		let data = |e: &VernierEdit| {
+			use VernierEdit::{SetCells, SetColumns, Strike};
+			matches!(e, Strike { .. } | SetCells { .. } | SetColumns { .. })
+		};
+		let old = edits.iter().any(data).then(|| {
+			let doc = tab.doc.borrow();
+			doc.problem(pane.problem)
+				.map(|p| data_world(p.element()))
+				.unwrap_or_default()
+		});
+		let refits = |doc: &Document| old.map_or_else(Vec::new, |old| analysis::refits(doc, pane.problem, &old));
 		let all = edits.into_iter().map(|edit| Edit::Vernier { pane, edit }).collect();
-		tab.transaction(label, all, Some(pane), false)
+		tab.transaction_then(label, all, refits, Some(pane), false)
 	}
 
 	/// Shows the menu for the state the page is in now; edits do it themselves.
