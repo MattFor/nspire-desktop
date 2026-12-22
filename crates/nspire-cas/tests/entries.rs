@@ -673,6 +673,20 @@ fn inverse_hyperbolic_functions_have_the_main_value() {
 }
 
 #[test]
+fn roots_of_opposite_sides_stay_apart() {
+	auto(&[
+		("√(x)*√(1/x)", "√(x)*√(1/x)"),
+		("√(x+1)*√(1/(x+1))", "√(x+1)*√(1/(x+1))"),
+		("√(x)*√(1/x)|x>0", "1"),
+		("√(x)*√(1/x)|x=4", "1"),
+		("√(1/x)*√(1/x)", "1/x"),
+		("f(t):=√(t)*√(1/t)", "Done"),
+		("f(y)", "√(y)*√(1/y)"),
+		("f(4)", "1"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

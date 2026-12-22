@@ -1060,11 +1060,61 @@ impl GiacCas {
 		pieces.then(|| points.join(","))
 	}
 
+	/// Whether a product has √(x) and √(1/x) in it. It is −1 for x<0 where the engine says 1; TI leaves it.
+	fn joins_opposite_roots(&self, n: &MathNode) -> bool {
+		let (mut roots, mut factors) = (Vec::new(), vec![n]);
+		while let Some(f) = factors.pop() {
+			match f {
+				MathNode::Binary {
+					op: BinaryOp::Mul | BinaryOp::Div,
+					lhs,
+					rhs,
+				} => factors.extend([lhs.as_ref(), rhs.as_ref()]),
+				MathNode::Call { name, args } if matches!(name.as_str(), "√" | "sqrt") && args.len() == 1 => {
+					roots.push(&args[0]);
+				}
+				_ => {}
+			}
+		}
+		let open = |n: &MathNode| -> Vec<String> {
+			let names = free_names(n).into_iter();
+			names.filter(|v| self.find(v).is_none()).collect()
+		};
+		roots.iter().enumerate().any(|(i, r)| match r {
+			MathNode::Binary {
+				op: BinaryOp::Div,
+				lhs,
+				rhs,
+			} if free_names(lhs).is_empty() => {
+				let below = open(rhs);
+				let mut others = roots.iter().enumerate().filter(|(j, o)| *j != i && *o != r);
+				others.any(|(_, o)| open(o).iter().any(|v| below.contains(v)))
+			}
+			_ => false,
+		})
+	}
+
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let mut n = rewrite_constraint(self.resolve(n)?);
 		if self.has_steps(&n) {
 			return Ok(n);
+		}
+		let product = match &n {
+			MathNode::Call { name, .. } => matches!(self.find(name), Some(Definition::Function { .. })),
+			n => matches!(
+				n,
+				MathNode::Binary {
+					op: BinaryOp::Mul | BinaryOp::Div,
+					..
+				}
+			),
+		};
+		if product {
+			let opened = self.with_definitions(&n, calculus::DEPTH);
+			if self.joins_opposite_roots(&opened) {
+				return Ok(opened);
+			}
 		}
 		// units() takes the conditions of an entry with units itself.
 		if has_conditions(&n) && !self.reaches_units(&n) {
