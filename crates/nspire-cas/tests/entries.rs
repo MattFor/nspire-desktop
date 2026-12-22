@@ -917,6 +917,38 @@ fn equations_with_a_periodic_condition_inside_end() {
 }
 
 #[test]
+fn rows_of_the_zeros_of_a_system() {
+	auto(&[
+		("zeros({x+y-3,x-y-1},{x,y})[1]", "[[2,1]]"),
+		("zeros({x+y-3,x-y-1},{x,y})[1,1]", "2"),
+		("zeros({x*y-1,ln(x)-y},{x,y})[1]", "[[1.76322,0.567143]]"),
+		("zeros({x*y-1,ln(x)-y},{x,y})[1,2]", "0.567143"),
+		("2*zeros({x*y-1,ln(x)-y},{x,y})", "[[3.52645,1.13429]]"),
+		("zeros({x^2-4,x+y},{x,y})", "[[2,−2][−2,2]]"),
+		("zeros({x^2-4,x+y},{x,y})[2]", "[[−2,2]]"),
+		("zeros({x^2-4,x+y},{x,y})[2,2]", "2"),
+		("zeros({x+y-3,x-y-1},{x,y})[3]", "Error 230"),
+		("rowDim(zeros({x+y-3,x-y-1},{x,y}))", "1"),
+		("q(a):=zeros({x^2-a,x+y},{x,y})[1]", "Done"),
+		("q(4)", "[[2,−2]]"),
+		("zeros({x*y,x*(x-1)*(y+x)},{x,y})", "[[1,0][0,@c1]]"),
+		("zeros({x*y,x*(x-1)*(y+x)},{x,y})[2,1]", "0"),
+	]);
+}
+
+#[test]
+fn elements_of_a_matrix_of_one_row() {
+	auto(&[
+		("[[a,b]][1]", "[[a,b]]"),
+		("[[a,b]][1,2]", "b"),
+		("[[a,b]][2]", "Error 230"),
+		("[[a,b]][1,3]", "Error 230"),
+		("[[a,b]][k]", "[[a,b]][k]"),
+		("[[1,2]][1]", "[[1,2]]"),
+	]);
+}
+
+#[test]
 fn undef_in_a_list_leaves_the_other_elements() {
 	auto(&[
 		("{undef,x}", "{undef,x}"),

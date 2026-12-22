@@ -80,6 +80,12 @@ impl GiacCas {
 		} else {
 			map_children(&n, |c| self.with_inner_solutions(c, s))?
 		};
+		if !matches!(&n, MathNode::Binary { op: BinaryOp::With, .. }) {
+			let rows = map_children(&n, |c| self.with_inner_rows(c, s))?;
+			if rows != n {
+				return self.expression(&rows, s).map(ControlFlow::Break);
+			}
+		}
 		if let Some(answer) = self.inequality(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}
@@ -124,6 +130,15 @@ impl GiacCas {
 				..
 			} if self.asks_for_angles(lhs) => self.engine_answer(n, s),
 			_ => map_children(n, |c| self.with_inner_solutions(c, s)),
+		}
+	}
+
+	/// `n` with the zeros of a system in it answered: to the engine a row is a list, and it knows its own order only.
+	fn with_inner_rows(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match n {
+			MathNode::Binary { op: BinaryOp::With, .. } => Ok(n.clone()),
+			n if zeros_of_system(n) => self.expression(n, s),
+			_ => map_children(n, |c| self.with_inner_rows(c, s)),
 		}
 	}
 
@@ -251,7 +266,11 @@ impl GiacCas {
 	fn to_write_out(&self, body: &MathNode, angle: AngleMode, asked: &mut Vec<String>) -> bool {
 		let (mut found, mut calls) = (false, Vec::new());
 		visit(body, &mut |c| {
-			found = found || sum_or_integral(c) || self.breaks_somewhere(c) || angle != AngleMode::Radian && angular(c);
+			found = found
+				|| sum_or_integral(c)
+				|| zeros_of_system(c)
+				|| self.breaks_somewhere(c)
+				|| angle != AngleMode::Radian && angular(c);
 			if let MathNode::Call { name, .. } = c {
 				calls.push(name_key(name));
 			}
@@ -509,6 +528,11 @@ fn for_each_element(name: &str, args: &[MathNode]) -> Option<MathNode> {
 	};
 	let calls = (0..size).map(|i| MathNode::call(name, args.iter().map(|a| at(a, i)).collect()));
 	Some(MathNode::List(calls.collect()))
+}
+
+fn zeros_of_system(n: &MathNode) -> bool {
+	matches!(n, MathNode::Call { name, args } if matches!(name.to_lowercase().as_str(), "zeros" | "czeros")
+		&& matches!(args.as_slice(), [_, MathNode::List(_)]))
 }
 
 fn plain_names(n: &MathNode) -> MathNode {

@@ -1605,7 +1605,8 @@ impl GiacCas {
 		}))
 	}
 
-	/// `l[x]` with a name in the index, and an element of a number or a text, stay as they are.
+	/// `l[x]` with a name in the index, and an element of a number or a text, stay as they are. A matrix of one row is
+	/// a vector to the engine, and its first row would be its first element.
 	fn open_element(
 		&mut self,
 		base: &MathNode,
@@ -1617,6 +1618,20 @@ impl GiacCas {
 			.iter()
 			.map(|i| self.expression(i, s))
 			.collect::<Result<Vec<_>, _>>()?;
+		if let MathNode::Matrix(rows) = &base
+			&& let [row] = rows.as_slice()
+		{
+			let at: Option<Vec<_>> = indices.iter().map(|i| self.number(i, s)).collect();
+			match at.as_deref() {
+				Some([1.0]) => return Ok(Some(base)),
+				Some([1.0, k]) => {
+					let element = (1..).map(f64::from).zip(row).find(|(j, _)| j == k);
+					return element.map(|(_, e)| Some(e.clone())).ok_or(CasError::ti(230));
+				}
+				Some([_] | [_, _]) => return Err(CasError::ti(230)),
+				_ => {}
+			}
+		}
 		let open = match &base {
 			MathNode::Number(_) | MathNode::Str(_) => true,
 			MathNode::List(_) | MathNode::Matrix(_) => indices.iter().any(|i| !free_names(i).is_empty()),
@@ -2454,18 +2469,22 @@ impl GiacCas {
 			}
 			result = MathNode::List(items);
 		}
-		// Systems: a listed variable no equation mentions is arbitrary (c1), and zeros sorts real rows in ascending
+		// Systems: a listed variable left in the rows is arbitrary (c1), and zeros sorts real rows in ascending
 		// order, symbols taken as 1.
 		if let (Some("zeros" | "czeros"), MathNode::Call { args, .. }, MathNode::Matrix(rows)) =
 			(top.as_deref(), n, &result)
-			&& let [eqs, MathNode::List(vars)] = args.as_slice()
+			&& let [_, MathNode::List(vars)] = args.as_slice()
 		{
 			let mut rows = rows.clone();
-			for v in vars {
+			for (k, v) in vars.iter().enumerate() {
 				if let MathNode::Symbol(name) = v
-					&& !free_names(eqs).contains(&name_key(name))
+					&& rows.iter().flatten().any(|e| free_names(e).contains(&name_key(name)))
 				{
-					let c = MathNode::Symbol(format!("{}{}0", nspire_math::chars::ARB_REAL, crate::giac::back::FRESH));
+					let c = MathNode::Symbol(format!(
+						"{}{}{k}",
+						nspire_math::chars::ARB_REAL,
+						crate::giac::back::FRESH
+					));
 					rows = rows
 						.iter()
 						.map(|r| r.iter().map(|e| substitute(e, name, &c)).collect())
