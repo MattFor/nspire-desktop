@@ -496,7 +496,7 @@ impl GiacCas {
 				let d = if d.abs() < 1e-9 { 0.0 } else { d };
 				match op {
 					BinaryOp::Eq => d == 0.0,
-					BinaryOp::Ne => d != 0.0 && !d.is_nan(),
+					BinaryOp::Ne => d != 0.0 && !d.is_infinite(),
 					BinaryOp::Lt => d < 0.0,
 					BinaryOp::Le => d <= 0.0,
 					BinaryOp::Gt => d > 0.0,
@@ -1161,7 +1161,7 @@ pub(super) fn truth(n: &MathNode, x: &str, env: &Env<'_>, angle: AngleMode) -> O
 			let (l, r) = (side(lhs)?, side(rhs)?);
 			let holds: fn(f64, f64) -> bool = match op {
 				BinaryOp::Eq => |a, b| a == b,
-				BinaryOp::Ne => |a, b| a != b && !a.is_nan() && !b.is_nan(),
+				BinaryOp::Ne => |a, b| a != b && !a.is_infinite() && !b.is_infinite(),
 				BinaryOp::Lt => |a, b| a < b,
 				BinaryOp::Le => |a, b| a <= b,
 				BinaryOp::Gt => |a, b| a > b,

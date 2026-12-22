@@ -38,6 +38,23 @@ impl GiacCas {
 		let [what, x @ MathNode::Symbol(v)] = args.as_slice() else {
 			return Ok(None);
 		};
+		// not(√(x)=2) is √(x)≠2.
+		let unequal = if let MathNode::Prefix { op: PrefixOp::Not, arg } = what
+			&& let MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} = arg.as_ref()
+		{
+			Some(MathNode::binary(
+				BinaryOp::Ne,
+				lhs.as_ref().clone(),
+				rhs.as_ref().clone(),
+			))
+		} else {
+			None
+		};
+		let what = unequal.as_ref().unwrap_or(what);
 		if !name.eq_ignore_ascii_case("solve")
 			|| self.find(v).is_some()
 			|| !holds(
@@ -117,6 +134,11 @@ impl GiacCas {
 		letters: &[String],
 		s: &DisplaySettings,
 	) -> bool {
+		// Samples of x do not meet the one place that ≠ leaves out.
+		let unequal = |n: &MathNode| holds(n, &|c| matches!(c, MathNode::Binary { op: BinaryOp::Ne, .. }));
+		if unequal(entry) && !unequal(r) && !matches!(r, MathNode::Constant(_)) {
+			return false;
+		}
 		let mut conditions = Vec::new();
 		split_and(entry, &mut conditions);
 		conditions.retain(|c| !free_names(c).contains(&name_key(x)));
@@ -294,8 +316,9 @@ impl GiacCas {
 				} else {
 					sides[k].eval(t)
 				};
+				// Beside its domain a root or a logarithm is not real, so it is not 2 either: √(x)≠2 is x≠4.
 				if !value.is_finite() {
-					return false;
+					return r.op == BinaryOp::Ne && value.is_nan();
 				}
 				match r.op {
 					BinaryOp::Eq => value == 0.0,
