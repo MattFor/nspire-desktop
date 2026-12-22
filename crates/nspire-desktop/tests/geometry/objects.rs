@@ -699,8 +699,22 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	] {
 		check(at.any(|i| i == want), || format!("no {want} in its place: {shown:?}"))?;
 	}
-	// Label is grey for a line, so the second key is on Hide.
-	c.h.xdotool(&["key", "Down", "Down", "Return"])?;
+	// Label names the line where the click was.
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("the menu gone", || items().is_empty())?;
+	c.h.xdotool(&["key", "m"])?;
+	c.wait("the name typed", || v.mark_texts().contains(&"m".to_owned()))?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the bisector named", || {
+		objects()
+			.iter()
+			.any(|o| o.constructor == "lbl_l" && o.text.as_deref() == Some("m"))
+	})?;
+	c.h.shot("geometry-line-label.png")?;
+	// Beside the label, which has a menu of its own.
+	right(35.0, 54.95)?;
+	c.wait("the bisector's menu", || !items().is_empty())?;
+	c.h.xdotool(&["key", "Down", "Down", "Down", "Return"])?;
 	c.wait("the bisector hidden", || {
 		objects().iter().any(|o| o.constructor == "perpbis_pp" && !o.shown)
 	})?;

@@ -8,7 +8,7 @@ use crate::ui::graphmenu;
 fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 	let class = o.class.as_str();
 	match command {
-		"label" => class == "point",
+		"label" => o.takes_label(),
 		"attributes" => {
 			class == "point" || Takes::Lined.fits(class) || o.parents.first().is_some_and(|&n| page.takes_digits(n))
 		}

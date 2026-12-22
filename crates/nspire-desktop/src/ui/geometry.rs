@@ -1304,10 +1304,11 @@ impl GeometryView {
 			l.set_opacity(if faint { 0.35 } else { 1.0 });
 			labels.push((l, id));
 		};
-		if let Some((id, text)) = naming.as_ref()
-			&& let Some(p) = point_at(*id)
-		{
-			put(text, p, true, None, false);
+		if let Some((id, text)) = naming.as_ref() {
+			let label = page.objects.iter().find(|o| o.is_name() && o.parents == [*id]);
+			let at = label.and_then(|l| measured.get(&l.id)).map(|(_, at)| *at);
+			let at = point_at(*id).or(at).unwrap_or_else(|| self.menu_at.get());
+			put(text, at, true, None, false);
 		}
 		// Regular Polygon's sides by the pointer, as TI shows them: `{8}`.
 		if let (Tool::RegularPolygon, &[centre, vertex], Some((px, py))) =
@@ -1358,8 +1359,8 @@ impl GeometryView {
 			if retyped.is_some() && self.coordinates_of(page, o) == retyped {
 				continue;
 			}
-			// A name goes with its hidden point.
-			if o.constructor == "lbl_p" && o.parents.first().is_some_and(|&p| !self.shown(p)) {
+			// A name goes with its hidden object.
+			if o.is_name() && o.parents.first().is_some_and(|&p| !self.shown(p)) {
 				continue;
 			}
 			let owner = o.parents.first().and_then(|p| self.object(page, *p));
@@ -1370,7 +1371,7 @@ impl GeometryView {
 			};
 			if let Some(at) = at {
 				let faint = !o.shown || owner.is_some_and(|q| !q.shown);
-				let name = o.constructor == "lbl_p";
+				let name = o.is_name();
 				// A text is math: `2*a+b` in the document.
 				let text = if name { text.to_owned() } else { text.replace('*', "·") };
 				put(&text, at, name, Some(o.id), faint);
@@ -2737,7 +2738,7 @@ impl GeometryView {
 		}
 	}
 
-	/// The typed name goes to its point as one step.
+	/// The typed name goes to its object as one step.
 	fn commit_name(&self) {
 		self.placed.set(None);
 		let naming = self.naming.borrow_mut().take();
@@ -2746,7 +2747,9 @@ impl GeometryView {
 		let naming = naming.filter(|(id, name)| named(*id).unwrap_or_default() != *name);
 		drop(page);
 		if let Some((id, name)) = naming {
-			self.apply("Label", GeometryEdit::Rename { id, name });
+			let at = self.menu_at.get();
+			let at = [at.x, at.y];
+			self.apply("Label", GeometryEdit::Label { id, name, at });
 		}
 	}
 

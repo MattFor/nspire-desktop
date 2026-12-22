@@ -25,6 +25,7 @@
 mod analytic;
 mod automatic;
 mod conditions;
+mod labels;
 mod numbers;
 mod store;
 
@@ -1209,10 +1210,13 @@ impl Geometry {
 		let mut budget = WORK;
 		let mut out = HashMap::new();
 		for o in &self.objects {
+			let unit = |p: Option<&u32>| p.and_then(|p| units.get(p)).copied().unwrap_or(1.0);
+			if let Some(t) = self.label_place(o, unit(o.parents.first()), &by_ti) {
+				out.insert(o.id, t);
+			}
 			if !is_text(&o.constructor) && o.constructor != "equa_l" {
 				continue;
 			}
-			let unit = |p: Option<&u32>| p.and_then(|p| units.get(p)).copied().unwrap_or(1.0);
 			// A free text on a page in graph units goes with its place there.
 			if analytic::is_free_text(o) {
 				if let Some((at, text)) = self.kept_place(o).filter(|_| self.graphing).zip(o.text.clone()) {
@@ -1787,6 +1791,16 @@ pub enum GeometryEdit {
 		/// The rows that change: the field and the choice.
 		values: Vec<(&'static str, usize)>,
 	},
+	/// Label of any object that [takes one](FigObject::takes_label): as `Rename`, with the corner of a new label of a
+	/// line or a circle at `at`.
+	Label {
+		/// The object.
+		id: u32,
+		/// The name.
+		name: String,
+		/// Where the label goes, in page units.
+		at: [f64; 2],
+	},
 	/// Stores the value of number `id`, a measurement or a result, to a variable that follows the figure from now on;
 	/// an empty `name` ends that.
 	Store {
@@ -2014,7 +2028,7 @@ fn rebuild(objs: &mut Element, ns: &Ns, old: &FigObject, moved: &HashMap<u32, u3
 			set_number(e, ns, "x", at.x);
 			set_number(e, ns, "y", at.y);
 		} else if ctor.is_none()
-			&& ns.find(e, "lbl_p").is_some()
+			&& ["lbl_p", "lbl_l", "lbl_c"].iter().any(|c| ns.find(e, c).is_some())
 			&& ns.text(e, "par").is_some_and(|t| t.trim() == old.id.to_string())
 		{
 			// The name of a point that is gone.
@@ -3065,52 +3079,10 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			}
 			Ok(())
 		}
-		GeometryEdit::Rename { id, name } => {
-			let point = page.objects.iter().find(|o| o.id == id && o.class == "point");
-			let at = point
-				.and_then(|o| o.at)
-				.ok_or_else(|| invalid(format!("no point {id}")))?;
-			super::check_text(&name)?;
-			if name.chars().any(char::is_control) {
-				return Err(invalid("a name is one line"));
-			}
-			let label = page.objects.iter().find(|o| o.class == "label" && o.parents == [id]);
-			let objs = objs_mut(w, ns)?;
-			if let Some(e) = object_mut(objs, ns, id) {
-				set_text(e, ns, "lbl", &name);
-			}
-			match label {
-				Some(l) if name.is_empty() => {
-					objs.children.retain(|c| {
-						c.as_element()
-							.is_none_or(|e| ns.text(e, "id").and_then(|t| t.trim().parse::<u32>().ok()) != Some(l.id))
-					});
-				}
-				Some(l) => {
-					if let Some(e) = object_mut(objs, ns, l.id) {
-						set_text(e, ns, "chrs", &format!("1 1 3 0 0 0 {name}\n"));
-						set_text(e, ns, "w", &n(label_width(&name)));
-					}
-				}
-				None if name.is_empty() => {}
-				None => {
-					let body = format!(
-						"<{p}:label><{p}:id>{next}</{p}:id><{p}:par>{id} </{p}:par><{p}:lbl_p><{p}:t>0</{p}:t><{p}:dx>0</{p}:dx>\
-						<{p}:dy>0</{p}:dy></{p}:lbl_p><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>0</{p}:deta><{p}:atta>1</{p}:atta>\
-						<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{lw}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>{POINT_COLOUR}</{p}:atco>\
-						<{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb>\
-						<{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:label>",
-						chrs = xml::escape(&format!("1 1 3 0 0 0 {name}\n")),
-						x = n(at[0]),
-						y = n(at[1]),
-						lw = n(label_width(&name)),
-						h = n(LINE_H),
-						t = tail(&p),
-					);
-					append(objs, ns, &body)?;
-				}
-			}
-			Ok(())
+		GeometryEdit::Rename { id, name } => labels::rename(w, ns, &page, (&fig, &ti), (id, next), &name, None),
+		GeometryEdit::Label { id, name, at } => {
+			let at = finite(at).ok_or_else(|| invalid("a label needs a finite place"))?;
+			labels::rename(w, ns, &page, (&fig, &ti), (id, next), &name, Some(at))
 		}
 		GeometryEdit::AddRegularPolygon {
 			centre,
@@ -3522,7 +3494,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let names: Vec<u32> = page
 				.objects
 				.iter()
-				.filter(|o| o.constructor == "lbl_p" && ids.contains(&o.id))
+				.filter(|o| o.is_name() && ids.contains(&o.id))
 				.filter_map(|o| o.parents.first().copied())
 				.collect();
 			let ids: HashSet<u32> = ids.iter().copied().chain(numbers).collect();

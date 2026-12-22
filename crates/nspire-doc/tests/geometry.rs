@@ -641,7 +641,7 @@ fn a_point_on_a_line_stays_on_it() {
 
 #[test]
 fn edits_refuse_what_ti_cannot_build() {
-	let (mut doc, [a, b, _, s, _]) = triangle();
+	let (mut doc, [a, b, _, s, t]) = triangle();
 	for bad in [
 		GeometryEdit::Add {
 			kind: Construct::Segment,
@@ -665,9 +665,10 @@ fn edits_refuse_what_ti_cannot_build() {
 			at: [44.0, 30.0],
 		},
 		GeometryEdit::Delete(vec![999]),
+		// A segment has a label in TI's files; what one of a triangle looks like was not seen.
 		GeometryEdit::Rename {
-			id: s,
-			name: "s".into(),
+			id: t,
+			name: "t".into(),
 		},
 	] {
 		let before = doc.save().expect("saves");
@@ -3294,4 +3295,57 @@ fn a_measurement_stored_to_a_variable_follows_the_figure() {
 	edit(&mut doc, GeometryEdit::Move(vec![(a, [x - 1.0, y])]));
 	assert_eq!(value(&doc).as_deref(), Some("7.211102550928"));
 	assert!(!text(&doc).contains('='), "{}", text(&doc));
+}
+
+/// TI's own labels of a segment and a circle: the corner is the place at `t` (of the segment, or an angle) plus
+/// `dx dy`. They follow the figure and go with their object.
+#[test]
+fn a_label_of_a_line_or_a_circle_follows_it() {
+	let (mut doc, [a, b, c, segment, triangle]) = triangle();
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
+	let place = |doc: &Document, id: u32| {
+		let g = page(doc);
+		let o = g.objects.iter().find(|o| o.id == id).expect("there");
+		Pt::new(o.at.expect("placed")[0], o.at.expect("placed")[1])
+	};
+	let label = |doc: &Document, of: u32| {
+		let g = page(doc);
+		g.objects.into_iter().find(|o| o.class == "label" && o.parents == [of])
+	};
+	let [pa, pb, pc] = [a, b, c].map(|id| place(&doc, id));
+	let middle = (pa + pb) * 0.5;
+	let name = |id: u32, name: &str, at: Pt| GeometryEdit::Label {
+		id,
+		name: name.to_owned(),
+		at: [at.x, at.y],
+	};
+	// Off the segment by 0.3 across it.
+	let off = (pb - pa).unit().expect("a direction").perp() * 0.3;
+	edit(&mut doc, name(segment, "s", middle + off));
+	edit(&mut doc, name(circle, "k", pc + Pt::new(0.0, 2.5)));
+	let s = label(&doc, segment).expect("the segment's label");
+	assert_eq!((s.constructor.as_str(), s.text.as_deref()), ("lbl_l", Some("s")));
+	assert!((s.param("t").expect("t") - 0.5).abs() < 1e-9, "{s:?}");
+	assert!(Pt::new(s.param("dx").expect("dx"), s.param("dy").expect("dy")).dist(off) < 1e-9);
+	let k = label(&doc, circle).expect("the circle's label");
+	assert_eq!(k.constructor, "lbl_c");
+	assert!(
+		(k.param("t").expect("t") - std::f64::consts::FRAC_PI_2).abs() < 1e-9,
+		"{k:?}"
+	);
+	assert_eq!(k.param("dy"), Some(0.5));
+
+	let by = Pt::new(2.0, 1.0);
+	let to = |p: Pt| [p.x + by.x, p.y + by.y];
+	edit(&mut doc, GeometryEdit::Move(vec![(b, to(pb)), (c, to(pc))]));
+	let after = (pa + pb + by) * 0.5 + off;
+	assert!(place(&doc, s.id).dist(after) < 1e-9);
+	assert!(place(&doc, k.id).dist(pc + by + Pt::new(0.0, 2.5)) < 1e-9);
+
+	edit(&mut doc, name(segment, "", middle));
+	assert!(label(&doc, segment).is_none());
+	edit(&mut doc, GeometryEdit::Delete(vec![circle]));
+	assert!(label(&doc, circle).is_none());
+	let bad = name(triangle, "t", middle);
+	assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
 }

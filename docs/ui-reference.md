@@ -3373,8 +3373,11 @@ This app differs:
 
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
-  and not in TI: Label of anything but a point, a circle's equation, `Convert to geometric`, `Attach`,
+  and not in TI: Label of an arc, a polygon or a conic, a circle's equation, `Convert to geometric`, `Attach`,
   `Variables ▸ Link To`, and `Window / Zoom` on a page without graphs, where it has nothing to show.
+- The label of a line, ray, segment or vector is `lbl_l`, of a circle `lbl_c`: its corner is the place at `t` plus
+  `dx dy` (**[TI]** for segment, vector, circle and line). `t` is a fraction of a segment, a length on a line, an angle
+  on a circle.
 - `Variables ▸ Store Var...` asks for the name in a window; TI writes `var:=` on the page. The number then has the name
   (`lbl`, `stat` 8208), its text is `name=8.57`, and the variable has the value with 14 digits. It follows the figure
   until `Unlink`.
