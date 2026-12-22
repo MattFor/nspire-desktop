@@ -3,7 +3,7 @@
 //! Enter evaluates, Ctrl+Enter approximates, Esc breaks a long evaluation. Up and Down move between a template's
 //! fields, else select history items: Enter copies one to the entry line, Delete removes its pair. Every entry is
 //! stored in the document with the variables it defined, and the entry line is stored when the page is left or the
-//! document saved.
+//! document saved. What does not parse yet stays with the open document.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -111,7 +111,7 @@ pub fn undo_run(tab: &DocTab) -> bool {
 		v.entry.set_text(&run.text);
 	}
 	let line = view.as_ref().map_or_else(
-		|| stored_line(&tab.doc.borrow(), pane),
+		|| kept_line(tab, pane).unwrap_or_else(|| stored_line(&tab.doc.borrow(), pane)),
 		|v| v.entry.text().trim().to_owned(),
 	);
 	if line == run.text {
@@ -160,6 +160,11 @@ fn stored_line(doc: &Document, pane: PaneId) -> String {
 	}
 }
 
+/// What was in the entry line of the Calculator `pane` when its page was left.
+fn kept_line(tab: &DocTab, pane: PaneId) -> Option<String> {
+	tab.calc_lines.borrow().get(&tab.app_number(pane)?).cloned()
+}
+
 /// A Calculator pane. Clones share it.
 #[derive(Clone)]
 pub struct CalcView(Rc<Inner>);
@@ -179,6 +184,8 @@ pub struct Inner {
 	cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
 	tab: WeakTab,
 	pane: PaneId,
+	/// [`DocTab::app_number`] of the pane.
+	number: Option<u64>,
 	/// `Calculating…` and a Break button, over the entry line while an entry runs long.
 	running: gtk::Box,
 	/// The selected history item: 2n is entry n, 2n + 1 its result.
@@ -699,7 +706,7 @@ impl CalcView {
 			.build();
 		let stored = entry_line(calc);
 		let entry = MathEdit::new();
-		entry.set_text(&stored);
+		entry.set_text(kept_line(tab, pane).as_ref().unwrap_or(&stored));
 		entry.set_editable(!tab.is_read_only());
 		entry.set_hexpand(true);
 		entry.add_css_class("calc-entry");
@@ -730,6 +737,7 @@ impl CalcView {
 			cells: RefCell::default(),
 			tab: tab.downgrade(),
 			pane,
+			number: tab.app_number(pane),
 			running,
 			selected: Cell::new(None),
 			stored: RefCell::new(stored),
@@ -1378,6 +1386,10 @@ impl CalcView {
 			if stale {
 				self.stored.borrow_mut().clear();
 			}
+			if kept_line(tab, pane).is_some_and(|l| l == ran) {
+				let mut lines = tab.calc_lines.borrow_mut();
+				lines.retain(|n, _| Some(*n) != tab.app_number(pane));
+			}
 			self.scroll_to_end();
 		}
 		// A drawing screen over the page keeps the keys.
@@ -1391,8 +1403,22 @@ impl CalcView {
 		self.detached.set(true);
 	}
 
+	/// Keep the entry line for the view that shows this Calculator next.
+	pub fn keep_line(&self) {
+		let (Some(tab), Some(number)) = (self.tab.upgrade(), self.number) else {
+			return;
+		};
+		let text = self.entry.text().trim().to_owned();
+		let mut lines = tab.calc_lines.borrow_mut();
+		if text.is_empty() {
+			lines.remove(&number);
+		} else {
+			lines.insert(number, text);
+		}
+	}
+
 	/// Store the entry line in the document when it changed. Text that does not parse stays out (the document
-	/// holds the entry line as a math tree). An entry that runs is still in the line, until something else is typed: a
+	/// holds the entry line as a math tree), and [`CalcView::keep_line`] has it. An entry that runs is still in the line, until something else is typed: a
 	/// Save or a question before the document closes must not miss it.
 	pub fn flush(&self) {
 		if self.detached.get() {

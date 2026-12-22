@@ -247,7 +247,8 @@ is copied in as the scratch home's `gtk.css`.
 - The math editor keeps its own rows of characters and templates, because `MathNode` cannot hold half-typed input.
   Documents and the CAS get linear text. An unedited field saves the same bytes.
 - The Calculator stores its entry line when you leave the page or save or close the document, and only when the text
-  parses. Undo and Redo do not store it, so text there is lost when they change its page.
+  parses. While the document is open, any typed text stays with its Calculator or graph, also when pages move and
+  through Undo and Redo.
 - A math box stores a result after Enter, Ctrl+Enter, Evaluate or Approximate, and when a box that defines a variable
   runs again. Other boxes show a new result but keep the stored one.
 - Undo right after Enter takes back the result and the variables of the box, and keeps its text.

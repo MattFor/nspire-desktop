@@ -80,6 +80,16 @@ struct Shape {
 #[derive(Clone)]
 pub struct SpaceView(Rc<Inner>);
 
+/// What stands in the entry line without Enter.
+#[derive(Clone)]
+pub(super) struct Typed {
+	parametric: bool,
+	/// The number of a graph that is there already; else the line has the next free one.
+	slot: Option<u32>,
+	rows: [String; 3],
+	ranges: [[f64; 2]; 2],
+}
+
 /// The widgets and state of a [`SpaceView`].
 pub struct Inner {
 	/// Goes on the page.
@@ -98,6 +108,8 @@ pub struct Inner {
 	/// Opens 3D Plot Parameters.
 	pub ranges_button: gtk::Button,
 	parametric: Cell<bool>,
+	/// The rows as the page has them.
+	filled: RefCell<[String; 3]>,
 	/// The ranges of t and u of the parametric graph in the entry line.
 	ranges: Cell<[[f64; 2]; 2]>,
 	/// `z=0.5` while tracing.
@@ -105,6 +117,8 @@ pub struct Inner {
 	labels: gtk::Box,
 	tab: WeakTab,
 	pane: PaneId,
+	/// [`DocTab::app_number`] of the pane.
+	number: Option<u64>,
 	/// The page as the document has it.
 	view: RefCell<View3d>,
 	/// The camera on the screen; ahead of the document's during a turn.
@@ -184,7 +198,7 @@ impl SpaceView {
 		root.add_overlay(&entry_box);
 		super::graphs::add_css();
 		add_css();
-		let shown = tab.entry_lines.borrow().get(&pane).copied().unwrap_or(view.entry_line);
+		let shown = tab.line_shown(pane).unwrap_or(view.entry_line);
 		let v = SpaceView(Rc::new(Inner {
 			sliders: super::slider::Layer::new(tab, pane, &root),
 			root,
@@ -200,6 +214,7 @@ impl SpaceView {
 			labels,
 			tab: tab.downgrade(),
 			pane,
+			number: tab.app_number(pane),
 			camera: Cell::new(view.camera),
 			plane: Cell::new(None),
 			view: RefCell::new(view),
@@ -208,12 +223,27 @@ impl SpaceView {
 			dragging: Cell::new(false),
 			slot: Cell::new(1),
 			fresh: Cell::new(false),
+			filled: RefCell::default(),
 			chosen: RefCell::default(),
 			generation: Cell::new(0),
 		}));
 		v.connect();
 		v.reload();
 		v.show_entry(shown, false);
+		let typed = v.number.and_then(|n| tab.space_lines.borrow().get(&n).cloned());
+		if let Some(typed) = typed.filter(|_| shown) {
+			v.parametric.set(typed.parametric);
+			match typed.slot {
+				Some(slot) => {
+					v.slot.set(slot);
+					v.fresh.set(false);
+				}
+				None => v.next_free(),
+			}
+			v.show_current(false);
+			v.ranges.set(typed.ranges);
+			v.entries.iter().zip(&typed.rows).for_each(|(e, t)| e.set_text(t));
+		}
 		// A page saved while tracing opens with the plane.
 		let trace = v.view.borrow().trace;
 		if trace.active {
@@ -831,7 +861,7 @@ impl SpaceView {
 				if let Some(tab) = self.tab.upgrade() {
 					let graphing = command == "graphing";
 					// The next view shows its entry line as the document has it.
-					tab.entry_lines.borrow_mut().remove(&self.pane);
+					tab.keep_shown(self.pane, None);
 					let edit = Edit::Graphs3d {
 						pane: self.pane,
 						edit: Edit3d::Leave { graphing },
@@ -1055,12 +1085,40 @@ impl SpaceView {
 				let body = nspire_math::parse(expr).ok();
 				self.entries[i].set_text(&body.map(|b| nspire_math::to_linear(&b)).unwrap_or_default());
 			}
+			self.filled.replace(self.rows());
 		}
 		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		let visible = current.as_ref().is_some_and(|g| g.visible);
 		self.check.set_sensitive(editable && current.is_some());
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
+		}
+	}
+
+	fn rows(&self) -> [String; 3] {
+		std::array::from_fn(|i| self.entries[i].text())
+	}
+
+	/// Keep what is typed for the view that shows this page next.
+	pub fn keep_line(&self) {
+		let (Some(tab), Some(number)) = (self.tab.upgrade(), self.number) else {
+			return;
+		};
+		let (rows, filled) = (self.rows(), self.filled.borrow());
+		let typed = rows
+			.iter()
+			.zip(filled.iter())
+			.any(|(r, f)| !r.trim().is_empty() && r != f);
+		let mut lines = tab.space_lines.borrow_mut();
+		lines.remove(&number);
+		if typed && self.entry_shown() {
+			let typed = Typed {
+				parametric: self.parametric.get(),
+				slot: (!self.fresh.get()).then(|| self.slot.get()),
+				rows,
+				ranges: self.ranges.get(),
+			};
+			lines.insert(number, typed);
 		}
 	}
 
@@ -1090,7 +1148,7 @@ impl SpaceView {
 	fn reveal_entry(&self, shown: bool, focus: bool) {
 		self.entry_box.set_visible(shown);
 		if let Some(tab) = self.tab.upgrade() {
-			tab.entry_lines.borrow_mut().insert(self.pane, shown);
+			tab.keep_shown(self.pane, Some(shown));
 			if let Some(w) = tab.window().filter(|_| focus) {
 				w.update_actions();
 			}
@@ -1316,7 +1374,7 @@ pub fn menu(tab: &DocTab, command: &str) {
 		None if command == "open" => {
 			tab.flush();
 			let pane = tab.active_pane();
-			tab.entry_lines.borrow_mut().remove(&pane);
+			tab.keep_shown(pane, None);
 			let edit = Edit3d::Activate;
 			tab.transaction("3D Graphing", vec![Edit::Graphs3d { pane, edit }], None, true);
 		}

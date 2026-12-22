@@ -24,6 +24,11 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_shape_control_char", editor_notes_shape_control_char),
 	("editor_question_answer_stored_cr", editor_question_answer_stored_cr),
 	("editor_notes_stored_cr", editor_notes_stored_cr),
+	("editor_calc_line_kept", editor_calc_line_kept),
+	("editor_graphs_line_kept", editor_graphs_line_kept),
+	("editor_graphs_kinds_kept", editor_graphs_kinds_kept),
+	("editor_graphs_3d_line_kept", editor_graphs_3d_line_kept),
+	("editor_calc_line_beside", editor_calc_line_beside),
 ];
 
 const PANE: PaneId = PaneId {
@@ -533,4 +538,222 @@ fn editor_notes_stored_cr(c: &Ctx) -> Result<(), String> {
 	check(!dirty && after == before && before.contains("\\r"), || {
 		format!("stored {before}, after a flush {after}, dirty {dirty}")
 	})
+}
+
+/// The text in the entry line of the page shown, after `typed` was put there.
+fn line(t: &DocTab, typed: Option<&str>) -> Option<String> {
+	let calc = t.calc_view().map(|v| v.entry.clone());
+	let entry = calc.or_else(|| t.graphs_view().map(|v| v.entry.clone()))?;
+	typed.into_iter().for_each(|text| entry.set_text(text));
+	Some(entry.text())
+}
+
+/// `text` typed on the middle one of three pages of `app` is there after each step on the pages and in them, after its
+/// Undo and after its Redo, and on no other page.
+fn line_kept(c: &Ctx, app: &NewApp, change: &dyn Fn(&DocTab), text: &str) -> Result<Vec<String>, String> {
+	let w = &c.w;
+	let page = |page| PageId { problem: 0, page };
+	type Step<'a> = (&'a str, usize, &'a dyn Fn(&DocTab), Option<usize>);
+	let delete = |t: &DocTab, p| assert!(t.apply(Edit::DeletePage { page: page(p) }));
+	// From which page, and where the text is then.
+	let steps: &[Step<'_>] = &[
+		("leave the page", 0, &|_| (), Some(1)),
+		("change this page", 1, change, Some(1)),
+		("change another page", 2, change, Some(1)),
+		("add a page before", 0, &|t| t.insert_page(), Some(2)),
+		("move a page behind it", 0, &|t| t.move_page(page(0), page(2)), Some(0)),
+		("move its page", 1, &|t| t.move_page(page(1), page(0)), Some(0)),
+		("delete a page before", 0, &|t| delete(t, 0), Some(0)),
+		("delete its page", 1, &|t| delete(t, 1), None),
+	];
+	let mut lost = Vec::new();
+	for (name, from, act, after) in steps {
+		for (when, keys) in [("done", 0), ("undone", 1), ("redone", 2)] {
+			let t = w.new_document();
+			(0..3).for_each(|_| t.insert_app(app.clone()));
+			t.go_to(page(1));
+			line(&t, Some(text)).ok_or("no entry line")?;
+			t.go_to(page(*from));
+			act(&t);
+			["undo", "redo"][..keys].iter().for_each(|k| w.activate(k));
+			let at = if keys == 1 { Some(1) } else { *after };
+			// The page shown first: a visit of the others stores what they hold.
+			let shown = t.page().page;
+			let pages = t.doc.borrow().problems().next().map_or(0, |p| p.page_count());
+			for p in std::iter::once(shown).chain((0..pages).filter(|p| *p != shown)) {
+				t.go_to(page(p));
+				let now = line(&t, None).unwrap_or_default();
+				if now != if Some(p) == at { text } else { "" } {
+					lost.push(format!("{name}, {when}: page {} has {now:?}", p + 1));
+				}
+			}
+			drop(t);
+			close_unsaved(c)?;
+		}
+	}
+	Ok(lost)
+}
+
+fn lines_kept(c: &Ctx, app: &NewApp, change: &dyn Fn(&DocTab), texts: &[&str]) -> Result<(), String> {
+	let mut lost = Vec::new();
+	for text in texts {
+		lost.extend(line_kept(c, app, change, text)?);
+	}
+	check(lost.is_empty(), || {
+		format!("{} of {texts:?}:\n{}", lost.len(), lost.join("\n"))
+	})
+}
+
+/// Half an entry and a whole one, typed without Enter, stay on their Calculator page while the document is open.
+fn editor_calc_line_kept(c: &Ctx) -> Result<(), String> {
+	let change = |t: &DocTab| {
+		let edit = nspire_doc::apps::CalculatorEdit::Push(nspire_doc::apps::HistoryEntry::new("1+1", "2"));
+		let pane = t.active_pane();
+		t.apply(Edit::Calculator { pane, edit });
+	};
+	lines_kept(c, &NewApp::Calculator, &change, &["5+", "5+3"])
+}
+
+/// The same for a function on a Graphs page.
+fn editor_graphs_line_kept(c: &Ctx) -> Result<(), String> {
+	let change = |t: &DocTab| {
+		let edit = nspire_doc::apps::GraphsEdit::SetFunction {
+			name: "f7".into(),
+			expr: nspire_math::MathNode::int(7),
+		};
+		let pane = t.active_pane();
+		t.apply(Edit::Graphs { pane, edit });
+	};
+	lines_kept(c, &NewApp::Graphs, &change, &["x+", "x+3"])
+}
+
+/// Every other kind of graph that the entry line takes: its rows, its fields and its initial conditions.
+fn editor_graphs_kinds_kept(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let page = |page| PageId { problem: 0, page };
+	let mut lost = Vec::new();
+	for kind in [
+		"parametric",
+		"polar",
+		"scatter-plot",
+		"relation",
+		"sequence",
+		"sequence-custom",
+		"template-ellipse",
+		"diff-eq",
+	] {
+		let t = w.new_document();
+		t.insert_app(NewApp::Notes);
+		t.insert_app(NewApp::Graphs);
+		let line = || {
+			let v = t.graphs_view()?;
+			let mut fields = Vec::new();
+			let mut stack = vec![v.entry.parent()?.parent()?];
+			while let Some(w) = stack.pop() {
+				let mut child = w.first_child();
+				while let Some(w) = child {
+					child = w.next_sibling();
+					match w.downcast::<gtk::Entry>() {
+						Ok(e) => fields.push(e),
+						Err(w) if w.get_visible() => stack.push(w),
+						Err(_) => {}
+					}
+				}
+			}
+			Some((v, fields))
+		};
+		let texts = || {
+			line().map(|(v, fields)| {
+				let fields: Vec<_> = fields.iter().map(|f| f.text().to_string()).collect();
+				(v.prompt.label(), v.entry.text(), v.entry2.text(), fields)
+			})
+		};
+		WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&kind.to_variant())).map_err(|e| e.to_string())?;
+		let (v, fields) = line().ok_or("no Graphs view")?;
+		if kind != "template-ellipse" {
+			v.entry.set_text("2+");
+			if v.entry2.is_visible() {
+				v.entry2.set_text("3+");
+			}
+		}
+		fields
+			.iter()
+			.enumerate()
+			.for_each(|(i, f)| f.set_text(&format!("{i}+")));
+		let typed = texts();
+		check(kind != "template-ellipse" || fields.len() == 4, || {
+			format!("{kind}: {} fields", fields.len())
+		})?;
+		t.go_to(page(0));
+		t.insert_page();
+		t.go_to(page(2));
+		if texts() != typed {
+			lost.push(format!("{kind}: {:?}, not {typed:?}", texts()));
+		}
+		w.activate("undo");
+		if texts() != typed {
+			lost.push(format!("{kind}, undone: {:?}, not {typed:?}", texts()));
+		}
+		drop((v, fields, t));
+		close_unsaved(c)?;
+	}
+	check(lost.is_empty(), || lost.join("\n"))
+}
+
+/// The rows of the 3D view.
+fn editor_graphs_3d_line_kept(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	for (kind, rows) in [("function", 1), ("parametric", 3)] {
+		let t = w.new_document();
+		t.insert_app(NewApp::Notes);
+		t.insert_app(NewApp::Graphs);
+		for command in ["open", kind] {
+			WidgetExt::activate_action(&w.win, "win.threed-menu", Some(&command.to_variant()))
+				.map_err(|e| e.to_string())?;
+		}
+		let texts = || {
+			let v = t.space_view()?;
+			Some((v.prompts[0].label(), v.entries.each_ref().map(|e| e.text())))
+		};
+		let v = t.space_view().ok_or("no 3D view")?;
+		v.entries[..rows].iter().for_each(|e| e.set_text("2+"));
+		let typed = texts();
+		t.go_to(PageId { problem: 0, page: 0 });
+		t.insert_page();
+		t.go_to(PageId { problem: 0, page: 2 });
+		check(texts() == typed, || format!("{kind}: {:?}, not {typed:?}", texts()))?;
+		w.activate("undo");
+		check(texts() == typed, || {
+			format!("{kind}, undone: {:?}, not {typed:?}", texts())
+		})?;
+		drop((v, t));
+		close_unsaved(c)?;
+	}
+	Ok(())
+}
+
+/// The line of a Calculator that gets an application beside it, and one whose entry ended while its page was left.
+fn editor_calc_line_beside(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	line(&t, Some("5+")).ok_or("no entry line")?;
+	check(t.add_beside(NewApp::Notes, "Add", |_| Vec::new()), || "no Notes".into())?;
+	// Its pane is the second one then, and the first again.
+	t.swap_app();
+	t.delete_app();
+	check(line(&t, None).as_deref() == Some("5+"), || {
+		format!("{:?}", line(&t, None))
+	})?;
+	line(&t, Some("6*7"));
+	t.calc_view().ok_or("no Calculator")?.evaluate("6*7", false);
+	t.insert_app(NewApp::Notes);
+	c.wait("the result", || t.settled())?;
+	c.h.pump(200);
+	t.go_to(PageId { problem: 0, page: 0 });
+	let v = t.calc_view().ok_or("no Calculator")?;
+	check(v.rows().len() == 1 && v.entry.text().is_empty(), || {
+		format!("{:?}, then {:?}", v.rows(), v.entry.text())
+	})?;
+	drop((v, t));
+	close_unsaved(c)
 }

@@ -120,6 +120,17 @@ impl View {
 		}
 	}
 
+	/// The view is going away: what stands in its entry line is there again when its application shows next.
+	fn keep_line(&self) {
+		match self {
+			View::Calc(v) => v.keep_line(),
+			View::Graphs(v) => v.keep_line(),
+			View::Geometry(v) => v.graphs().iter().for_each(graphs::GraphsView::keep_line),
+			View::Space(v) => v.keep_line(),
+			_ => {}
+		}
+	}
+
 	/// The view is going away: it must not store its (now stale) text any more.
 	fn detach(&self) {
 		match self {
@@ -230,10 +241,15 @@ pub struct TabInner {
 	rounds: Cell<u8>,
 	/// How often variables changed, but for what ran on their engine.
 	pub(super) sets: Cell<u64>,
-	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
-	pub(super) entry_lines: RefCell<HashMap<PaneId, bool>>,
-	/// Functions typed in a Graphs entry line without Enter, with the number of one that is drawn already.
-	pub(super) entry_texts: RefCell<HashMap<PaneId, (Option<u32>, String)>>,
+	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI. By
+	/// [`DocTab::app_number`], as the next three.
+	entry_lines: RefCell<HashMap<u64, bool>>,
+	/// Graphs typed in an entry line without Enter.
+	pub(super) entry_texts: RefCell<HashMap<u64, graphs::Typed>>,
+	/// The same of the 3D view.
+	pub(super) space_lines: RefCell<HashMap<u64, threed::Typed>>,
+	/// What stands in the entry lines of Calculators that do not show.
+	pub(super) calc_lines: RefCell<HashMap<u64, String>>,
 	/// Where Go Back leads from a Program Editor: by problem and lowercase program name.
 	pub(super) program_back: RefCell<HashMap<(usize, String), super::progactions::From>>,
 	/// The cases (rows of its lists) selected on the Data & Statistics pages of a problem, view state too.
@@ -387,13 +403,14 @@ impl DocTab {
 			}
 		});
 		let tab_label = gtk::Label::new(Some(name));
+		let steps = Steps::of(&doc);
 		let t = DocTab(Rc::new(TabInner {
 			window: window.downgrade(),
 			doc: RefCell::new(doc),
 			name: RefCell::new(name.to_owned()),
 			path: RefCell::new(path),
 			seen: RefCell::default(),
-			steps: RefCell::new(Steps::default()),
+			steps: RefCell::new(steps),
 			stores: RefCell::default(),
 			asking: Cell::default(),
 			page: Cell::new(PageId { problem: 0, page: 0 }),
@@ -434,6 +451,8 @@ impl DocTab {
 			sets: Cell::default(),
 			entry_lines: RefCell::default(),
 			entry_texts: RefCell::default(),
+			space_lines: RefCell::default(),
+			calc_lines: RefCell::default(),
 			program_back: RefCell::default(),
 			cases: RefCell::default(),
 			python: python::PythonState::default(),
@@ -1009,11 +1028,17 @@ impl DocTab {
 		};
 		// The variables that the engine has already.
 		let known: HashSet<_> = edits.iter().filter(|_| cas_sync).filter_map(set).collect();
+		let mut places = self.steps.borrow().places();
 		let result = {
 			let mut doc = self.doc.borrow_mut();
 			doc.begin(label);
 			let mut all = Vec::new();
-			let mut apply = |doc: &mut Document, edits| doc.apply_all(edits).map(|c| all.extend(c));
+			let mut apply = |doc: &mut Document, edits: Vec<Edit>| {
+				for e in edits.iter().filter(|e| moves_panes(e)) {
+					model::follow(&mut places, e).unwrap_or_else(|| places = model::Places::default());
+				}
+				doc.apply_all(edits).map(|c| all.extend(c))
+			};
 			let done = apply(&mut doc, edits).and_then(|()| {
 				let more = then(&doc);
 				apply(&mut doc, more)
@@ -1037,10 +1062,12 @@ impl DocTab {
 		let stored = match result {
 			Ok((changes, recorded)) => {
 				// A step that the document does not have would make the next Undo take back the wrong one.
-				if recorded {
-					self.steps.borrow_mut().did();
-				}
+				let moved = places != self.steps.borrow().places();
+				self.steps.borrow_mut().place(places, &self.doc.borrow(), recorded);
 				self.changed(&changes, origin, cas_sync, follow);
+				if moved && changes.is_empty() {
+					self.render();
+				}
 				// A figure that follows a variable can store others, which the engine does not have.
 				for (problem, _) in &known {
 					let other = |c: &Change| {
@@ -1321,6 +1348,24 @@ impl DocTab {
 		}
 	}
 
+	/// A number that stays with the application on `pane` when pages move.
+	pub(super) fn app_number(&self, pane: PaneId) -> Option<u64> {
+		self.steps.borrow().app(pane)
+	}
+
+	/// Whether Ctrl+G left the entry line of `pane` shown or hidden.
+	pub(super) fn line_shown(&self, pane: PaneId) -> Option<bool> {
+		self.entry_lines.borrow().get(&self.app_number(pane)?).copied()
+	}
+
+	/// Keeps that, or with `None` leaves it to the document.
+	pub(super) fn keep_shown(&self, pane: PaneId, shown: Option<bool>) {
+		let Some(app) = self.app_number(pane) else { return };
+		let mut lines = self.entry_lines.borrow_mut();
+		lines.remove(&app);
+		lines.extend(shown.map(|s| (app, s)));
+	}
+
 	/// The newest undo step, also for [`DocTab::join`].
 	pub(super) fn newest_step(&self) -> Option<u64> {
 		self.steps.borrow().newest()
@@ -1376,8 +1421,6 @@ impl DocTab {
 			}
 			// Pane ids may now name other panes.
 			if matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_)) {
-				self.entry_lines.borrow_mut().clear();
-				self.entry_texts.borrow_mut().clear();
 				self.runs.borrow_mut().iter_mut().for_each(|r| r.follow(self));
 			}
 			match c {
@@ -1611,12 +1654,14 @@ impl DocTab {
 		}
 	}
 
-	/// Rebuild the current page's views. What they have not stored yet is lost: page and layout edits flush first.
+	/// Rebuild the current page's views. What they have not stored yet is lost, but for entry lines: page and layout
+	/// edits flush first.
 	pub fn render(&self) {
 		let page = self.page.get();
 		self.app_selected.set(false);
 		let old = std::mem::take(&mut *self.views.borrow_mut());
 		for v in &old {
+			v.keep_line();
 			v.detach();
 		}
 		if let Some(w) = self.window() {
@@ -1901,20 +1946,11 @@ impl DocTab {
 		self.add_page(at, None);
 	}
 
-	/// Adds page `at` and shows it. What was typed on the other pages stays with them.
+	/// Adds page `at` and shows it.
 	fn add_page(&self, at: PageId, app: Option<NewApp>) {
-		let texts = self.entry_texts.take();
-		let added = self.apply(Edit::AddPage { at, app });
-		if added {
+		if self.apply(Edit::AddPage { at, app }) {
 			self.go_to(at);
 		}
-		let moved = texts.into_iter().map(|(mut pane, text)| {
-			if added && pane.problem == at.problem && pane.page >= at.page {
-				pane.page += 1;
-			}
-			(pane, text)
-		});
-		self.entry_texts.borrow_mut().extend(moved);
 	}
 
 	/// Put an application on the current page when it is empty, else on a new page after it.

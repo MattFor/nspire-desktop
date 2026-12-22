@@ -68,8 +68,8 @@ impl Solution {
 }
 
 /// What the entry shows and what was typed for the other unknowns: Up and Down keep it, Enter defines it all.
-#[derive(Default, Clone)]
-struct Draft {
+#[derive(Default, Clone, PartialEq)]
+pub(in crate::ui) struct Draft {
 	/// Per unknown its body and whether its solutions show.
 	equations: Vec<(String, bool)>,
 	/// Per initial condition x₀ and the value of each unknown.
@@ -463,6 +463,20 @@ impl GraphsView {
 				*v = y.text().into();
 			}
 		}
+	}
+
+	/// The draft of an open entry when it is not what the page has.
+	pub(super) fn typed_draft(&self) -> Option<Draft> {
+		self.is_diffeq().then(|| self.keep_draft())?;
+		let draft = self.diffeq.draft.borrow().clone();
+		(draft != Draft::of(self.diffeq.stored.borrow().as_ref())).then_some(draft)
+	}
+
+	/// Show `draft` in the entry line, at its slot.
+	pub(super) fn show_draft(&self, draft: Draft) {
+		self.diffeq.draft.replace(draft);
+		self.diffeq.shown.set(None);
+		self.show_diffeq_entry(false);
 	}
 
 	/// The unknown of the entry line's slot with its initial conditions.

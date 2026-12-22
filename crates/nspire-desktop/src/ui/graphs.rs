@@ -321,6 +321,20 @@ enum EntryKind {
 	DiffEq,
 }
 
+/// What stands in the entry line without Enter.
+#[derive(Clone)]
+pub(super) struct Typed {
+	kind: EntryKind,
+	/// The number of a graph that is there already; else the line has the next free one.
+	slot: Option<u32>,
+	/// The template's equation.
+	equation: &'static str,
+	/// [`GraphsView::fields`].
+	fields: Vec<String>,
+	/// A differential equation with the others and their initial conditions.
+	draft: Option<diffeq::Draft>,
+}
+
 /// What a click on the drawing does.
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -538,6 +552,8 @@ pub struct Inner {
 	end_labels: [gtk::Label; 6],
 	tab: WeakTab,
 	pane: PaneId,
+	/// [`DocTab::app_number`] of the pane.
+	number: Option<u64>,
 	window: Cell<Window>,
 	/// The axes' rectangle on the page (page units): its size gives the page unit and the aspect.
 	surface: Cell<Option<[f64; 4]>>,
@@ -587,6 +603,8 @@ pub struct Inner {
 	slot: Cell<u32>,
 	/// The function name of the entry line was free when the line got it.
 	fresh: Cell<bool>,
+	/// [`GraphsView::fields`] as the page has them.
+	filled: RefCell<Vec<String>>,
 	/// Bumped on every compile request; a late answer to an older one is dropped.
 	generation: Cell<u64>,
 	/// The engine has not answered to the last [`GraphsView::recompile`].
@@ -1008,6 +1026,7 @@ impl GraphsView {
 			end_labels,
 			tab: tab.downgrade(),
 			pane,
+			number: tab.app_number(pane),
 			window: Cell::new(Window::STANDARD),
 			surface: Cell::new(None),
 			tool: Cell::new(Tool::Pointer),
@@ -1034,6 +1053,7 @@ impl GraphsView {
 			curves: RefCell::new(Vec::new()),
 			slot: Cell::new(1),
 			fresh: Cell::new(false),
+			filled: RefCell::default(),
 			generation: Cell::new(0),
 			compiling: Cell::new(false),
 			dark: Cell::new(false),
@@ -1151,8 +1171,7 @@ impl GraphsView {
 		}
 		v.reload();
 		// A view rebuilt by an undo keeps what Ctrl+G did.
-		let kept = tab.entry_lines.borrow().get(&pane).copied();
-		let shown = kept.unwrap_or_else(|| {
+		let shown = tab.line_shown(pane).unwrap_or_else(|| {
 			tab.doc
 				.borrow()
 				.pane(pane)
@@ -1164,16 +1183,42 @@ impl GraphsView {
 				})
 		});
 		v.show_entry(shown, false);
-		// What was typed before the page was left, without Enter.
-		let typed = tab.entry_texts.borrow_mut().remove(&pane);
-		if let Some((slot, text)) = typed.filter(|_| shown) {
-			if let Some(slot) = slot {
-				v.slot.set(slot);
-				v.show_current(false);
-			}
-			v.entry.set_text(&text);
+		// What was typed before the page was left, without Enter. The page's picture shows it too.
+		let typed = v.number.and_then(|n| tab.entry_texts.borrow().get(&n).cloned());
+		if let Some(typed) = typed.filter(|_| shown) {
+			v.show_typed(typed);
 		}
 		v
+	}
+
+	fn show_typed(&self, typed: Typed) {
+		self.template.equation.set(typed.equation);
+		match typed.slot {
+			Some(slot) => {
+				self.kind.set(typed.kind);
+				self.slot.set(slot);
+				self.show_current(false);
+			}
+			// The line of a new view.
+			None if typed.kind == EntryKind::Function => {}
+			None => self.start_curve(typed.kind),
+		}
+		if let Some(draft) = typed.draft {
+			return self.show_draft(draft);
+		}
+		self.entry.set_text(&typed.fields[0]);
+		self.entry2.set_text(&typed.fields[1]);
+		let fields = self.template.fields.borrow();
+		let others = self.range_fields.iter().chain(fields.iter().map(|f| &f.1));
+		others.zip(&typed.fields[2..]).for_each(|(f, text)| f.set_text(text));
+	}
+
+	/// The texts of the entry line: its two rows, the range and the template's fields.
+	fn fields(&self) -> Vec<String> {
+		let fields = self.template.fields.borrow();
+		let others = self.range_fields.iter().chain(fields.iter().map(|f| &f.1));
+		let rows = [self.entry.text(), self.entry2.text()].into_iter();
+		rows.chain(others.map(|f| f.text().into())).collect()
 	}
 
 	/// Re-read the page from the document and compile its functions again (a variable may have changed).
@@ -3499,6 +3544,15 @@ impl GraphsView {
 	/// Fill the entry line with the current function, or an empty one with the next free name. `keep`: a redraw
 	/// (theme, variables, window) leaves what is typed for the same function alone.
 	fn show_current(&self, keep: bool) {
+		let before = self.fields();
+		self.show_kind(keep);
+		let now = self.fields();
+		if !keep || now != before {
+			self.filled.replace(now);
+		}
+	}
+
+	fn show_kind(&self, keep: bool) {
 		let template = self.kind.get() == EntryKind::Template;
 		self.entry.set_visible(!template);
 		self.template.root.set_visible(template);
@@ -3862,7 +3916,7 @@ impl GraphsView {
 		self.show_current(false);
 		self.entry_box.set_visible(true);
 		if let Some(tab) = self.tab.upgrade() {
-			tab.entry_lines.borrow_mut().insert(self.pane, true);
+			tab.keep_shown(self.pane, Some(true));
 		}
 		self.focus_entry();
 	}
@@ -4000,7 +4054,7 @@ impl GraphsView {
 		}
 		self.entry_box.set_visible(shown);
 		if let Some(tab) = self.tab.upgrade() {
-			tab.entry_lines.borrow_mut().insert(self.pane, shown);
+			tab.keep_shown(self.pane, Some(shown));
 		}
 		if focus {
 			if shown {
@@ -4025,11 +4079,6 @@ impl GraphsView {
 			Ok(App::Graphs(g)) => g.entry_line,
 			_ => return,
 		};
-		if let Some(typed) = self.typed() {
-			tab.entry_texts.borrow_mut().insert(self.pane, typed);
-		} else {
-			tab.entry_texts.borrow_mut().remove(&self.pane);
-		}
 		let shown = self.entry_shown();
 		if stored != shown && !tab.doc.borrow_mut().set_entry_line_unrecorded(self.pane, shown) {
 			let edit = Edit::Graphs {
@@ -4040,24 +4089,43 @@ impl GraphsView {
 		}
 	}
 
-	/// The text of a function in the entry line that Enter has not taken.
-	fn typed(&self) -> Option<(Option<u32>, String)> {
-		if self.kind.get() != EntryKind::Function || !self.entry_shown() {
+	/// What Enter has not taken yet.
+	fn typed(&self) -> Option<Typed> {
+		if !self.entry_shown() {
 			return None;
 		}
-		let name = format!("f{}", self.slot.get());
-		let curves = self.curves.borrow();
-		let has = match curves.iter().find(|c| c.name.eq_ignore_ascii_case(&name)) {
-			Some(c) => nspire_math::to_linear(&c.body),
-			None => self
-				.variable(&name)
-				.filter(is_of_x)
-				.map(|v| v.value)
-				.unwrap_or_default(),
+		let kind = self.kind.get();
+		let fields = self.fields();
+		let draft = self.typed_draft();
+		let filled = self.filled.borrow();
+		let typed = |(i, text): (usize, &String)| !text.trim().is_empty() && filled.get(i) != Some(text);
+		if draft.is_none() && (self.is_diffeq() || !fields.iter().enumerate().any(typed)) {
+			return None;
+		}
+		let there = match kind {
+			EntryKind::Function => !self.fresh.get(),
+			// Its box shows or hides a graph that is there.
+			_ => self.check.get_sensitive(),
 		};
-		let text = self.entry.text();
-		let slot = (!self.fresh.get()).then(|| self.slot.get());
-		(!text.trim().is_empty() && text != has).then_some((slot, text))
+		Some(Typed {
+			kind,
+			slot: there.then(|| self.slot.get()),
+			equation: self.template.equation.get(),
+			fields,
+			draft,
+		})
+	}
+
+	/// Keep what is typed for the view that shows this page next.
+	pub fn keep_line(&self) {
+		let (Some(tab), Some(number)) = (self.tab.upgrade(), self.number) else {
+			return;
+		};
+		let mut texts = tab.entry_texts.borrow_mut();
+		match self.typed() {
+			Some(typed) => texts.insert(number, typed),
+			None => texts.remove(&number),
+		};
 	}
 
 	/// Whether the entry line shows.

@@ -3023,7 +3023,7 @@ impl GeometryView {
 			"graphing" | "plane-geometry" => {
 				let Some(tab) = self.tab.upgrade() else { return };
 				self.set_tool(Tool::Pointer);
-				tab.entry_lines.borrow_mut().remove(&self.pane);
+				tab.keep_shown(self.pane, None);
 				let on = command == "graphing";
 				let edit = GeometryEdit::Graphing(on);
 				tab.transaction(

@@ -8,8 +8,10 @@ use nspire_doc::apps::{
 };
 use nspire_doc::image::Image;
 use nspire_doc::sym::{self, VarKind, Variable};
-use nspire_doc::{Document, Edit, Layout, PageId};
+use nspire_doc::{Document, Edit, Layout, PageId, PaneId};
 use nspire_math::{BlockKind, MathNode, to_linear};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// TI's name for the n-th new document (`untitledDocument` + n).
 pub fn untitled(n: usize) -> String {
@@ -108,14 +110,69 @@ pub struct Steps {
 	saved: Option<u64>,
 	/// Changed outside the undo steps.
 	touched: bool,
+	places: Places,
+	/// The places after each step, and first those before all steps.
+	after: HashMap<Option<u64>, Places>,
+	/// The newest number of an application.
+	apps: u64,
 }
 
+/// The number of each application, by problem, page and pane.
+pub type Places = Rc<Vec<Vec<Vec<u64>>>>;
+
 impl Steps {
+	/// The steps of `doc`, just opened.
+	pub fn of(doc: &Document) -> Steps {
+		let mut steps = Steps::default();
+		steps.place(Places::default(), doc, false);
+		steps
+	}
+
+	/// A number that stays with the application on `pane` when pages move, also through Undo and Redo. No other
+	/// application of the document gets it.
+	pub fn app(&self, pane: PaneId) -> Option<u64> {
+		let page = self.places.get(pane.problem)?.get(pane.page)?;
+		page.get(pane.pane).copied()
+	}
+
+	/// Where the applications are.
+	pub fn places(&self) -> Places {
+		self.places.clone()
+	}
+
+	/// The applications of `doc` went to `places` ([`follow`]): in a new step (`recorded`), or without one when equal
+	/// pages changed places. What has no number there gets one.
+	pub fn place(&mut self, mut places: Places, doc: &Document, recorded: bool) {
+		let all = Rc::make_mut(&mut places);
+		all.resize(doc.problem_count(), Vec::new());
+		for (pages, problem) in all.iter_mut().zip(doc.problems()) {
+			if pages.len() != problem.page_count() {
+				*pages = vec![Vec::new(); problem.page_count()];
+			}
+			for (apps, page) in pages.iter_mut().zip(problem.pages()) {
+				if apps.len() != page.pane_count() {
+					*apps = vec![0; page.pane_count()];
+				}
+				for app in apps.iter_mut().filter(|a| **a == 0) {
+					self.apps += 1;
+					*app = self.apps;
+				}
+			}
+		}
+		self.places = places;
+		if recorded {
+			self.did();
+		} else {
+			self.after.insert(self.newest(), self.places.clone());
+		}
+	}
+
 	/// A new undo step was recorded (the redo list is gone).
 	pub fn did(&mut self) {
 		self.next += 1;
 		self.undo.push(self.next);
 		self.redo.clear();
+		self.after.insert(self.newest(), self.places.clone());
 	}
 
 	/// Whether step `id` was done and is not undone.
@@ -141,6 +198,7 @@ impl Steps {
 		if let Some(id) = self.undo.last_mut() {
 			*id = self.next;
 		}
+		self.after.insert(self.newest(), self.places.clone());
 	}
 
 	/// Something changed that Undo does not take back.
@@ -158,6 +216,7 @@ impl Steps {
 		if let Some(s) = self.undo.pop() {
 			self.redo.push(s);
 		}
+		self.stepped();
 	}
 
 	/// The newest undone step was redone.
@@ -165,6 +224,11 @@ impl Steps {
 		if let Some(s) = self.redo.pop() {
 			self.undo.push(s);
 		}
+		self.stepped();
+	}
+
+	fn stepped(&mut self) {
+		self.places = self.after.get(&self.newest()).cloned().unwrap_or_default();
 	}
 
 	/// The undo history was cleared.
@@ -172,6 +236,7 @@ impl Steps {
 		self.undo.clear();
 		self.redo.clear();
 		self.saved = Some(u64::MAX);
+		self.after = HashMap::from([(None, self.places.clone())]);
 	}
 
 	/// The document was written.
@@ -193,6 +258,54 @@ impl Steps {
 	/// Whether there are unsaved changes.
 	pub fn dirty(&self) -> bool {
 		self.touched || self.newest() != self.saved
+	}
+}
+
+/// Moves the numbers of the applications as `edit` moves the applications: new ones are 0. `None` when the edit does
+/// not fit.
+pub fn follow(places: &mut Places, edit: &Edit) -> Option<()> {
+	fn take<T>(list: &mut Vec<T>, at: usize) -> Option<T> {
+		(at < list.len()).then(|| list.remove(at))
+	}
+	fn put<T>(list: &mut Vec<T>, at: usize, item: T) -> Option<()> {
+		(at <= list.len()).then(|| list.insert(at, item))
+	}
+	let all = Rc::make_mut(places);
+	match *edit {
+		Edit::AddProblem { at, .. } | Edit::PasteProblem { at, .. } => put(all, at, Vec::new()),
+		Edit::DeleteProblem { problem } => take(all, problem).map(drop),
+		Edit::MoveProblem { from, to } => {
+			let problem = take(all, from)?;
+			put(all, to, problem)
+		}
+		Edit::AddPage { at, .. } | Edit::PastePage { at, .. } => put(all.get_mut(at.problem)?, at.page, Vec::new()),
+		Edit::DeletePage { page } => take(all.get_mut(page.problem)?, page.page).map(drop),
+		Edit::MovePage { page, to } => {
+			let apps = take(all.get_mut(page.problem)?, page.page)?;
+			put(all.get_mut(to.problem)?, to.page, apps)
+		}
+		Edit::GroupPages { page } => {
+			let pages = all.get_mut(page.problem)?;
+			let next = take(pages, page.page + 1)?;
+			pages.get_mut(page.page)?.extend(next);
+			Some(())
+		}
+		Edit::UngroupPage { page } => {
+			let pages = all.get_mut(page.problem)?;
+			let apps = take(pages, page.page)?;
+			(page.page..)
+				.zip(apps)
+				.try_for_each(|(at, app)| put(pages, at, vec![app]))
+		}
+		Edit::SwapApps { page, a, b } => {
+			let apps = all.get_mut(page.problem)?.get_mut(page.page)?;
+			(a.max(b) < apps.len()).then(|| apps.swap(a, b))
+		}
+		Edit::InsertApp { pane, .. } | Edit::PasteApp { pane, .. } => {
+			put(all.get_mut(pane.problem)?.get_mut(pane.page)?, pane.pane, 0)
+		}
+		Edit::RemoveApp { pane } => take(all.get_mut(pane.problem)?.get_mut(pane.page)?, pane.pane).map(drop),
+		_ => Some(()),
 	}
 }
 
@@ -688,6 +801,141 @@ mod tests {
 		// A page with a free pane.
 		assert_eq!(after(Layout::FOUR, 3), [(1, 0); 3]);
 		assert_eq!(after(Layout::WIDE_BOTTOM, 2), [(0, 0); 2]);
+	}
+
+	#[test]
+	fn numbers_stay_with_their_applications() {
+		use nspire_doc::apps::{NewApp, NotesEdit};
+		let at = |problem, page| PageId { problem, page };
+		let on = |problem, page, pane| PaneId { problem, page, pane };
+		let mut doc = Document::new(NewApp::Notes);
+		let mut steps = Steps::of(&doc);
+		let mut names: HashMap<u64, String> = HashMap::new();
+		// Each Notes page holds its name, and new ones get one.
+		let mut look = |doc: &mut Document, steps: &Steps, what: &str| {
+			let panes: Vec<_> = doc
+				.problems()
+				.flat_map(|p| {
+					p.pages()
+						.flat_map(|p| p.panes().map(|p| p.id()).collect::<Vec<_>>())
+						.collect::<Vec<_>>()
+				})
+				.collect();
+			for pane in panes {
+				let number = steps
+					.app(pane)
+					.unwrap_or_else(|| panic!("{what}: no number for {pane:?}"));
+				let text = match doc.pane(pane).unwrap().app().unwrap() {
+					nspire_doc::apps::App::Notes(n) => n.plain_text(),
+					app => panic!("{app:?}"),
+				};
+				match names.get(&number) {
+					Some(name) => assert_eq!(text.trim(), name, "{what}: {pane:?}"),
+					None => {
+						let name = format!("n{}", names.len());
+						assert!(
+							text.trim().is_empty() || what == "paste",
+							"{what}: {pane:?} has a new number"
+						);
+						let edit = NotesEdit::SetParagraph {
+							index: 0,
+							paragraph: Paragraph::text(&name),
+						};
+						doc.apply(Edit::Notes { pane, edit }).unwrap();
+						doc.join_steps();
+						names.insert(number, name);
+					}
+				}
+			}
+		};
+		look(&mut doc, &steps, "open");
+		let app = Some(NewApp::Notes);
+		let clips = (
+			doc.copy_page(at(0, 0)).unwrap(),
+			doc.copy_problem(0).unwrap(),
+			doc.copy_app(on(0, 0, 0)).unwrap(),
+		);
+		let edits = [
+			Edit::AddPage {
+				at: at(0, 1),
+				app: app.clone(),
+			},
+			Edit::AddPage {
+				at: at(0, 0),
+				app: app.clone(),
+			},
+			Edit::InsertApp {
+				pane: on(0, 1, 0),
+				app: NewApp::Notes,
+			},
+			Edit::SwapApps {
+				page: at(0, 1),
+				a: 0,
+				b: 1,
+			},
+			Edit::GroupPages { page: at(0, 0) },
+			Edit::UngroupPage { page: at(0, 0) },
+			Edit::MovePage {
+				page: at(0, 0),
+				to: at(0, 3),
+			},
+			Edit::AddProblem { at: 0, app },
+			Edit::MoveProblem { from: 0, to: 1 },
+			Edit::MovePage {
+				page: at(0, 1),
+				to: at(1, 0),
+			},
+			Edit::PastePage {
+				at: at(0, 1),
+				page: clips.0,
+			},
+			Edit::PasteProblem {
+				at: 1,
+				problem: clips.1,
+			},
+			Edit::PasteApp {
+				pane: on(0, 0, 1),
+				app: clips.2,
+			},
+			Edit::RemoveApp { pane: on(0, 0, 0) },
+			Edit::DeletePage { page: at(0, 1) },
+			Edit::DeleteProblem { problem: 0 },
+		];
+		let count = edits.len();
+		for edit in edits {
+			let what = edit.label();
+			let what = if what == "Paste" { "paste" } else { what };
+			let mut places = steps.places();
+			follow(&mut places, &edit).unwrap();
+			doc.apply(edit).unwrap();
+			steps.place(places, &doc, true);
+			look(&mut doc, &steps, what);
+		}
+		for _ in 0..count {
+			doc.undo().unwrap();
+			steps.undid();
+			look(&mut doc, &steps, "undo");
+		}
+		for _ in 0..count {
+			doc.redo().unwrap();
+			steps.redid();
+			look(&mut doc, &steps, "redo");
+		}
+		// What Undo took back has its number for itself: a new page gets another.
+		for _ in 0..count {
+			doc.undo().unwrap();
+			steps.undid();
+		}
+		let add = Edit::AddPage {
+			at: at(0, 1),
+			app: Some(NewApp::Notes),
+		};
+		let mut places = steps.places();
+		assert!(follow(&mut places.clone(), &Edit::DeletePage { page: at(0, 40) }).is_none());
+		follow(&mut places, &add).unwrap();
+		doc.apply(add).unwrap();
+		steps.place(places, &doc, true);
+		look(&mut doc, &steps, "add after undo");
 	}
 
 	#[test]

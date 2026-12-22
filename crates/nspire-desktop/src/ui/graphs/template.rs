@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 /// The template in the entry line: its row, its equation and its fields by coefficient.
 pub(super) struct TemplateRow {
 	pub root: gtk::Box,
-	equation: Cell<&'static str>,
-	fields: RefCell<Vec<(&'static str, gtk::Entry)>>,
+	pub equation: Cell<&'static str>,
+	pub fields: RefCell<Vec<(&'static str, gtk::Entry)>>,
 }
 
 impl TemplateRow {
