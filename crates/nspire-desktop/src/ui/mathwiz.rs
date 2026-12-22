@@ -9,7 +9,7 @@ use crate::model::mathwiz;
 /// Find Roots of a Polynomial: the degree and the kind of roots, then Roots of a Polynomial with one field per
 /// coefficient.
 pub async fn find_roots(parent: &gtk::Window, vars: &Vars) -> Option<String> {
-	// ponytail: TI's degree range is not seen; 30 is the highest it showed.
+	// TI's degree range is not seen; 30 is the highest it showed.
 	let degree = gtk::SpinButton::with_range(1.0, 30.0, 1.0);
 	degree.set_value(2.0);
 	let kinds = vec!["Real".to_owned(), "Complex".to_owned()];
@@ -32,7 +32,7 @@ pub async fn find_roots(parent: &gtk::Window, vars: &Vars) -> Option<String> {
 /// Solve a System of Equations (`linear`: of Linear Equations): the number of equations and the variables.
 /// Resolves to both, the variables as TI writes them (`{x,y}`).
 pub async fn solve_system(parent: &gtk::Window, linear: bool) -> Option<(usize, String)> {
-	// ponytail: TI's range and first count are not seen (the menu key lands there); 1 to 99, 2.
+	// TI's range and first count are not seen (the menu key lands there); 1 to 99, 2.
 	let count = gtk::SpinButton::with_range(1.0, 99.0, 1.0);
 	count.set_value(2.0);
 	let rows = vec![
@@ -53,7 +53,7 @@ pub async fn solve_system(parent: &gtk::Window, linear: bool) -> Option<(usize, 
 /// Derivative at a Point: the variable, the value and the order. Resolves to the template TI puts in the entry
 /// line, `d/dx(▮)|x=2`.
 pub async fn derivative_at(parent: &gtk::Window) -> Option<nspire_math::edit::Row> {
-	// ponytail: TI's first defaults are not seen (the menu key lands in Variable); x and 1st Derivative.
+	// TI's first defaults are not seen (the menu key lands in Variable); x and 1st Derivative.
 	let orders = vec!["1st Derivative".to_owned(), "2nd Derivative".to_owned()];
 	let rows = vec![
 		("Variable:".to_owned(), Input::Plain(entry("x"))),

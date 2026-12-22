@@ -573,7 +573,7 @@ impl Keypad {
 				if let Some(e) = math_focus(win).filter(MathEdit::is_editable) {
 					e.edit(|ed| *ed = nspire_math::edit::Editor::from_text(""));
 				} else if let Some(v) = notes_text(w).filter(|v| v.is_editable()) {
-					// ponytail: TI cleared a one-line note; whether it clears the line or the note is not observed.
+					// TI cleared a one-line note; whether it clears the line or the note is not observed.
 					v.emit_move_cursor(gtk::MovementStep::DisplayLineEnds, -1, false);
 					v.emit_move_cursor(gtk::MovementStep::DisplayLineEnds, 1, true);
 					if v.buffer().has_selection() {

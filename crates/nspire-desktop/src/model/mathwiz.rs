@@ -20,7 +20,7 @@ pub fn not_a_name(text: &str) -> Refusal {
 pub fn system_variables(text: &str) -> Result<String, Refusal> {
 	let names: Vec<&str> = text.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
 	if names.is_empty() {
-		// ponytail: TI's title for this message is not seen yet.
+		// TI's title for this message is not seen yet.
 		return Err((
 			"Input Error",
 			"Missing Variable Name\n\nProvide at least one variable name".to_owned(),
@@ -111,7 +111,7 @@ pub fn roots(coeffs: &[String], complex: bool) -> Result<String, Refusal> {
 		}
 	}
 	if coeffs.first().and_then(|c| number(c)) == Some(0.0) {
-		// ponytail: TI's title for this message is not seen yet.
+		// TI's title for this message is not seen yet.
 		return Err((
 			"Error",
 			"Highest degree polynomial coefficient cannot be zero.".to_owned(),
@@ -186,7 +186,7 @@ pub fn de_solve(equation: &str, independent: &str, dependent: &str, conditions: 
 		("Dependent Var", dependent.trim()),
 	];
 	if let Some((n, (label, _))) = fields.iter().enumerate().find(|(_, (_, t))| t.is_empty()) {
-		// ponytail: TI's strings give the parts (phoenix/mwiz 88-91); the box itself is not seen yet.
+		// TI's strings give the parts (phoenix/mwiz 88-91); the box itself is not seen yet.
 		return Err((
 			"Input Error",
 			format!("Required field is empty!\nField # {}:\n  {label}", n + 1),
