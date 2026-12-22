@@ -913,6 +913,19 @@ fn a_whole_power_goes_to_the_factors() {
 }
 
 #[test]
+fn a_chain_of_squares_takes_no_time() {
+	let mut rows = vec![("b0:=c0+1".to_owned(), "c0+1".to_owned())];
+	for i in 1..=8 {
+		let last = rows[i - 1].1.clone();
+		rows.push((format!("b{i}:=b{0}*b{0}+c{i}", i - 1), format!("({last})^2+c{i}")));
+	}
+	let rows: Vec<(&str, &str)> = rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+	let start = std::time::Instant::now();
+	auto(&rows);
+	assert!(start.elapsed().as_secs() < 20);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
