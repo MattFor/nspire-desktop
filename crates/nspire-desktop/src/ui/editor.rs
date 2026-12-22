@@ -979,7 +979,12 @@ impl DocTab {
 	/// One Undo takes back the newest step and step `with`, when that is the one before it.
 	pub fn join(&self, with: Option<u64>) {
 		if self.steps.borrow_mut().join(with) {
-			self.doc.borrow_mut().join_steps();
+			let mut doc = self.doc.borrow_mut();
+			// Undo does not take a lock back, and so not what follows from it.
+			if !doc.join_steps() {
+				doc.clear_history();
+			}
+			drop(doc);
 			self.newest_was(with);
 		}
 	}
@@ -2111,11 +2116,14 @@ impl DocTab {
 			.unwrap_or_default()
 			.iter()
 			.filter(|v| !v.is_hidden())
-			.filter_map(|v| model::definition_of(v).map(|d| (nspire_math::name_key(&v.name), d, v.access())))
+			.filter_map(|v| {
+				let name = nspire_math::name_key(&v.name);
+				model::definition_of(v).map(|d| (name, d, v.access(), v.is_locked()))
+			})
 			.chain(
 				(self.moving.borrow().iter())
 					.filter(|((p, _), _)| *p == problem)
-					.map(|((_, name), d)| (name.clone(), d.clone(), None)),
+					.map(|((_, name), d)| (name.clone(), d.clone(), None, false)),
 			)
 			.collect();
 		let c = CasWorker::spawn(defs);

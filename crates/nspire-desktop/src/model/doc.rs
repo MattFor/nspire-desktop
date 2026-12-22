@@ -162,7 +162,7 @@ impl Steps {
 		}
 	}
 
-	/// The undo history was cleared (TI's Lock).
+	/// The undo history was cleared.
 	pub fn cleared(&mut self) {
 		self.undo.clear();
 		self.redo.clear();
@@ -278,7 +278,7 @@ pub fn definition_of(v: &Variable) -> Option<Definition> {
 }
 
 /// The `sym` edits that bring a problem's variables from `before` to `after` (the engine's), keeping the names of
-/// variables the document already has, and their flags but for the library access.
+/// variables the document already has, and their flags but for the library access and the lock.
 pub fn variable_edits(
 	problem: usize,
 	existing: &[Variable],
@@ -286,20 +286,44 @@ pub fn variable_edits(
 	after: &[nspire_cas::Variable],
 ) -> Vec<Edit> {
 	let find = |n: &str| existing.iter().find(|v| sym::same_name(&v.name, n));
+	let lock = |name: &str, locked| Edit::LockVariable {
+		problem,
+		name: name.to_owned(),
+		locked,
+	};
 	let mut edits = Vec::new();
 	for now in after {
 		if before.contains(now) {
 			continue;
 		}
-		let (name, def, access) = now;
-		let mut variable = variable_of(name, def, find(name));
-		variable.flags = sym::with_access(variable.flags, *access);
-		edits.push(Edit::SetVariable { problem, variable });
+		let (name, def, access, locked) = now;
+		let old = find(name);
+		let was_locked = old.is_some_and(Variable::is_locked);
+		// The document has no variable for a library's own.
+		let same = before.iter().any(|(n, d, a, _)| (n, d, a) == (name, def, access));
+		if same && old.is_none() {
+			continue;
+		}
+		// The document takes no change to a locked variable.
+		if was_locked && !(same && *locked) {
+			edits.push(lock(name, false));
+		}
+		if !same {
+			let mut variable = variable_of(name, def, old);
+			variable.flags = sym::with_access(variable.flags & !sym::FLAG_LOCKED, *access);
+			edits.push(Edit::SetVariable { problem, variable });
+		}
+		if *locked && !(same && was_locked) {
+			edits.push(lock(name, true));
+		}
 	}
 	for (name, ..) in before {
 		if !after.iter().any(|(n, ..)| n == name)
 			&& let Some(v) = find(name)
 		{
+			if v.is_locked() {
+				edits.push(lock(name, false));
+			}
 			edits.push(Edit::DeleteVariable {
 				problem,
 				name: v.name.clone(),
@@ -739,8 +763,8 @@ mod tests {
 		}
 		let existing = vec![Variable::new("A", VarKind::Number, "1")];
 		let one = Definition::Value(nspire_math::parse("1").unwrap());
-		let before = vec![("a".to_owned(), one, None)];
-		let after = vec![("f".to_owned(), f, None)];
+		let before = vec![("a".to_owned(), one, None, false)];
+		let after = vec![("f".to_owned(), f, None, false)];
 		let edits = variable_edits(0, &existing, &before, &after);
 		assert!(matches!(&edits[0], Edit::SetVariable { variable, .. } if variable.name == "f"));
 		assert!(matches!(&edits[1], Edit::DeleteVariable { name, .. } if name == "A"));
@@ -752,10 +776,10 @@ mod tests {
 		let f = |body: &str, access| {
 			let body = nspire_math::parse(body).unwrap();
 			let params = vec!["x".into()];
-			vec![("f".to_owned(), Definition::Function { params, body }, access)]
+			vec![("f".to_owned(), Definition::Function { params, body }, access, false)]
 		};
 		let mut stored = Variable::new("f", VarKind::Function, "x");
-		stored.flags = sym::with_access(sym::FLAG_LOCKED, Some(Public));
+		stored.flags = sym::with_access(sym::FLAG_DATAQUEST, Some(Public));
 		let flags =
 			|existing: &[Variable], before: &[_], after: &[_]| match &variable_edits(0, existing, before, after)[..] {
 				[] => None,
@@ -767,10 +791,49 @@ mod tests {
 		let public = f("x", Some(Public));
 		assert_eq!(flags(&stored, &public, &public), None);
 		// The same text with another access is a change; the other flags stay.
-		let private = sym::FLAG_LOCKED | sym::FLAG_LIB_PRIVATE;
+		let private = sym::FLAG_DATAQUEST | sym::FLAG_LIB_PRIVATE;
 		assert_eq!(flags(&stored, &public, &f("x", Some(Private))), Some(private));
 		// A plain Define takes the access away, as TI does.
-		assert_eq!(flags(&stored, &public, &f("x+1", None)), Some(sym::FLAG_LOCKED));
+		assert_eq!(flags(&stored, &public, &f("x+1", None)), Some(sym::FLAG_DATAQUEST));
+	}
+
+	/// Each run of the engine leaves the document with the value and the lock that the engine has.
+	#[test]
+	fn locks_are_stored() {
+		let mut doc = Document::new(NewApp::Calculator);
+		let vars = |list: &[(&str, bool)]| -> Vec<nspire_cas::Variable> {
+			let value = |v: &str| Definition::Value(nspire_math::parse(v).unwrap());
+			let one = |(v, locked): &(&str, bool)| ("a".to_owned(), value(v), None, *locked);
+			list.iter().map(one).collect()
+		};
+		let runs: [&[(&str, bool)]; 9] = [
+			&[("1", false)],
+			&[("1", true)],
+			&[("1", false)],
+			&[("2", true)],
+			// UnLock a:a:=3:Lock a
+			&[("3", true)],
+			&[("4", false)],
+			&[("4", true)],
+			// UnLock a:DelVar a
+			&[],
+			&[("5", true)],
+		];
+		let mut before = vars(&[]);
+		for run in runs {
+			let after = vars(run);
+			let existing = doc.problem(0).unwrap().variables();
+			for e in variable_edits(0, &existing, &before, &after) {
+				doc.apply(e).unwrap();
+			}
+			let have = doc.problem(0).unwrap().variables();
+			let have: Vec<_> = have.iter().map(|v| (v.value.as_str(), v.is_locked())).collect();
+			assert_eq!(have, run);
+			before = after;
+		}
+		// A name of a library is not the document's.
+		let library = |locked| vec![("lib\\f".to_owned(), before[0].1.clone(), None, locked)];
+		assert!(variable_edits(0, &[], &library(false), &library(true)).is_empty());
 	}
 
 	/// The document keeps apart what the engine keeps apart, and finds TI's `stat.\u{F021}` under the engine's name.
@@ -779,7 +842,9 @@ mod tests {
 		let mut doc = Document::new(NewApp::Calculator);
 		let defs = |list: &[(&str, &str)]| -> Vec<nspire_cas::Variable> {
 			let value = |v: &str| Definition::Value(nspire_math::parse(v).unwrap());
-			list.iter().map(|(n, v)| ((*n).to_owned(), value(v), None)).collect()
+			list.iter()
+				.map(|(n, v)| ((*n).to_owned(), value(v), None, false))
+				.collect()
 		};
 		let mut run = |before: &[(&str, &str)], after: &[(&str, &str)]| {
 			let existing = doc.problem(0).unwrap().variables();

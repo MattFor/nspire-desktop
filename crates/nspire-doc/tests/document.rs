@@ -400,11 +400,10 @@ fn joined_steps_undo_and_redo_together() {
 	};
 	let value = |d: &Document| d.problem(0).unwrap().variables().first().map(|v| v.value.clone());
 	doc.apply(set("1")).unwrap();
-	doc.join_steps();
-	assert!(doc.can_undo(), "one step has nothing to join");
+	assert!(!doc.join_steps() && doc.can_undo(), "one step has nothing to join");
 	doc.apply(set("2")).unwrap();
 	doc.apply(set("3")).unwrap();
-	doc.join_steps();
+	assert!(doc.join_steps());
 	doc.undo().unwrap();
 	assert_eq!(value(&doc).as_deref(), Some("1"));
 	doc.redo().unwrap();
@@ -660,6 +659,22 @@ fn locked_variables() {
 	.unwrap();
 	doc.apply(store).unwrap();
 	assert_eq!(reopen(&doc).problem(0).unwrap().variable("a").unwrap().value, "6");
+	// The same in a transaction; one that is given up keeps the history.
+	let lock = Edit::LockVariable {
+		problem: 0,
+		name: "a".into(),
+		locked: true,
+	};
+	doc.begin("Calculate");
+	doc.apply(lock.clone()).unwrap();
+	doc.rollback();
+	assert!(doc.can_undo());
+	assert!(doc.amend(std::slice::from_ref(&lock)).is_none() && doc.can_undo());
+	doc.begin("Calculate");
+	doc.apply(lock).unwrap();
+	doc.commit();
+	assert!(!doc.can_undo());
+	assert!(doc.problem(0).unwrap().variable("a").unwrap().is_locked());
 }
 
 #[test]

@@ -1294,6 +1294,12 @@ Observed 2026-12-21 in 6.3 **[TI]** (1500 × 950 window, Handheld page size).
 Nspire Desktop does all of this. `Enter` with only the caret in an item copies the whole item. The page shows its whole
 history; only the rows near the visible part have widgets, so a history of 50 000 entries opens at once.
 
+**Locked variables [TI].** The document stores a lock, also one that a program sets. A change to a locked variable gives
+`Variable is locked.`. `DelVar` with several names or a group, and `ClearAZ`, give the same error, but delete all that
+is not locked. `ClearAZ` takes the names `a` to `z`, functions and programs too, and no other letter. `Lock` and
+`UnLock` of a name that is not defined answer `Done`; with `stat.` or `tvm.` they give `System variable cannot be
+locked.`. `Lock` ends the Undo history, `UnLock` does not.
+
 ### 12.9 Catalog
 
 The handheld's Catalog has numbered tabs; the desktop shows the same lists as separate bars of the Utilities

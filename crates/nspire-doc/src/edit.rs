@@ -325,11 +325,7 @@ impl Document {
 		if self.read_only() {
 			return Err(invalid("document is read-only"));
 		}
-		let lock = matches!(edit, Edit::LockVariable { locked: true, .. });
 		let (_, changes) = self.transact(edit.label(), |d| d.run_edit(edit))?;
-		if lock {
-			self.clear_history();
-		}
 		Ok(changes)
 	}
 
@@ -680,12 +676,15 @@ impl Document {
 					.problem(problem)?
 					.variable(&name)
 					.ok_or_else(|| invalid(format!("no variable {name}")))?;
+				let locks = locked && !var.is_locked();
 				var.flags = if locked {
 					var.flags | FLAG_LOCKED
 				} else {
 					var.flags & !FLAG_LOCKED
 				};
-				self.mutate_problem(problem, |root| sym::set(root, &var))
+				self.mutate_problem(problem, |root| sym::set(root, &var))?;
+				self.journal.locked |= locks;
+				Ok(())
 			}
 			Edit::SetFile { name, data } => {
 				let bad = name.is_empty()

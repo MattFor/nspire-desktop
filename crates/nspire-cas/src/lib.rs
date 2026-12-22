@@ -73,8 +73,9 @@ pub enum Definition {
 	},
 }
 
-/// A variable of a problem: its lowercase name, its definition and its library access (`Define LibPub`).
-pub type Variable = (String, Definition, Option<LibraryAccess>);
+/// A variable of a problem: its lowercase name, its definition, its library access (`Define LibPub`) and whether it
+/// is locked.
+pub type Variable = (String, Definition, Option<LibraryAccess>, bool);
 
 /// A computer-algebra system with TI-Nspire semantics, holding one problem's variables.
 ///

@@ -755,18 +755,21 @@ impl Document {
 		} else if !step.ops.is_empty() {
 			self.journal.undo.push(step);
 			self.journal.redo.clear();
+			if std::mem::take(&mut self.journal.locked) {
+				self.clear_history();
+			}
 		}
 	}
 
 	/// Makes the last step part of the one before it: one undo takes both back. An older value of a node that the
-	/// older step holds already is dropped, so a step that repeats all day stays small.
-	pub fn join_steps(&mut self) {
+	/// older step holds already is dropped, so a step that repeats all day stays small. `false` with none before it.
+	pub fn join_steps(&mut self) -> bool {
 		let undo = &mut self.journal.undo;
 		if undo.len() < 2 {
-			return;
+			return false;
 		}
-		let Some(new) = undo.pop() else { return };
-		let Some(old) = undo.last_mut() else { return };
+		let Some(new) = undo.pop() else { return false };
+		let Some(old) = undo.last_mut() else { return false };
 		let moves = |op: &Op| {
 			!matches!(
 				op,
@@ -794,6 +797,7 @@ impl Document {
 				old.ops.push(op);
 			}
 		}
+		true
 	}
 
 	/// Applies `edits` as part of the last step and leaves Redo as it is. `None`, with nothing changed, when there is
@@ -816,7 +820,8 @@ impl Document {
 			_ => false,
 		};
 		let open = self.journal.open.as_ref();
-		if fits.is_err() || !open.is_some_and(|(step, _)| step.ops.iter().all(stays)) {
+		// A lock ends the history, so it is a step of its own.
+		if fits.is_err() || self.journal.locked || !open.is_some_and(|(step, _)| step.ops.iter().all(stays)) {
 			self.rollback();
 			return None;
 		}
@@ -831,6 +836,7 @@ impl Document {
 			return Vec::new();
 		};
 		self.journal.sweep.clear();
+		self.journal.locked = false;
 		self.changes.clear();
 		self.revert(step.ops);
 		std::mem::take(&mut self.changes)

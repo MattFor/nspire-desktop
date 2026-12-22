@@ -53,8 +53,8 @@ pub(crate) trait Host {
 	fn store_function(&mut self, name: &str, params: &[&str], body: MathNode) -> Result<(), CasError>;
 	/// A stored variable's value.
 	fn recall(&self, name: &str) -> Option<MathNode>;
-	/// Lock or unlock a variable (`Lock`, `Unlock`); `false` if it does not exist.
-	fn set_locked(&mut self, name: &str, locked: bool) -> bool;
+	/// Lock or unlock a variable or a group (`Lock`, `Unlock`), if it exists.
+	fn set_locked(&mut self, name: &str, locked: bool);
 	/// Whether a variable is locked.
 	fn is_locked(&self, name: &str) -> bool;
 	/// TI's type name of a variable for `getType` (`"NONE"` when undefined).
@@ -538,10 +538,12 @@ pub(crate) fn command(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Res
 				let MathNode::Symbol(n) = a else {
 					return Err(CasError::ti(140));
 				};
-				// TI 6.3 answers Done to Lock of an undefined name and leaves it unlocked.
-				if !host.set_locked(n, lower == "lock") && lower == "unlock" {
-					return Err(CasError::ti(960));
+				let key = nspire_math::name_key(n);
+				if ["stat.", "tvm.", "iostr."].iter().any(|g| key.starts_with(g)) {
+					return Err(CasError::ti(871));
 				}
+				// TI 6.3 answers Done to a name that is not defined, and locks nothing.
+				host.set_locked(n, lower == "lock");
 			}
 			Ok(Some(done()))
 		}

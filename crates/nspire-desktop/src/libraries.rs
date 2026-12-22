@@ -32,7 +32,7 @@ pub fn definitions() -> Vec<nspire_cas::Variable> {
 		.iter()
 		.filter_map(|o| {
 			let name = nspire_math::name_key(&o.qualified_name());
-			crate::model::doc::definition_of(&o.variable).map(|d| (name, d, o.variable.access()))
+			crate::model::doc::definition_of(&o.variable).map(|d| (name, d, o.variable.access(), false))
 		})
 		.collect()
 }

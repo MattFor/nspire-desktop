@@ -302,6 +302,40 @@ fn statistics_write_stat_variables() {
 	assert_eq!(rows[0][1], MathNode::Str("Two-Variable Statistics".into()));
 }
 
+#[test]
+fn locked_variables_as_in_ti() {
+	let locked = "Error: Variable is locked.";
+	session(
+		&DisplaySettings::default(),
+		&[
+			("a:=5", "5"),
+			("b:=6", "6"),
+			("aa:=7", "7"),
+			("é:=8", "8"),
+			("f(x):=x+1", "Done"),
+			("Lock a", "Done"),
+			("6→a", locked),
+			("Define a=6", locked),
+			("(a+1)|a=1", "2"),
+			("a", "5"),
+			// What is not locked goes.
+			("DelVar b,a,aa", locked),
+			("{b,a,aa}", "{b,5,aa}"),
+			// ClearAZ takes functions along, and no letter but a to z.
+			("b:=6", "6"),
+			("ClearAZ", locked),
+			("{b,a,é,f(1)}", "{b,5,8,f(1)}"),
+			("UnLock a", "Done"),
+			("ClearAZ", "Done"),
+			("a", "a"),
+			("UnLock a,xx.", "Done"),
+			("OneVar {1,2,3}", "Done"),
+			("Lock stat.", "Error: System variable cannot be locked."),
+			("UnLock stat.n", "Error: System variable cannot be locked."),
+		],
+	);
+}
+
 /// A name that ends in a point stands for each variable of the group.
 #[test]
 fn groups_of_variables_as_in_ti() {
@@ -319,8 +353,10 @@ fn groups_of_variables_as_in_ti() {
 			("ab.zz", "5"),
 			("Lock ab.n", "Done"),
 			("CopyVar stat.,ab.", locked),
+			// What is not locked goes.
 			("DelVar ab.", locked),
-			("ab.zz", "5"),
+			("ab.zz", "ab.zz"),
+			("ab.n", "4."),
 			("UnLock ab.", "Done"),
 			("DelVar ab.", "Done"),
 			("ab.n", "ab.n"),

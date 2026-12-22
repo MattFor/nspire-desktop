@@ -2457,7 +2457,11 @@ impl DataStatsView {
 					r2: f.r2,
 				},
 			}];
-			let named = |v: &model::StatVars| v.iter().map(|(n, d)| (n.clone(), d.clone(), None)).collect::<Vec<_>>();
+			let named = |v: &model::StatVars| {
+				v.iter()
+					.map(|(n, d)| (n.clone(), d.clone(), None, false))
+					.collect::<Vec<_>>()
+			};
 			edits.extend(crate::model::doc::variable_edits(
 				pane.problem,
 				&vars,

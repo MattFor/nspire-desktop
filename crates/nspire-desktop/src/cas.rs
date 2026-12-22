@@ -133,12 +133,9 @@ impl CasWorker {
 			.spawn(move || {
 				let settings = nspire_math::format::DisplaySettings::default();
 				// The MyLib objects (`library\name`) first: the problem's own variables come after them.
-				for (name, def, access) in crate::libraries::definitions().into_iter().chain(variables) {
+				for v in crate::libraries::definitions().into_iter().chain(variables) {
 					// A value TI stored but our layer cannot define stays out of the engine.
-					let _ = cas.define(&name, def, &settings);
-					if let Some(a) = access {
-						cas.set_access(&name, a);
-					}
+					let _ = cas.restore(v, &settings);
 				}
 				while let Ok(job) = rx.recv() {
 					if ended.load(Ordering::Relaxed) {

@@ -4,7 +4,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use nspire_doc::{Edit, NewApp, PageId};
+use nspire_doc::apps::{Inline, MathBox, NotesEdit, Paragraph};
+use nspire_doc::{Edit, NewApp, PageId, PaneId};
 
 use super::notes::focus::{centre, close, tool};
 use super::{Ctx, DocTab, Test, calc_keys, calc_type, check, find_button, find_named, focus_main, type_keys};
@@ -15,6 +16,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_left_entry", calculator_left_entry),
 	("calculator_undo_entry", calculator_undo_entry),
 	("calculator_library", calculator_library),
+	("calculator_lock", calculator_lock),
 	("calculator_typed_meanwhile", calculator_typed_meanwhile),
 	("calculator_dialog_cancelled", calculator_dialog_cancelled),
 	("calculator_finance_errors", calculator_finance_errors),
@@ -90,6 +92,104 @@ fn calculator_library(c: &Ctx) -> Result<(), String> {
 	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
 	w.activate("refresh-libraries");
 	Ok(())
+}
+
+/// `Lock` and `UnLock` are saved, for one variable, a group, and from a program. The document opened again, and one
+/// after Undo, refuses a change with TI's error, and that entry is in the history.
+fn calculator_lock(c: &Ctx) -> Result<(), String> {
+	const LOCKED: &str = "Error: Variable is locked.";
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let is = |t: &DocTab, name: &str, want: Option<(&str, bool)>| {
+		let doc = t.doc.borrow();
+		let v = doc.problem(0).map_err(|e| e.to_string())?.variable(name);
+		let have = v.as_ref().map(|v| (v.value.as_str(), v.is_locked()));
+		check(have == want, || format!("{name}: {have:?}, not {want:?}"))
+	};
+	let enter = |text: &str, want: &str| {
+		let (_, r) = calc_type(c, text, false)?;
+		check(r == want, || format!("{text}: {r}, not {want}"))
+	};
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	enter("a:=5", "5")?;
+	enter("b:=6", "6")?;
+	enter("Lock a,b", "Done")?;
+	enter("UnLock b", "Done")?;
+	is(&t, "a", Some(("5", true)))?;
+	is(&t, "b", Some(("6", false)))?;
+	enter("m.x:=1", "1")?;
+	enter("m.y:=2", "2")?;
+	enter("Lock m.", "Done")?;
+	is(&t, "m.x", Some(("1", true)))?;
+	is(&t, "m.y", Some(("2", true)))?;
+	enter("d:=4", "4")?;
+	enter("Define p()=Prgm:Lock d:EndPrgm", "Done")?;
+	enter("p()", "Done")?;
+	is(&t, "d", Some(("4", true)))?;
+	// The entry that locks ends the history, and the document is still to be saved.
+	check(!t.doc.borrow().can_undo() && t.dirty(), || {
+		"the history after Lock".into()
+	})?;
+	// So does what a math box gets from that entry.
+	let (page, notes) = (PageId { problem: 0, page: 0 }, PageId { problem: 0, page: 1 });
+	let one = nspire_math::MathNode::int(1);
+	let math = MathBox::from_text("n:=2*k").with_result(&one, &one, false);
+	let paragraph = Paragraph::new(vec![Inline::Math(math)]);
+	let edits = vec![
+		Edit::AddPage {
+			at: notes,
+			app: Some(NewApp::Notes),
+		},
+		Edit::Notes {
+			pane: PaneId {
+				problem: 0,
+				page: 1,
+				pane: 0,
+			},
+			edit: NotesEdit::InsertParagraph { index: 0, paragraph },
+		},
+	];
+	check(t.transaction("Box", edits, None, false), || "no Notes page".into())?;
+	t.go_to(page);
+	c.wait("Calculator again", || t.calc_view().is_some())?;
+	enter("k:=3:Lock k", "Done")?;
+	c.wait("the box", || is(&t, "n", Some(("6", false))).is_ok())?;
+	is(&t, "k", Some(("3", true)))?;
+	check(!t.doc.borrow().can_undo(), || "the box after Lock can be undone".into())?;
+	let path = c.docs.join("Locked.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = w.current_tab().ok_or("no document")?;
+	c.wait("its Calculator", || t.calc_view().is_some())?;
+	enter("a:=6", LOCKED)?;
+	is(&t, "a", Some(("5", true)))?;
+	// The others of the list go.
+	enter("DelVar b,a", LOCKED)?;
+	is(&t, "a", Some(("5", true)))?;
+	is(&t, "b", None)?;
+	enter("UnLock a", "Done")?;
+	enter("a:=7", "7")?;
+	is(&t, "a", Some(("7", false)))?;
+	t.undo();
+	t.undo();
+	is(&t, "a", Some(("5", true)))?;
+	t.redo();
+	is(&t, "a", Some(("5", false)))?;
+	enter("a:=8", "8")?;
+	t.undo();
+	t.undo();
+	enter("a:=9", LOCKED)?;
+	is(&t, "a", Some(("5", true)))?;
+	c.h.shot("calculator-lock.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
 }
 
 /// A place in `w` in screen pixels, `x` px from its left edge at half its height (the window sits at 0, 0).

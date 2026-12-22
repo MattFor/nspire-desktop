@@ -54,9 +54,7 @@ impl Host for Plain {
 		None
 	}
 
-	fn set_locked(&mut self, _: &str, _: bool) -> bool {
-		false
-	}
+	fn set_locked(&mut self, _: &str, _: bool) {}
 
 	fn is_locked(&self, _: &str) -> bool {
 		false

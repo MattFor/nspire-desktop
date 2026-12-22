@@ -163,18 +163,45 @@ impl GiacCas {
 		std::mem::replace(&mut self.timeout, timeout)
 	}
 
-	/// [`Cas::definitions`] with the library access of each.
+	/// [`Cas::definitions`] with the library access and the lock of each.
 	pub fn variables(&self) -> Vec<crate::Variable> {
-		let access = |k: &String| self.access.get(k).copied();
-		self.vars
-			.iter()
-			.map(|(k, d)| (k.clone(), d.clone(), access(k)))
-			.collect()
+		let all = self.vars.iter();
+		all.map(|(k, d)| {
+			(
+				k.clone(),
+				d.clone(),
+				self.access.get(k).copied(),
+				self.locked.contains(k),
+			)
+		})
+		.collect()
 	}
 
-	/// Give a variable the library access that its document has for it.
-	pub fn set_access(&mut self, name: &str, access: nspire_math::LibraryAccess) {
-		self.access.insert(name_key(name), access);
+	/// Define a variable as its document has it.
+	pub fn restore(&mut self, variable: crate::Variable, settings: &DisplaySettings) -> Result<(), CasError> {
+		let (name, definition, access, locked) = variable;
+		self.define(&name, definition, settings)?;
+		let key = name_key(&name);
+		if let Some(a) = access {
+			self.access.insert(key.clone(), a);
+		}
+		if locked {
+			self.locked.push(key);
+		}
+		Ok(())
+	}
+
+	/// `DelVar` and `ClearAZ`: a locked name is an error and stays, all others are deleted (TI 6.3).
+	fn delete_unlocked(&mut self, names: Vec<String>) -> Result<(), CasError> {
+		let (locked, free): (Vec<_>, Vec<_>) = names.into_iter().partition(|n| self.locked.contains(&name_key(n)));
+		for n in free {
+			self.delete(&n)?;
+		}
+		if locked.is_empty() {
+			Ok(())
+		} else {
+			Err(CasError::ti(980))
+		}
 	}
 
 	/// Replace `Ans` before an evaluation: TI keeps one per Calculator, and several share a problem's engine.
@@ -296,7 +323,7 @@ impl GiacCas {
 			MathNode::Define { target, body, access } => {
 				self.define_target(target, body, s)?;
 				if let (Some(a), MathNode::Call { name, .. } | MathNode::Symbol(name)) = (access, target.as_ref()) {
-					self.set_access(name, *a);
+					self.access.insert(name_key(name), *a);
 				}
 				Ok(done())
 			}
@@ -686,31 +713,28 @@ impl GiacCas {
 				Ok(done())
 			}
 			"delvar" => {
+				let mut names = Vec::new();
 				for a in args {
 					match a {
 						// DelVar g. deletes every variable of the group g.
 						MathNode::Symbol(n) if n.ends_with('.') => {
-							let mut host = EngineHost { cas: self, settings: s };
-							host.delete_prefixed(n)?;
+							names.extend(EngineHost { cas: self, settings: s }.members(n));
 						}
-						MathNode::Symbol(n) => {
-							self.delete(n)?;
-						}
+						MathNode::Symbol(n) => names.push(n.clone()),
 						_ => return Err(CasError::ti(140)),
 					}
 				}
+				self.delete_unlocked(names)?;
 				Ok(done())
 			}
 			"clearaz" => {
-				let single: Vec<String> = self
-					.vars
-					.iter()
-					.filter(|(k, d)| k.chars().count() == 1 && matches!(d, Definition::Value(_)))
-					.map(|(k, _)| k.clone())
+				// a to z, functions and programs too, and no other letter (TI 6.3).
+				let names = self.vars.iter().map(|(k, _)| k);
+				let single = names
+					.filter(|k| matches!(k.as_bytes(), [b'a'..=b'z']))
+					.cloned()
 					.collect();
-				for k in single {
-					self.delete(&k)?;
-				}
+				self.delete_unlocked(single)?;
 				Ok(done())
 			}
 			_ => {
@@ -3559,13 +3583,7 @@ impl Host for EngineHost<'_> {
 
 	fn delete_prefixed(&mut self, prefix: &str) -> Result<(), CasError> {
 		let names = self.members(prefix);
-		if names.iter().any(|n| self.cas.locked.contains(n)) {
-			return Err(CasError::ti(980));
-		}
-		for n in names {
-			self.cas.delete(&n)?;
-		}
-		Ok(())
+		self.cas.delete_unlocked(names)
 	}
 
 	fn store_function(&mut self, name: &str, params: &[&str], body: MathNode) -> Result<(), CasError> {
@@ -3581,18 +3599,16 @@ impl Host for EngineHost<'_> {
 		}
 	}
 
-	fn set_locked(&mut self, name: &str, locked: bool) -> bool {
+	fn set_locked(&mut self, name: &str, locked: bool) {
 		let keys = if name.ends_with('.') {
 			self.members(name)
 		} else {
 			self.cas.find(name).map(|_| name_key(name)).into_iter().collect()
 		};
 		self.cas.locked.retain(|k| !keys.contains(k));
-		let found = !keys.is_empty();
 		if locked {
 			self.cas.locked.extend(keys);
 		}
-		found
 	}
 
 	fn is_locked(&self, name: &str) -> bool {
