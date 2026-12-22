@@ -121,6 +121,10 @@
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
 - `solve` answers equations with decimals, and systems in Approximate mode. Before, it gave `false` or zeros. It also
   finds every root of a cubic or quartic.
+- Trigonometric equations, inequalities and systems have every solution. Before, `solve(sin(2*x)=cos(x),x)` and
+  `solve(sin(x)>1/2,x)` missed some.
+- An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined. Before, it gave 0. An inequality with a letter, such as
+  `solve(a*x>1,x)`, no longer gives `false`.
 - Regressions over years and other large x values give the right coefficients. Very small probabilities and P values
   keep their digits.
 - A function follows later changes of the names in its body, also in `solve` and `factor`. It can be defined again after
