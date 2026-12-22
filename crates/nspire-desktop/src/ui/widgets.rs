@@ -9,6 +9,7 @@ use nspire_doc::{Document, PageId};
 
 use super::dialogs;
 use super::editor::DocTab;
+use crate::model::errors;
 
 /// The most widgets listed and the largest widget document read: far above a real MyWidgets folder.
 const MAX_WIDGETS: usize = 1000;
@@ -42,7 +43,7 @@ pub fn add(tab: &DocTab, path: &std::path::Path) -> Result<(), String> {
 		return Err(format!("{} is too large for a widget.", path.display()));
 	}
 	let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-	let doc = Document::open(&bytes).map_err(|e| e.to_string())?;
+	let doc = Document::open(&bytes).map_err(|e| errors::document(&e))?;
 	let clip = doc
 		.copy_page(PageId { problem: 0, page: 0 })
 		.map_err(|e| e.to_string())?;

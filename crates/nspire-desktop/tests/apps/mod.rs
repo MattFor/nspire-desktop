@@ -638,6 +638,13 @@ pub fn editor_widget(c: &Ctx) -> Result<(), String> {
 	check(t.page().page == before, || format!("{:?}", t.page()))?;
 	w.activate("undo");
 	c.wait("undo", || pages() == before)?;
+	std::fs::write(&file, b"no document").map_err(|e| e.to_string())?;
+	w.activate("insert-widget");
+	c.h.answer("Widgets", "Add")?;
+	let text = c.h.answer("Error", "OK")?;
+	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+	check(text.starts_with("The document could not be opened."), || text.clone())?;
+	check(pages() == before, || "a damaged widget made a page".into())?;
 	// Undo went back to the new, unchanged document: it closes without asking.
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
