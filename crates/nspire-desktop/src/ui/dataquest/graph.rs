@@ -206,6 +206,30 @@ pub fn swatch(column: &DataColumn) -> gtk::DrawingArea {
 	area
 }
 
+/// The numbers at `ticks`: with the digits of the column, and as many more as the ticks need to differ.
+fn tick_labels(ticks: &[f64], digits: usize) -> Vec<String> {
+	let step = ticks
+		.windows(2)
+		.map(|t| (t[1] - t[0]).abs())
+		.fold(f64::INFINITY, f64::min);
+	let needed = if step.is_normal() && step < 1.0 {
+		(-step.log10() - 1e-9).ceil() as usize
+	} else {
+		0
+	};
+	let d = digits.max(needed.min(12));
+	let label = |t: &f64| {
+		let s = format!("{t:.d$}");
+		// A tick a rounding error under zero.
+		if s.trim_start_matches(['-', '0', '.']).is_empty() {
+			s.replace('-', "")
+		} else {
+			s
+		}
+	};
+	ticks.iter().map(label).collect()
+}
+
 /// A polyline; a break where a point has no place.
 fn polyline(cr: &cairo::Context, points: impl Iterator<Item = (f64, f64)>) {
 	let mut pen = false;
@@ -447,15 +471,15 @@ impl DataQuestView {
 			cr.move_to(if centre { centred } else { x - width }, y);
 			let _ = cr.show_text(s);
 		};
-		let digits = |c: Option<&DataColumn>| c.map_or(1, |c| c.precision.min(6));
 		if page.tick_labels {
-			for &t in xt.iter().filter(|t| (f.x.0..=f.x.1).contains(t)) {
-				let d = digits(traces.first().map(Trace::x));
-				text(&format!("{t:.d$}"), f.at((t, 0.0)).0, f.bottom + 16.0, true);
+			let digits = |c: Option<&DataColumn>| c.map_or(1, |c| c.precision.min(6));
+			let names = tick_labels(xt, digits(traces.first().map(Trace::x)));
+			for (&t, name) in xt.iter().zip(names).filter(|(t, _)| (f.x.0..=f.x.1).contains(*t)) {
+				text(&name, f.at((t, 0.0)).0, f.bottom + 16.0, true);
 			}
-			for &t in yt.iter().filter(|t| (f.y.0..=f.y.1).contains(t)) {
-				let d = digits(traces.first().map(Trace::y));
-				text(&format!("{t:.d$}"), f.left - 6.0, f.at((0.0, t)).1 + 4.0, false);
+			let names = tick_labels(yt, digits(traces.first().map(Trace::y)));
+			for (&t, name) in yt.iter().zip(names).filter(|(t, _)| (f.y.0..=f.y.1).contains(*t)) {
+				text(&name, f.left - 6.0, f.at((0.0, t)).1 + 4.0, false);
 			}
 		}
 		let stored = |l: Option<&String>| l.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
@@ -727,4 +751,21 @@ pub fn data_span(points: &[(f64, f64)]) -> Option<((f64, f64), (f64, f64))> {
 		widen(span(points.iter().map(|p| p.0)), first.0),
 		widen(span(points.iter().map(|p| p.1)), first.1),
 	))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::tick_labels;
+
+	#[test]
+	fn ticks_closer_than_the_digits_of_their_column_get_more() {
+		assert_eq!(
+			tick_labels(&[-1.0, -0.5, 0.0, 0.5, 1.0], 0),
+			["-1.0", "-0.5", "0.0", "0.5", "1.0"]
+		);
+		assert_eq!(tick_labels(&[0.0, 200.0, 400.0], 0), ["0", "200", "400"]);
+		assert_eq!(tick_labels(&[0.0, 0.1, 0.2], 1), ["0.0", "0.1", "0.2"]);
+		assert_eq!(tick_labels(&[-1e-17, 0.05], 1), ["0.00", "0.05"]);
+		assert_eq!(tick_labels(&[3.0], 2), ["3.00"]);
+	}
 }
