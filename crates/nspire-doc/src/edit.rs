@@ -1187,13 +1187,16 @@ impl Document {
 		apps::program_names(&card, &mut programs);
 		let taken = |d: &Document, n: &str| d.file(n).is_some() || d.file(&format!("{n}t")).is_some();
 		let mut renamed: Vec<(String, String)> = Vec::new();
-		for name in programs {
-			if taken(self, &name) && !renamed.iter().any(|(old, _)| *old == name) {
-				let stem = name.strip_suffix(".py").unwrap_or(&name);
-				let free = (1..)
-					.map(|n| format!("{stem}_{n}.py"))
-					.find(|n| !taken(self, n) && !renamed.iter().any(|(_, new)| new == n));
-				renamed.extend(free.map(|new| (name, new)));
+		for name in &programs {
+			if taken(self, name) && !renamed.iter().any(|(old, _)| old == name) {
+				let stem = name.strip_suffix(".py").unwrap_or(name);
+				let free = (1..).map(|n| format!("{stem}_{n}.py")).find(|n| {
+					!taken(self, n)
+						&& !programs.contains(n)
+						&& !renamed.iter().any(|(_, new)| new == n)
+						&& !files.iter().any(|(f, _)| f == n)
+				});
+				renamed.extend(free.map(|new| (name.clone(), new)));
 			}
 		}
 		for (old, new) in &renamed {

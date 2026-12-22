@@ -160,6 +160,22 @@ pub fn caret_at(carets: &[CaretStop], x: f64, y: f64) -> Option<Caret> {
 		.map(|c| c.at.clone())
 }
 
+/// The caret position above or below (`down`) `at` on the next line of a wrapped expression; `None` on the last one.
+pub fn caret_on_next_line(carets: &[CaretStop], at: &Caret, down: bool) -> Option<Caret> {
+	let here = carets.iter().find(|c| c.at == *at)?;
+	let mid = f64::midpoint(here.top, here.bottom);
+	let rows = || carets.iter().filter(|c| c.at.path.is_empty());
+	let top = if down {
+		rows().map(|c| c.top).filter(|&t| t > mid).min_by(f64::total_cmp)
+	} else {
+		rows().filter(|c| c.bottom < mid).map(|c| c.top).max_by(f64::total_cmp)
+	}?;
+	rows()
+		.filter(|c| c.top == top)
+		.min_by(|a, b| (a.x - here.x).abs().total_cmp(&(b.x - here.x).abs()))
+		.map(|c| c.at.clone())
+}
+
 /// A box: width, ascent, descent, items and caret stops relative to its baseline origin.
 #[derive(Debug, Clone, Default)]
 struct LBox {
@@ -179,6 +195,8 @@ enum Split {
 	No,
 	/// When the line holds no operator.
 	Any,
+	/// The same: a digit of a long number, drawn in one text with its neighbours.
+	Digit,
 	/// First choice: an operator.
 	Operator,
 }
@@ -1099,7 +1117,23 @@ impl RowSink<'_> {
 	fn end_line(&mut self) {
 		let boxes = std::mem::take(&mut self.boxes);
 		let spans = self.width.map_or_else(|| vec![0..boxes.len()], |w| lines(&boxes, w));
-		self.lines.extend(spans.into_iter().map(|s| LBox::row(&boxes[s])));
+		for s in spans {
+			let mut row: Vec<LBox> = Vec::new();
+			for b in &boxes[s] {
+				match (row.last_mut(), b.items.first()) {
+					(Some(last), Some(Item::Text { text: digit, .. }))
+						if last.split == Split::Digit && b.split == Split::Digit =>
+					{
+						if let Some(Item::Text { text, .. }) = last.items.first_mut() {
+							text.push_str(digit);
+						}
+						last.w += b.w;
+					}
+					_ => row.push(b.clone()),
+				}
+			}
+			self.lines.push(LBox::row(&row));
+		}
 	}
 }
 
@@ -1123,9 +1157,12 @@ impl Sink for RowSink<'_> {
 	fn styled(&mut self, s: &str, kind: TextKind) {
 		// A long number goes on in the next line.
 		if self.width.is_some() && s.len() > 8 && s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+			let mut seen = std::collections::HashMap::new();
 			for c in s.chars() {
-				let b = self.c.plain(c.encode_utf8(&mut [0; 4])).splits(Split::Any);
-				self.boxes.push(b);
+				let b = seen
+					.entry(c)
+					.or_insert_with(|| self.c.plain(c.encode_utf8(&mut [0; 4])).splits(Split::Digit));
+				self.boxes.push(b.clone());
 			}
 			return;
 		}
@@ -1399,6 +1436,7 @@ mod tests {
 		assert_eq!((l.width, l.ascent, l.descent), (54.0, 7.5, 15.0));
 		let l = wrapped("123456789012345");
 		assert_eq!((line(&l, 0.0), line(&l, 12.5)), ("1234567890".into(), "12345".into()));
+		assert_eq!(l.items.len(), 2, "one text a line");
 		assert_eq!(wrapped("a+b"), lay("a+b"), "a short one keeps its line");
 		// The editor breaks at the same places, and the caret between two lines stands on the second one.
 		let e = edit("aaaa+bbbb+cc");
@@ -1407,6 +1445,16 @@ mod tests {
 		assert_eq!(l.carets.len(), 13);
 		assert_eq!((l.carets[8].x, l.carets[9].x, l.carets[12].x), (48.0, 0.0, 18.0));
 		assert!(l.carets[8].bottom <= l.carets[9].top);
+		// Up and Down go to the place nearest above or below.
+		let step = |pos, down| {
+			let at = Caret { path: Vec::new(), pos };
+			caret_on_next_line(&l.carets, &at, down).map(|c| c.pos)
+		};
+		assert_eq!(
+			(step(2, true), step(7, true), step(10, true)),
+			(Some(11), Some(12), None)
+		);
+		assert_eq!((step(11, false), step(2, false)), (Some(2), None));
 	}
 
 	#[test]

@@ -1866,7 +1866,8 @@ impl EditorView {
 		}
 		let v = self.clone();
 		glib::spawn_future_local(async move {
-			if v.checked().await {
+			let text = v.source();
+			if v.checked().await && v.source() == text {
 				v.header.set_label(&format!("{} saved successfully", v.name));
 			}
 		});

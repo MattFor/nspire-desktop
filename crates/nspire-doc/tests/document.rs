@@ -1376,6 +1376,36 @@ fn a_copied_python_page_gets_a_program_of_its_own() {
 	doc.undo().unwrap();
 	doc.undo().unwrap();
 	assert!(doc.file("aa_2.py").is_none() && doc.file("aa_1.py").is_some());
+	// The copies of two programs keep apart from each other too.
+	let mut one = Document::new(NewApp::PythonEditor {
+		name: "aa".into(),
+		source: "y=1\n".into(),
+	});
+	one.apply(Edit::PasteProblem {
+		at: 1,
+		problem: doc.copy_problem(0).unwrap(),
+	})
+	.unwrap();
+	let copies: Vec<_> = [0, 1]
+		.map(|page| {
+			match one
+				.pane(PaneId {
+					problem: 1,
+					page,
+					pane: 0,
+				})
+				.unwrap()
+				.app()
+			{
+				Ok(App::PythonEditor(e)) => (e.name, e.source.unwrap()),
+				other => panic!("{other:?}"),
+			}
+		})
+		.into();
+	assert_eq!(
+		copies,
+		[("aa_2.py".into(), "x=1\n".into()), ("aa_1.py".into(), "x=1\n".into())]
+	);
 	// A page that only names the program in its text brings none.
 	let mut notes = Document::new(NewApp::Notes);
 	notes

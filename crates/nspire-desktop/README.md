@@ -347,8 +347,6 @@ is copied in as the scratch home's `gtk.css`.
     defined, and keeps its text. Editing a box's text, or changing its Display Digits or Angle
     or choosing No Calculation, resets it to TI's never-evaluated form (`comp="1"`, no result). An evaluation
     error is not stored (tns-format 7.1 records results only).
-  - A copied Python page does not paste into the document that holds its program: the file name is taken, and
-    TI's renaming rule is not known.
   - Notes formats are bold, italic, underline, strikethrough, subscript and superscript (`formatEntry` `fst` 1
     and 2, `feun`, `fest`, `fesub`, `fesup`), as TI's software writes them (tns-format 7.1). Bold was confirmed
     on a CX II-T CAS (OS 6.4.0.74), the others not yet on hardware.

@@ -58,6 +58,18 @@ pub(super) fn editor_notes_wrap(c: &Ctx) -> Result<(), String> {
 	c.wait("a low box", || sizes()[0].1 < tall)?;
 	m.set_text(&sum);
 	c.h.pump(300);
+	// Down goes to the next line of the box, and leaves it from the last one.
+	focus_main(c)?;
+	m.grab_focus();
+	c.h.xdotool(&["key", "Home", "Down"])?;
+	let caret = || m.editor().caret().pos;
+	c.wait("the second line", || caret() > 10)
+		.map_err(|e| format!("{e}: caret at {}", caret()))?;
+	check(m.has_focus(), || "Down left the box".into())?;
+	c.h.shot("notes-wrap-caret.png")?;
+	c.h.xdotool(&["key", "ctrl+a"])?;
+	c.h.pump(200);
+	c.h.shot("notes-wrap-selected.png")?;
 	let handheld = sizes()[0];
 	t.set_preview(nspire_doc::PageSize::Computer);
 	c.wait("the other width", || {

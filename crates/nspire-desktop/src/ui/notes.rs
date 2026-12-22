@@ -2284,6 +2284,9 @@ impl NotesView {
 				(gdk::Key::Escape, None) if alone => (false, Arrow::Right),
 				_ => return glib::Propagation::Proceed,
 			};
+			if !moves && matches!(to, Arrow::Up | Arrow::Down) && e.step_line(matches!(to, Arrow::Down)) {
+				return glib::Propagation::Stop;
+			}
 			if !moves && let Some(v) = weak.upgrade().map(NotesView) {
 				v.leave_box(&e, to);
 				return glib::Propagation::Stop;
@@ -2307,11 +2310,14 @@ impl NotesView {
 			}
 		});
 		let frame = b.downgrade();
-		entry.connect_changed(move |_| {
+		let refit = move |_: &MathEdit| {
 			if let Some(b) = frame.upgrade() {
 				fit(&b);
 			}
-		});
+		};
+		entry.connect_changed(refit.clone());
+		// Hide Input shows the input while the box has the keyboard.
+		entry.connect_visible_notify(refit);
 		fit(&b);
 		self.anchors.borrow_mut().push((
 			anchor,

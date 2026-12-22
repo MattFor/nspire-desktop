@@ -213,20 +213,24 @@ mod imp {
 			));
 			let x0 = PAD - scroll;
 			if let Some((a, b)) = editor.selection() {
-				let stop = |pos| {
-					l.carets
-						.iter()
-						.find(|c| c.at.path == editor.caret().path && c.at.pos == pos)
-				};
-				if let (Some(s), Some(e)) = (stop(a), stop(b)) {
-					let mut shade = color;
-					shade.set_alpha(color.alpha() * 0.25);
+				let mut shade = color;
+				shade.set_alpha(color.alpha() * 0.25);
+				let stops: Vec<_> = l
+					.carets
+					.iter()
+					.filter(|c| c.at.path == editor.caret().path && (a..=b).contains(&c.at.pos))
+					.collect();
+				// One for each line: all but the last reach to the right end.
+				let mut lines = stops.chunk_by(|c, d| c.top == d.top).peekable();
+				while let Some(line) = lines.next() {
+					let (s, e) = (line[0], line[line.len() - 1]);
+					let end = if lines.peek().is_some() { l.width } else { e.x };
 					snapshot.append_color(
 						&shade,
 						&graphene::Rect::new(
 							(x0 + s.x) as f32,
 							(top + s.top) as f32,
-							(e.x - s.x) as f32,
+							(end - s.x) as f32,
 							(s.bottom - s.top) as f32,
 						),
 					);
@@ -854,6 +858,13 @@ impl MathEdit {
 		let lx = x - PAD + self.imp().scroll.get();
 		let ly = y - baseline_y(self.upcast_ref(), &l);
 		nspire_math::layout::caret_at(&l.carets, lx, ly)
+	}
+
+	/// Put the caret on the line above or below (`down`) of an expression that wraps; `false` when there is none.
+	pub fn step_line(&self, down: bool) -> bool {
+		let at = self.imp().editor.borrow().caret().clone();
+		let to = nspire_math::layout::caret_on_next_line(&self.layout().carets, &at, down);
+		to.map(|c| self.edit(|e| e.set_caret(c))).is_some()
 	}
 
 	fn copy_clipboard(&self, cut: bool) {
