@@ -23,7 +23,7 @@ pub use analyze::editor_graphs_analyze;
 pub use conics::editor_graphs_conics;
 pub use curves::editor_graphs_curves;
 pub use diffeq::editor_graphs_diff_eq;
-pub use image::editor_graphs_image;
+pub use image::{editor_geometry_image, editor_graphs_image};
 pub use pages::editor_graphs_pages;
 pub use pick::editor_graphs_delete;
 pub use relation::editor_graphs_relation;

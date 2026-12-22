@@ -3777,7 +3777,7 @@ pub(super) async fn choose_image(parent: &gtk::Window, kinds: &[&str]) -> Option
 	dialog.open_future(Some(parent)).await.ok()?.path()
 }
 
-/// Insert ▸ Image...: the image goes into the active Notes page or behind the active Graphs page.
+/// Insert ▸ Image...: the image goes into the active Notes page or behind the active Graphs or Geometry page.
 pub async fn insert_image_dialog(tab: DocTab) {
 	let Some(w) = tab.window() else { return };
 	let Some(path) = choose_image(w.win.upcast_ref(), &["png", "jpg", "jpeg", "bmp"]).await else {
@@ -3789,6 +3789,8 @@ pub async fn insert_image_dialog(tab: DocTab) {
 			if let Some(v) = tab.notes_view() {
 				v.insert_image(image);
 			} else if let Some(v) = tab.graphs_view() {
+				v.insert_image(image);
+			} else if let Some(v) = tab.geometry_view() {
 				v.insert_image(image);
 			}
 		}

@@ -1510,11 +1510,19 @@ impl Window {
 			let weak = self.downgrade();
 			item.connect_activate(move |_, p| {
 				let tab = weak.upgrade().and_then(|w| w.current_tab());
-				// The analytic window of a Geometry page has the same menu on its graphs.
-				let view = tab.and_then(|t| t.graphs_view().or_else(|| t.geometry_view()?.graphs()));
-				if let (Some(v), Some(command)) = (view, p.and_then(glib::Variant::str)) {
-					super::graphmenu::used(command);
+				let (Some(tab), Some(command)) = (tab, p.and_then(glib::Variant::str)) else {
+					return;
+				};
+				super::graphmenu::used(command);
+				if let Some(v) = tab.graphs_view() {
 					v.menu(command);
+				} else if let Some(v) = tab.geometry_view() {
+					// The analytic window has a Graphs page's menu on its graphs; a picture is the page's.
+					if let Some(g) = v.graphs().filter(|_| command != "select-image") {
+						g.menu(command);
+					} else {
+						v.menu(command);
+					}
 				}
 			});
 			self.win.add_action(&item);
@@ -3377,10 +3385,10 @@ impl Window {
 			// The current Grid item is grey, as in TI; so is the table item that does not apply.
 			(
 				"graphs-select-image",
-				tab.as_ref()
-					.filter(|_| editable)
-					.and_then(DocTab::graphs_view)
-					.is_some_and(|v| v.has_pictures()),
+				tab.as_ref().filter(|_| editable).is_some_and(|t| {
+					t.graphs_view().is_some_and(|v| v.has_pictures())
+						|| t.geometry_view().is_some_and(|v| v.has_pictures())
+				}),
 			),
 			(
 				"line-color",
@@ -3432,7 +3440,7 @@ impl Window {
 			("notes-activate-all", editable && is(nspire_doc::AppKind::Notes)),
 			(
 				"insert-image",
-				(editable && is(nspire_doc::AppKind::Notes)) || graphs.is_some(),
+				editable && (is(nspire_doc::AppKind::Notes) || is(nspire_doc::AppKind::Graphs)),
 			),
 			("notes-bold", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-italic", editable && is(nspire_doc::AppKind::Notes)),

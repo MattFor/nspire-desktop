@@ -593,6 +593,8 @@ pub struct Inner {
 	/// XScale and YScale of Window Settings.
 	scales: RefCell<[Scale; 2]>,
 	pub sliders: super::slider::Layer,
+	/// The analytic window of a Geometry page, which shows the pictures itself.
+	part: bool,
 }
 
 impl std::ops::Deref for GraphsView {
@@ -943,6 +945,7 @@ impl GraphsView {
 		root.add_overlay(&trace_entry);
 		root.add_overlay(&ask);
 		let v = GraphsView(Rc::new(Inner {
+			part: sliders.is_some(),
 			sliders: sliders.unwrap_or_else(|| super::slider::Layer::new(tab, pane, &root)),
 			root,
 			area,
@@ -1350,7 +1353,9 @@ impl GraphsView {
 		*self.relations.borrow_mut() = relations;
 		self.reload_sequences(&graphs, dark);
 		self.reload_conics(&graphs);
-		self.pictures.load(&graphs.images, &tab, &self.area);
+		if !self.part {
+			self.pictures.load(&graphs.images, &tab, &self.area);
+		}
 		self.reload_diffeq(&tab, dark);
 		self.trace_step.set(graphs.trace_step);
 		let old = self.points.take();

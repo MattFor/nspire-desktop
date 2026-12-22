@@ -20,11 +20,13 @@ use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces};
 
 use super::editor::{DocTab, WeakTab};
+use super::pictures::Pictures;
 
 mod contextmenu;
 mod coordinates;
 pub mod guides;
 mod hints;
+mod image;
 mod mathdraw;
 
 /// Widget pixels per page unit: one handheld pixel is 16/159 of a unit, and the page is laid out at 150 %. A
@@ -52,6 +54,8 @@ pub enum Tool {
 	MathDraw,
 	/// Actions ▸ Select ▸ Region: two opposite corners of a box, whose objects it selects.
 	Region,
+	/// Actions ▸ Select ▸ Image: a click selects a picture behind the page, a drag moves or resizes it.
+	Image,
 	/// Trace ▸ Geometry Trace: a click on a point traces it; dragging it leaves a copy at each step (not saved).
 	Trace,
 	/// Actions ▸ Text: a click, then the typed text and Return.
@@ -305,6 +309,8 @@ pub struct Inner {
 	graphs: RefCell<Option<(super::graphs::GraphsView, gtk::Widget)>>,
 	/// This view is reading the page again, and the window's page with it.
 	reloading: Cell<bool>,
+	/// Behind the page; a Graphs page under this layer has its own.
+	pictures: Rc<Pictures>,
 }
 
 /// What a layer asks its Graphs page: the window it shows now, and whether its own tool is the pointer.
@@ -790,6 +796,7 @@ impl GeometryView {
 			window,
 			graphs: RefCell::new(None),
 			reloading: Cell::new(false),
+			pictures: Rc::default(),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, _, _| {
@@ -821,6 +828,7 @@ impl GeometryView {
 	pub fn reload(&self) {
 		if self.host.is_none() {
 			self.sliders.reload();
+			self.reload_pictures();
 		}
 		self.read_page();
 		self.reloading.set(true);
@@ -1007,6 +1015,7 @@ impl GeometryView {
 			cr.set_source_rgba(f64::from(c.red()), f64::from(c.green()), f64::from(c.blue()), alpha);
 		};
 		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
+		self.pictures.draw(cr, w, h);
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
 		// Geometry Trace's copies, under the figure: points filled, the rest as thin outlines.
 		set(&fg, 1.0);
@@ -2169,6 +2178,9 @@ impl GeometryView {
 	/// Start a drag at widget pixel `(x, y)`: on a point or object with the pointer, the free points it rests on.
 	fn drag_begin(&self, x: f64, y: f64) {
 		self.input.grab_focus();
+		if self.tool.get() == Tool::Image {
+			self.picture_down((x, y));
+		}
 		if self.tool.get() == Tool::MathDraw {
 			*self.stroke.borrow_mut() = vec![(x, y)];
 		}
@@ -2385,6 +2397,10 @@ impl GeometryView {
 			if let (Some(v), Some((x, y))) = (weak.upgrade().map(GeometryView), g.start_point())
 				&& dx.hypot(dy) >= 3.0
 			{
+				if v.tool.get() == Tool::Image {
+					v.picture_drag(dx, dy);
+					return;
+				}
 				// A box drawn in one drag starts where the button went down.
 				if v.tool.get() == Tool::Region && v.stroke.borrow().is_empty() {
 					v.click(x, y);
@@ -2404,7 +2420,9 @@ impl GeometryView {
 				return;
 			}
 			let moved = v.drag.borrow().as_ref().is_some_and(|d| d.moved);
-			if v.stroke.borrow().len() > 1 {
+			if v.tool.get() == Tool::Image {
+				v.picture_up();
+			} else if v.stroke.borrow().len() > 1 {
 				v.commit_name();
 				v.draw_stroke();
 				v.area.queue_draw();
@@ -2592,6 +2610,7 @@ impl GeometryView {
 					return glib::Propagation::Proceed;
 				}
 			}
+			_ if self.picture_key(key) => {}
 			gdk::Key::Delete | gdk::Key::BackSpace => self.delete_selected(),
 			gdk::Key::Menu if self.context_key() => {}
 			gdk::Key::F10 if state.contains(gdk::ModifierType::SHIFT_MASK) && self.context_key() => {}
@@ -2702,6 +2721,7 @@ impl GeometryView {
 	/// Choose a tool; the points it had taken are let go.
 	pub fn set_tool(&self, tool: Tool) {
 		self.commit_name();
+		self.pictures.unpick();
 		self.tool.set(tool);
 		self.taken.borrow_mut().clear();
 		self.stroke.borrow_mut().clear();
@@ -2888,6 +2908,7 @@ impl GeometryView {
 			"calculate" => Tool::Calculate,
 			"redefine" => Tool::Redefine,
 			"select-region" => Tool::Region,
+			"select-image" => Tool::Image,
 			"mathdraw" => {
 				if let Some(why) = self.no_mathdraw() {
 					if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {

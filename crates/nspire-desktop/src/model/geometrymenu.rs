@@ -6,7 +6,11 @@ use super::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 
 const SELECT: Item = Sub(
 	"Select",
-	&[Insert("Region", "select-region"), Off("Image"), Off("Grid")],
+	&[
+		Insert("Region", "select-region"),
+		Insert("Image", "select-image"),
+		Off("Grid"),
+	],
 );
 
 const ACTIONS: Item = Sub(
@@ -166,10 +170,7 @@ const WINDOW_ACTIONS: Item = Sub(
 	"Actions",
 	&[
 		Insert("Pointer", "pointer"),
-		Sub(
-			"Select",
-			&[Insert("Region", "select-region"), Off("Image"), Off("Grid")],
-		),
+		SELECT,
 		Insert("Hide/Show", "hide-show"),
 		Separator,
 		Insert("Attributes", "attributes"),
@@ -294,6 +295,14 @@ pub const PAGE_CONTEXT: &[Item] = &[
 	Insert("Erase Geometry Trace", "erase-trace"),
 	Insert("Pin", "pin"),
 ];
+
+/// The action that runs `command`: Select ▸ Image has the one of a Graphs page, grey without a picture.
+pub fn action(command: &str) -> String {
+	match command {
+		"select-image" => super::graphsmenu::action(command),
+		_ => "geometry-menu".into(),
+	}
+}
 
 /// The menu of a Geometry page: Geometry's own, or while the analytic window shows the Graphs menu (run 11).
 pub fn menu(analytic: bool, scale_bar: bool, entry_line: bool) -> Vec<Item> {

@@ -36,7 +36,7 @@ impl GeometryView {
 		let tool = self.tool.get();
 		let taken = self.taken.borrow();
 		let want = match tool {
-			Tool::Text | Tool::ByCoordinates | Tool::MathDraw | Tool::Region | Tool::Calculate => {
+			Tool::Text | Tool::ByCoordinates | Tool::MathDraw | Tool::Region | Tool::Image | Tool::Calculate => {
 				return (Vec::new(), false);
 			}
 			Tool::Pointer | Tool::HideShow | Tool::Conditions | Tool::Trace => return (self.hits(x, y, false), false),

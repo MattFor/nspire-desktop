@@ -28,6 +28,10 @@ fn words(tool: Tool) -> Option<[&'static str; 2]> {
 		Tool::Redefine => ["Redefine", "click the point, then its new place or object"],
 		Tool::MathDraw => ["MathDraw", "draw a point, line, circle, ellipse, triangle or rectangle"],
 		Tool::Region => ["Select Region", "click two opposite corners of the box"],
+		Tool::Image => [
+			"Select Image",
+			"drag the picture to move it, or its corner to resize it",
+		],
 		Tool::Trace => ["Geometry Trace", "click the object to trace, then drag"],
 		Tool::Text => ["Text", "click the place, type the text, then press Enter"],
 		Tool::Coordinates => [

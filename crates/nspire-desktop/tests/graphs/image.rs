@@ -1,4 +1,4 @@
-//! Insert ▸ Image on a Graphs page, and Actions ▸ Select ▸ Image.
+//! Insert ▸ Image on a Graphs and on a Geometry page, and Actions ▸ Select ▸ Image.
 
 use super::*;
 
@@ -10,21 +10,43 @@ const PANE: PaneId = PaneId {
 
 /// A picture goes behind the page, is moved and resized by its corner, removed with its attachment, and undone.
 pub fn editor_graphs_image(c: &Ctx) -> Result<(), String> {
+	image_on(c, "graphs", NewApp::Graphs)
+}
+
+/// The same on a Geometry page, with and without the analytic window.
+pub fn editor_geometry_image(c: &Ctx) -> Result<(), String> {
+	image_on(c, "geometry", NewApp::Geometry)
+}
+
+fn image_on(c: &Ctx, name: &str, app: NewApp) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
-	let path = c.h.home.join("graphs-image.tns");
-	let mut doc = Document::new(NewApp::Graphs);
+	let path = c.h.home.join(format!("{name}-image.tns"));
+	let graph = app == NewApp::Graphs;
+	let mut doc = Document::new(app);
 	let line = GraphsEdit::SetFunction {
 		name: "f1".into(),
 		expr: nspire_math::parse("x/2").expect("parses"),
 	};
-	doc.apply(Edit::Graphs { pane: PANE, edit: line })
-		.map_err(|e| e.to_string())?;
+	if graph {
+		doc.apply(Edit::Graphs { pane: PANE, edit: line })
+			.map_err(|e| e.to_string())?;
+	}
 	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
 	w.open_computer_document(path);
 	c.wait("opened", || w.document_titles().len() == open + 1)?;
 	let t = tab(c)?;
-	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let area = t
+		.graphs_view()
+		.map(|v| v.area.clone())
+		.or_else(|| t.geometry_view().map(|v| v.area.clone()))
+		.ok_or("no view")?;
+	let pictures = || {
+		t.graphs_view()
+			.map(|v| v.pictures())
+			.or_else(|| t.geometry_view().map(|v| v.pictures()))
+			.unwrap_or_default()
+	};
 	let enabled = |name: &str| w.win.lookup_action(name).is_some_and(|a| a.is_enabled());
 	check(enabled("insert-image") && !enabled("graphs-select-image"), || {
 		"Image is off or Select Image on".into()
@@ -42,24 +64,27 @@ pub fn editor_graphs_image(c: &Ctx) -> Result<(), String> {
 		})
 		.flatten()
 		.collect();
-	check(v.insert_image(nspire_doc::image::Image { width, height, rgba }), || {
-		"not inserted".into()
-	})?;
-	c.wait("drawn", || v.pictures().0.len() == 1)?;
-	let place = || v.pictures().0.first().copied();
+	let image = nspire_doc::image::Image { width, height, rgba };
+	let inserted = match (t.graphs_view(), t.geometry_view()) {
+		(Some(v), _) => v.insert_image(image),
+		(_, Some(v)) => v.insert_image(image),
+		_ => false,
+	};
+	check(inserted, || "not inserted".into())?;
+	c.wait("drawn", || pictures().0.len() == 1)?;
+	let place = || pictures().0.first().copied();
 	check(
-		place() == Some([0.25, 0.25, 0.5, 0.5]) && v.pictures().1 == Some(0),
-		|| format!("{:?}", v.pictures()),
+		place() == Some([0.25, 0.25, 0.5, 0.5]) && pictures().1 == Some(0),
+		|| format!("{:?}", pictures()),
 	)?;
 	c.wait("Select Image", || enabled("graphs-select-image"))?;
 	c.h.pump(100);
-	c.h.shot("graphs-image.png")?;
+	c.h.shot(&format!("{name}-image.png"))?;
 	focus_main(c)?;
-	let size = (f64::from(v.area.width()), f64::from(v.area.height()));
+	let size = (f64::from(area.width()), f64::from(area.height()));
 	let drag = |from: (f64, f64), to: (f64, f64)| -> Result<(), String> {
 		let move_to = |(x, y): (f64, f64)| -> Result<(), String> {
-			let p = v
-				.area
+			let p = area
 				.compute_point(
 					&w.win,
 					&gtk::graphene::Point::new((x * size.0) as f32, (y * size.1) as f32),
@@ -92,7 +117,7 @@ pub fn editor_graphs_image(c: &Ctx) -> Result<(), String> {
 	drag((0.645, 0.845), (0.845, 0.945))?;
 	near([0.15, 0.35, 0.7, 0.6])?;
 	c.h.pump(100);
-	c.h.shot("graphs-image-resized.png")?;
+	c.h.shot(&format!("{name}-image-resized.png"))?;
 	let files = || {
 		t.doc
 			.borrow()
@@ -103,15 +128,26 @@ pub fn editor_graphs_image(c: &Ctx) -> Result<(), String> {
 	};
 	check(files() == 1, || format!("{} attachments", files()))?;
 	c.h.xdotool(&["key", "Delete"])?;
-	c.wait("removed", || v.pictures().0.is_empty() && files() == 0)
-		.map_err(|e| format!("{e}: {:?}, {} attachments", v.pictures(), files()))?;
+	c.wait("removed", || pictures().0.is_empty() && files() == 0)
+		.map_err(|e| format!("{e}: {:?}, {} attachments", pictures(), files()))?;
 	w.activate("undo");
-	// The undo built the page's view anew.
-	let place = || t.graphs_view().and_then(|v| v.pictures().0.first().copied());
 	c.wait("back", || {
 		files() == 1 && place().is_some_and(|p| (p[2] - 0.7).abs() < 0.02 && (p[3] - 0.6).abs() < 0.02)
 	})
 	.map_err(|e| format!("{e}: {:?}, {} attachments", place(), files()))?;
+	if !graph {
+		// The analytic window lies over the picture and has none of its own.
+		w.activate_with("geometry-menu", "analytic-window");
+		let window = || t.geometry_view().and_then(|v| v.graphs());
+		c.wait("the analytic window", || window().is_some())?;
+		c.h.pump(300);
+		c.h.shot("geometry-image-window.png")?;
+		check(
+			pictures().0.len() == 1 && window().is_some_and(|g| g.pictures().0.is_empty()),
+			|| format!("{:?}", pictures()),
+		)?;
+		check(enabled("graphs-select-image"), || "Select Image is off".into())?;
+	}
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

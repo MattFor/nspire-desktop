@@ -2530,7 +2530,8 @@ impl DocTab {
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::Graphs if self.space_view().is_some() => self.space_view().map(|v| v.tools()),
 			AppKind::Graphs if self.geometry_view().is_some() => {
-				self.geometry_view().map(|v| calc_menu(&v.tools(), "geometry-menu"))
+				let tools = self.geometry_view().map(|v| v.tools());
+				tools.map(|t| action_menu(&t, &crate::model::geometrymenu::action))
 			}
 			AppKind::Graphs => {
 				let mut menu = crate::model::graphsmenu::MENU.to_vec();

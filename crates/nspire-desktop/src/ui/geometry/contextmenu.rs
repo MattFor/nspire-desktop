@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::model::calcmenu::Item;
-use crate::model::geometrymenu::{NUMBER_CONTEXT, OBJECT_CONTEXT, PAGE_CONTEXT, TEXT_CONTEXT};
+use crate::model::geometrymenu::{self, NUMBER_CONTEXT, OBJECT_CONTEXT, PAGE_CONTEXT, TEXT_CONTEXT};
 use crate::ui::graphmenu;
 
 /// Whether TI's menu offers `command` for object `o` of `page`.
@@ -110,7 +110,11 @@ impl GeometryView {
 				None if command.starts_with("zoom-") || command == "window-settings" => false,
 				None => command != "erase-trace" || self.has_trace(),
 			};
-			if on { "geometry-menu" } else { "unavailable" }.to_owned()
+			if on {
+				geometrymenu::action(command)
+			} else {
+				"unavailable".into()
+			}
 		};
 		self.menu_at.set(self.page_at(x, y));
 		let menu = graphmenu::context(&items, &self.tools(), &action);
