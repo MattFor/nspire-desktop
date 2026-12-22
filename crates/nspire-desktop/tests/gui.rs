@@ -2124,8 +2124,11 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 	c.h.pump(100);
 	w.activate("notes-evaluate-selection");
 	c.wait("selection evaluated", || m.text() == "6+1")?;
-	// A deactivated box is stored as such and keeps its result while it changes.
+	// A deactivated box is stored as such and keeps its result until its input changes, as in TI.
+	w.activate("notes-evaluate");
+	c.wait("the changed box evaluated", || v.results() == ["7"])?;
 	w.activate("notes-deactivate");
+	check(v.results() == ["7"], || format!("deactivated: {:?}", v.results()))?;
 	let boxes = |n: &nspire_doc::apps::Notes| -> Vec<(String, bool)> {
 		n.paragraphs
 			.iter()
@@ -2144,7 +2147,7 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 	c.h.pump(300);
 	w.activate("notes-evaluate");
 	c.h.pump(300);
-	check(m.text() == "6+5" && v.results() == ["7"], || {
+	check(m.text() == "6+5" && v.results().is_empty(), || {
 		format!("{} {:?}", m.text(), v.results())
 	})?;
 	w.activate("notes-activate");
