@@ -730,7 +730,7 @@ impl Keypad {
 		if let Some(o) = self.popup.borrow_mut().take() {
 			o.popover.popdown();
 			if o.popover.parent().is_some() {
-				o.popover.unparent();
+				super::take_off(&o.popover);
 			}
 		}
 	}
