@@ -2170,12 +2170,17 @@ approximates. A deactivated box is drawn on a grey background and keeps its resu
 `Math Box Options ▸ Math Box Attributes...` opens the in-page dialog `Math Box Attributes (Current)`:
 
 - `Input & Output:` choice: `Show Input & Output` (default), `Hide Input`, `Hide Output`, `No Calculation`.
-- `Insert Symbol:` choice: `None`, `▸` (default), `=`, `≠`, `≈`, `≅`, `⇒` (the strings table also has `≡`).
+- `Insert Symbol:` choice: `None`, `▸` (default), `=`, `≠`, `≈`, `≅`, `⇒` (the strings table also has `≡`). With `None`
+  the input and the result stand side by side.
 - `Display Digits:` choice: `Auto` (default), `Float`, `Float 1` … `Float 12`, `Fix 0` … `Fix 12`.
 - `Angle:` choice: `Auto` (default), `Radian`, `Degree`, `Gradian`.
 - Checkboxes `Wrap expressions` and `Show warning indicator`, both checked; buttons `OK`, `Cancel`.
 - A choice opens as a list under the field, its `▸` turning into `▾`; Display Digits shows six rows and a
   scrollbar.
+- With `Wrap expressions` a long result goes on in the next line. It breaks before a `+`, and the next lines start
+  under the first sign of the result. Without it the result keeps one line, cut at the edge of the page. A long input
+  then shows its start, and its end while the caret is there.
+- When the input and the result do not fit in one line, the result stands under the input.
 
 **Chem box [TI].** Ctrl+E (or `Insert ▸ Chem Box`): typed `H2O+O2` becomes `H₂O + O₂` (subscript digits,
 spaces around `+`); nothing is evaluated.
