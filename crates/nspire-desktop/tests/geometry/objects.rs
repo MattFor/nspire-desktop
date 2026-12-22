@@ -606,6 +606,21 @@ pub fn editor_geometry_split(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
+/// The actions of the items called `label`, from the top of the menu down.
+fn named(menu: &gtk::gio::MenuModel, label: &str) -> Vec<String> {
+	let mut out = Vec::new();
+	for i in 0..menu.n_items() {
+		let text = |name: &str| menu.item_attribute_value(i, name, None).and_then(|v| v.get::<String>());
+		if text("label").as_deref() == Some(label) {
+			out.extend(text("action"));
+		}
+		for link in ["section", "submenu"] {
+			out.extend(menu.item_link(i, link).iter().flat_map(|m| named(m, label)));
+		}
+	}
+	out
+}
+
 /// Midpoint takes a side of a triangle. A right click on an object opens its menu, one beside it the page's; the
 /// Menu key opens the menu of the object selected.
 pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
@@ -705,6 +720,21 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 		objects()
 			.iter()
 			.any(|o| o.constructor == "midpt_s" && o.name.as_deref() == Some("Q"))
+	})?;
+	// A point has no length: the menu's own Length is grey, and the tool stays to choose in Recent.
+	w.activate_with("geometry-menu", "length");
+	w.activate_with("geometry-menu", "pointer");
+	right(47.0, 44.0)?;
+	c.wait("the midpoint's menu", || !items().is_empty())?;
+	let menu = crate::frame::find_type(v.root.upcast_ref(), "GtkPopoverMenu")
+		.and_downcast::<gtk::PopoverMenu>()
+		.and_then(|p| p.menu_model())
+		.ok_or("no menu")?;
+	let lengths = named(&menu, "Length");
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the menu gone", || items().is_empty())?;
+	check(lengths == ["win.geometry-menu", "win.unavailable"], || {
+		format!("{lengths:?}")
 	})?;
 	// Length measures at once.
 	right(43.5, 49.0)?;

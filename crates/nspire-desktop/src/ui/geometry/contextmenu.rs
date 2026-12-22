@@ -104,11 +104,11 @@ impl GeometryView {
 			}
 		}
 		let action = |command: &str| {
-			let on = match object {
-				Some(o) => offered(command.trim_start_matches("picked-"), o, page),
+			let on = match (object, command.strip_prefix("picked-")) {
+				(Some(o), Some(command)) => offered(command, o, page),
 				// Without graphs the window has nothing to show.
-				None if command.starts_with("zoom-") || command == "window-settings" => false,
-				None => command != "erase-trace" || self.has_trace(),
+				_ if command.starts_with("zoom-") || command == "window-settings" => self.graphs().is_some(),
+				_ => command != "erase-trace" || self.has_trace(),
 			};
 			if on {
 				geometrymenu::action(command)
