@@ -1504,3 +1504,20 @@ fn open_integrals_keep_their_functions_beside_other_terms() {
 		("∫(sin(t^t)+t,t)", "∫(sin(t^t),t)+25/2"),
 	]);
 }
+
+#[test]
+fn nested_first_values_of_a_piecewise_take_no_longer_than_one() {
+	let mut entry = "x".to_owned();
+	for k in 1..=30 {
+		entry = format!("piecewise({entry},y>{k},{k})");
+	}
+	let started = std::time::Instant::now();
+	auto(&[
+		(&entry, "piecewise(x,y>30,30,y≤30)"),
+		(
+			"piecewise(piecewise(x,y>0),x>1,3*x,x<0)",
+			"piecewise(piecewise(x,y>0),x>1,3*x,x<0)",
+		),
+	]);
+	assert!(started.elapsed().as_secs() < 60);
+}

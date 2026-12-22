@@ -1045,6 +1045,19 @@ impl<'a> Translator<'a> {
 				if n % 2 == 0 {
 					parts.push("no__".into());
 				}
+				// piecewise() works out each value twice, so a piecewise in a value would double its time. The answer
+				// has a row of when() along one variable as one piecewise.
+				let mut names = Vec::new();
+				let nested = condition_names(args, &mut names);
+				names.sort();
+				names.dedup();
+				if nested
+					&& (n == 3 || names.len() < 2)
+					&& !(self.solving > 0 && args.iter().step_by(2).any(states_equation))
+				{
+					let last = parts.pop().unwrap_or_default();
+					return Ok((parts.iter().rev()).fold(last, |no, part| format!("when({part},{no})")));
+				}
 				format!("piecewise({})", parts.join(","))
 			}
 			// A list of functions gives each one's length.
@@ -1477,6 +1490,21 @@ fn has_symbol(n: &MathNode) -> bool {
 	let mut found = false;
 	crate::engine::visit(n, &mut |c| found |= matches!(c, MathNode::Symbol(_)));
 	found
+}
+
+/// The names in the conditions of a piecewise and of those in its values; whether there are some of those.
+fn condition_names(args: &[MathNode], names: &mut Vec<String>) -> bool {
+	names.extend(args.iter().skip(1).step_by(2).flat_map(crate::engine::free_names));
+	let mut nested = false;
+	for v in args.iter().step_by(2) {
+		if let MathNode::Call { name, args } = v
+			&& name.eq_ignore_ascii_case("piecewise")
+		{
+			condition_names(args, names);
+			nested = true;
+		}
+	}
+	nested
 }
 
 #[cfg(test)]
