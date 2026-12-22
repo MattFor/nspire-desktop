@@ -350,6 +350,29 @@ fn every_application_edits_and_reads_back() {
 }
 
 #[test]
+fn joined_steps_undo_and_redo_together() {
+	let mut doc = Document::new(NewApp::Notes);
+	let set = |value: &str| Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("a", VarKind::Number, value),
+	};
+	let value = |d: &Document| d.problem(0).unwrap().variables().first().map(|v| v.value.clone());
+	doc.apply(set("1")).unwrap();
+	doc.join_steps();
+	assert!(doc.can_undo(), "one step has nothing to join");
+	doc.apply(set("2")).unwrap();
+	doc.apply(set("3")).unwrap();
+	doc.join_steps();
+	doc.undo().unwrap();
+	assert_eq!(value(&doc).as_deref(), Some("1"));
+	doc.redo().unwrap();
+	assert_eq!(value(&doc).as_deref(), Some("3"));
+	doc.undo().unwrap();
+	doc.undo().unwrap();
+	assert_eq!((value(&doc), doc.can_undo()), (None, false));
+}
+
+#[test]
 fn undo_redo_and_changes() {
 	let mut doc = Document::new(NewApp::Calculator);
 	let original = doc.save().unwrap();

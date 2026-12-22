@@ -163,6 +163,25 @@ pub fn defines(n: &MathNode) -> Option<(String, Option<&MathNode>)> {
 	}
 }
 
+/// What a box that defines a function (`f(x):=x^2`) says the function is.
+fn function_body(n: &MathNode) -> Option<&MathNode> {
+	let (target, body) = match n {
+		MathNode::Binary {
+			op: BinaryOp::Assign,
+			lhs,
+			rhs,
+		} => (lhs, rhs),
+		MathNode::Binary {
+			op: BinaryOp::Store,
+			lhs,
+			rhs,
+		} => (rhs, lhs),
+		MathNode::Define { target, body, .. } => (target, body),
+		_ => return None,
+	};
+	matches!(**target, MathNode::Call { .. }).then_some(body)
+}
+
 /// What a math box shows without storing again: a definition's value, any other expression itself; `None` for a
 /// definition that shows `Done` or counts on its own variable.
 pub fn shown(n: MathNode) -> Option<MathNode> {
@@ -172,10 +191,49 @@ pub fn shown(n: MathNode) -> Option<MathNode> {
 	}
 }
 
+/// The math boxes that a document runs as it opens, in page order: those that define variables, once one of them
+/// disagrees with what the problem stores. TI runs its boxes then, and their values win (ui-reference 12.13.3). The
+/// boxes of a variable that counts on itself (`n:=n+1`) stay out: each opening would count again.
+pub fn at_open(problem: &ProblemRef<'_>) -> Vec<MathBox> {
+	let notes = problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>());
+	let notes = notes.filter_map(|p| match p.app() {
+		Ok(App::Notes(n)) => Some(n),
+		_ => None,
+	});
+	let mut boxes: Vec<(String, MathBox)> = notes
+		.flat_map(|n| {
+			let run = n.boxes().filter(|m| m.active() && m.evaluated());
+			run.filter_map(|m| Some((defines(m.expr()?)?.0, m.clone())))
+				.collect::<Vec<_>>()
+		})
+		.collect();
+	let counts: BTreeSet<String> = boxes
+		.iter()
+		.filter(|(name, m)| m.expr().is_some_and(|e| symbols(e).contains(name)))
+		.map(|(name, _)| name.clone())
+		.collect();
+	boxes.retain(|(name, _)| !counts.contains(name));
+	let vars = problem.variables();
+	let agrees = |(name, m): &(String, MathBox)| {
+		let Some(v) = vars.iter().find(|v| v.name.to_lowercase() == *name) else {
+			return false;
+		};
+		let given = m.expr().and_then(function_body).cloned().or_else(|| {
+			m.expr().and_then(defines)?.1?;
+			nspire_math::parse(&m.full_result()?).ok()
+		});
+		given.is_none() || given == nspire_math::parse(&v.value).ok()
+	};
+	if boxes.iter().all(agrees) {
+		return Vec::new();
+	}
+	boxes.into_iter().map(|(_, m)| m).collect()
+}
+
 /// The math boxes of a problem's Notes pages that define a variable from one of `changed` (`b:=a+1` after `a`
-/// changed), in page order. Only active boxes that were evaluated count, and none that its own variable leads back
-/// to (`a:=a+1`): it would never settle.
-pub fn followers(problem: &ProblemRef<'_>, changed: &[String]) -> Vec<(PaneId, MathBox)> {
+/// changed), in page order. Only active boxes that were evaluated count. One that its own variable leads back to
+/// (`n:=n+a`) would never settle: it runs once, and not again while it is in `ran`.
+pub fn followers(problem: &ProblemRef<'_>, changed: &[String], ran: &[MathBox]) -> Vec<(PaneId, MathBox)> {
 	let (mut boxes, mut columns) = (Vec::new(), Vec::new());
 	for page in problem.pages() {
 		for pane in page.panes() {
@@ -221,7 +279,7 @@ pub fn followers(problem: &ProblemRef<'_>, changed: &[String]) -> Vec<(PaneId, M
 	};
 	let run: Vec<bool> = boxes
 		.iter()
-		.map(|(me, name, ..)| hit.contains(me) && settles(me, name))
+		.map(|(me, name, _, m)| hit.contains(me) && (!ran.contains(m) || settles(me, name)))
 		.collect();
 	boxes
 		.into_iter()
@@ -532,7 +590,8 @@ mod tests {
 			pane: 0,
 		};
 		let one = MathNode::int(1);
-		let boxed = |t: &str| Inline::Math(MathBox::from_text(t).with_result(&one, &one, false));
+		let math = |t: &str| MathBox::from_text(t).with_result(&one, &one, false);
+		let boxed = |t: &str| Inline::Math(math(t));
 		let texts = [
 			"b:=a+1",
 			"b*2",
@@ -583,15 +642,38 @@ mod tests {
 		] {
 			d.apply(Edit::Lists { pane: sheet, edit }).unwrap();
 		}
-		let follow = |names: &[&str]| -> Vec<String> {
+		let follow = |names: &[&str], ran: &[MathBox]| -> Vec<String> {
 			let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
-			let boxes = followers(&d.problem(0).unwrap(), &names);
+			let boxes = followers(&d.problem(0).unwrap(), &names, ran);
 			boxes.into_iter().map(|(_, m)| m.text().to_owned()).collect()
 		};
-		assert_eq!(follow(&["A"]), ["b:=a+1", "c:=b+f(1)"]);
-		assert_eq!(follow(&["b"]), ["c:=b+f(1)"]);
-		assert_eq!(follow(&["l"]), ["s:=sum(l)"]);
-		assert!(follow(&["m"]).is_empty() && follow(&["u"]).is_empty());
+		assert_eq!(follow(&["A"], &[]), ["b:=a+1", "c:=b+f(1)", "a:=a+1", "v:=u+a"]);
+		assert_eq!(follow(&["b"], &[]), ["c:=b+f(1)"]);
+		assert_eq!(follow(&["l"], &[]), ["s:=sum(l)"]);
+		// Boxes that lead back to themselves run once.
+		let ran: Vec<MathBox> = texts.iter().map(|t| math(t)).collect();
+		assert_eq!(follow(&["A"], &ran), ["b:=a+1", "c:=b+f(1)"]);
+		assert!(follow(&["m"], &ran).is_empty() && follow(&["u"], &ran).is_empty());
+
+		// The document has no b yet: its boxes run as it opens, without those that count on themselves.
+		let opens = |d: &Document| -> Vec<String> {
+			let boxes = at_open(&d.problem(0).unwrap());
+			boxes.into_iter().map(|m| m.text().to_owned()).collect()
+		};
+		assert_eq!(
+			opens(&d),
+			["b:=a+1", "c:=b+f(1)", "s:=sum(l)", "t:=sum(m)", "u:=v+1", "v:=u+a"]
+		);
+		let set = |d: &mut Document, names: &[&str], value: &str| {
+			for n in names {
+				let variable = Variable::new(n, VarKind::Number, value);
+				d.apply(Edit::SetVariable { problem: 0, variable }).unwrap();
+			}
+		};
+		set(&mut d, &["b", "c", "s", "t", "u", "v"], "1");
+		assert!(opens(&d).is_empty(), "the variables hold what the boxes gave");
+		set(&mut d, &["c"], "2");
+		assert_eq!(opens(&d).len(), 6);
 
 		// The boxes that gave a changed variable its value, without the one that changed it.
 		let problem = d.problem(0).unwrap();

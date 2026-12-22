@@ -108,6 +108,13 @@ impl Steps {
 		self.redo.clear();
 	}
 
+	/// Whether the newest step follows step `with`; the two are then one, under the newest id.
+	pub fn join(&mut self, with: Option<u64>) -> bool {
+		let before = self.undo.len().checked_sub(2);
+		let at = before.filter(|i| with.is_some_and(|w| self.undo[*i] == w));
+		at.map(|i| self.undo.remove(i)).is_some()
+	}
+
 	/// The newest step was undone.
 	pub fn undid(&mut self) {
 		if let Some(s) = self.undo.pop() {
@@ -134,14 +141,14 @@ impl Steps {
 		self.saved = self.undo.last().copied();
 	}
 
-	/// The newest step.
+	/// The newest step that is not undone.
 	pub fn newest(&self) -> Option<u64> {
 		self.undo.last().copied()
 	}
 
 	/// Whether there are unsaved changes.
 	pub fn dirty(&self) -> bool {
-		self.undo.last().copied() != self.saved
+		self.newest() != self.saved
 	}
 }
 
@@ -614,6 +621,13 @@ mod tests {
 		s.undid();
 		s.did();
 		assert!(s.dirty(), "a different step at the same depth is not the saved state");
+		s.saved();
+		let cause = s.newest();
+		s.did();
+		assert!(!s.join(None) && !s.join(s.newest()));
+		assert!(s.join(cause) && s.dirty(), "the joined step changed what was saved");
+		s.undid();
+		assert_eq!(s.newest(), None);
 		s.cleared();
 		assert!(s.dirty());
 	}

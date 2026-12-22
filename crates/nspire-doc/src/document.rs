@@ -712,6 +712,16 @@ impl Document {
 		}
 	}
 
+	/// Makes the last step part of the one before it: one undo takes both back.
+	pub fn join_steps(&mut self) {
+		if self.journal.undo.len() > 1
+			&& let Some(last) = self.journal.undo.pop()
+			&& let Some(step) = self.journal.undo.last_mut()
+		{
+			step.ops.extend(last.ops);
+		}
+	}
+
 	/// Abandons the outermost open transaction, reverting every edit made in it.
 	pub fn rollback(&mut self) -> Vec<Change> {
 		let Some((step, _)) = self.journal.open.take() else {

@@ -872,6 +872,39 @@ impl DocTab {
 		}
 	}
 
+	/// One Undo takes back the newest step and step `with`, when that is the one before it.
+	pub fn join(&self, with: Option<u64>) {
+		if self.steps.borrow_mut().join(with) {
+			self.doc.borrow_mut().join_steps();
+			// An entry that runs since step `with` is still the first that Undo takes back.
+			let newest = self.newest_step();
+			let mut runs = self.runs.borrow_mut();
+			runs.iter_mut()
+				.filter(|r| r.after == with)
+				.for_each(|r| r.after = newest);
+		}
+	}
+
+	/// Stores what the document's own boxes gave as it opened: no step, and nothing to save. After an edit it is one.
+	pub fn settle(&self, edits: Vec<Edit>) {
+		if edits.is_empty() || self.doc.borrow().can_undo() {
+			self.transaction("Evaluate", edits, None, true);
+			return;
+		}
+		let mut changes = Vec::new();
+		let mut doc = self.doc.borrow_mut();
+		for e in edits {
+			match doc.apply(e) {
+				Ok(c) => changes.extend(c),
+				// A locked variable keeps its value: the next engine starts from the document.
+				Err(_) => self.cas.borrow_mut().clear(),
+			}
+		}
+		doc.clear_history();
+		drop(doc);
+		self.changed(&changes, None, true);
+	}
+
 	/// Undo the last step.
 	pub fn undo(&self) {
 		self.flush_views(false);
@@ -895,7 +928,7 @@ impl DocTab {
 		}
 	}
 
-	/// The newest undo step.
+	/// The newest undo step, also for [`DocTab::join`].
 	pub(super) fn newest_step(&self) -> Option<u64> {
 		self.steps.borrow().newest()
 	}

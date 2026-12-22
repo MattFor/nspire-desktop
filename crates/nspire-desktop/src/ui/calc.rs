@@ -43,7 +43,7 @@ pub struct Run {
 	engine: CasWorker,
 	stopped: Arc<AtomicBool>,
 	/// The newest undo step when it started.
-	after: Option<u64>,
+	pub(super) after: Option<u64>,
 }
 
 impl Run {

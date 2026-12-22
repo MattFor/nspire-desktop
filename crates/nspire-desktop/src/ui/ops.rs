@@ -17,6 +17,7 @@ use super::window::Window;
 use crate::model::errors::{self, Op};
 use crate::model::files;
 use crate::model::listing::Kind;
+use crate::model::mathbox;
 use crate::model::names;
 use crate::model::transfer::{self, Answer, Item, Place, Replace, Step, Verdict, Walked};
 
@@ -698,7 +699,13 @@ pub async fn open_document(w: Window, place: Place) {
 			return;
 		}
 	};
-	let parsed = gio::spawn_blocking(move || nspire_doc::Document::open(&data).map_err(|e| e.to_string())).await;
+	let parsed = gio::spawn_blocking(move || {
+		let doc = nspire_doc::Document::open(&data).map_err(|e| e.to_string())?;
+		let runs = doc.problems().map(|p| mathbox::at_open(&p)).enumerate();
+		let runs: Vec<_> = runs.filter(|(_, boxes)| !boxes.is_empty()).collect();
+		Ok::<_, String>((doc, runs))
+	})
+	.await;
 	// A second open of the file may have been faster.
 	if let Place::Computer(p) = &place
 		&& let Some(t) = w.tab_for_path(p)
@@ -707,7 +714,7 @@ pub async fn open_document(w: Window, place: Place) {
 		return;
 	}
 	match parsed {
-		Ok(Ok(doc)) => {
+		Ok(Ok((doc, runs))) => {
 			let path = match &place {
 				Place::Computer(p) => Some(p.clone()),
 				Place::Handheld { .. } => None,
@@ -718,6 +725,7 @@ pub async fn open_document(w: Window, place: Place) {
 			if let Some(s) = seen {
 				tab.set_seen(s);
 			}
+			super::notes::opened(&tab, runs);
 			w.add_tab(&tab);
 		}
 		Ok(Err(e)) => dialogs::error(&w.win, &format!("The document could not be opened.\n{e}")).await,

@@ -19,8 +19,14 @@ fn with_warning(path: &Path, codes: &str) -> Result<(), String> {
 	std::fs::write(path, pkg.write().map_err(|e| text(&e))?).map_err(|e| text(&e))
 }
 
+fn value_of(t: &DocTab, name: &str) -> Option<String> {
+	let doc = t.doc.borrow();
+	let vars = doc.problem(0).ok()?.variables();
+	vars.into_iter().find(|v| v.name == name).map(|v| v.value)
+}
+
 /// `a:=5` in a math box is the problem's variable, saved with it. A box that defines from it follows on every page,
-/// one that defines from itself runs only on Enter, and drawing the page keeps a newer value.
+/// one that defines from itself runs once per change, and drawing the page keeps a newer value.
 pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	if !giac("editor_notes_box_defines") {
@@ -31,11 +37,7 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	t.insert_app(NewApp::Notes);
 	c.wait("Notes page", || t.notes_view().is_some())?;
 	focus_main(c)?;
-	let value = |t: &DocTab, name: &str| -> Option<String> {
-		let doc = t.doc.borrow();
-		let vars = doc.problem(0).ok()?.variables();
-		vars.into_iter().find(|v| v.name == name).map(|v| v.value)
-	};
+	let value = value_of;
 	let is = |t: &DocTab, want: &[(&str, &str)]| -> Result<(), String> {
 		c.wait("variables", || {
 			want.iter().all(|(n, v)| value(t, n).as_deref() == Some(*v))
@@ -83,25 +85,27 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 		.map_err(|e| format!("{e}: {:?}, want {text} {result}", first()))
 	};
 	c.h.shot("notes-defines.png")?;
-	// A new value from the Calculator: b follows, the box that counts up does not.
+	// A new value from the Calculator: b follows, and the box that counts up counts once.
 	t.insert_page();
 	t.insert_app(NewApp::Calculator);
 	c.wait("page 1.2", || t.calc_view().is_some())?;
 	calc_type(c, "a:=10", false)?;
-	is(&t, &[("a", "10"), ("b", "11"), ("n", "6")])?;
+	is(&t, &[("a", "10"), ("b", "11"), ("n", "16")])?;
 	holds("a", "10")?;
 	t.undo();
 	holds("a:=5", "5")?;
+	is(&t, &[("a", "5"), ("b", "6"), ("n", "6")])?;
 	t.redo();
 	holds("a", "10")?;
+	is(&t, &[("a", "10"), ("b", "11"), ("n", "16")])?;
 	t.go_to(PageId { problem: 0, page: 0 });
 	c.wait("Notes page again", || t.notes_view().is_some())?;
 	let v = t.notes_view().ok_or("notes")?;
 	c.wait("the boxes show the new values", || {
-		v.results() == ["10", "11", "6", "6", "Done", "22", "30"]
+		v.results() == ["10", "11", "16", "16", "Done", "22", "30"]
 	})
 	.map_err(|e| format!("{e}: {:?}", v.results()))?;
-	is(&t, &[("a", "10"), ("b", "11"), ("n", "6")])?;
+	is(&t, &[("a", "10"), ("b", "11"), ("n", "16")])?;
 	keep_sample(&t, "notes-defines")?;
 	let path = c.docs.join("Defines.tns");
 	w.save_tab_to(&t, &path)?;
@@ -112,7 +116,7 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	c.wait("reopened", || w.document_titles().len() == open + 1)?;
 	let t = tab(c)?;
 	c.wait("Notes page reopened", || t.notes_view().is_some())?;
-	is(&t, &[("a", "10"), ("b", "11"), ("n", "6")])?;
+	is(&t, &[("a", "10"), ("b", "11"), ("n", "16")])?;
 	check(!t.dirty(), || "opening the page changed the document".into())?;
 	// TI's notice for a command that a math box does not run; the variable stays unlocked.
 	let v = t.notes_view().ok_or("notes again")?;
@@ -140,5 +144,138 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	is(&t, &[("b", "11")])?;
 	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
 	c.wait("closed again", || w.document_titles().len() == open)
+}
+
+/// One value per name: the graph of a function from a math box, its tangent and the Calculator agree after a new
+/// value, Undo, Redo and a reopen. Where a box and the stored variable disagree, or none is stored, the box wins as
+/// the document opens, as in TI's software, and that is nothing to save.
+pub(super) fn editor_notes_box_and_graph(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::Edit;
+	use nspire_doc::apps::Geometry;
+	use nspire_doc::sym::{VarKind, Variable};
+	let w = &c.w;
+	if !giac("editor_notes_box_and_graph") {
+		return Ok(());
+	}
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	focus_main(c)?;
+	let v = t.notes_view().ok_or("notes")?;
+	for (n, text) in ["f(x):=a*x^2-1", "a:=2"].into_iter().enumerate() {
+		let b = v.buffer();
+		b.place_cursor(&b.end_iter());
+		let m = v.insert_math_box().ok_or("no math box")?;
+		m.set_text(text);
+		m.grab_focus();
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("result", || v.results().len() == n + 1)?;
+	}
+	t.insert_page();
+	t.insert_app(NewApp::Graphs);
+	c.wait("Graphs", || t.graphs_view().is_some())?;
+	let g = t.graphs_view().ok_or("no Graphs view")?;
+	g.entry.set_text("f(x)");
+	g.entry.set_position(-1);
+	g.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1", || !g.entry_shown() && !g.values_at(0.0).is_empty())?;
+	w.activate_with("graphs-menu", "tangent");
+	let graph = PageId { problem: 0, page: 1 };
+	let (px, py) = {
+		let doc = t.doc.borrow();
+		let pane = doc.pane(PaneId {
+			problem: 0,
+			page: 1,
+			pane: 0,
+		});
+		let figure = pane.and_then(|p| Geometry::of(&p)).map_err(|e| e.to_string())?;
+		figure.to_page([1.0, 1.0]).into()
+	};
+	for _ in 0..2 {
+		let figure = g.figure().ok_or("no figure over the graphs")?;
+		geometry::click(c, &figure, px, py)?;
+	}
+	// The curve is a*x^2-1 and the slope of its tangent beside x=1 near 2a.
+	let slope = |text: &String| -> Option<f64> {
+		let digits = text.strip_prefix("y=")?;
+		let end = digits
+			.find(|c: char| !c.is_ascii_digit() && c != '.')
+			.unwrap_or(digits.len());
+		digits[..end].parse().ok()
+	};
+	let state = |t: &DocTab, a: f64| -> Result<(), String> {
+		t.go_to(graph);
+		c.wait("the graph page", || t.graphs_view().is_some())?;
+		let seen = || {
+			let g = t.graphs_view();
+			let curve = g.as_ref().and_then(|g| g.values_at(1.0).first().and_then(|v| v.2));
+			let line = g.and_then(|g| g.figure()?.mark_texts().iter().find_map(slope));
+			(curve, line, value_of(t, "a"))
+		};
+		c.wait("one value of a", || {
+			let (curve, line, stored) = seen();
+			curve.is_some_and(|y| (y - (a - 1.0)).abs() < 1e-9)
+				&& line.is_some_and(|m| (m - 2.0 * a).abs() < 0.2 * a)
+				&& stored.is_some_and(|s| s.parse() == Ok(a))
+		})
+		.map_err(|e| format!("{e} {a}: {:?}", seen()))
+	};
+	state(&t, 2.0)?;
+	let before = t.bytes()?;
+	t.insert_page();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let calc = t.page();
+	calc_type(c, "a:=1", false)?;
+	state(&t, 1.0)?;
+	c.h.shot("notes-and-graph.png")?;
+	t.undo();
+	state(&t, 2.0)?;
+	t.redo();
+	state(&t, 1.0)?;
+	t.go_to(calc);
+	c.wait("Calculator again", || t.calc_view().is_some())?;
+	let (_, zeros) = calc_type(c, "solve(f(x)=0,x)", false)?;
+	check(zeros == "x=−1 or x=1", || zeros)?;
+	let path = c.docs.join("Box and graph.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+
+	let mut old = nspire_doc::Document::open(&before).map_err(|e| e.to_string())?;
+	let variable = Variable::new("a", VarKind::Number, "1");
+	old.apply(Edit::SetVariable { problem: 0, variable })
+		.map_err(|e| e.to_string())?;
+	let conflict = c.docs.join("Conflict.tns");
+	std::fs::write(&conflict, old.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	for name in ["a", "f"] {
+		let name = name.to_owned();
+		old.apply(Edit::DeleteVariable { problem: 0, name })
+			.map_err(|e| e.to_string())?;
+	}
+	let missing = c.docs.join("Missing.tns");
+	std::fs::write(&missing, old.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	for (path, a) in [(path, 1.0), (conflict, 2.0), (missing, 2.0)] {
+		w.open_computer_document(path.clone());
+		c.wait("reopened", || w.document_titles().len() == open + 1)?;
+		let t = tab(c)?;
+		state(&t, a).map_err(|e| format!("{}: {e}", path.display()))?;
+		check(!t.dirty() && !t.can_undo_redo().0, || {
+			format!("{}: opening changed the document", path.display())
+		})?;
+		t.insert_page();
+		t.insert_app(NewApp::Calculator);
+		c.wait("a Calculator", || t.calc_view().is_some())?;
+		let (_, answer) = calc_type(c, "a", false)?;
+		check(answer.parse() == Ok(a), || format!("{}: a is {answer}", path.display()))?;
+		w.activate("close-document");
+		c.h.answer("Save Document", "No")?;
+		c.wait("closed again", || w.document_titles().len() == open)?;
+	}
+	Ok(())
 }

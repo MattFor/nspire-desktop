@@ -144,10 +144,45 @@ fn settings_of(document: DisplaySettings, m: &MathBox) -> DisplaySettings {
 	s
 }
 
+/// Runs the boxes `runs` names per problem ([`mathbox::at_open`]) in a document just opened; what they define are
+/// the problem's variables then. That is no step, and nothing to save.
+pub fn opened(tab: &DocTab, runs: Vec<(usize, Vec<MathBox>)>) {
+	if tab.is_read_only() {
+		return;
+	}
+	let document = tab.doc.borrow().display_settings();
+	for (problem, boxes) in runs {
+		let jobs: Vec<_> = boxes
+			.iter()
+			.filter(|m| mathbox::notice(m.text()).is_none())
+			.filter_map(|m| Some((m.expr()?.clone(), settings_of(document, m))))
+			.collect();
+		let (cas, weak) = (tab.cas(problem), tab.downgrade());
+		glib::spawn_future_local(async move {
+			let ran = cas
+				.call(move |c| {
+					let before = c.definitions();
+					// Twice: a box may read what one further down defines.
+					for (node, settings) in jobs.iter().chain(&jobs) {
+						let _ = run(c, node, settings);
+					}
+					(before, c.definitions())
+				})
+				.await;
+			if let (Some((before, after)), Some(tab)) = (ran, weak.upgrade()) {
+				let edits = variables_stored(&tab, problem, &before, &after);
+				tab.settle(edits);
+			}
+		});
+	}
+}
+
 /// After variables changed: the math boxes that define others from them run again ([`mathbox::followers`]), and a
-/// box that had given one of them its value keeps only the name ([`mathbox::overtaken`]). That is a step of its own.
+/// box that had given one of them its value keeps only the name ([`mathbox::overtaken`]). One Undo takes that back
+/// with the change.
 pub fn follow(tab: &DocTab, changes: &[Change]) {
 	let own = tab.own_boxes.take();
+	let cause = tab.newest_step();
 	for c in changes {
 		let Change::Variables { problem, names } = c else {
 			continue;
@@ -157,7 +192,7 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 			let doc = tab.doc.borrow();
 			let Ok(p) = doc.problem(problem) else { continue };
 			let old = mathbox::overtaken(&p, names, &own);
-			(mathbox::followers(&p, names), old, doc.display_settings())
+			(mathbox::followers(&p, names, &own), old, doc.display_settings())
 		};
 		boxes.retain(|(_, m)| !old.iter().any(|(_, o, _)| o == m));
 		// The page in sight keeps its caret when the change starts from it.
@@ -179,38 +214,39 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 			.iter()
 			.map(|(_, m, name)| (MathNode::Symbol(name.clone()), settings_of(document, m)))
 			.collect();
-		let (cas, weak) = (tab.cas(problem), tab.downgrade());
+		let (cas, weak, mut own) = (tab.cas(problem), tab.downgrade(), own.clone());
 		glib::spawn_future_local(async move {
 			let ran = cas
 				.call(move |c| {
 					let before = c.definitions();
-					for (node, settings) in &jobs {
-						// A box that fails now keeps its variable as it is.
-						let _ = run(c, node, settings);
-					}
-					let values: Vec<_> = names.iter().map(|(n, s)| run(c, n, s).ok()).collect();
-					(before, c.definitions(), values)
+					// A box that fails now keeps its variable and its result as they are.
+					let mut run_all = |jobs: &[(MathNode, DisplaySettings)]| -> Vec<_> {
+						jobs.iter().map(|(n, s)| run(c, n, s).ok()).collect()
+					};
+					let (results, values) = (run_all(&jobs), run_all(&names));
+					(before, c.definitions(), results, values)
 				})
 				.await;
-			let (Some((before, after, values)), Some(tab)) = (ran, weak.upgrade()) else {
+			let (Some((before, after, results, values)), Some(tab)) = (ran, weak.upgrade()) else {
 				return;
 			};
-			let swaps: Vec<_> = old
+			let with = |m: &MathBox, o: Outcome| m.with_result(&o.display, &o.full, m.setting("comp") == Some("3"));
+			let mut swaps: Vec<_> = runs
 				.into_iter()
-				.zip(values)
-				.filter_map(|((_, m, name), o)| {
-					let (o, approx) = (o?, m.setting("comp") == Some("3"));
-					let new = m.with_text(&name).with_result(&o.display, &o.full, approx);
-					Some((m, new))
-				})
+				.zip(results)
+				.filter_map(|(m, o)| Some((m.clone(), with(&m, o?))))
 				.collect();
+			own.extend(swaps.iter().map(|s| s.1.clone()));
+			let names = old.into_iter().zip(values);
+			swaps.extend(names.filter_map(|((_, m, name), o)| Some((m.clone(), with(&m.with_text(&name), o?)))));
 			let mut edits = variables_stored(&tab, problem, &before, &after);
 			if let Ok(p) = tab.doc.borrow().problem(problem) {
 				edits.extend(mathbox::swap(&p, &swaps));
 			}
-			tab.own_boxes.replace(runs);
+			tab.own_boxes.replace(own);
 			if tab.transaction("Evaluate", edits, Some(pane), true) {
 				tab.own_boxes.take();
+				tab.join(cause);
 				for v in tab.notes_views() {
 					v.adopt(&swaps);
 				}
@@ -2997,7 +3033,7 @@ impl NotesView {
 				}
 			}
 			for (entry, result) in again {
-				v.evaluate_box(&entry, &result, None);
+				v.show_stored(&entry, &result);
 			}
 		}
 	}

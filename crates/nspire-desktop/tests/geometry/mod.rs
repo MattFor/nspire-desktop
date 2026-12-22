@@ -733,7 +733,7 @@ fn drag(c: &Ctx, v: &GeometryView, from: [f64; 2], to: [f64; 2]) -> Result<(), S
 }
 
 /// One real click on the page at page point `(x, y)`.
-fn click(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
+pub(super) fn click(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
 	let (sx, sy) = screen(c, v, x, y)?;
 	c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "1"])?;
 	c.h.pump(100);
