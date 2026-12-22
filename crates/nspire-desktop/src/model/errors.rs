@@ -9,6 +9,7 @@ use nspired::ConnectError;
 
 use super::files;
 use super::names::{BAD_CHARS, NAME_EXISTS, PATH_TOO_LONG};
+use super::transfer::CANCELED;
 
 /// TI's generic link failure.
 pub const COMM_FAILURE: &str =
@@ -96,6 +97,11 @@ pub fn handheld(op: Op, e: &Error) -> String {
 		(_, Error::Transport(TransportError::PermissionDenied(fix))) => return fix.clone(),
 		(_, Error::Transport(TransportError::Timeout | TransportError::Disconnected)) => NOT_RESPONDING,
 		(Op::Capture, _) => "Communication error.  Unable to capture a screen from the handheld.",
+		// The driver's words for a cancelled send that the handheld did not answer.
+		(Op::Send, Error::Transport(TransportError::Io(m))) if m.starts_with("cancelled during the upload") => {
+			UNCONFIRMED
+		}
+		(Op::Send, Error::Transport(TransportError::Io(m))) if m.starts_with("cancelled while waiting") => CANCELED,
 		(Op::InstallOs { extra_kb }, Error::StorageFull) => {
 			return format!(
 				"The handheld storage space is not large enough for the OS update.\nPlease delete documents to free up an additional {extra_kb}KB."
@@ -193,6 +199,10 @@ pub fn computer(op: Op, e: &io::Error) -> String {
 	s.to_owned()
 }
 
+/// A cancelled send of which the handheld said nothing for 2 s.
+pub const UNCONFIRMED: &str = "Operation was canceled, but the handheld did not confirm the file.\nCheck the file on \
+	the handheld before you delete other copies of it.";
+
 /// The message for a handheld that could not be opened.
 pub fn connect(e: &ConnectError) -> String {
 	match e {
@@ -218,6 +228,17 @@ mod tests {
 		assert_eq!(
 			handheld(Op::InstallOs { extra_kb: 0 }, &busy),
 			"The handheld is busy and cannot install an operating system at this time."
+		);
+	}
+
+	#[test]
+	fn a_send_that_was_cut_off_is_named() {
+		let io = |m: &str| Error::Transport(TransportError::Io(m.into()));
+		let cut = io("cancelled during the upload: the calculator did not confirm /a.tns, look at that document there");
+		assert_eq!(handheld(Op::Send, &cut), UNCONFIRMED);
+		assert_eq!(
+			handheld(Op::Send, &io("cancelled while waiting for the calculator")),
+			CANCELED
 		);
 	}
 

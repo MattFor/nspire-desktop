@@ -1,6 +1,8 @@
 //! TI-style message dialogs (title `Warning`, `Error` or `Information`, a message, a row of buttons) and the
 //! progress dialog of transfers, deletes and OS installs.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -152,7 +154,12 @@ pub struct Progress {
 	detail: gtk::Label,
 	bar: gtk::ProgressBar,
 	cancelled: Arc<AtomicBool>,
+	/// See [`Progress::finishes_file`].
+	finishes: Rc<Cell<bool>>,
 }
+
+/// What the dialog adds when Cancel waits for the file in transfer.
+pub const FINISHED_FIRST: &str = "This file is finished first.";
 
 impl Progress {
 	/// Open a progress dialog.
@@ -179,14 +186,19 @@ impl Progress {
 		body.append(&detail);
 		body.append(&bar);
 		let cancelled = Arc::new(AtomicBool::new(false));
+		let finishes = Rc::new(Cell::new(false));
 		if cancellable {
 			let b = gtk::Button::with_label("Cancel");
 			b.set_halign(gtk::Align::End);
-			let c = cancelled.clone();
+			let (c, finishes, detail) = (cancelled.clone(), finishes.clone(), detail.clone());
 			b.connect_clicked(move |b| {
 				c.store(true, Ordering::Relaxed);
 				b.set_label("Canceling");
 				b.set_sensitive(false);
+				if finishes.get() {
+					detail.set_label(format!("{}\n{FINISHED_FIRST}", detail.label()).trim_start());
+					detail.set_visible(true);
+				}
 			});
 			body.append(&b);
 		}
@@ -198,6 +210,7 @@ impl Progress {
 			detail,
 			bar,
 			cancelled,
+			finishes,
 		}
 	}
 
@@ -213,6 +226,11 @@ impl Progress {
 		self.detail.set_visible(!detail.is_empty());
 	}
 
+	/// Whether Cancel now waits for the end of the file in transfer; the dialog then says so.
+	pub fn finishes_file(&self, yes: bool) {
+		self.finishes.set(yes);
+	}
+
 	/// Set the bar (0.0-1.0).
 	pub fn set_fraction(&self, f: f64) {
 		self.bar.set_fraction(f.clamp(0.0, 1.0));
@@ -223,7 +241,8 @@ impl Progress {
 		self.cancelled.load(Ordering::Relaxed)
 	}
 
-	/// A check for [`nspire_link::Calculator::set_cancel`]: Cancel stops a request on the handheld, mid-file too.
+	/// A check for [`nspire_link::Calculator::set_cancel`]: Cancel stops a request on the handheld, also inside a
+	/// file that it sends. A file sent to it is finished first.
 	pub fn stop_check(&self) -> nspire_link::Cancel {
 		let c = self.cancelled.clone();
 		Arc::new(move |_| c.load(Ordering::Relaxed))

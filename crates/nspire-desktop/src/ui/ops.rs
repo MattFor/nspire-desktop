@@ -212,8 +212,9 @@ async fn make_dir(w: &Window, p: &Place) -> Result<(), String> {
 	}
 }
 
-/// Copy one file; progress goes to the dialog. `Ok(false)`: cancelled, before the file or inside it. With
-/// `replacing` (`to` exists) a write on the handheld is never stopped inside: a cut-off write loses the old file too.
+/// Copy one file; progress goes to the dialog. `Ok(false)`: cancelled, before the file or inside it. The driver
+/// finishes a file that it has begun to send, unless the handheld falls silent; with `replacing` (`to` exists) a
+/// write on the handheld is not stopped then either.
 async fn copy_one(
 	w: &Window,
 	from: &Place,
@@ -246,11 +247,13 @@ async fn copy_one(
 				.map_err(|e| errors::computer(Op::Send, &e))?;
 			let path = path.clone();
 			let mut report = report;
+			dialog.finishes_file(true);
 			let r = on_handheld_until(w, port, Op::Send, write_stop, move |c| {
 				c.write_file(&path, &data, &mut report)
 			})
 			.await;
-			if r.is_err() && dialog.cancelled() {
+			dialog.finishes_file(false);
+			if r.as_ref().is_err_and(|m| m == transfer::CANCELED) {
 				return Ok(false);
 			}
 			r?;
@@ -289,11 +292,13 @@ async fn copy_one(
 			let data = r?;
 			let b = b.clone();
 			let mut report = report;
+			dialog.finishes_file(true);
 			let r = on_handheld_until(w, pb, Op::Send, write_stop, move |c| {
 				c.write_file(&b, &data, &mut report)
 			})
 			.await;
-			if r.is_err() && dialog.cancelled() {
+			dialog.finishes_file(false);
+			if r.as_ref().is_err_and(|m| m == transfer::CANCELED) {
 				return Ok(false);
 			}
 			r?;
