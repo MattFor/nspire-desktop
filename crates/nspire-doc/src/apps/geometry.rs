@@ -219,12 +219,21 @@ impl Geometry {
 
 	/// The figure of a Graphs & Geometry pane, whichever view it shows.
 	pub fn of(pane: &PaneRef) -> Result<Geometry, Error> {
+		Self::with_values(pane, &[])
+	}
+
+	/// [`Geometry::of`] with `values` in place of what the document has for these variables: sliders that move.
+	pub fn with_values(pane: &PaneRef, values: &[sym::Variable]) -> Result<Geometry, Error> {
 		let w = pane.element();
 		if pane.kind() != AppKind::Graphs {
 			return Err(structure("not a Graphs & Geometry pane"));
 		}
 		let doc = pane.document();
-		let vars = doc.problem(pane.id().problem)?.variables();
+		let mut vars = doc.problem(pane.id().problem)?.variables();
+		for v in values {
+			vars.retain(|old| !sym::same_name(&old.name, &v.name));
+			vars.push(v.clone());
+		}
 		Ok(load(w, &AppKind::Graphs.ns(w)?, &vars, settings(doc)))
 	}
 }

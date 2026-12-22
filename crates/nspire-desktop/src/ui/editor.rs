@@ -1768,8 +1768,14 @@ impl DocTab {
 		for v in views {
 			match v {
 				View::Notes(n) => n.evaluate_all(),
-				View::Graphs(g) => g.recompile(self),
+				View::Graphs(g) => {
+					if let Some(f) = g.figure() {
+						f.follow_slider();
+					}
+					g.recompile(self);
+				}
 				View::Geometry(g) => {
+					g.follow_slider();
 					if let Some(g) = g.graphs() {
 						g.recompile(self);
 					}
@@ -1778,6 +1784,22 @@ impl DocTab {
 				_ => {}
 			}
 		}
+	}
+
+	/// The variables of the current page's sliders that move: the document does not have their values yet.
+	pub(super) fn moving_values(&self) -> Vec<nspire_doc::sym::Variable> {
+		// A page that is being built has no slider that moves.
+		let Ok(views) = self.views.try_borrow() else {
+			return Vec::new();
+		};
+		let controls = views.iter().flat_map(|v| match v {
+			View::Notes(n) => n.sliders(),
+			View::Graphs(g) => g.sliders.controls(),
+			View::Geometry(g) => g.sliders.controls(),
+			View::DataStats(d) => d.sliders.controls(),
+			_ => Vec::new(),
+		});
+		controls.filter_map(|c| c.moving()).collect()
 	}
 
 	/// The active Graphs view, if it is one.

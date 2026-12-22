@@ -12,7 +12,7 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{Slider, SliderEdit};
-use nspire_doc::sym::{Variable, same_name, valid_name};
+use nspire_doc::sym::{VarKind, Variable, same_name, valid_name};
 use nspire_doc::{Edit, PaneId};
 
 use super::dialogs;
@@ -620,6 +620,12 @@ impl Control {
 		}
 	}
 
+	/// The slider's variable with the value shown, while the document does not have it.
+	pub(super) fn moving(&self) -> Option<Variable> {
+		let v = self.value.get().filter(|_| self.moved.get())?;
+		Some(Variable::new(&self.slider.borrow().name, VarKind::Number, &decimal(v)))
+	}
+
 	fn playing(&self) -> bool {
 		self.timer.borrow().is_some()
 	}
@@ -961,15 +967,7 @@ impl Control {
 			Some("slider.animate"),
 		);
 		m.append(Some("Delete"), Some("slider.delete"));
-		let pop = gtk::PopoverMenu::from_model(Some(&m));
-		pop.set_parent(&self.root);
-		pop.set_has_arrow(false);
-		pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-		pop.connect_closed(|p| {
-			let p = p.clone();
-			glib::idle_add_local_once(move || super::take_off(&p));
-		});
-		pop.popup();
+		super::popup_menu(self.root.upcast_ref(), &m, x, y);
 	}
 
 	fn toggle_animation(&self) {

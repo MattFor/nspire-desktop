@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_desktop::ui::editor::DocTab;
 use nspire_desktop::ui::slider::Control;
-use nspire_doc::apps::{Slider, SliderEdit};
+use nspire_doc::apps::{Geometry, Slider, SliderEdit};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, NewApp, PageId, PaneId};
 
@@ -307,4 +307,5 @@ pub(super) const TESTS: &[(&str, super::Test)] = &[
 	("editor_slider_notes", notes::editor_slider_notes),
 	("editor_slider_datastats", stats::editor_slider_datastats),
 	("editor_slider_geometry", figure::editor_slider_geometry),
+	("editor_slider_tangent", figure::editor_slider_tangent),
 ];

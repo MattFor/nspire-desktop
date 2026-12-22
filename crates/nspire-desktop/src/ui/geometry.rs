@@ -800,11 +800,31 @@ impl GeometryView {
 		self.reloading.set(false);
 	}
 
+	/// A slider moves. A page that shows graphs only has nothing to read again: the graphs follow by themselves.
+	pub(super) fn follow_slider(&self) {
+		let drawn = self.page.borrow().as_ref().is_some_and(|p| {
+			let graphs = self.of_graphs.borrow();
+			p.objects
+				.iter()
+				.any(|o| o.class != "expression" && !graphs.contains(&o.id))
+		});
+		if drawn {
+			self.read_page();
+		}
+	}
+
+	/// Read the figure, with the values that the page's sliders show now.
 	fn read_page(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let page = tab.doc.borrow().pane(self.pane).and_then(|p| Geometry::of(&p)).ok();
+		let moving = tab.moving_values();
+		let page = tab
+			.doc
+			.borrow()
+			.pane(self.pane)
+			.and_then(|p| Geometry::with_values(&p, &moving))
+			.ok();
 		let (figure, ti) = page.as_ref().map(Geometry::figure).unwrap_or_default();
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
