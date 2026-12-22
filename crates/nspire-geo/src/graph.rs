@@ -52,7 +52,7 @@ impl Graph {
 
 /// Where graph `g` crosses or touches `other`, from left to right: another graph when `graph` is given, else a
 /// straight or round shape; other shapes cross nowhere.
-pub fn crossings(g: &Graph, other: &Shape, graph: Option<&Graph>) -> Vec<Pt> {
+pub(crate) fn crossings(g: &Graph, other: &Shape, graph: Option<&Graph>) -> Vec<Pt> {
 	// Zero where the graph's point at `x` is on `other`, with a sign for each of its sides.
 	let side = |x: f64| {
 		let y = (g.f)(x);
@@ -63,10 +63,16 @@ pub fn crossings(g: &Graph, other: &Shape, graph: Option<&Graph>) -> Vec<Pt> {
 			_ => f64::NAN,
 		}
 	};
+	let mut out = zeros(g, side);
+	out.retain(|p| graph.is_some() || other.distance(*p) < 1e-6);
+	out
+}
+
+/// The points of graph `g` where `side` of x is 0, from left to right.
+pub(crate) fn zeros(g: &Graph, side: impl Fn(f64) -> f64) -> Vec<Pt> {
 	let mut out: Vec<Pt> = Vec::new();
 	let mut found = |x: f64| {
-		let at = g.at(x).filter(|p| graph.is_some() || other.distance(*p) < 1e-6);
-		if let Some(p) = at.filter(|_| side(x).abs() < 1e-6)
+		if let Some(p) = g.at(x).filter(|_| side(x).abs() < 1e-6)
 			&& out.last().is_none_or(|q| p.x - q.x > 1e-6)
 		{
 			out.push(p);

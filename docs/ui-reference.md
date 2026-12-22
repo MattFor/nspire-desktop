@@ -2481,9 +2481,7 @@ coordinates of a point as math; this app writes them in one line.
 
 **One graph with the pointer.** A click picks a graph, or a result of Analyze Graph; the graph shows thick. Delete or
 Backspace takes it off the page with its results, and the function goes from the problem unless another page draws it.
-Edit ▸ Color ▸ Line Color colours it with its label. A right-click, the Menu key and Shift+F10 open its menu:
-`Attributes`, `Hide`, `Delete`, `Color ▸`. On the empty page the menu has `Hide/Show`, `Window / Zoom ▸`, `Text` and
-`Delete all`. TI's menus have these items too.
+Edit ▸ Color ▸ Line Color colours it with its label. A right-click, the Menu key and Shift+F10 open its menu (12.21).
 
 **Labels.** A drag with the pointer moves a graph's label. It keeps its offset from the graph's point.
 
@@ -3256,8 +3254,20 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   lower. A saved page reopens the same way. Hide Analytic Window writes it all back (runs 9 and 11).
 - This app does the same: the window is a Graphs page with its own tools.
 - This app draws ellipses and parabolas as exact curves at every zoom, the parabola out to the window's edges.
-  Clicks find a parabola only within 100 units of its vertex. Crossings and measurements, but for an ellipse's Area,
-  do not take conics yet. Geometry Trace copies lines and shapes too; TI's look of those copies was not seen.
+  Clicks find a parabola only within 100 units of its vertex. Geometry Trace copies lines and shapes too; TI's look of
+  those copies was not seen.
+
+#### Conics in the other tools (2026-12-22)
+
+**[TI]** Intersection Point(s), Point On and Tangent take every conic. Length and Area take an ellipse and a conic
+through five points that is one; a parabola and a hyperbola have neither.
+
+- A straight object and a conic make a `sequence` `pts_lgco` with two points. A circle and a conic make `pts_cgco`, two
+  conics `pts_gcogco`, both with four. A point without a crossing has the place 0, 0.
+- A point on a conic is `pton_gco`. Its `t` is `−tan φ`. On an ellipse and a hyperbola φ is half the angle in the conic's
+  own axes from the second focus: the point is `u·cos 2φ + v·sin 2φ`, or `u/cos 2φ + v·tan 2φ`. On a parabola the point
+  is `2p·tan φ` beside the axis, with p from vertex to focus.
+- Lengths are `length_e` and `length_c5p`, areas `area_e` and `area_c5p`.
 
 #### Geometry on a Graphs page, the views, the guides (2026-12-21, runs 13 and 14)
 
@@ -3311,13 +3321,31 @@ Path (off) and Show Point Coordinates (on). At most 4 graphs plot at once.
 
 **A right click [TI]** on the empty Geometry page opens a menu: `Recent`, `Hide/Show`, `Select`, `Window / Zoom`, `Text`,
 `Delete all`, `Erase Geometry Trace`, `Pin`. On an object: `Recent`, `Label`, `Attributes`, `Hide`, `Delete`, `Redefine`,
-`Coordinates and Equations` (both grey on a segment), `Measurement`, `Geometry Trace`, `Pin`, `Color`, `Conditions`.
+`Coordinates and Equations`, `Measurement`, `Geometry Trace`, `Pin`, `Color`, `Conditions...`.
+
+- `Recent` lists the last nine tools, the newest first, over all documents. A tool the page lacks is grey.
+- `Hide/Show` holds `Hide Selection`, `Hide Grid`, `Show Dot Grid` and `Show Lined Grid`, all grey on a plain Geometry
+  page.
+- `Redefine` is on for a point only. `Coordinates and Equations` is grey on a Geometry page; on a Graphs page a segment
+  has it grey, a point and a circle have it on.
+- `Measurement` holds `Length` and `Area`. Both are grey on a point, `Area` on a segment. A choice measures at once and
+  puts the text beside the pointer.
+- `Color` holds `Line Color`, `Fill Color` and `Text Color`; what the object lacks is grey.
+- `Pin` holds the object where it is (`pin` 1); on the empty page it holds the page (`bkgp` 2). The item then reads
+  `Unpin`.
+- On a measurement: `Attributes`, `Hide`, `Delete`, `Store` (grey), `Variables ▸`, `Pin`, `Attach`, `Detach` (grey),
+  `Conditions...`. On a free text: `Hide`, `Delete`, `Calculate`, `Convert to geometric`, `Pin`, `Attach`, `Detach`
+  (grey), `Conditions...`.
+- On a graph: `Label` (grey), `Attributes`, `Hide`, `Delete`, `Edit Relation`, `Trace ▸`, `Analyze Graph ▸`, `Table ▸`,
+  `Pin`, `Color ▸`, `Conditions...`. On an axis: `Attributes`, `Hide/Show ▸`, `Window / Zoom ▸`, `Pin`, `Color ▸`,
+  `Conditions...`.
 
 This app differs:
 
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
-- The right-click menu has no `Recent`, `Window / Zoom` and `Pin`. On an object it has Attributes, Hide, Delete, Redefine
-  and Conditions.
+- In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
+  and not in TI: Label of anything but a point, a circle's equation, `Pin` of a graph, `Convert to geometric`, `Attach`,
+  `Variables`, a measurement's `Attributes`, and `Window / Zoom` on a page without graphs, where it has nothing to show.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
   the pointer rests on it.
 - Path Plot steps every 0.1 s; TI's pace was not measured.

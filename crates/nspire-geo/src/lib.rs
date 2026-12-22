@@ -6,12 +6,15 @@
 //! saved constructions onto it.
 
 mod conic;
+mod curve;
 mod graph;
 mod shape;
 mod stroke;
 
 pub use conic::Line;
-pub use graph::{Graph, crossings};
+pub use curve::across;
+pub use graph::Graph;
+use graph::crossings;
 pub use shape::{EPS, Pt, Shape, circumcircle, intersect};
 pub use stroke::{Stroke, parabola_of, read_stroke};
 
@@ -29,7 +32,7 @@ pub enum Def {
 	Point(Pt),
 	/// A function's graph in the page's analytic window. A point on it is at `t` its x, page units.
 	Graph(Graph),
-	/// A point on an object at position `t` ([`Shape::at`]).
+	/// A point on an object at position `t` ([`Shape::at`], on a conic [`Conic::at`]).
 	PointOn {
 		/// The object.
 		on: Id,
@@ -427,6 +430,13 @@ impl Def {
 	fn is_graph(&self) -> bool {
 		matches!(self, Def::Graph(_))
 	}
+
+	fn is_conic(&self) -> bool {
+		matches!(
+			self,
+			Def::Ellipse(..) | Def::Hyperbola(..) | Def::Conic5(_) | Def::Parabola(..) | Def::ParabolaLine { .. }
+		)
+	}
 }
 
 /// Why an object cannot be added.
@@ -497,7 +507,7 @@ impl Figure {
 			let parent = self.kind(id).ok_or(Error::NoObject(id))?;
 			let fits = match need {
 				Need::Point => parent.is_point(),
-				Need::Round => parent.is_round() || self.graph(id).is_some(),
+				Need::Round => parent.is_round() || parent.is_conic() || self.graph(id).is_some(),
 				Need::Straight => parent.is_straight(),
 				Need::Segment => matches!(parent, Def::Segment(..) | Def::Side { .. }),
 				Need::Any => true,
@@ -520,7 +530,7 @@ impl Figure {
 			Def::Intersection { a, b, .. } => {
 				let path = |id: Id| {
 					self.kind(id)
-						.is_some_and(|d| d.is_straight() || d.is_round() || d.is_graph())
+						.is_some_and(|d| d.is_straight() || d.is_round() || d.is_graph() || d.is_conic())
 				};
 				a != b && (path(*a) || path(*b))
 			}
@@ -609,38 +619,101 @@ impl Figure {
 		}
 	}
 
-	/// [`charged`], with what hangs on a graph worked out from its function, not from its corners.
+	/// Whether object `id` is a conic.
+	fn is_conic(&self, id: Id) -> bool {
+		self.kind(id).is_some_and(Def::is_conic)
+	}
+
+	/// The exact conic that object `id` is, for a search along it, which costs as much as its corners.
+	fn exact(&self, id: Id, out: &[Option<Shape>], budget: &mut usize) -> Option<Conic> {
+		// An image of an image goes back to the conic itself: at most so many steps.
+		let cost = 2 * PARABOLA_POINTS + (id - self.base[id]);
+		*budget = budget.checked_sub(cost).unwrap_or_default();
+		if *budget == 0 {
+			return None;
+		}
+		self.rail(id, out)
+	}
+
+	/// [`charged`], with what hangs on a graph or a conic worked out from its function, not from its corners.
 	fn charged(&self, def: &Def, out: &[Option<Shape>], work: &mut Work) -> Option<Shape> {
-		let (on, graph) = match def {
-			Def::PointOn { on: a, .. } | Def::Tangent { to: a, .. } => (*a, self.graph(*a)),
-			Def::Intersection { a, b, .. } => (*a, self.graph(*a).or(self.graph(*b))),
-			_ => (0, None),
-		};
-		let Some(g) = graph else {
-			return charged(def, out, &mut work.left);
-		};
-		match def {
-			Def::PointOn { t, .. } => g.at(*t).map(Shape::Point),
-			Def::Intersection { b, index, .. } => {
-				if !work.met.contains_key(&(on, *b)) {
-					let met = self.meet(on, *b, out, &mut work.left);
-					work.met.insert((on, *b), met);
+		let on = match def {
+			Def::PointOn { on: a, .. } | Def::Tangent { to: a, .. } => *a,
+			Def::Intersection { a, b, index } => {
+				if ![*a, *b].iter().any(|&i| self.graph(i).is_some() || self.is_conic(i)) {
+					return charged(def, out, &mut work.left);
 				}
-				work.met[&(on, *b)].get(*index).copied().map(Shape::Point)
+				if !work.met.contains_key(&(*a, *b)) {
+					let met = self.meet(*a, *b, out, &mut work.left);
+					work.met.insert((*a, *b), met);
+				}
+				return work.met[&(*a, *b)].get(*index).copied().map(Shape::Point);
 			}
-			Def::Tangent { at, .. } => {
+			_ => return charged(def, out, &mut work.left),
+		};
+		let conic = if self.is_conic(on) {
+			Some(self.exact(on, out, &mut work.left)?)
+		} else {
+			None
+		};
+		match (def, conic, self.graph(on)) {
+			(Def::PointOn { t, .. }, Some(c), _) => c.at(*t).map(Shape::Point),
+			(Def::PointOn { t, .. }, _, Some(g)) => g.at(*t).map(Shape::Point),
+			(Def::Tangent { at, .. }, Some(c), _) => {
+				let p = point(out, *at)?;
+				Some(Shape::Line(p, p + c.direction(c.project(p)?.0)?))
+			}
+			(Def::Tangent { at, .. }, _, Some(g)) => {
 				let p = point(out, *at)?;
 				Some(Shape::Line(p, p + g.direction(p.x)?))
 			}
-			_ => None,
+			_ => charged(def, out, &mut work.left),
 		}
 	}
 
-	/// Where objects `a` and `b` cross, one of them a graph, from left to right.
+	/// Where objects `a` and `b` cross: with a graph or a conic from left to right, else as [`intersect`] says.
+	pub fn crossings(&self, a: Id, b: Id) -> Vec<Pt> {
+		self.meet(a, b, &self.shapes(), &mut { WORK })
+	}
+
 	fn meet(&self, a: Id, b: Id, out: &[Option<Shape>], budget: &mut usize) -> Vec<Pt> {
 		let (graph, other) = if self.graph(a).is_some() { (a, b) } else { (b, a) };
-		let (Some(g), Some(Some(s))) = (self.graph(graph), out.get(other)) else {
+		let Some(Some(s)) = out.get(other) else {
 			return Vec::new();
+		};
+		let g = self.graph(graph);
+		let (first, second) = if self.is_conic(other) {
+			(other, graph)
+		} else {
+			(graph, other)
+		};
+		if self.is_conic(first) {
+			let Some(c) = self.exact(first, out, budget) else {
+				return Vec::new();
+			};
+			if let Some(g) = g {
+				*budget = budget.saturating_sub(g.corners().saturating_mul(4));
+				return c.meets(g);
+			}
+			let conic = if self.is_conic(second) {
+				match self.exact(second, out, budget) {
+					None => return Vec::new(),
+					c => c,
+				}
+			} else {
+				None
+			};
+			return match out.get(second) {
+				Some(Some(s)) => c.crossings(s, conic),
+				_ => Vec::new(),
+			};
+		}
+		let Some(g) = g else {
+			return match out.get(graph) {
+				Some(Some(t)) if graph == a => intersect(t, s),
+				Some(Some(t)) => intersect(s, t),
+				_ => Vec::new(),
+			};
 		};
 		// Each corner of the graph costs some evaluations of its function.
 		let Some(left) = budget.checked_sub(g.corners().saturating_mul(4)) else {
@@ -654,6 +727,10 @@ impl Figure {
 	/// The places on `path`, object `on`, that a point running along it takes, and whether the path has two ends.
 	fn places(&self, on: Id, path: &Shape) -> Option<(Vec<f64>, bool)> {
 		let n = LOCUS_POINTS;
+		if self.is_conic(on) {
+			let ellipse = matches!(path, Shape::Polygon(v) if v.len() == ELLIPSE_POINTS);
+			return ellipse.then(|| ((0..n).map(|k| TAU / 2.0 * k as f64 / n as f64).collect(), false));
+		}
 		let round = |to: f64| (0..n).map(|k| to * k as f64 / n as f64).collect();
 		let along = |lo: f64, hi: f64| (0..n).map(|k| lo + (hi - lo) * k as f64 / (n - 1) as f64).collect();
 		Some(match path {
@@ -680,6 +757,11 @@ impl Figure {
 		};
 		let path = out.get(*on)?.as_ref()?;
 		let graph = self.graph(*on);
+		let conic = if self.is_conic(*on) {
+			self.exact(*on, out, budget)
+		} else {
+			None
+		};
 		let (ts, ends) = self.places(*on, path)?;
 		// The copy below costs every corner before `traced`.
 		let copy = out.get(..=traced)?.iter().map(size).fold(0, usize::saturating_add);
@@ -692,7 +774,12 @@ impl Figure {
 		let mut pts = Vec::with_capacity(ts.len());
 		let mut copies = Vec::new();
 		for t in ts {
-			tmp[driver] = graph.map_or_else(|| path.at(t), |g| g.at(t)).map(Shape::Point);
+			tmp[driver] = match (graph, conic) {
+				(Some(g), _) => g.at(t),
+				(_, Some(c)) => c.at(t),
+				_ => path.at(t),
+			}
+			.map(Shape::Point);
 			// The crossings move with the driver.
 			let mut work = Work {
 				left: *budget,
@@ -752,7 +839,13 @@ impl Figure {
 			}
 			_ => return false,
 		};
-		let Some((t, at)) = self.shapes().get(on).cloned().flatten().and_then(|s| s.project(to)) else {
+		let shapes = self.shapes();
+		let near = if self.is_conic(on) {
+			self.rail(on, &shapes).and_then(|c| c.project(to))
+		} else {
+			shapes.get(on).and_then(Option::as_ref).and_then(|s| s.project(to))
+		};
+		let Some((t, at)) = near else {
 			return false;
 		};
 		let t = if self.graph(on).is_some() { at.x } else { t };
@@ -846,7 +939,7 @@ pub fn parabola(f: Pt, v: Pt) -> Option<Shape> {
 	Some(Shape::Polygon(pts.into_iter().chain(back).collect()))
 }
 
-/// A conic's exact curve, for drawing. [`Figure::shapes`] keeps conics as corners for hit tests and measures.
+/// A conic's exact curve. [`Figure::shapes`] keeps conics as corners for hit tests.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Conic {
 	/// The points `centre + u·cos t + v·sin t`: `u` and `v` are the half axes as vectors.
@@ -977,6 +1070,13 @@ pub fn hyperbola_pieces(centre: Pt, u: Pt, v: Pt, reach: f64) -> Vec<Vec<Pt>> {
 }
 
 impl Figure {
+	/// [`Figure::conic`] with the pair of `u` and `v` that [`Def::PointOn`] counts from.
+	pub fn rail(&self, id: Id, shapes: &[Option<Shape>]) -> Option<Conic> {
+		let c = self.conic(id, shapes)?;
+		let five = matches!(self.get(id), Some(Def::Conic5(_)));
+		Some(if five { c.level() } else { c })
+	}
+
 	/// The exact conic that object `id` is (an ellipse, a parabola or an image of one), from `shapes` as
 	/// [`Figure::shapes`] made them; `None` for other objects and for a conic that is not drawn.
 	pub fn conic(&self, id: Id, shapes: &[Option<Shape>]) -> Option<Conic> {
@@ -1254,8 +1354,7 @@ pub fn conic_of(k: [f64; 6]) -> Option<Conic> {
 	})
 }
 
-/// The corners an ellipse is measured and hit-tested with; [`Figure::conic`] gives the curve that is drawn.
-// A polygon of corners: Point On and crossings land on its sides (within 0.04 % of the axis).
+/// The corners an ellipse is hit-tested with; [`Figure::conic`] gives the curve that is drawn and measured.
 pub const ELLIPSE_POINTS: usize = 120;
 
 /// How much work [`Figure::shapes`] does at most, in corners read and made.

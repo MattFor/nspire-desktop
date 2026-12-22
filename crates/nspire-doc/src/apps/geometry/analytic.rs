@@ -101,7 +101,12 @@ fn at([x, y]: [f64; 2]) -> Pt {
 
 /// A crossing of a graph: its `obj_seq` points hang on a sequence of one of these.
 pub(super) fn is_graph_sequence(ctor: &str) -> bool {
-	matches!(ctor, "pts_gg" | "pts_lg" | "pts_cg")
+	matches!(ctor, "pts_gg" | "pts_lg" | "pts_cg" | "pts_gcog")
+}
+
+/// The crossings that [`Geometry::slots`] puts in order: those of a graph or a conic.
+pub(super) fn is_placed_sequence(ctor: &str) -> bool {
+	is_graph_sequence(ctor) || matches!(ctor, "pts_lgco" | "pts_cgco" | "pts_gcogco")
 }
 
 /// A text on no object (Actions ▸ Text); a page in graph units hangs it on its axes.
@@ -151,13 +156,13 @@ impl Geometry {
 		}
 	}
 
-	/// Which crossing from the left each `obj_seq` point of a graph's crossings takes: those with a place in their
-	/// order across the page, then the unused ones, so that a crossing that appears finds a point.
+	/// Which crossing from the left each `obj_seq` point of a graph's or conic's crossings takes: those with a place in
+	/// their order across the page, then the unused ones, so that a crossing that appears finds a point.
 	pub(super) fn slots(&self) -> HashMap<u32, usize> {
 		let mut of: HashMap<u32, Vec<&FigObject>> = self
 			.objects
 			.iter()
-			.filter(|o| is_graph_sequence(&o.constructor))
+			.filter(|o| is_placed_sequence(&o.constructor))
 			.map(|o| (o.id, Vec::new()))
 			.collect();
 		for o in self.objects.iter().filter(|o| o.constructor == "obj_seq") {
@@ -168,8 +173,12 @@ impl Geometry {
 		let mut out = HashMap::new();
 		for mut points in of.into_values() {
 			points.sort_by(|a, b| {
-				let x = |o: &FigObject| o.at.filter(|p| *p != [0.0, 0.0]).map_or(f64::INFINITY, |p| p[0]);
-				x(a).total_cmp(&x(b))
+				let place = |o: &FigObject| {
+					let at = o.at.filter(|p| *p != [0.0, 0.0]).unwrap_or([f64::INFINITY; 2]);
+					nspire_geo::across(Pt::new(at[0], at[1]))
+				};
+				let (a, b) = (place(a), place(b));
+				a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
 			});
 			out.extend(points.iter().enumerate().map(|(i, o)| (o.id, i)));
 		}

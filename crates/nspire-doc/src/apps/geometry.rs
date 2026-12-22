@@ -33,11 +33,11 @@ use super::graphs::{Page, child_mut, set_window};
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
-use analytic::{is_graph_sequence, is_text};
+use analytic::{is_placed_sequence, is_text};
 pub(crate) use automatic::apply;
 pub(crate) use conditions::follow_conditions;
 pub use conditions::{CONDITION_COLOURS, Conditions, Met};
-use nspire_geo::{Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
+use nspire_geo::{Conic, Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::{AngleMode, DisplayDigits};
 
 /// A Geometry page's figure.
@@ -493,12 +493,10 @@ impl Geometry {
 				"pton_l" | "pton_c" | "pton_pol" | "pton_arc" => {
 					p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t })
 				}
-				"pton_gco" if on().is_some_and(|e| e.constructor == "el_ffp") => {
-					p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
-						on,
-						t: ellipse_corner(t),
-					})
-				}
+				"pton_gco" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
+					on,
+					t: (-t.atan()).rem_euclid(std::f64::consts::PI),
+				}),
 				"side_pol" => p(0)
 					.zip(o.param("i").filter(|i| (0.0..1000.0).contains(i)))
 					.map(|(of, i)| Def::Side { of, index: i as usize }),
@@ -536,7 +534,7 @@ impl Geometry {
 				// A crossing hangs on its sequence; the sequence names the two objects.
 				"obj_seq" => on()
 					.filter(|s| {
-						matches!(s.constructor.as_str(), "pts_lc" | "pts_cc") || is_graph_sequence(&s.constructor)
+						matches!(s.constructor.as_str(), "pts_lc" | "pts_cc") || is_placed_sequence(&s.constructor)
 					})
 					.and_then(|s| {
 						let q = |i: usize| s.parents.get(i).and_then(|t| map.get(t)).copied();
@@ -682,8 +680,11 @@ impl Measurement {
 			(Measurement::Length, ["point", "point"]) => "length_pp",
 			(Measurement::Length, ["circle"]) => "perim_c",
 			(Measurement::Length, ["triangle" | "polygon"]) => "perim_pol",
+			(Measurement::Length, ["geoellipse"]) => "length_e",
+			(Measurement::Length, ["geogenericconic"]) => "length_c5p",
 			(Measurement::Area, ["circle"]) => "area_c",
 			(Measurement::Area, ["geoellipse"]) => "area_e",
+			(Measurement::Area, ["geogenericconic"]) => "area_c5p",
 			(Measurement::Area, ["triangle" | "polygon"]) => "area_pol",
 			(Measurement::Slope, ["line" | "segment" | "ray" | "vector"]) => "slope_l",
 			(Measurement::Angle, ["point", "point", "point"]) => "angle_ppp",
@@ -695,8 +696,8 @@ impl Measurement {
 	/// The tool that made a number of TI's constructor `ctor`.
 	fn of_ctor(ctor: &str) -> Option<Measurement> {
 		Some(match ctor {
-			"length_s" | "length_pp" | "perim_c" | "perim_pol" => Measurement::Length,
-			"area_c" | "area_pol" | "area_e" => Measurement::Area,
+			"length_s" | "length_pp" | "perim_c" | "perim_pol" | "length_e" | "length_c5p" => Measurement::Length,
+			"area_c" | "area_pol" | "area_e" | "area_c5p" => Measurement::Area,
 			"slope_l" => Measurement::Slope,
 			"angle_ppp" => Measurement::Angle,
 			"dirangle_ppp" => Measurement::DirAngle,
@@ -708,10 +709,16 @@ impl Measurement {
 	/// is an ellipse's corners.
 	fn value(self, s: &[&Shape], scale: f64, ellipse: bool) -> Option<f64> {
 		let v = match (self, s) {
-			// πab: the corners alone hold a little less.
-			(Measurement::Area, [Shape::Polygon(v)]) if ellipse => {
-				let (_, u, w) = nspire_geo::ellipse_axes(v)?;
-				std::f64::consts::PI * u.cross(w).abs() / (scale * scale)
+			// The corners alone hold a little less. A parabola or a hyperbola through five points has neither.
+			(Measurement::Area | Measurement::Length, [s]) if ellipse => {
+				let Shape::Polygon(v) = s else { return None };
+				let (centre, u, v) = nspire_geo::ellipse_axes(v)?;
+				let e = Conic::Ellipse { centre, u, v };
+				if self == Measurement::Length {
+					e.length()? / scale
+				} else {
+					e.area()? / (scale * scale)
+				}
 			}
 			(
 				Measurement::Length,
@@ -828,6 +835,11 @@ impl Measurement {
 			_ => None,
 		}
 	}
+}
+
+/// Whether constructor `ctor` measures an ellipse, one through five points too.
+fn of_ellipse(ctor: &str) -> bool {
+	matches!(ctor, "area_e" | "length_e" | "area_c5p" | "length_c5p")
 }
 
 /// The number of digits as a number object holds it (`apre`).
@@ -1022,7 +1034,7 @@ struct Measured {
 	text: String,
 	/// TI ids of the objects measured.
 	parents: Vec<u32>,
-	/// An ellipse's area (`area_e`).
+	/// Of an ellipse ([`of_ellipse`]).
 	ellipse: bool,
 }
 
@@ -1132,7 +1144,7 @@ impl Geometry {
 			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
 				break;
 			}
-			let ellipse = o.constructor == "area_e";
+			let ellipse = of_ellipse(&o.constructor);
 			if let Some(value) = kind
 				.value(&parents, self.scale, ellipse)
 				.map(|v| kind.in_unit(v, self.angle))
@@ -1343,21 +1355,21 @@ pub enum Takes {
 	Segment,
 	/// A circle.
 	Circle,
-	/// A line, segment, ray, vector, circle, arc, triangle, polygon or ellipse, or a function's graph or an axis: what
-	/// a point can be put on.
+	/// A line, segment, ray, vector, circle, arc, triangle, polygon or conic, or a function's graph or an axis: what a
+	/// point can be put on.
 	Path,
-	/// A circle or a function's graph: what a tangent touches.
+	/// A circle, a conic or a function's graph: what a tangent touches.
 	Curved,
-	/// A line, segment, ray, vector, axis, circle or a function's graph: what Intersection Point(s) crosses.
+	/// A line, segment, ray, vector, axis, circle, conic or a function's graph: what Intersection Point(s) crosses.
 	Crossed,
 	/// A vector.
 	Vector,
 	/// A point, line, segment, ray, vector, circle, arc, triangle or polygon: what the transformations make an
 	/// image of.
 	Image,
-	/// A point, segment, circle, triangle or polygon: what Length measures.
+	/// A point, segment, circle, triangle, polygon, ellipse or a conic through five points: what Length measures.
 	Length,
-	/// A circle, triangle, polygon or ellipse: what Area measures.
+	/// A circle, triangle, polygon, ellipse or a conic through five points: what Area measures.
 	Closed,
 	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus or conic: what has a line weight and style.
 	Lined,
@@ -1375,42 +1387,50 @@ impl Takes {
 			Takes::Straight => matches!(class, "line" | "segment" | "ray" | "vector"),
 			Takes::Segment => class == "segment",
 			Takes::Circle => class == "circle",
-			Takes::Crossed => matches!(
-				class,
-				"line" | "segment" | "ray" | "vector" | "circle" | "graph" | "axis"
-			),
-			Takes::Path => {
-				Takes::Crossed.fits(class) || matches!(class, "circle_arc" | "triangle" | "polygon" | "geoellipse")
+			Takes::Crossed => {
+				is_conic(class)
+					|| matches!(
+						class,
+						"line" | "segment" | "ray" | "vector" | "circle" | "graph" | "axis"
+					)
 			}
-			Takes::Curved => matches!(class, "circle" | "graph"),
+			Takes::Path => Takes::Crossed.fits(class) || matches!(class, "circle_arc" | "triangle" | "polygon"),
+			Takes::Curved => is_conic(class) || matches!(class, "circle" | "graph"),
 			Takes::Vector => class == "vector",
 			Takes::Image => matches!(
 				class,
 				"point" | "segment" | "circle" | "triangle" | "polygon" | "line" | "ray" | "vector" | "circle_arc"
 			),
-			Takes::Length => matches!(class, "point" | "segment" | "circle" | "triangle" | "polygon"),
-			Takes::Closed => matches!(class, "circle" | "triangle" | "polygon" | "geoellipse"),
-			Takes::Lined => matches!(
+			Takes::Length => matches!(class, "point" | "segment") || Takes::Closed.fits(class),
+			Takes::Closed => matches!(
 				class,
-				"line"
-					| "segment"
-					| "ray"
-					| "vector"
-					| "circle"
-					| "circle_arc"
-					| "triangle"
-					| "polygon"
-					| "polyline"
-					| "locus"
-					| "geoellipse"
-					| "geohyperbola"
-					| "geoparabola"
-					| "geogenericconic"
+				"circle" | "triangle" | "polygon" | "geoellipse" | "geogenericconic"
 			),
+			Takes::Lined => {
+				is_conic(class)
+					|| matches!(
+						class,
+						"line"
+							| "segment"
+							| "ray"
+							| "vector"
+							| "circle"
+							| "circle_arc"
+							| "triangle"
+							| "polygon"
+							| "polyline"
+							| "locus"
+					)
+			}
 			Takes::Transfer => transfer_ctor(class).is_some(),
 			Takes::Equation => class == "point" || Takes::Straight.fits(class),
 		}
 	}
+}
+
+/// Whether class `class` is a conic of the figure.
+fn is_conic(class: &str) -> bool {
+	matches!(class, "geoellipse" | "geohyperbola" | "geoparabola" | "geogenericconic")
 }
 
 impl Construct {
@@ -2021,18 +2041,12 @@ fn par_xml(p: &str, parents: &[u32]) -> String {
 	format!("<{p}:par>{ids}</{p}:par>")
 }
 
-/// The place on an ellipse's corners that `t` of TI's `pton_gco` stands for, the tangent of half the angle from the
-/// second focus, clockwise.
-fn ellipse_corner(t: f64) -> f64 {
-	let corners = nspire_geo::ELLIPSE_POINTS as f64;
-	(-t.atan() / std::f64::consts::PI * corners).rem_euclid(corners)
-}
-
-/// `t` as constructor `ctor` of a point on an object holds it. TI keeps a circle's angle between 0 and 2π.
+/// `t` as constructor `ctor` of a point on an object holds it. TI keeps a circle's angle between 0 and 2π, and for a
+/// conic's (as [`Conic::at`] counts it on [`Figure::rail`]) the tangent of the angle turned the other way.
 fn position(ctor: &str, t: f64) -> f64 {
 	match ctor {
 		"pton_c" => t.rem_euclid(std::f64::consts::TAU),
-		"pton_gco" => (-t * std::f64::consts::PI / nspire_geo::ELLIPSE_POINTS as f64).tan(),
+		"pton_gco" => -t.tan(),
 		_ => t,
 	}
 }
@@ -2043,7 +2057,7 @@ fn point_on_xml(p: &str, class: &str, t: f64) -> String {
 		"circle" => "pton_c",
 		"circle_arc" => "pton_arc",
 		"triangle" | "polygon" => "pton_pol",
-		"geoellipse" => "pton_gco",
+		c if is_conic(c) => "pton_gco",
 		_ => "pton_l",
 	};
 	let t = position(ctor, t);
@@ -2153,6 +2167,14 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 	let (fig, ti) = page.figure();
 	let shapes = fig.shapes();
 	let shape_of = |id: u32| ti.iter().position(|&t| t == id).and_then(|i| shapes[i].clone());
+	// The place on object `id` nearest to a point; on a conic's exact curve, not on its corners.
+	let nearest = |id: u32, at: Pt| {
+		let i = ti.iter().position(|&t| t == id)?;
+		match fig.rail(i, &shapes) {
+			Some(c) => c.project(at),
+			None => shapes[i].as_ref()?.project(at),
+		}
+	};
 	let p = ns.prefix().to_owned();
 	let finite = |at: [f64; 2]| at.iter().all(|v| v.is_finite()).then(|| Pt::new(at[0], at[1]));
 	// A text's parents, how it is made and, on a page in graph units, its place in them.
@@ -2186,8 +2208,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			.find(|o| o.id == on)
 			.ok_or_else(|| invalid(format!("no object {on}")))?;
 		let shape = shape_of(on).filter(|_| Takes::Path.fits(&line.class));
-		let (t, q) = shape.as_ref().and_then(|s| s.project(at)).ok_or_else(|| {
-			invalid("points can be put on lines, segments, rays, vectors, circles, axes and functions' graphs only")
+		let (t, q) = shape.as_ref().and_then(|_| nearest(on, at)).ok_or_else(|| {
+			invalid("points can be put on lines, circles, polygons, conics, axes and functions' graphs only")
 		})?;
 		Ok(if let Some(g) = page.graphs.get(&on) {
 			let (x, q) = on_graph(&page, g, q)?;
@@ -2367,10 +2389,10 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 		}
 		GeometryEdit::AddTangent { on, at } => {
 			let at = finite(at).ok_or_else(|| invalid("a tangent needs a finite position"))?;
-			let (t, q) = shape_of(on)
-				.filter(|_| class_of(on).is_some_and(|c| Takes::Curved.fits(c)))
-				.and_then(|s| s.project(at))
-				.ok_or_else(|| invalid("a tangent needs a circle or a function's graph"))?;
+			let class = class_of(on).filter(|c| Takes::Curved.fits(c)).unwrap_or_default();
+			let (t, q) = nearest(on, at)
+				.filter(|_| !class.is_empty())
+				.ok_or_else(|| invalid("a tangent needs a circle, a conic or a function's graph"))?;
 			let mut body = String::new();
 			let mut equation = String::new();
 			if let Some(g) = page.graphs.get(&on) {
@@ -2389,7 +2411,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				)
 				.ok_or_else(|| invalid("the graph has no tangent there"))?;
 			} else {
-				body += &point_xml(&p, next, &[on], &point_on_xml(&p, "circle", t), q);
+				body += &point_xml(&p, next, &[on], &point_on_xml(&p, class, t), q);
 			}
 			body += &format!(
 				"<{p}:line><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:tgline_p></{p}:tgline_p><{p}:smrt>1</{p}:smrt>\
@@ -2434,17 +2456,21 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 		GeometryEdit::AddIntersection { a, b } => {
 			let straight = |id: u32| class_of(id).is_some_and(|c| c == "axis" || Takes::Straight.fits(c));
 			let circle = |id: u32| class_of(id) == Some("circle");
-			if let Some((g, other)) = (page.graphs.get(&b).map(|g| (g, a))).or(page.graphs.get(&a).map(|g| (g, b))) {
-				let (graph, seq) = match (page.graphs.get(&other), straight(other), circle(other)) {
-					(Some(h), ..) if a != b => (Some(h), "pts_gg"),
-					(None, true, _) => (None, "pts_lg"),
-					(None, _, true) => (None, "pts_cg"),
+			let conic = |id: u32| class_of(id).is_some_and(is_conic);
+			let at = |id: u32| ti.iter().position(|&t| t == id);
+			let found = at(a).zip(at(b)).map(|(a, b)| fig.crossings(a, b)).unwrap_or_default();
+			if found.is_empty() {
+				return Err(invalid("the objects do not cross"));
+			}
+			if let Some(other) = page.graphs.get(&b).map(|_| a).or(page.graphs.get(&a).map(|_| b)) {
+				let graph = page.graphs.get(&other);
+				let seq = match (graph.is_some(), straight(other), circle(other)) {
+					(true, ..) if a != b => "pts_gg",
+					(false, true, _) => "pts_lg",
+					(false, _, true) => "pts_cg",
+					_ if conic(other) => "pts_gcog",
 					_ => return Err(invalid("Intersection Point(s) takes two different objects")),
 				};
-				let found = shape_of(other)
-					.map(|s| nspire_geo::crossings(g, &s, graph))
-					.filter(|c| !c.is_empty())
-					.ok_or_else(|| invalid("the objects do not cross"))?;
 				// Two graphs in the order clicked; another object before its graph.
 				let of = if graph.is_some() || other == a { [a, b] } else { [b, a] };
 				let win = page.frame.win;
@@ -2471,27 +2497,42 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				return append(objs_mut(w, ns)?, ns, &body);
 			}
 			// Two straight objects cross once, in a point of their own; a straight object and a circle, or two
-			// circles, cross twice, in a sequence (TI names the straight object first).
+			// circles, cross twice, in a sequence (TI names the straight object first). A conic comes last; it has a
+			// point for each crossing there can be.
 			let (first, second, seq, count) = match (straight(a), straight(b), circle(a), circle(b)) {
 				(true, true, ..) => (a, b, "", 1),
 				(true, _, _, true) => (a, b, "pts_lc", 2),
 				(_, true, true, _) => (b, a, "pts_lc", 2),
 				(.., true, true) if a != b => (a, b, "pts_cc", 2),
+				(true, ..) if conic(b) => (a, b, "pts_lgco", 2),
+				(_, true, ..) if conic(a) => (b, a, "pts_lgco", 2),
+				(_, _, true, _) if conic(b) => (a, b, "pts_cgco", 4),
+				(.., true) if conic(a) => (b, a, "pts_cgco", 4),
+				_ if conic(a) && conic(b) && a != b => (a, b, "pts_gcogco", 4),
 				_ => {
 					return Err(invalid(
-						"Intersection Point(s) takes lines, segments, rays, vectors, circles, axes and functions' graphs",
+						"Intersection Point(s) takes lines, circles, conics, axes and functions' graphs",
 					));
 				}
 			};
-			let crossings = shape_of(first)
-				.zip(shape_of(second))
-				.map(|(x, y)| nspire_geo::intersect(&x, &y))
-				.filter(|x| x.len() == count)
-				.ok_or_else(|| invalid("the objects do not cross"))?;
 			if seq.is_empty() {
 				let ctor = format!("<{p}:point_ll></{p}:point_ll>");
-				let body = point_xml(&p, next, &[first, second], &ctor, crossings[0]);
+				let body = point_xml(&p, next, &[first, second], &ctor, found[0]);
 				return append(objs_mut(w, ns)?, ns, &body);
+			}
+			let mut crossings: Vec<Pt> = if first == a {
+				found
+			} else {
+				at(first)
+					.zip(at(second))
+					.map(|(a, b)| fig.crossings(a, b))
+					.unwrap_or_default()
+			};
+			if is_placed_sequence(seq) {
+				// The unused points of a conic's crossings have no place.
+				crossings.resize(count, Pt::new(0.0, 0.0));
+			} else if crossings.len() != count {
+				return Err(invalid("the objects do not cross"));
 			}
 			let mut body = format!(
 				"<{p}:sequence><{p}:id>{next}</{p}:id>{par}<{p}:{seq}></{p}:{seq}><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>\
@@ -2785,7 +2826,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				.collect();
 			let ctor = classes.and_then(|c| kind.ctor(&c));
 			let fits = ctor.is_some();
-			let ellipse = ctor == Some("area_e");
+			let ellipse = ctor.is_some_and(of_ellipse);
 			let distinct = of.iter().enumerate().all(|(i, id)| !of[..i].contains(id));
 			let shapes: Option<Vec<Shape>> = of.iter().map(|id| shape_of(*id)).collect();
 			let parents: Vec<&Shape> = shapes.iter().flatten().collect();
@@ -2822,7 +2863,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				_ => String::new(),
 			};
 			// TI leaves the text of two points' distance and of an ellipse's area unattached (runs 4 and 10).
-			let atta = u8::from(!matches!(ctor, "length_pp" | "area_e"));
+			let atta = u8::from(!matches!(ctor, "length_pp" | "area_e" | "area_c5p"));
 			let corner = page.inside(corner, &text);
 			let stored = parents.first().map_or(t, |s| page.stored_t(s, t));
 			let (text_par, text_ctor, place) = text_form(&page, &p, next, axes, [corner.x, corner.y]);

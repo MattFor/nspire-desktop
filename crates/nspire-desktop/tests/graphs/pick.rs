@@ -149,6 +149,15 @@ pub fn editor_graphs_delete(c: &Ctx) -> Result<(), String> {
 	press("Escape")?;
 	c.h.pump(200);
 	check(picked(), || "the menu let the graph go".into())?;
+	// Edit Relation: the entry line with this graph's own function.
+	w.activate_with("graphs-menu", "picked-edit");
+	c.wait("the entry line with f1", || {
+		view().is_ok_and(|v| v.entry_shown() && v.prompt.label() == "f1(x)=" && v.entry.text().contains("-3"))
+	})?;
+	view()?.show_entry(false, true);
+	c.h.pump(200);
+	click(-5.0, 3.25)?;
+	c.wait("f1 picked for the last time", picked)?;
 	press("BackSpace")?;
 	c.wait("f1 gone with its focus", || names() == 1 && foci() == 0)
 		.map_err(|e| format!("{e}: {} functions, {} foci", names(), foci()))?;

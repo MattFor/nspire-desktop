@@ -463,6 +463,105 @@ pub fn editor_geometry_guides(c: &Ctx) -> Result<(), String> {
 	c.wait("shown again", || shows(Some("segment")))
 }
 
+/// Tools on conics, with real clicks: the crossings of an ellipse with a segment and with a parabola, a point on the
+/// parabola that stays on it in a drag, a tangent of the ellipse, its length from the right-click menu; Pin holds an
+/// object and the page.
+pub fn editor_geometry_conics(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let objects = || figure(&t.doc.borrow()).map(|g| g.objects).unwrap_or_default();
+	let count = |ctor: &str| objects().iter().filter(|o| o.constructor == ctor).count();
+	// Ellipse: centre (43, 50), half axes 5 and 4. Parabola: y = 47 + (x − 43)²/4.
+	let tools: [(&str, &[(f64, f64)]); 3] = [
+		("ellipse", &[(40.0, 50.0), (46.0, 50.0), (43.0, 54.0)]),
+		("parabola", &[(43.0, 48.0), (43.0, 47.0)]),
+		("segment", &[(36.0, 52.4), (50.0, 52.4)]),
+	];
+	for (tool, clicks) in tools {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in clicks {
+			click(c, &v, x, y)?;
+		}
+	}
+	c.wait("the objects", || {
+		count("el_ffp") == 1 && count("pab_fv") == 1 && count("seg_pp") == 1
+	})?;
+	w.activate_with("geometry-menu", "intersection");
+	click(c, &v, 37.0, 52.4)?;
+	click(c, &v, 38.0, 50.0)?;
+	c.wait("the crossings with the segment", || count("pts_lgco") == 1)?;
+	click(c, &v, 38.0, 50.0)?;
+	click(c, &v, 41.0, 48.0)?;
+	c.wait("the crossings with the parabola", || count("pts_gcogco") == 1)?;
+	// (39, 52.4) and (47, 52.4): 0.8² + 0.6² = 1.
+	let g = figure(&t.doc.borrow())?;
+	for x in [39.0, 47.0] {
+		check(
+			g.objects
+				.iter()
+				.any(|o| o.constructor == "obj_seq" && o.at.is_some_and(|a| (a[0] - x).hypot(a[1] - 52.4) < 1e-9)),
+			|| format!("no crossing at {x}"),
+		)?;
+	}
+	w.activate_with("geometry-menu", "point-on");
+	click(c, &v, 45.0, 48.0)?;
+	click(c, &v, 45.0, 48.0)?;
+	c.wait("a point on the parabola", || count("pton_gco") == 1)?;
+	w.activate_with("geometry-menu", "tangent");
+	click(c, &v, 40.0, 46.8)?;
+	click(c, &v, 40.0, 46.8)?;
+	c.wait("a tangent", || count("tgline_p") == 1)?;
+	w.activate_with("geometry-menu", "pointer");
+	let on = || objects().into_iter().find(|o| o.constructor == "pton_gco");
+	let place = || on().and_then(|o| o.at).unwrap_or_default();
+	drag(c, &v, [45.0, 48.0], [46.0, 49.5])?;
+	c.wait("the point dragged", || place()[0] > 45.5)?;
+	let [x, y] = place();
+	check((y - 47.0 - (x - 43.0).powi(2) / 4.0).abs() < 1e-9, || {
+		format!("({x}, {y}) is off the parabola")
+	})?;
+	let right = |x: f64, y: f64| -> Result<(), String> {
+		let (sx, sy) = screen(c, &v, x, y)?;
+		c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "3"])?;
+		c.h.pump(300);
+		Ok(())
+	};
+	right(38.0, 50.0)?;
+	w.activate_with("geometry-menu", "picked-length");
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the length of the ellipse", || {
+		count("length_e") == 1 && v.mark_texts().iter().any(|s| s == "28.36 cm")
+	})?;
+	c.h.shot("geometry-conics.png")?;
+
+	// Pinned, the point stays, and so does the page.
+	right(x, y)?;
+	w.activate_with("geometry-menu", "picked-pin");
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the point pinned", || on().is_some_and(|o| o.pinned))?;
+	drag(c, &v, [x, y], [x - 1.5, y - 1.5])?;
+	c.h.pump(200);
+	check(place() == [x, y], || format!("a pinned point moved to {:?}", place()))?;
+	let view = || figure(&t.doc.borrow()).ok().and_then(|g| g.view);
+	let before = view();
+	w.activate_with("geometry-menu", "pin");
+	drag(c, &v, [55.0, 58.0], [57.0, 58.0])?;
+	c.h.pump(200);
+	check(view() == before, || {
+		format!("a pinned page moved: {before:?} {:?}", view())
+	})?;
+	w.activate_with("geometry-menu", "pin");
+	drag(c, &v, [55.0, 58.0], [57.0, 58.0])?;
+	c.wait("the page moved", || view() != before)
+}
+
 /// A page in half of the document page keeps its scale and shows less, as TI's does.
 pub fn editor_geometry_split(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
@@ -558,6 +657,8 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 		"Redefine",
 		"Coordinates and Equations",
 		"Measurement",
+		"Length",
+		"Area",
 		"Geometry Trace",
 		"Pin",
 		"Color",
@@ -592,16 +693,22 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 			.iter()
 			.any(|o| o.constructor == "midpt_s" && o.name.as_deref() == Some("Q"))
 	})?;
-	// A tool of the menu starts with the object taken: one click places the triangle's perimeter.
+	// Length measures at once.
 	right(43.5, 49.0)?;
 	c.wait("the triangle's menu", || !items().is_empty())?;
 	w.activate_with("geometry-menu", "picked-length");
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu gone", || items().is_empty())?;
-	click(c, &v, 58.0, 50.0)?;
 	c.wait("the perimeter", || count("perim_pol") == 1)?;
+	// A tool of the menu starts with the object taken.
+	right(50.5, 49.0)?;
+	c.wait("the point's menu", || !items().is_empty())?;
+	w.activate_with("geometry-menu", "picked-redefine");
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the menu gone", || items().is_empty())?;
 	w.activate_with("geometry-menu", "pointer");
-	click(c, &v, 43.5, 49.0)?;
+	click(c, &v, 60.0, 58.0)?;
+	click(c, &v, 41.4, 46.0)?;
 	c.wait("the triangle selected", || v.selected().is_some())?;
 	c.wait("its colours to choose", || {
 		w.action_enabled("line-color") && w.action_enabled("notes-fill-color")

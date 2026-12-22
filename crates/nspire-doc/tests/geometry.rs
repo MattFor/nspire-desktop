@@ -2941,3 +2941,259 @@ fn the_analytic_window_stays_without_its_entry_line() {
 	doc.undo().expect("undoes the hide");
 	assert_eq!(xml(&doc), before);
 }
+
+/// Crossings, points and measurements of conics at the places TI 6.3 saved for the same page, in its forms: a sequence
+/// with a point for each crossing there can be, and `t` as the tangent of half the angle, clockwise.
+#[test]
+fn conics_cross_carry_points_and_are_measured_as_in_ti() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let mut build = |kind: Construct, at: &[[f64; 2]]| {
+		let parents = at
+			.iter()
+			.map(|&at| edit(&mut doc, GeometryEdit::AddPoint { at }))
+			.collect();
+		edit(&mut doc, GeometryEdit::Add { kind, parents })
+	};
+	let ellipse = build(Construct::Ellipse, &[[38.0, 57.0], [42.0, 57.0], [40.0, 59.0]]);
+	let across = build(Construct::Segment, &[[36.0, 58.0], [44.0, 58.4]]);
+	let parabola = build(Construct::Parabola, &[[51.0, 56.0], [51.0, 55.0]]);
+	let hyperbola = build(Construct::Hyperbola, &[[60.0, 57.0], [64.0, 57.0], [61.0, 58.5]]);
+	let low = build(Construct::Segment, &[[58.5, 55.0], [65.5, 55.3]]);
+	let second = build(Construct::Ellipse, &[[38.0, 48.0], [42.0, 48.0], [40.0, 50.0]]);
+	let bowl = build(Construct::Parabola, &[[40.0, 47.5], [40.0, 47.0]]);
+	let third = build(Construct::Ellipse, &[[43.0, 48.0], [47.0, 48.0], [45.0, 50.0]]);
+	let five = build(
+		Construct::Conic5,
+		&[[58.0, 46.0], [55.0, 48.0], [52.0, 46.0], [55.0, 44.0], [57.121, 47.414]],
+	);
+	let mut round = |at: [f64; 2], radius: f64| {
+		let centre = edit(&mut doc, GeometryEdit::AddPoint { at });
+		edit(&mut doc, GeometryEdit::AddCircle { centre, radius })
+	};
+	let (left, right) = (round([44.5, 56.0], 2.5), round([55.0, 60.0], 1.5));
+	let crossings = |doc: &mut Document, a: u32, b: u32| {
+		let last = edit(doc, GeometryEdit::AddIntersection { a, b });
+		let g = page(doc);
+		let s = g
+			.objects
+			.iter()
+			.rfind(|o| o.class == "sequence")
+			.expect("a sequence")
+			.clone();
+		let points: Vec<[f64; 2]> = g
+			.objects
+			.iter()
+			.filter(|o| o.parents == [s.id])
+			.filter_map(|o| o.at)
+			.collect();
+		assert_eq!(last as usize, s.id as usize + points.len());
+		(s.constructor, s.parents, points)
+	};
+	let near = |got: &[[f64; 2]], want: &[[f64; 2]]| {
+		let same = |a: &[f64; 2], b: &[f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
+		assert!(
+			got.len() == want.len() && want.iter().all(|w| got.iter().any(|g| same(g, w))),
+			"{got:?} {want:?}"
+		);
+	};
+	let none = [0.0, 0.0];
+	// The conic comes last, whichever was clicked first.
+	for (a, b, ctor, first, want) in [
+		(
+			ellipse,
+			across,
+			"pts_lgco",
+			across,
+			vec![
+				[42.140_859_043_104_6, 58.307_042_952_155_2],
+				[37.620_334_986_746_2, 58.081_016_749_337_3],
+			],
+		),
+		(
+			left,
+			ellipse,
+			"pts_cgco",
+			left,
+			vec![
+				[42.030_924_556_890_4, 55.607_996_867_061_8],
+				[42.655_845_538_263, 57.687_926_041_405_7],
+				none,
+				none,
+			],
+		),
+		(
+			parabola,
+			right,
+			"pts_cgco",
+			right,
+			vec![
+				[54.752_620_177_867_8, 58.520_539_549_835_2],
+				[55.960_652_578_034, 61.152_018_499_988_9],
+				none,
+				none,
+			],
+		),
+		(
+			low,
+			hyperbola,
+			"pts_lgco",
+			low,
+			vec![
+				[60.886_789_295_827_5, 55.102_290_969_821_2],
+				[63.085_127_617_311_4, 55.196_505_469_313_3],
+			],
+		),
+		(
+			second,
+			bowl,
+			"pts_gcogco",
+			second,
+			vec![
+				[42.146_054_816_509_6, 49.302_775_637_732],
+				[37.853_945_183_490_4, 49.302_775_637_732],
+				none,
+				none,
+			],
+		),
+		(
+			second,
+			third,
+			"pts_gcogco",
+			second,
+			vec![[42.5, 48.935_414_346_693_5], [42.5, 47.064_585_653_306_5], none, none],
+		),
+	] {
+		let (made, parents, points) = crossings(&mut doc, a, b);
+		assert_eq!((made.as_str(), parents[0]), (ctor, first));
+		near(&points, &want);
+	}
+	let apart = Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AddIntersection { a: ellipse, b: third },
+	};
+	assert!(doc.apply(apart).is_err());
+
+	// Point On at TI's places: the same `t`.
+	for (on, at, t) in [
+		(
+			parabola,
+			[51.989_160_371_978_6, 55.244_609_560_373_2],
+			-0.494_580_185_989_3,
+		),
+		(
+			hyperbola,
+			[62.778_051_404_860_5, 56.855_227_748_323_8],
+			0.039_206_079_807_2,
+		),
+		(five, [52.916_569_510_547_5, 47.439_449_787_570_5], -2.354_037_631_845_2),
+		(
+			ellipse,
+			[38.011_242_960_116_9, 58.422_119_094_224_4],
+			-2.395_202_766_679_4,
+		),
+	] {
+		let id = edit(&mut doc, GeometryEdit::AddPointOn { on, at });
+		let point = page(&doc).objects.into_iter().find(|o| o.id == id).expect("the point");
+		assert_eq!(point.constructor, "pton_gco");
+		assert!(
+			(point.param("t").expect("t") - t).abs() < 1e-6,
+			"{:?} is not {t}",
+			point.params
+		);
+		let place = point_at(&doc, id);
+		assert!(place.dist(Pt::new(at[0], at[1])) < 1e-6, "{place:?} is not {at:?}");
+		// Dragged, it stays on its conic, and the file says so.
+		edit(&mut doc, GeometryEdit::Move(vec![(id, [at[0] + 0.3, at[1] + 0.2])]));
+		let moved = point_at(&doc, id);
+		let (fig, ti) = page(&doc).figure();
+		let conic = fig.conic(ti.iter().position(|t| *t == on).expect("the conic"), &fig.shapes());
+		let conic = conic.expect("exact");
+		assert!(moved.dist(place) > 0.1 && conic.distance(moved) < 1e-3, "{moved:?}");
+		let line = edit(&mut doc, GeometryEdit::AddTangent { on, at });
+		let line = page(&doc)
+			.objects
+			.into_iter()
+			.find(|o| o.id == line)
+			.expect("the tangent");
+		assert_eq!(line.constructor, "tgline_p");
+	}
+
+	for (kind, of, ctor, want) in [
+		(Measurement::Length, third, "length_e", 15.280_790_386_220_8),
+		(Measurement::Area, five, "area_c5p", 18.849_521_387_058),
+		(Measurement::Length, five, "length_c5p", 15.865_4),
+	] {
+		edit(
+			&mut doc,
+			GeometryEdit::Measure {
+				kind,
+				of: vec![of],
+				at: Some([50.0, 52.0]),
+			},
+		);
+		let value = find(&doc, ctor).first().and_then(|o| o.value).expect("a value");
+		assert!((value - want).abs() < 1e-4, "{ctor} {value}");
+	}
+	for (kind, of) in [(Measurement::Length, parabola), (Measurement::Area, hyperbola)] {
+		let edit = GeometryEdit::Measure {
+			kind,
+			of: vec![of],
+			at: Some([50.0, 52.0]),
+		};
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+	}
+	keep(&doc, "geometry-conics");
+
+	// The page reads back the same after a save, and the crossings follow a dragged focus.
+	let again = Document::open(&doc.save().expect("saves")).expect("opens");
+	let all = |d: &Document| -> Vec<Option<Shape>> { page(d).figure().0.shapes().to_vec() };
+	assert_eq!(all(&again), all(&doc));
+	let focus = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.id == ellipse)
+		.expect("the ellipse")
+		.parents[0];
+	edit(&mut doc, GeometryEdit::Move(vec![(focus, [38.0, 57.5])]));
+	let (fig, ti) = page(&doc).figure();
+	let conic = fig
+		.conic(ti.iter().position(|t| *t == ellipse).expect("it"), &fig.shapes())
+		.expect("exact");
+	let moved = page(&doc);
+	let on: Vec<&FigObject> = moved
+		.objects
+		.iter()
+		.filter(|o| {
+			moved
+				.objects
+				.iter()
+				.any(|s| o.parents == [s.id] && s.constructor == "pts_lgco" && s.parents[1] == ellipse)
+		})
+		.collect();
+	assert_eq!(on.len(), 2);
+	assert!(
+		on.iter()
+			.all(|o| o.at.is_some_and(|a| conic.distance(Pt::new(a[0], a[1])) < 1e-3)),
+		"{on:?}"
+	);
+}
+
+/// Pin of an object and of the page, as TI stores them.
+#[test]
+fn pin_holds_an_object_and_the_page() {
+	let (mut doc, [a, ..]) = triangle();
+	let held = |doc: &Document| {
+		let g = page(doc);
+		(
+			g.pinned,
+			g.objects.iter().filter(|o| o.pinned).map(|o| o.id).collect::<Vec<_>>(),
+		)
+	};
+	assert_eq!(held(&doc), (false, vec![]));
+	edit(&mut doc, GeometryEdit::Pin { id: Some(a), on: true });
+	edit(&mut doc, GeometryEdit::Pin { id: None, on: true });
+	assert_eq!(held(&doc), (true, vec![a]));
+	edit(&mut doc, GeometryEdit::Pin { id: Some(a), on: false });
+	edit(&mut doc, GeometryEdit::Pin { id: None, on: false });
+	assert_eq!(held(&doc), (false, vec![]));
+}

@@ -340,6 +340,14 @@ impl Shape {
 		}
 	}
 
+	/// Whether point `p` of the whole line or circle is on this part of it.
+	pub(crate) fn holds(&self, p: Pt) -> bool {
+		match self.linear() {
+			Some((a, b, ..)) => self.on_linear((p - a).dot(b - a) / (b - a).dot(b - a)),
+			None => self.on_arc(p),
+		}
+	}
+
 	fn on_linear(&self, s: f64) -> bool {
 		self.linear()
 			.is_some_and(|(_, _, lo, hi)| s >= lo - 1e-9 && s <= hi + 1e-9)
@@ -360,7 +368,7 @@ impl Shape {
 
 /// Where two shapes cross, in a fixed order: along the first shape when it is straight, otherwise counter-clockwise
 /// seen from the first circle's centre, starting left of the line between the centres.
-// ponytail: a fixed order, not branch continuity; a crossing can swap with its twin when a drag turns the figure over.
+// A fixed order, not branch continuity: a crossing can swap with its twin when a drag turns the figure over.
 pub fn intersect(a: &Shape, b: &Shape) -> Vec<Pt> {
 	if let Shape::Polygon(_) | Shape::Curve(_) = a {
 		return a
