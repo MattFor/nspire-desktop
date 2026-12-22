@@ -486,6 +486,14 @@ impl<'a> Translator<'a> {
 				BinaryOp::Eq | BinaryOp::Ne if self.solving > 0 => self.expr(c)?,
 				BinaryOp::Eq => format!("qe__({},{})", self.expr(lhs)?, self.expr(rhs)?),
 				BinaryOp::Ne => format!("qn__({},{})", self.expr(lhs)?, self.expr(rhs)?),
+				// Giac takes abs(x)>0 and x^2>0 as true, also where both sides are equal.
+				op if is_relation_op(*op) && self.solving == 0 => format!(
+					"cr__({},{},{},{})",
+					self.expr(c)?,
+					self.expr(lhs)?,
+					self.expr(rhs)?,
+					u8::from(matches!(op, BinaryOp::Lt | BinaryOp::Gt))
+				),
 				_ => self.expr(c)?,
 			},
 			MathNode::Prefix { op: PrefixOp::Not, arg } => match arg.as_ref() {

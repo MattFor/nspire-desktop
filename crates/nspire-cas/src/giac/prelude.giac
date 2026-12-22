@@ -11,6 +11,7 @@ qe__(a__,b__):={ local d__,v__,k__,r__; if (uf__(a__) or uf__(b__)) { return fal
 uc__(c__):={ local k__; if (type(c__)==DOM_INT) { return false; } for k__ in lname(c__) do if (member(k__,qz__)) { return false; } od; return true; }:;
 wu__(c__,a__,b__,u__):={ if (type(c__)!=DOM_INT) { return 'wu__'(c__,a__,b__,u__); } if (c__) { return a__; } return b__; }:;
 qn__(a__,b__):={ local r__; r__:=qe__(a__,b__); if (type(r__)==DOM_INT) { return not(r__); } return 'qn__'(a__,b__); }:;
+cr__(r__,a__,b__,t__):={ local v__; if (type(r__)!=DOM_INT) { return r__; } if (r__!=t__) { return r__; } v__:=lname([a__,b__]); if (size(v__)==0) { return r__; } if (size(v__)==1) { if (size(solve(a__=b__,v__[0]))==0) { return r__; } } if (t__) { return qn__(a__,b__); } return qe__(a__,b__); }:;
 or__(a__,b__):={ if (type(a__)==DOM_LIST or type(b__)==DOM_LIST) { return ll__(or__,a__,b__); } if (type(a__)==DOM_INT) { return when(a__,true,b__); } if (type(b__)==DOM_INT) { return when(b__,true,a__); } if (a__==b__) { return a__; } return a__ or b__; }:;
 xr__(a__,b__):={ if (type(a__)==DOM_LIST or type(b__)==DOM_LIST) { return ll__(xr__,a__,b__); } return or__(a__ and not(b__),not(a__) and b__); }:;
 ie__(a__,b__):={ if (type(a__)==DOM_LIST or type(b__)==DOM_LIST) { return ll__(ie__,a__,b__); } return or__(not(a__) and not(b__),a__ and b__); }:;

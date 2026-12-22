@@ -556,6 +556,21 @@ fn texts_keep_their_signs_in_the_engine() {
 }
 
 #[test]
+fn conditions_that_fail_at_single_points() {
+	auto(&[
+		("when(abs(x-1)>0,1,2)", "piecewise(1,abs(x-1)≠0,2,abs(x-1)=0)"),
+		("when(x^2>0,1,2)", "piecewise(1,x^2≠0,2,x^2=0)"),
+		("when(abs(x)≤0,1,2)", "piecewise(1,abs(x)=0,2,abs(x)≠0)"),
+		("h(x):=when(abs(x-1)>0,1,2)", "Done"),
+		("h(1)", "2"),
+		("h(3)", "1"),
+		("when(x^2+1>0,1,2)", "1"),
+		("when(ℯ^(x)>0,1,2)", "1"),
+		("when(x^2≥0,1,2)", "1"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
