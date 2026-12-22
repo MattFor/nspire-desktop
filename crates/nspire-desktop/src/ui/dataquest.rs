@@ -1026,10 +1026,8 @@ impl DataQuestView {
 		let offline = self.offline();
 		for (i, s) in world.sensors.iter().enumerate() {
 			let waits = offline.iter().any(|o| o.0 == i);
-			let shown = match s.column {
-				Some(c) => !page.hidden_meters.contains(&c) && !connected.contains(&s.name),
-				None => waits,
-			};
+			let hidden = s.column.is_some_and(|c| page.hidden_meters.contains(&c));
+			let shown = !hidden && (waits || !s.offline && !connected.contains(&s.name));
 			if !shown {
 				continue;
 			}

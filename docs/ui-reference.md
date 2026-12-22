@@ -3619,8 +3619,10 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
   come the offline ones as `Offline:SENSOR` and `Add Offline Sensor` **[TI]**.
 - Add Offline Sensor opens `Select Sensor` and gives the page a meter without a reading **[TI]**. A click on the meter
   sets the unit and Reverse. When a sensor of the same kind is connected, it takes these settings and the place of the
-  offline one. A unit that the sensor does not have is left out. `Offline:SENSOR` asks to Remove it. The document
-  stores it as a `vst:snsr` with `col` 0; how TI stores one was not seen.
+  offline one. A unit that the sensor does not have is left out. `Offline:SENSOR` asks to Remove it.
+- **[TI]** The button Add in `Select Sensor` takes the sensor and asks for the next one. An offline sensor gets an empty
+  column and a meter at once, and Remove takes both out. The document stores it as a `vst:snsr` with `dchn` −1, `dtyp` 0
+  and `dstm` 0, without a `vst:devc`.
 - Photogate Timing and Drop Counting stay grey: they need a digital sensor on a Lab Cradle, which this app does not
   read.
 - A reading that was lost is an empty cell. When a sensor is unplugged, the run keeps what was read.

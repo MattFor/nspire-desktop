@@ -1,8 +1,9 @@
 //! Sensors that are set up before they are connected: `vst:snsr` without a column.
 
-use super::collect::{Recorded, sensor_objects, unit_code};
-use super::edit::{child_mut, controller_mut, last_stamp, push, set_text};
-use super::{ColumnSpec, MAX_COLUMNS, data_world};
+use super::collect::{Recorded, unit_code};
+use super::columns::{remove_column, set_columns};
+use super::edit::{child_mut, controller_mut, set_text};
+use super::{ColumnSpec, data_world};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, invalid};
 
@@ -109,7 +110,7 @@ impl KnownSensor {
 /// The list of the sensors, with the place in it of the offline sensor number `at`.
 fn find(root: &mut Element, at: usize) -> Result<(&mut Element, usize, Ns), Error> {
 	let world = data_world(root);
-	let is_offline = world.sensors.get(at).is_some_and(|s| s.column.is_none());
+	let is_offline = world.sensors.get(at).is_some_and(|s| s.offline);
 	let (controller, ns) = controller_mut(root)?;
 	let list = child_mut(controller, &ns, "snsw")?;
 	let is_sensor = |e: &Node| e.as_element().is_some_and(|e| ns.is(e, "snsr"));
@@ -117,20 +118,6 @@ fn find(root: &mut Element, at: usize) -> Result<(&mut Element, usize, Ns), Erro
 	let place = places.nth(at).map(|p| p.0).filter(|_| is_offline);
 	let place = place.ok_or_else(|| invalid(format!("no offline sensor {}", at + 1)))?;
 	Ok((list, place, ns))
-}
-
-/// Configure Sensor ▸ Add Offline Sensor.
-pub(super) fn add(root: &mut Element, s: &Recorded) -> Result<(), Error> {
-	if data_world(root).sensors.len() >= MAX_COLUMNS {
-		return Err(invalid(format!("more than {MAX_COLUMNS} sensors")));
-	}
-	let stamp = last_stamp(root) + 2;
-	let (controller, ns) = controller_mut(root)?;
-	let list = child_mut(controller, &ns, "snsw")?;
-	for e in sensor_objects(&ns, s, 0, stamp)? {
-		push(list, &ns, e);
-	}
-	Ok(())
 }
 
 /// The settings of the offline sensor number `at`.
@@ -141,22 +128,23 @@ pub(super) fn set(root: &mut Element, at: usize, unit: &str, reversed: bool) -> 
 	};
 	set_text(s, &ns, "sensordispunit", unit)?;
 	set_text(s, &ns, "unit", &unit_code(unit).to_string())?;
-	set_text(s, &ns, "reversed", if reversed { "1" } else { "0" })
+	set_text(s, &ns, "reversed", if reversed { "1" } else { "0" })?;
+	let world = data_world(root);
+	let column = world.sensors[at].column.and_then(|c| Some((c, world.column(c)?.1)));
+	let Some((id, column)) = column else { return Ok(()) };
+	let spec = ColumnSpec {
+		unit: unit.to_owned(),
+		..column.spec()
+	};
+	set_columns(root, &[id], &spec)
 }
 
-/// Takes the offline sensor number `at` out, and its interface.
+/// Takes the offline sensor number `at` out, and its column **[TI]**.
 pub(super) fn remove(root: &mut Element, at: usize) -> Result<(), Error> {
-	let (list, place, ns) = find(root, at)?;
-	let Node::Element(gone) = list.children.remove(place) else {
-		return Err(invalid("no sensor"));
-	};
-	let device = ns.text(&gone, "dstm");
-	let is_device = |e: &Node| {
-		let e = e.as_element().filter(|e| ns.is(e, "devc"));
-		e.is_some_and(|e| device.is_some() && ns.text(e, "stamp") == device)
-	};
-	list.children.retain(|e| !is_device(e));
-	Ok(())
+	let column = data_world(root).sensors.get(at).and_then(|s| s.column);
+	let (list, place, _) = find(root, at)?;
+	list.children.remove(place);
+	column.map_or(Ok(()), |c| remove_column(root, c))
 }
 
 #[cfg(test)]

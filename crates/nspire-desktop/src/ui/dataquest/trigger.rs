@@ -1,6 +1,6 @@
 //! Advanced Setup ▸ Triggering: a time based collection that starts once a sensor crosses a value.
 
-use nspire_doc::apps::{Collection, Trigger, VernierEdit, same_sensor};
+use nspire_doc::apps::{Collection, ColumnSpec, Trigger, VernierEdit, same_sensor};
 
 use super::collect::time;
 use super::dialogs::{NOT_A_NUMBER, number, pick, plain_entry};
@@ -93,6 +93,14 @@ impl DataQuestView {
 		]
 	}
 
+	/// The column that the next collection is recorded over.
+	pub(super) fn base_column(&self) -> ColumnSpec {
+		match self.events() {
+			Some(_) => self.event_column(),
+			None => time(self.timing().0.unwrap_or(1.0)),
+		}
+	}
+
 	/// The edit that gives the document the sensors that are connected now; none when it has them.
 	pub(super) fn set_up_sensors(&self) -> Option<VernierEdit> {
 		let world = self.recorded();
@@ -100,14 +108,12 @@ impl DataQuestView {
 		let now = sensors.iter().map(|s| &s.spec.name);
 		// Behind those of the last collection are the ones with a saved calibration.
 		let (first, others) = world.sensors.split_at(sensors.len().min(world.sensors.len()));
-		let same = now.eq(first.iter().map(|s| &s.name)) && others.iter().all(|s| s.saved);
+		let same = now.eq(first.iter().map(|s| &s.name))
+			&& first.iter().all(|s| !s.offline)
+			&& others.iter().all(|s| s.saved || s.offline);
 		(!same).then(|| {
-			let base = match self.events() {
-				Some(_) => self.event_column(),
-				None => time(self.timing().0.unwrap_or(1.0)),
-			};
 			VernierEdit::SetUp(Collection {
-				base,
+				base: self.base_column(),
 				sensors,
 				..Collection::default()
 			})

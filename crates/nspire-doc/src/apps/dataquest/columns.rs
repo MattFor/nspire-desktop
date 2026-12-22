@@ -493,6 +493,84 @@ pub(super) fn set_columns(root: &mut Element, ids: &[u32], spec: &ColumnSpec) ->
 	Ok(())
 }
 
+/// Takes the column `id` of a sensor out of every run and off the pages. One that has readings or is part of an
+/// expression stays.
+pub(super) fn remove_column(root: &mut Element, id: u32) -> Result<(), Error> {
+	let world = data_world(root);
+	let Some((_, column)) = world.column(id) else {
+		return Ok(());
+	};
+	let mut places = Vec::new();
+	for run in &world.runs {
+		let place = run
+			.columns
+			.iter()
+			.position(|c| !c.manual && c.formula.is_none() && same(&c.name, &column.name));
+		let Some(i) = place else { continue };
+		let reads = |c: &DataColumn| {
+			let formula = c.formula.as_ref();
+			formula.is_some_and(|f| names(f, &run.columns).iter().any(|(_, at)| *at == i))
+		};
+		if run.columns[i].values.iter().any(Option::is_some) || run.columns.iter().any(reads) {
+			return Ok(());
+		}
+		places.push((run, i));
+	}
+	for (run, i) in places {
+		let (Some(run_id), Some(gone)) = (run.id, run.columns[i].id) else {
+			continue;
+		};
+		edit_run(root, run_id, |set, ns| {
+			let is_gone = |c: &Node| {
+				let c = c.as_element().filter(|c| ns.is(c, "dataColumn"));
+				c.is_some_and(|c| stamp(c, ns) == Some(gone))
+			};
+			let is_name = |c: &Node| c.as_element().is_some_and(|c| ns.is(c, "dataColumnPrettyName"));
+			if let Some(at) = set.children.iter().position(is_gone) {
+				let name = set.children[..at].iter().rposition(is_name).unwrap_or(at);
+				set.children.drain(name..=at);
+			}
+			Ok(())
+		})?;
+		if let Some(name) = run.variable(i) {
+			crate::sym::remove(root, &name);
+		}
+		forget(root, &gone.to_string());
+	}
+	if let Some(name) = variable_name("meter", &column.name) {
+		crate::sym::remove(root, &name);
+	}
+	Ok(())
+}
+
+/// Takes the meters, the table columns and the traces of the column `id` off the pages.
+fn forget(e: &mut Element, id: &str) {
+	let is = |c: &Element, local: &str| c.local_name() == local;
+	let traces = e.elements().filter(|c| is(c, "traceId"));
+	let traced: Vec<usize> = traces
+		.enumerate()
+		.filter(|(_, c)| c.text().trim() == id)
+		.map(|t| t.0)
+		.collect();
+	for local in ["traceId", "examineOn", "expandMarker"] {
+		let mut n = 0..;
+		e.children.retain(|c| {
+			let own = c.as_element().is_some_and(|c| is(c, local));
+			!own || n.next().is_none_or(|i| !traced.contains(&i))
+		});
+	}
+	e.children.retain(|c| {
+		c.as_element().is_none_or(|c| {
+			let meter = is(c, "mtr") && c.attr("cstm").is_some_and(|m| m.trim() == id);
+			let listed = is(c, "tableinfo") && c.text().split_whitespace().next() == Some(id);
+			!meter && !listed
+		})
+	});
+	for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
+		forget(c, id);
+	}
+}
+
 /// Renames the axis labels of the problem's pages.
 fn relabel(e: &mut Element, old: &str, new: &str) {
 	if e.local_name() == "label" && e.text().trim_end() == old {

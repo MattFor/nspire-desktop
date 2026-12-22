@@ -4,36 +4,41 @@
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use nspire_doc::apps::{KNOWN_SENSORS, KnownSensor, Sensor, VernierEdit};
+use nspire_doc::apps::{Collection, KNOWN_SENSORS, KnownSensor, Sensor, VernierEdit};
 
 use super::dialogs::{check, pick};
 use super::{DataQuestView, sensors};
 use crate::ui::dialogs::ask;
-use crate::ui::wizards::{Input, form};
+use crate::ui::wizards::{Input, form, form_with};
 
 impl DataQuestView {
 	/// The offline sensors, each with its place in the list of the document. A connected sensor stands for one of its
 	/// kind.
 	pub(super) fn offline(&self) -> Vec<(usize, Sensor)> {
-		let mut connected = sensors::kinds();
 		let world = self.recorded();
-		let listed = world.sensors.iter().enumerate().filter(|(_, s)| s.column.is_none());
-		let waits = |(_, s): &(usize, &Sensor)| {
-			let at = connected.iter().position(|n| *n == s.number);
-			at.map(|at| connected.swap_remove(at)).is_none()
-		};
-		listed.filter(waits).map(|(i, s)| (i, s.clone())).collect()
+		let waiting = world.waiting(sensors::kinds()).into_iter();
+		waiting.map(|i| (i, world.sensors[i].clone())).collect()
 	}
 
-	/// Add Offline Sensor.
+	/// Add Offline Sensor. The button Add takes the sensor and asks for one more **[TI]**.
 	pub(super) fn ask_offline(&self) {
 		self.with_window(|v, win| async move {
-			let names: Vec<(&str, i32)> = KNOWN_SENSORS.iter().map(|s| s.name).zip(0..).collect();
-			let rows = vec![pick("Sensor:", &names, 0)];
-			let got = form(&win, "Select Sensor", rows, |_| Ok(())).await;
-			let chosen = got.and_then(|g| KNOWN_SENSORS.get(g[0].parse::<usize>().ok()?));
-			if let Some(s) = chosen {
-				v.edit(VernierEdit::AddOffline(s.recorded()));
+			let mut names = vec![("None", -1)];
+			names.extend(KNOWN_SENSORS.iter().map(|s| s.name).zip(0..));
+			for n in v.offline().len() + 1.. {
+				let rows = vec![pick(&format!("Select Sensor {n}"), &names, -1)];
+				let got = form_with(&win, "Select Sensor", rows, |_| Ok(()), &["Add", "OK"]).await;
+				let Some((button, got)) = got else { return };
+				if let Some(s) = got[0].parse().ok().and_then(|i: usize| KNOWN_SENSORS.get(i)) {
+					v.edit(VernierEdit::AddOffline(Collection {
+						base: v.base_column(),
+						sensors: vec![s.recorded()],
+						..Collection::default()
+					}));
+				}
+				if button == 1 {
+					return;
+				}
 			}
 		});
 	}

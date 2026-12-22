@@ -217,11 +217,13 @@ pub struct Sensor {
 	pub unit: String,
 	/// `vst:sensorname`: what the user calls it.
 	pub sensor: String,
-	/// `vst:col`: the column it records into. None for an offline sensor: one that is set up and was never connected.
+	/// `vst:col`: the column it records into.
 	pub column: Option<u32>,
 	/// `vst:reversed`: the readings are turned over.
 	pub reversed: bool,
 	/// `vst:auto`: Vernier's number of the sensor type.
+	/// `vst:dchn` −1 **[TI]**: it is set up and was never connected.
+	pub offline: bool,
 	pub number: u32,
 	/// `vst:k0` to `vst:k2`: its calibration.
 	pub k: [f64; 3],
@@ -368,6 +370,20 @@ impl DataWorld {
 fn number(e: &Element, ns: &Ns, local: &str) -> Option<f64> {
 	ns.text(e, local)?.trim().parse().ok().filter(|v: &f64| v.is_finite())
 }
+
+	/// The places of the offline sensors that still wait when sensors of the kinds `connected` are connected: one that
+	/// the document does not know yet stands for the first offline one of its kind.
+	pub fn waiting(&self, mut connected: Vec<u32>) -> Vec<usize> {
+		let mut stands = |s: &Sensor| {
+			let at = connected.iter().position(|n| *n == s.number);
+			at.map(|at| connected.swap_remove(at)).is_some()
+		};
+		for s in self.sensors.iter().filter(|s| !s.offline) {
+			stands(s);
+		}
+		let offline = self.sensors.iter().enumerate().filter(|(_, s)| s.offline);
+		offline.filter(|(_, s)| !stands(s)).map(|(i, _)| i).collect()
+	}
 
 fn whole(e: &Element, ns: &Ns, local: &str) -> Option<u32> {
 	ns.text(e, local)?.trim().parse().ok()
@@ -586,6 +602,7 @@ pub fn data_world(problem: &Element) -> DataWorld {
 			k: ["k0", "k1", "k2"].map(|k| number(s, &ns, k).unwrap_or(0.0)),
 			saved: whole(s, &ns, "savecal") == Some(1),
 		})
+			offline: ns.text(s, "dchn").is_some_and(|c| c.trim() == "-1"),
 		.collect();
 	let dc = ns.child(controller, "dataCollection");
 	let trigger = dc.and_then(|d| {

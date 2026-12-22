@@ -319,17 +319,17 @@ pub(super) async fn form(
 	rows: Vec<(String, Input)>,
 	check: impl Fn(&[String]) -> Result<(), (&'static str, String)> + 'static,
 ) -> Option<Vec<String>> {
-	form_with(parent, title, rows, check, "OK").await
+	form_with(parent, title, rows, check, &["OK"]).await.map(|got| got.1)
 }
 
-/// [`form`] with another label on its OK button.
+/// [`form`] with other buttons than OK, the last one for Enter. Resolves to the place of the one pressed, too.
 pub(super) async fn form_with(
 	parent: &gtk::Window,
 	title: &str,
 	rows: Vec<(String, Input)>,
 	check: impl Fn(&[String]) -> Result<(), (&'static str, String)> + 'static,
-	accept: &str,
-) -> Option<Vec<String>> {
+	accept: &[&str],
+) -> Option<(usize, Vec<String>)> {
 	let win = gtk::Window::builder()
 		.title(title)
 		.transient_for(parent)
@@ -387,33 +387,36 @@ pub(super) async fn form_with(
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 	bar.set_halign(gtk::Align::End);
 	bar.set_margin_top(12);
-	let ok = gtk::Button::with_label(accept);
 	let cancel = gtk::Button::with_label("Cancel");
-	bar.append(&ok);
-	bar.append(&cancel);
 	grid.attach(&bar, 0, inputs.len() as i32, 2, 1);
 	win.set_child(Some(&grid));
-	win.set_default_widget(Some(&ok));
 	let values = Rc::new(RefCell::new(None));
-	let (v, t) = (values.clone(), tx.clone());
-	ok.connect_clicked(move |b| {
-		let got: Vec<String> = inputs.iter().map(Input::value).collect();
-		let Some(win) = b.root().and_downcast::<gtk::Window>() else {
-			return;
-		};
-		match check(&got) {
-			Ok(()) => {
-				*v.borrow_mut() = Some(got);
-				let _ = t.try_send(true);
-				win.close();
+	let (inputs, check) = (Rc::new(inputs), Rc::new(check));
+	for (i, label) in accept.iter().enumerate() {
+		let ok = gtk::Button::with_label(label);
+		bar.append(&ok);
+		win.set_default_widget(Some(&ok));
+		let (v, t, inputs, check) = (values.clone(), tx.clone(), inputs.clone(), check.clone());
+		ok.connect_clicked(move |b| {
+			let got: Vec<String> = inputs.iter().map(Input::value).collect();
+			let Some(win) = b.root().and_downcast::<gtk::Window>() else {
+				return;
+			};
+			match check(&got) {
+				Ok(()) => {
+					*v.borrow_mut() = Some((i, got));
+					let _ = t.try_send(true);
+					win.close();
+				}
+				Err((heading, message)) => {
+					glib::spawn_future_local(async move {
+						super::dialogs::ask(&win, heading, &message, &["OK"], 0).await;
+					});
+				}
 			}
-			Err((heading, message)) => {
-				glib::spawn_future_local(async move {
-					super::dialogs::ask(&win, heading, &message, &["OK"], 0).await;
-				});
-			}
-		}
-	});
+		});
+	}
+	bar.append(&cancel);
 	let t = tx.clone();
 	cancel.connect_clicked(move |b| {
 		let _ = t.try_send(false);

@@ -802,7 +802,7 @@ impl DataQuestView {
 		// One more in the document is offline or there for its calibration, unless the run has readings of it.
 		let recorded = |s: &Sensor| {
 			let read = || column(s.column).is_some_and(|c| c.values.iter().any(Option::is_some));
-			s.column.is_some() && (!s.saved || read())
+			s.column.is_some() && (!(s.saved || s.offline) || read())
 		};
 		if times.len() >= MAX_DATA_ROWS
 			|| sensors.len() > world.sensors.len()

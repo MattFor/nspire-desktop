@@ -59,13 +59,22 @@ fn sensor_offline(c: &Ctx) -> Result<(), String> {
 		simulate_sensors("")?;
 		c.wait("no sensor", || !v.start.is_sensitive())?;
 		run("offline-add");
-		c.h.dialog(ADD, 20)?;
+		// Add takes the sensor and asks for the next one. None is no sensor.
+		let (d, _) = c.h.dialog(ADD, 20)?;
+		let list = field(d.upcast_ref(), "Select Sensor 1").and_downcast::<gtk::DropDown>();
+		let list = list.ok_or("no list")?;
+		let names = list.model().and_downcast::<gtk::StringList>().ok_or("no names")?;
+		let at = (0..names.n_items()).find(|&i| names.string(i).is_some_and(|n| n == "Gas Pressure"));
+		list.set_selected(at.ok_or("no Gas Pressure")?);
 		c.h.shot("sensor-offline-add.png")?;
-		set_fields(c, ADD, &[("Sensor:", "Gas Pressure")])?;
+		drop((d, list));
+		c.h.answer(ADD, "Add")?;
 		c.wait("the first one", || sensors().len() == 1)?;
-		run("offline-add");
-		set_fields(c, ADD, &[("Sensor:", "Go!Temp")])?;
+		set_fields(c, ADD, &[("Select Sensor 2", "Go!Temp")])?;
 		c.wait("the second one", || sensors().len() == 2)?;
+		run("offline-add");
+		set_fields(c, ADD, &[("Select Sensor 3", "None")])?;
+		check(sensors().len() == 2, || "None is a sensor".into())?;
 		c.wait("the meters", || {
 			meter().contains("kPa\nPressure") && meter().contains("°C\nTemperature")
 		})

@@ -9,7 +9,7 @@ use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
 
 /// The namespace of a DataQuest page.
-const PAGE: &str = "urn:TI.vstAppC1W";
+pub(super) const PAGE: &str = "urn:TI.vstAppC1W";
 
 /// The elements whose text is, or starts with, the stamp of an object.
 const STAMPS: [&str; 5] = ["stamp", "baseId", "traceId", "tableinfo", "replay_datasetid"];

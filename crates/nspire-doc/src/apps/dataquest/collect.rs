@@ -8,9 +8,10 @@ use super::columns::{
 };
 use super::edit::{apply, child_mut, controller_mut, decimal, edit_run, last_stamp, list_number, object, push};
 use super::edit::{set_text, store_lists};
+use super::new::PAGE;
 use super::{
-	ColumnSpec, DataColumn, EVENTS_WITH_ENTRY, Run, SELECTED_EVENTS, TIME_BASED, TRIGGER_TYPES, Trigger, VernierEdit,
-	data_world, variable_name, vernier,
+	ColumnSpec, DataColumn, DataWorld, EVENTS_WITH_ENTRY, MAX_COLUMNS, Run, SELECTED_EVENTS, TIME_BASED, TRIGGER_TYPES,
+	Trigger, VernierEdit, data_world, variable_name, vernier,
 };
 use crate::sym::{VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -76,8 +77,24 @@ fn is_recorded(c: &DataColumn) -> bool {
 	!c.manual && c.formula.is_none()
 }
 
+/// The names of the columns that the sensors at the places `sensors` record into.
+fn columns_of(world: &DataWorld, sensors: &[usize]) -> Vec<String> {
+	let column = |i: &usize| world.column(world.sensors.get(*i)?.column?);
+	sensors.iter().filter_map(column).map(|(_, c)| c.name.clone()).collect()
+}
+
+/// The names of the columns of other sensors than those of the collection.
+fn waiting(world: &DataWorld, c: &Collection) -> Vec<String> {
+	columns_of(world, &world.waiting(kinds(c)))
+}
+
+fn kinds(c: &Collection) -> Vec<u32> {
+	c.sensors.iter().map(|s| s.number.into()).collect()
+}
+
 /// The names of the columns the collection writes, the base first: the one of an earlier collection, or a free name.
-fn names(run: &Run, c: &Collection) -> Vec<String> {
+/// The columns `kept` belong to other sensors.
+fn names(run: &Run, c: &Collection, kept: &[String]) -> Vec<String> {
 	let mut out: Vec<String> = Vec::new();
 	for (i, spec) in std::iter::once(&c.base)
 		.chain(c.sensors.iter().map(|s| &s.spec))
@@ -85,7 +102,7 @@ fn names(run: &Run, c: &Collection) -> Vec<String> {
 	{
 		let fits = |name: &String| {
 			let own = |o: &&DataColumn| same(&o.name, name);
-			!out.iter().any(|n| same(n, name))
+			!out.iter().chain(kept).any(|n| same(n, name))
 				&& run
 					.columns
 					.iter()
@@ -156,14 +173,15 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 	Ok(())
 }
 
-/// A sensor and, before it, its interface as the document lists them. The interface has the stamp before `stamp`.
-pub(super) fn sensor_objects(ns: &Ns, s: &Recorded, column: u32, stamp: u32) -> Result<[Element; 2], Error> {
+/// The sensor `stamp` as the document lists it, with the stamp of its interface; an offline one has none **[TI]**.
+fn sensor_object(ns: &Ns, s: &Recorded, column: u32, stamp: u32, interface: Option<u32>) -> Result<Element, Error> {
+	// 11 is a Go!Temp; TI's numbers of the others are not known.
+	let (channel, kind) = if interface.is_some() { ("1", "11") } else { ("-1", "0") };
 	let fields = vec![
 		("id", s.id.clone()),
-		("dchn", "1".into()),
-		// 11 is a Go!Temp; TI's numbers of the others are not known.
-		("dtyp", "11".into()),
-		("dstm", (stamp - 1).to_string()),
+		("dchn", channel.into()),
+		("dtyp", kind.into()),
+		("dstm", interface.unwrap_or(0).to_string()),
 		("col", column.to_string()),
 		("auto", s.number.to_string()),
 		("savecal", u8::from(s.saved).to_string()),
@@ -179,13 +197,8 @@ pub(super) fn sensor_objects(ns: &Ns, s: &Recorded, column: u32, stamp: u32) -> 
 		("sensorcolnameshrt", s.spec.short.clone()),
 		("sensordispunit", s.spec.unit.clone()),
 	];
-	let mut out = [
-		object(ns, "devc", "11", stamp - 1, Vec::new()),
-		object(ns, "snsr", "8", stamp, fields),
-	];
-	for e in &mut out {
-		set_text(e, ns, "mFlags", "0")?;
-	}
+	let mut out = object(ns, "snsr", "8", stamp, fields);
+	set_text(&mut out, ns, "mFlags", "0")?;
 	Ok(out)
 }
 
@@ -199,13 +212,11 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 	let list = child_mut(controller, &ns, "snsw")?;
 	let connected: Vec<&str> = c.sensors.iter().map(|s| s.spec.name.as_str()).collect();
 	let known: Vec<&str> = world.sensors.iter().map(|s| s.name.as_str()).collect();
-	let mut free: Vec<u32> = c.sensors.iter().map(|s| s.number.into()).collect();
+	let waiting = world.waiting(kinds(c));
 	let is_away = |(i, _): &(usize, &Element)| {
 		let Some(s) = world.sensors.get(*i) else { return false };
-		if s.column.is_none() {
-			// The connected one of its kind takes its place.
-			let taken = free.iter().position(|n| *n == s.number);
-			return taken.map(|t| free.swap_remove(t)).is_none();
+		if s.offline {
+			return waiting.contains(i);
 		}
 		let now = same_sensor(&connected, &known, *i).map(|n| u32::from(c.sensors[n].number));
 		s.saved && now != Some(s.number)
@@ -230,9 +241,10 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 	for (s, id) in c.sensors.iter().zip(&ids[1..]) {
 		stamps += 2;
 		out.push(stamps);
-		for e in sensor_objects(&ns, s, *id, stamps)? {
-			push(list, &ns, e);
-		}
+		let mut interface = object(&ns, "devc", "11", stamps - 1, Vec::new());
+		set_text(&mut interface, &ns, "mFlags", "0")?;
+		push(list, &ns, interface);
+		push(list, &ns, sensor_object(&ns, s, *id, stamps, Some(stamps - 1))?);
 	}
 	away.into_iter().for_each(|e| push(list, &ns, e));
 	// The trigger stays with its sensor, and is off without it.
@@ -261,24 +273,58 @@ fn column_ids(run: &Run, names: &[String]) -> Result<Vec<u32>, Error> {
 
 /// Gives the runs the columns of the sensors and the problem their settings. Readings stay as they are.
 pub(super) fn set_up(root: &mut Element, c: &Collection) -> Result<(), Error> {
-	let newest = data_world(root).runs.pop();
-	let Some((newest, stamp)) = newest.and_then(|r| r.id.map(|id| (r, id))) else {
-		return Err(invalid("no data set to collect into"));
-	};
 	if c.sensors.is_empty() {
 		return Err(invalid("no sensor to set up"));
 	}
-	let names = names(&newest, c);
-	add_columns(root, c, &names)?;
-	let newest = data_world(root).runs.pop().unwrap_or(newest);
-	let ids = column_ids(&newest, &names)?;
+	let kept = waiting(&data_world(root), c);
+	let (run, ids) = give_columns(root, c, &kept)?;
 	let sensors = store_sensors(root, c, &ids)?;
-	edit_run(root, stamp, |set, ns| {
-		for (id, sensor) in ids[1..].iter().zip(&sensors) {
+	name_sensors(root, run, &ids, &sensors)
+}
+
+/// Gives the runs the columns of the collection: the newest run and its columns, the base first.
+fn give_columns(root: &mut Element, c: &Collection, kept: &[String]) -> Result<(u32, Vec<u32>), Error> {
+	let newest = |root: &Element| {
+		let run = data_world(root).runs.pop();
+		run.and_then(|r| r.id.map(|id| (r, id)))
+			.ok_or_else(|| invalid("no data set to collect into"))
+	};
+	let names = names(&newest(root)?.0, c, kept);
+	add_columns(root, c, &names)?;
+	let (run, id) = newest(root)?;
+	Ok((id, column_ids(&run, &names)?))
+}
+
+/// Tells the columns `ids` of a run, the base first, their sensors.
+fn name_sensors(root: &mut Element, run: u32, ids: &[u32], sensors: &[u32]) -> Result<(), Error> {
+	edit_run(root, run, |set, ns| {
+		for (id, sensor) in ids[1..].iter().zip(sensors) {
 			set_text(column_mut(set, ns, *id)?, ns, "snst", &sensor.to_string())?;
 		}
 		Ok(())
 	})
+}
+
+/// Lists one more sensor, which is not connected yet, with a column of its own and a meter **[TI]**.
+pub(super) fn add_offline(root: &mut Element, c: &Collection) -> Result<(), Error> {
+	let world = data_world(root);
+	let [s] = c.sensors.as_slice() else {
+		return Err(invalid("one offline sensor at a time"));
+	};
+	if world.sensors.len() >= MAX_COLUMNS {
+		return Err(invalid(format!("more than {MAX_COLUMNS} sensors")));
+	}
+	let all: Vec<usize> = (0..world.sensors.len()).collect();
+	let (run, ids) = give_columns(root, c, &columns_of(&world, &all))?;
+	let stamp = last_stamp(root) + 1;
+	let (controller, own) = controller_mut(root)?;
+	let new = sensor_object(&own, s, ids[1], stamp, None)?;
+	push(child_mut(controller, &own, "snsw")?, &own, new);
+	name_sensors(root, run, &ids, &[stamp])?;
+	if let Some((_, column)) = data_world(root).column(ids[1]) {
+		store_meter(root, None, &column.name)?;
+	}
+	add_meters(root, &ids[1..])
 }
 
 /// Triggering ▸ Set Up, which also turns the trigger on.
@@ -400,7 +446,7 @@ pub(super) fn collect(
 	let Some(newest) = world.runs.last() else {
 		return Err(invalid("no data set to collect into"));
 	};
-	let names = names(newest, c);
+	let names = names(newest, c, &waiting(&world, c));
 	add_columns(root, c, &names)?;
 	if !world.runs.iter().any(|r| r.id.is_some() && r.id == c.run) {
 		columns::new_run(root)?;
@@ -536,18 +582,26 @@ fn show(
 	for e in edits {
 		apply(root, path, ns, e, angle)?;
 	}
+	add_meters(root, &ids[1..])
+}
+
+/// Gives every page of the problem a meter for each of the columns that has none there **[TI]**.
+fn add_meters(root: &mut Element, columns: &[u32]) -> Result<(), Error> {
 	let mut stamps = last_stamp(root);
-	let app = child_mut(root.element_mut(path).ok_or_else(|| invalid("no page"))?, ns, "app")?;
-	let meters = child_mut(app, ns, "mtrv")?;
-	for id in &ids[1..] {
-		let id = id.to_string();
-		if !ns
-			.children(meters, "mtr")
-			.any(|m| m.attr("cstm").as_deref() == Some(&id))
-		{
-			stamps += 1;
-			let meter = object(ns, "mtr", "38", stamps, Vec::new()).attr_with("cstm", &id);
-			push(meters, ns, meter);
+	let cards = root.children.iter_mut().filter_map(Node::as_element_mut);
+	for w in cards.flat_map(|c| c.children.iter_mut().filter_map(Node::as_element_mut)) {
+		let Some(ns) = Ns::of(w, PAGE) else { continue };
+		let meters = child_mut(child_mut(w, &ns, "app")?, &ns, "mtrv")?;
+		for id in columns {
+			let id = id.to_string();
+			if !ns
+				.children(meters, "mtr")
+				.any(|m| m.attr("cstm").as_deref() == Some(&id))
+			{
+				stamps += 1;
+				let meter = object(&ns, "mtr", "38", stamps, Vec::new()).attr_with("cstm", &id);
+				push(meters, &ns, meter);
+			}
 		}
 	}
 	Ok(())
@@ -675,45 +729,75 @@ mod tests {
 		}
 	}
 
-	/// An offline sensor waits without a column. The connected one of its kind takes its place, and others stay.
+	/// An offline sensor waits with a column and a meter of its own, as TI stores it. The connected one of its kind
+	/// takes its place, and others stay.
 	#[test]
 	fn an_offline_sensor_waits_for_its_kind() {
 		let mut root = experiment();
-		let offline = |number| KnownSensor::of(number).unwrap().recorded();
+		let offline = |number| Collection {
+			base: spec("Time", "Time", "s", 1),
+			sensors: vec![KnownSensor::of(number).unwrap().recorded()],
+			..Collection::default()
+		};
 		for number in [60, 24, 60] {
 			edit(&mut root, VernierEdit::AddOffline(offline(number))).unwrap();
 		}
+		let xml = root.to_xml();
+		let sensor_of = |c: &DataColumn| format!("<vst:col>{}</vst:col>", c.id.unwrap());
+		for c in &data_world(&root).runs[0].columns[1..4] {
+			assert!(xml.contains(&sensor_of(c)) && xml.contains(&format!("cstm=\"{}\"", c.id.unwrap())));
+		}
+		assert_eq!(xml.matches("<vst:dchn>-1</vst:dchn><vst:dtyp>0<").count(), 3);
+		assert!(!xml.contains("devc"));
 		let set = |sensor, unit: &str| VernierEdit::SetOffline {
 			sensor,
 			unit: unit.into(),
 			reversed: true,
 		};
 		let (world, _) = edit(&mut root, set(1, "atm")).unwrap();
-		let list = |w: &DataWorld| -> Vec<(u32, Option<u32>, String)> {
-			w.sensors.iter().map(|s| (s.number, s.column, s.unit.clone())).collect()
+		// Its kind, whether it waits, its column and the unit of both.
+		let list = |w: &DataWorld| -> Vec<(u32, bool, String, String)> {
+			let one = |s: &super::super::Sensor| {
+				let c = w.column(s.column.unwrap()).unwrap().1;
+				assert_eq!(c.unit, s.unit);
+				(s.number, s.offline, c.name.clone(), s.unit.clone())
+			};
+			w.sensors.iter().map(one).collect()
 		};
-		let wait = |number, unit: &str| (number, None, unit.to_owned());
-		assert_eq!(list(&world), [wait(60, "°C"), wait(24, "atm"), wait(60, "°C")]);
+		let wait = |number, column: &str, unit: &str| (number, true, column.to_owned(), unit.to_owned());
+		let [pressure, second] = [wait(24, "Pressure", "atm"), wait(60, "Temperature 2", "°C")];
+		let first = wait(60, "Temperature", "°C");
+		assert_eq!(list(&world), [first, pressure.clone(), second.clone()]);
 		assert!(world.sensors[1].reversed && !world.sensors[0].reversed);
 		assert_eq!(world.sensors[1].sensor, "Gas Pressure");
-		assert_eq!(names(&world.runs[0]), ["x", "y"]);
+		let columns = ["Time", "Temperature", "Pressure", "Temperature 2", "x", "y"];
+		assert_eq!(names(&world.runs[0]), columns);
 
 		let connected = sensor("USB_TMP", spec("Temperature", "Temp", "°F", 1), &[]);
 		let (world, _) = edit(&mut root, collection(None, 0, vec![connected])).unwrap();
-		let column = world.sensors[0].column;
-		assert!(column.is_some());
-		let first = (60, column, "°F".to_owned());
-		assert_eq!(list(&world), [first.clone(), wait(24, "atm"), wait(60, "°C")]);
+		let first = (60, false, "Temperature".to_owned(), "°F".to_owned());
+		assert_eq!(list(&world), [first.clone(), pressure, second.clone()]);
+		assert_eq!(names(&world.runs[1]), columns);
 
-		// One that has a column is no offline sensor.
+		// One that is connected is no offline sensor, and stands for no other one.
+		assert_eq!(world.waiting(vec![60]), [1, 2]);
 		for (sensor, fails) in [(0, true), (3, true), (1, false)] {
 			assert_eq!(edit(&mut root, set(sensor, "K")).is_err(), fails);
 			assert_eq!(edit(&mut root, VernierEdit::RemoveOffline(sensor)).is_err(), fails);
 		}
-		assert_eq!(list(&data_world(&root)), [first, wait(60, "°C")]);
+		let world = data_world(&root);
+		assert_eq!(list(&world), [first, second]);
+		// Its column went with it, everywhere.
+		for run in &world.runs {
+			assert_eq!(names(run), ["Time", "Temperature", "Temperature 2", "x", "y"]);
+		}
+		let xml = root.to_xml();
+		assert!(!xml.to_lowercase().contains("pressure"));
+		assert_eq!(xml.matches("<vst:mtr ").count(), 2);
+		assert_eq!(xml.matches("<vst:tableinfo>").count(), 10);
 		let (controller, ns) = controller_mut(&mut root).unwrap();
 		let snsw = child_mut(controller, &ns, "snsw").unwrap();
-		assert_eq!(ns.children(snsw, "devc").count(), 2);
+		assert_eq!(ns.children(snsw, "devc").count(), 1);
 	}
 
 	/// A typed column keeps its name and its cells; a second sensor of the same sort gets a number and a graph.

@@ -293,7 +293,8 @@ async fn ask_points(win: &gtk::Window, s: &Subject, points: usize) -> Option<([f
 			store.set(all);
 			Ok(())
 		};
-		typed.push(form_with(win, TITLE, rows, checked, "Keep").await?.swap_remove(2));
+		let (_, mut got) = form_with(win, TITLE, rows, checked, &["Keep"]).await?;
+		typed.push(got.swap_remove(2));
 		let all = kept.take();
 		if all.len() == points {
 			k = solve(s.equation, s.k, &all).ok()?;
