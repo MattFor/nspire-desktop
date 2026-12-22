@@ -5,9 +5,11 @@ use super::convert::{rotate_bits, shift_bits, wrap64};
 use super::{Host, done, exact_integer, int_arg, integer};
 use crate::engine::substitute;
 use crate::error::CasError;
-use nspire_math::eval::{NoEnvironment, Value, evaluate};
+use nspire_math::eval::{NoEnvironment, Num, Value, evaluate};
 use nspire_math::format::DisplaySettings;
 use nspire_math::{BinaryOp, Constant, MathNode, Number, PrefixOp};
+use num_rational::BigRational;
+use num_traits::{One, Zero};
 
 /// The value of a number, a fraction or a constant such as π.
 fn number(n: &MathNode) -> Option<f64> {
@@ -60,12 +62,14 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			} else {
 				Some(host.evaluate(criterion)?)
 			};
-			let value = target.as_ref().and_then(number);
+			// Compared at TI's 14 digits.
+			let shown = |n: &MathNode| number(n).map(|x| Value::Number(Num::Approx(x)).to_node());
+			let value = target.as_ref().and_then(shown);
 			let mut hits = Vec::new();
 			for (item, s) in items.iter().zip(&sums) {
 				let ok = match &target {
 					// 3 and 3. are the same number.
-					Some(t) => item == t || value.is_some() && number(item) == value,
+					Some(t) => item == t || value.is_some() && shown(item) == value,
 					None => {
 						let test = substitute(criterion, "?", item);
 						matches!(host.evaluate(&test), Ok(MathNode::Constant(Constant::True)))
@@ -120,7 +124,9 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			}
 			let mut out = Vec::new();
 			for (it, f) in items.into_iter().zip(freq) {
-				out.extend(std::iter::repeat_n(it, f as usize));
+				if it != MathNode::Void {
+					out.extend(std::iter::repeat_n(it, f as usize));
+				}
 			}
 			MathNode::List(out)
 		}
@@ -152,38 +158,7 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			}
 		}
 		"iffn" => {
-			let first = args.first().ok_or_else(|| CasError::ti(930))?;
-			let test = match (host.evaluate(first), first) {
-				// A list comparison TI cannot decide for some element ("a"<2.5) leaves that element undefined.
-				(Err(_), MathNode::Binary { op, lhs, rhs })
-					if matches!(lhs.as_ref(), MathNode::List(_)) || matches!(rhs.as_ref(), MathNode::List(_)) =>
-				{
-					let at = |n: &MathNode, k: usize| match n {
-						MathNode::List(items) => items.get(k).cloned(),
-						other => Some(other.clone()),
-					};
-					let len = [lhs, rhs]
-						.iter()
-						.filter_map(|n| match n.as_ref() {
-							MathNode::List(items) => Some(items.len()),
-							_ => None,
-						})
-						.max()
-						.unwrap_or(0);
-					let mut out = Vec::new();
-					for k in 0..len {
-						let (Some(l), Some(r)) = (at(lhs, k), at(rhs, k)) else {
-							return Err(CasError::ti(240));
-						};
-						out.push(
-							host.evaluate(&MathNode::binary(*op, l, r))
-								.unwrap_or(MathNode::Constant(Constant::Undef)),
-						);
-					}
-					MathNode::List(out)
-				}
-				(r, _) => r?,
-			};
+			let test = each_test(host, args.first().ok_or_else(|| CasError::ti(930))?)?;
 			let branch = |host: &mut dyn Host, k: usize| -> Result<Option<MathNode>, CasError> {
 				args.get(k).map(|a| host.evaluate(a)).transpose()
 			};
@@ -203,6 +178,7 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 						.map(|(k, b)| match b {
 							MathNode::Constant(Constant::True) => pick(&t, k),
 							MathNode::Constant(Constant::False) => pick(&f, k),
+							MathNode::Void if u.is_none() => MathNode::Void,
 							_ => pick(&u, k),
 						})
 						.collect(),
@@ -214,6 +190,243 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 		}
 		_ => return Ok(None),
 	}))
+}
+
+/// The condition of `ifFn`. It is about each element of a list, where a relation elsewhere compares the whole list;
+/// one TI cannot decide ("a"<2.5) leaves its element undefined.
+fn each_test(host: &mut dyn Host, n: &MathNode) -> Result<MathNode, CasError> {
+	let MathNode::Binary { op, lhs, rhs } = n else {
+		return host.evaluate(n);
+	};
+	let (l, r) = match op {
+		BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Nor | BinaryOp::Nand => {
+			(each_test(host, lhs)?, each_test(host, rhs)?)
+		}
+		BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+			(host.evaluate(lhs)?, host.evaluate(rhs)?)
+		}
+		_ => return host.evaluate(n),
+	};
+	let len = match (&l, &r) {
+		(MathNode::List(a), MathNode::List(b)) if a.len() != b.len() => return Err(CasError::ti(240)),
+		(MathNode::List(a), _) | (_, MathNode::List(a)) => a.len(),
+		_ => return host.evaluate(n),
+	};
+	let at = |n: &MathNode, k: usize| match n {
+		MathNode::List(items) => items[k].clone(),
+		other => other.clone(),
+	};
+	let mut out = Vec::with_capacity(len);
+	for k in 0..len {
+		out.push(match host.evaluate(&MathNode::binary(*op, at(&l, k), at(&r, k))) {
+			Err(CasError::Ti(_)) => MathNode::Constant(Constant::Undef),
+			v => v?,
+		});
+	}
+	Ok(MathNode::List(out))
+}
+
+/// The columns of a list or matrix, `None` for anything else.
+fn columns(n: MathNode) -> Option<Vec<Vec<MathNode>>> {
+	match n {
+		MathNode::List(items) => Some(vec![items]),
+		MathNode::Matrix(rows) => {
+			let width = rows.first().map_or(0, Vec::len);
+			Some(
+				(0..width)
+					.map(|k| rows.iter().map(|r| r[k].clone()).collect())
+					.collect(),
+			)
+		}
+		_ => None,
+	}
+}
+
+/// `mean`, `median`, `varSamp`, `varPop`, `stDevSamp` and `stDevPop` of numbers, with frequencies or without, exact
+/// for exact numbers; a matrix gives a value for each column. `None`: a value is not a plain number.
+pub(crate) fn summary(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let ([list] | [list, _]) = args else {
+		return Err(super::arity(args, 1));
+	};
+	let list = host.evaluate(list)?;
+	let matrix = matches!(list, MathNode::Matrix(_));
+	let Some(values) = columns(list) else { return Ok(None) };
+	let weights = match args.get(1) {
+		Some(freq) => columns(host.evaluate(freq)?).ok_or_else(|| CasError::ti(90))?,
+		None => values.iter().map(|c| vec![MathNode::int(1); c.len()]).collect(),
+	};
+	if weights.len() != values.len() || weights.iter().zip(&values).any(|(w, v)| w.len() != v.len()) {
+		return Err(CasError::ti(240));
+	}
+	let settings = *host.settings();
+	let value = |n: &MathNode| match evaluate(n, &NoEnvironment, &settings) {
+		Ok(Value::Number(x)) => Ok(Some(x)),
+		Ok(Value::Void) => Ok(None),
+		_ => Err(()),
+	};
+	let mut out = Vec::new();
+	for (values, weights) in values.iter().zip(&weights) {
+		if lower == "median" && values.is_empty() {
+			return Err(CasError::ti(230));
+		}
+		let mut data = Vec::new();
+		for (v, w) in values.iter().zip(weights) {
+			match (value(v), value(w)) {
+				(_, Ok(Some(w))) if w.to_f64() < 0.0 => return Err(CasError::ti(260)),
+				(Ok(Some(v)), Ok(Some(w))) => data.push((v, w)),
+				(Ok(_), Ok(_)) => {}
+				_ if lower == "median" && !crate::engine::free_names(v).is_empty() => return Err(CasError::ti(260)),
+				_ => return Ok(None),
+			}
+		}
+		out.push(one_summary(host, lower, data)?);
+	}
+	Ok(Some(match out.pop() {
+		Some(v) if !matrix => v,
+		last => MathNode::Matrix(vec![out.into_iter().chain(last).collect()]),
+	}))
+}
+
+/// [`summary`] of numbers with their frequencies.
+fn one_summary(host: &mut dyn Host, lower: &str, mut data: Vec<(Num, Num)>) -> Result<MathNode, CasError> {
+	let total: f64 = data.iter().map(|(_, w)| w.to_f64()).sum();
+	if lower != "mean" && data.iter().any(|(_, w)| w.to_f64().fract() != 0.0) {
+		return Err(CasError::ti(260));
+	}
+	if lower == "median" {
+		data.sort_by(|a, b| a.0.to_f64().total_cmp(&b.0.to_f64()));
+		let at = |rank: f64| {
+			let mut upto = 0.0;
+			let found = data.iter().find(|(_, w)| {
+				upto += w.to_f64();
+				upto >= rank
+			});
+			found.map(|(v, _)| Value::Number(v.clone()).to_node())
+		};
+		let (Some(a), Some(b)) = (at((total / 2.0).ceil().max(1.0)), at((total / 2.0).floor() + 1.0)) else {
+			return Ok(MathNode::Void);
+		};
+		let middle = MathNode::binary(BinaryOp::Add, a, b);
+		return host.evaluate(&MathNode::binary(BinaryOp::Div, middle, MathNode::int(2)));
+	}
+	let sample = lower.ends_with("samp");
+	if lower != "mean" {
+		if data.len() < 2 {
+			return Err(CasError::ti(230));
+		}
+		if total < if sample { 2.0 } else { 1.0 } {
+			return Err(CasError::ti(260));
+		}
+	}
+	if total == 0.0 {
+		return Ok(MathNode::Constant(Constant::Undef));
+	}
+	let exact: Option<Vec<_>> = data
+		.iter()
+		.map(|pair| match pair {
+			(Num::Exact(v), Num::Exact(w)) => Some((v, w)),
+			_ => None,
+		})
+		.collect();
+	let result = if let Some(data) = exact {
+		let count = data.iter().fold(BigRational::zero(), |s, (_, w)| s + *w);
+		let mean = data.iter().fold(BigRational::zero(), |s, (v, w)| s + *v * *w) / &count;
+		Num::Exact(if lower == "mean" {
+			mean
+		} else {
+			let squares = data.iter().fold(BigRational::zero(), |s, (v, w)| {
+				let d = *v - &mean;
+				s + &d * &d * *w
+			});
+			squares / if sample { count - BigRational::one() } else { count }
+		})
+	} else {
+		let sum = |f: &dyn Fn(f64) -> f64| data.iter().map(|(v, w)| f(v.to_f64()) * w.to_f64()).sum::<f64>();
+		let first = sum(&|v| v) / total;
+		// Less the rounding error of the first mean.
+		let mean = first + sum(&|v| v - first) / total;
+		Num::Approx(if lower == "mean" {
+			mean
+		} else {
+			sum(&|v| (v - mean).powi(2)) / if sample { total - 1.0 } else { total }
+		})
+	};
+	let result = Value::Number(result).to_node();
+	if lower.starts_with("st") {
+		return host.evaluate(&MathNode::call(nspire_math::SQRT, vec![result]));
+	}
+	Ok(result)
+}
+
+/// `sum` and `product` of the elements (or rows) from the second argument to the third.
+pub(crate) fn partial(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let ([list, first] | [list, first, _]) = args else {
+		return Ok(None);
+	};
+	let list = host.evaluate(list)?;
+	let len = match &list {
+		MathNode::List(items) => items.len(),
+		MathNode::Matrix(rows) => rows.len(),
+		_ => return Ok(None),
+	};
+	let first = int_arg(host, first)?;
+	let last = match args.get(2) {
+		Some(last) => int_arg(host, last)?,
+		None => len as i64,
+	};
+	if first < 1 || last < first || last > len as i64 {
+		return Err(CasError::ti(260));
+	}
+	let range = first as usize - 1..last as usize;
+	let part = match list {
+		MathNode::List(items) => MathNode::List(items[range].to_vec()),
+		MathNode::Matrix(rows) => MathNode::Matrix(rows[range].to_vec()),
+		_ => return Ok(None),
+	};
+	host.evaluate(&MathNode::call(lower, vec![part])).map(Some)
+}
+
+/// TI's errors for the sizes that `list▶mat` and `dotP` refuse.
+pub(crate) fn sizes(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	match args {
+		[list] | [list, _] if lower == "list▶mat" => match host.evaluate(list)? {
+			MathNode::List(items) if items.is_empty() => Err(CasError::ti(230)),
+			_ => Ok(None),
+		},
+		[a, b] => match (host.evaluate(a)?, host.evaluate(b)?) {
+			(MathNode::List(a), MathNode::List(b)) if a.len() != b.len() => Err(CasError::ti(210)),
+			(MathNode::List(a), MathNode::List(b)) if [&a, &b].iter().any(|l| l.contains(&MathNode::Void)) => {
+				Ok(Some(MathNode::Void))
+			}
+			_ => Ok(None),
+		},
+		_ => Ok(None),
+	}
+}
+
+/// `ΔList` of a list with a void element, or with fewer than two.
+pub(crate) fn differences(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let [list] = args else {
+		return Err(super::arity(args, 1));
+	};
+	let MathNode::List(items) = host.evaluate(list)? else {
+		return Ok(None);
+	};
+	if items.len() < 2 {
+		return Err(CasError::ti(230));
+	}
+	if !items.contains(&MathNode::Void) {
+		return Ok(None);
+	}
+	let mut out = Vec::with_capacity(items.len());
+	for pair in items.windows(2) {
+		out.push(if pair.contains(&MathNode::Void) {
+			MathNode::Void
+		} else {
+			host.evaluate(&MathNode::binary(BinaryOp::Sub, pair[1].clone(), pair[0].clone()))?
+		});
+	}
+	Ok(Some(MathNode::List(out)))
 }
 
 /// The elements of a list or matrix (or the value itself).
@@ -315,32 +528,27 @@ pub(crate) fn sort(host: &mut dyn Host, args: &[MathNode], ascending: bool) -> R
 	if lists.iter().any(|l| l.len() != first.len()) {
 		return Err(CasError::ti(240));
 	}
-	let keys: Vec<Option<f64>> = first
+	let keys: Vec<Value> = first
 		.iter()
 		.map(|e| match host.concrete(e) {
-			Ok(Value::Number(n)) => Some(n.to_f64()),
-			_ => None,
+			Ok(v @ (Value::Number(_) | Value::Str(_) | Value::Void)) => Ok(v),
+			_ => Err(CasError::ti(210)),
 		})
-		.collect();
-	if first
-		.iter()
-		.zip(&keys)
-		.any(|(e, k)| k.is_none() && *e != MathNode::Void)
-	{
-		return Err(CasError::ti(210));
-	}
+		.collect::<Result<_, _>>()?;
 	let mut order: Vec<usize> = (0..first.len()).collect();
-	order.sort_by(|&a, &b| match (keys[a], keys[b]) {
-		(Some(x), Some(y)) => {
-			if ascending {
-				x.total_cmp(&y)
-			} else {
-				y.total_cmp(&x)
-			}
-		}
-		(Some(_), None) => std::cmp::Ordering::Less,
-		(None, Some(_)) => std::cmp::Ordering::Greater,
-		(None, None) => std::cmp::Ordering::Equal,
+	order.sort_by(|&a, &b| {
+		use std::cmp::Ordering::{Equal, Greater, Less};
+		// Numbers, then texts.
+		let up = match (&keys[a], &keys[b]) {
+			(Value::Void, Value::Void) => return Equal,
+			(Value::Void, _) => return Greater,
+			(_, Value::Void) => return Less,
+			(Value::Number(x), Value::Number(y)) => x.to_f64().total_cmp(&y.to_f64()),
+			(Value::Str(x), Value::Str(y)) => nspire_math::eval::collate(x, y),
+			(Value::Number(_), _) => Less,
+			_ => Greater,
+		};
+		if ascending { up } else { up.reverse() }
 	});
 	for (name, list) in names.iter().zip(&lists) {
 		host.store(name, MathNode::List(order.iter().map(|&k| list[k].clone()).collect()))?;

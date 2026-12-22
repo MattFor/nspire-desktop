@@ -10,7 +10,7 @@
 //! Anything the converter does not recognise is an error, never Giac text.
 
 use super::radicals::{Root as RootKey, root_key};
-use super::translate::demangle;
+use super::translate::{decoded_text, demangle};
 use super::tree::{LIST_SUBTYPE, Tree};
 use crate::engine::visit;
 use crate::error::CasError;
@@ -161,7 +161,7 @@ impl Back<'_> {
 			Tree::Float(text) => float_node(text).ok_or_else(|| odd(text))?,
 			Tree::Complex(re, im) => self.complex(re, im, d)?,
 			Tree::Ident(name) => self.ident(name)?,
-			Tree::Str(s) => MathNode::Str(s.clone()),
+			Tree::Str(s) => MathNode::Str(decoded_text(s)),
 			Tree::Vec(subtype, items) => self.vector(*subtype, items, d)?,
 			Tree::Op(name, args) => self.op(name, args, d)?,
 			Tree::Func => return Err(odd("function")),
@@ -381,7 +381,7 @@ impl Back<'_> {
 						Tree::Vec(1, items) => items.iter().map(conv).collect::<Result<_, _>>()?,
 						other => vec![conv(other)?],
 					};
-					MathNode::call(f, args)
+					MathNode::call(crate::commands::waits(f).unwrap_or(f), args)
 				}
 				_ => return Err(odd(name)),
 			},
@@ -483,7 +483,7 @@ impl Back<'_> {
 			}
 			_ => {
 				if let Some(ti) = demangle(name) {
-					MathNode::call(&ti, all()?)
+					MathNode::call(crate::commands::waits(&ti).unwrap_or(&ti), all()?)
 				} else {
 					return Err(odd(name));
 				}
@@ -776,6 +776,19 @@ impl Back<'_> {
 			&& *dn == BigInt::from(2)
 		{
 			return Ok(MathNode::call(SQRT, vec![self.convert(base, d)?]));
+		}
+		// x^0.5 is √(x) and x^2. is x^2, as in TI.
+		if let Tree::Float(text) = exp
+			&& let Ok(x) = text.parse::<f64>()
+			&& (x.fract() == 0.0 || x.abs() == 0.5)
+			&& x.abs() < 1e9
+		{
+			let short = if x.fract() == 0.0 {
+				Tree::Int(BigInt::from(x as i64))
+			} else {
+				Tree::Rat(BigInt::from((2.0 * x) as i64), BigInt::from(2))
+			};
+			return self.power(&[base.clone(), short], d);
 		}
 		if negative_exponent(exp) {
 			return self.product(std::slice::from_ref(&Tree::Op("^".into(), args.to_vec())), d);

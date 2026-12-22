@@ -10,6 +10,7 @@ use nspire_math::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySett
 use nspire_math::{
 	BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, PrefixOp, SQRT, SUM,
 };
+
 use num_bigint::BigUint;
 
 /// Prefix of every mangled user name. No underscore anywhere: Giac reads `_name` as a unit (`ti_f` would be `ti`
@@ -111,8 +112,7 @@ impl<'a> Translator<'a> {
 				Constant::False => "false".into(),
 			},
 			// Giac's lexer ends a string at \" even after \\, so a backslash cannot be sent safely.
-			MathNode::Str(s) if s.contains('\\') => return Err(unsupported("\\ in a string")),
-			MathNode::Str(s) => format!("\"{}\"", s.replace('"', "\"\"")),
+			MathNode::Str(s) => format!("\"{}\"", coded_text(s)),
 			// The engine never sees a unit: a base unit is a name there.
 			MathNode::Unit(u) => return Err(unsupported(&format!("_{u}"))),
 			MathNode::Void => return Err(unsupported("void element")),
@@ -544,11 +544,6 @@ impl<'a> Translator<'a> {
 				return Ok(format!("{{{}}}", parts.join(",")));
 			}
 			_ => {}
-		}
-		if let ("left" | "right", [MathNode::Binary { op, lhs, rhs }]) = (lower.as_str(), args)
-			&& is_relation_op(*op)
-		{
-			return self.expr(if lower == "left" { lhs } else { rhs });
 		}
 		// TI's matrix functions (sin, exp, … of a square matrix) are Giac's analytic ones, computed numerically.
 		if let [m] = args
@@ -1016,7 +1011,7 @@ impl<'a> Translator<'a> {
 				let (f, x) = (arg(0)?, arg(1)?);
 				format!("normal((subst({f},{x}={x}+({h}))-({f}))/({h}))")
 			}
-			"centraldiff" => {
+			"centraldiff" | "nderiv" => {
 				let h = a.get(2).cloned().unwrap_or_else(|| "0.001".into());
 				let (f, x) = (arg(0)?, arg(1)?);
 				format!("normal((subst({f},{x}={x}+({h}))-subst({f},{x}={x}-({h})))/(2*({h})))")
@@ -1068,7 +1063,11 @@ impl<'a> Translator<'a> {
 				}
 			}
 			_ if lower == SQRT => one("sqrt")?,
-			_ if crate::commands::is_own(&lower) || TI_ONLY.contains(&lower.as_str()) => return Err(unsupported(name)),
+			_ if crate::commands::is_own(&lower) && crate::commands::waits(&lower).is_none()
+				|| TI_ONLY.contains(&lower.as_str()) =>
+			{
+				return Err(unsupported(name));
+			}
 			// A user function (or an unknown one, which TI also shows unevaluated).
 			_ => format!("{}({all})", primed(name)),
 		})
@@ -1254,6 +1253,40 @@ fn short_range(args: &[MathNode]) -> bool {
 	matches!((whole(2), whole(3)), (Some(a), Some(b)) if (0..1000).contains(&b.saturating_sub(a)))
 }
 
+/// A text with its signs as codes: Giac's reader changes `..`, `≠`, `²`, `\` and others inside quotes too.
+fn coded_text(s: &str) -> String {
+	s.chars()
+		.map(|c| match c {
+			' ' | '_' => c.to_string(),
+			c if c.is_ascii_alphanumeric() => c.to_string(),
+			c => format!("~{:06x}", u32::from(c)),
+		})
+		.collect()
+}
+
+/// The text of [`coded_text`].
+pub(super) fn decoded_text(s: &str) -> String {
+	let mut parts = s.split('~');
+	let mut out = parts.next().unwrap_or_default().to_owned();
+	for part in parts {
+		let sign = part
+			.get(..6)
+			.and_then(|hex| u32::from_str_radix(hex, 16).ok())
+			.and_then(char::from_u32);
+		match sign {
+			Some(c) => {
+				out.push(c);
+				out.push_str(&part[6..]);
+			}
+			None => {
+				out.push('~');
+				out.push_str(part);
+			}
+		}
+	}
+	out
+}
+
 /// A decimal as Giac float text, always with a point: `1.5`, `2.0`, `1.5e-30`.
 pub(crate) fn float_text(d: &Decimal) -> String {
 	let digits = d.digits.to_string();
@@ -1324,13 +1357,20 @@ mod tests {
 	}
 
 	#[test]
+	fn texts_keep_their_signs() {
+		for s in ["", "a b", "μ ≠ μ0", "{...}", "\\~\"é~", "~00", "sx\u{a0}:= s₋₁x"] {
+			assert_eq!(decoded_text(&coded_text(s)), s);
+		}
+		assert_eq!(decoded_text("a~b"), "a~b");
+	}
+
+	#[test]
 	fn floats_keep_their_digits() {
-		let d = |digits: u32, exponent| Decimal::new(BigUint::from(digits), exponent);
+		let d = |digits: u32, exponent| Decimal::new(num_bigint::BigUint::from(digits), exponent);
 		assert_eq!(float_text(&d(15, -1)), "1.5");
 		assert_eq!(float_text(&d(2, 0)), "2.0");
 		assert_eq!(float_text(&d(15, -31)), "1.5e-30");
 		assert_eq!(float_text(&d(12345, 3)), "1.2345e7");
-		assert_eq!(exact_decimal(&d(15, -1)), "(15/10)");
 	}
 
 	#[test]

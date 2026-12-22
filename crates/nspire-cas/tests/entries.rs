@@ -1,0 +1,362 @@
+//! Everyday entries with the answers of TI-Nspire CX CAS Student Software 6.3: relations of lists and texts, `format`,
+//! elements, `nSolve`, `nDerivative`, Exact mode, statistics of lists, and the errors of tests and regressions.
+
+use nspire_cas::{Cas, GiacCas, locate_giac};
+use nspire_math::format::{CalculationMode, DisplaySettings};
+use nspire_math::{MathNode, Notation, PrintOptions, parse, to_linear_with};
+
+fn plain(n: &MathNode) -> String {
+	to_linear_with(
+		n,
+		&PrintOptions {
+			notation: Notation::Plain,
+			explicit_fractions: true,
+		},
+	)
+}
+
+/// Run entries in one problem and compare each display with TI's.
+fn session(s: &DisplaySettings, rows: &[(&str, &str)]) {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let mut cas = GiacCas::new();
+	// A busy machine must not turn an answer into Break.
+	cas.set_timeout(std::time::Duration::from_secs(300));
+	let mut failures = Vec::new();
+	for (input, want) in rows {
+		let entry = parse(input).unwrap_or_else(|e| panic!("{input:?} does not parse: {e}"));
+		let got = match cas.evaluate(&entry, s) {
+			Ok(o) => plain(&o.display),
+			Err(e) => format!("Error {}", e.code()),
+		};
+		let want = if want.starts_with("Error ") {
+			(*want).to_owned()
+		} else {
+			parse(want).map(|n| plain(&n)).unwrap_or_else(|_| (*want).to_owned())
+		};
+		if got != want {
+			failures.push(format!("{input}\n  got  {got}\n  want {want}"));
+		}
+	}
+	assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn auto(rows: &[(&str, &str)]) {
+	session(&DisplaySettings::default(), rows);
+}
+
+#[test]
+fn relations_of_lists_and_texts() {
+	auto(&[
+		("{1,2,3}>2", "false"),
+		("{1,2}≠5", "true"),
+		("{1,2}={1,3}", "{true,false}"),
+		("{1,2}={1,2,3}", "false"),
+		("[1,2]≠[1,2]", "[[false,false]]"),
+		("{1,2}=x", "{1,2}=x"),
+		("\"a\"<\"B\"", "true"),
+		("\"a\"<\"A\"", "true"),
+		("\"10\"<\"9\"", "true"),
+		("\"é\"<\"f\"", "true"),
+		("\"a\"=1", "false"),
+		("\"a\"&1", "Error 210"),
+		("{1,2}&{3}", "Error 210"),
+		("\"a\"+1", "\"a\"+1"),
+		("ifFn({1,2,3}>2,5,6)", "{6,6,5}"),
+	]);
+}
+
+/// A relation keeps its sides where TI does.
+#[test]
+fn relations_stay_as_typed() {
+	auto(&[
+		("a≤b", "a≤b"),
+		("3≥x", "3≥x"),
+		("x+x<4", "2*x<4"),
+		("x^2≥0", "x^2≥0"),
+		("x<x+1", "true"),
+		("2<x and x<4", "2<x<4"),
+		("a≤b|a=1", "1≤b"),
+		("v:=a≤b", "a≤b"),
+		("left(v)", "a"),
+		("left(2*a+a≤b)", "3*a"),
+		("solve(3>x,x)", "x<3"),
+	]);
+}
+
+/// Conditions with an equation: the engine alone takes `u=1` for false.
+#[test]
+fn branches_with_an_equation() {
+	auto(&[
+		("piecewise(2,u=1,3,u=2)", "piecewise(2,u=1,3,u=2)"),
+		("piecewise(2,u=1,3,u=2)|u=2", "3"),
+		("piecewise(2,u=1,3,u=2)|u=5", "undef"),
+		("piecewise(1,x=3,2,true)", "piecewise(1,x=3,2,x≠3)"),
+		("piecewise(1,2=3,2,x=3)", "piecewise(2,x=3)"),
+		("2*piecewise(2,u=1,3)", "2*(piecewise(2,u=1,3,u≠1))"),
+		("when(u=1,1,2,3)+1", "4"),
+		("p(x):=piecewise(x,x<0,x^2)", "Done"),
+		("{p(2),p(−2)}", "{4,−2}"),
+		("p(t)", "piecewise(t,t<0,t^2,t≥0)"),
+	]);
+}
+
+/// Functions of numbers wait for the value of a name.
+#[test]
+fn functions_wait_for_their_numbers() {
+	auto(&[
+		("normPdf(a)", "normPdf(a)"),
+		("eff(a,12)", "eff(a,12)"),
+		("gcd(6,x)", "gcd(6,x)"),
+		("2*gcd(6,x)", "2*gcd(6,x)"),
+		("gcd(6,x)|x=4", "2"),
+		("polyGcd(x^2-1,x-1)", "x-1"),
+		(
+			"seq(binomPdf(5,0.5,k),k,0,5)",
+			"{0.03125,0.15625,0.3125,0.3125,0.15625,0.03125}",
+		),
+		("sum(seq(binomPdf(5,0.5,k),k,0,5))", "1."),
+		("normPdf(x)|x=1", "0.241971"),
+		("f(x):=normPdf(x)", "Done"),
+		("f(1)", "0.241971"),
+		("f(1)+f(a)", "normPdf(a)+0.241971"),
+		("phi(n):=sum(seq(when(gcd(k,n)=1,1,0),k,1,n))", "Done"),
+		("phi(12)", "4"),
+	]);
+}
+
+#[test]
+fn sides_and_parts() {
+	auto(&[
+		("left(x=2)", "x"),
+		("right(x≥3)", "3"),
+		("left(x=2 or x=3)", "left(x=2 or x=3)"),
+		("left({x=2,y=3})", "{x=2,y=3}"),
+		("left(5)", "Error 40"),
+		("left(\"abc\",2)", "\"ab\""),
+		("left({1,3},-1)", "Error 260"),
+		("mid({9,8,7,6},0,2)", "Error 260"),
+		("seq(mid(\"abcd\",k,1),k,1,3)", "{\"a\",\"b\",\"c\"}"),
+		("when(1.5,1,2,3)", "3"),
+		("when(1.5,1,2)", "Error 40"),
+		("list▶mat({})", "Error 230"),
+		("dotP({1,2},{1})", "Error 210"),
+	]);
+}
+
+#[test]
+fn format_as_ti() {
+	auto(&[
+		("format(12345.678,\"f2\")", "\"12345.68\""),
+		("format(12345.678,\"f\")", "\"12345.678\""),
+		("format(12345.678)", "\"12345.7\""),
+		("format(1/3,\"f3\")", "\"0.333\""),
+		("format(0.125,\"f2\")", "\"0.13\""),
+		("format(2.5,\"f0\")", "\"3.\""),
+		("format(12345.678,\"g2\")", "\"12,345.68\""),
+		("format(12345.678,\"f2r,\")", "\"12345,68\""),
+		("format(1234567.8,\"g3 r,\")", "\"1 234 567,800\""),
+		("format(12345.678,\"s2\")", "\"1.23\u{F000}4\""),
+		("format(12345.678,\"e2\")", "\"12.3\u{F000}3\""),
+		("format(-0.00012345,\"e2\")", "\"−123.\u{F000}−6\""),
+		("format(0.001,\"f2\")", "\"1.00\u{F000}−3\""),
+		("format(1ᴇ20,\"f2\")", "\"1.00\u{F000}20\""),
+		("format(12345.678,\"g2c,\")", "Error 260"),
+		("format(1,\"f13\")", "Error 260"),
+		("format(x,\"f3\")", "Error 70"),
+		("format(1,2)", "Error 130"),
+		("format(1,\"f2\",3)", "Error 940"),
+	]);
+}
+
+#[test]
+fn elements_of_lists_and_matrices() {
+	auto(&[
+		("l:={10,20,30}", "{10,20,30}"),
+		("l[2.]", "20"),
+		("l[2.5]", "Error 230"),
+		("l[0]", "Error 230"),
+		("l[4]:=5", "5"),
+		("l", "{10,20,30,5}"),
+		("l[6]:=5", "Error 230"),
+		("l[0]:=1", "Error 350"),
+		("nol[1]:=5", "5"),
+		("nol", "{5}"),
+		("nol2[2]:=5", "Error 230"),
+		("m:=[[1,2][3,4]]", "[[1,2][3,4]]"),
+		("m[1]:=[7,8]", "[[7,8]]"),
+		("m", "[[7,8][3,4]]"),
+		("m[1]:=[7,8,9]", "Error 230"),
+		("m[1,2,3]", "Error 950"),
+		("nom[1,1]:=4", "Error 680"),
+		("k:=5", "5"),
+		("k[1]:=2", "Error 230"),
+	]);
+}
+
+#[test]
+fn nsolve_finds_the_root_nearest_to_the_guess() {
+	auto(&[
+		("nSolve(t^2=9,t)", "3."),
+		("nSolve(t^2=9,t=−1)", "−3."),
+		("nSolve(x^2=9,x,−10,0)", "−3."),
+		("nSolve(x^2=9,x,5,10)", "\"No solution found\""),
+		("nSolve((x-1)*(x-2)*(x-3)=0,x)", "1."),
+		("nSolve((x-1)^2=0,x)", "1."),
+		("nSolve(x^2=2*x+15,x)", "−3."),
+		("nSolve(x^2=10000,x)", "100."),
+		("nSolve(√(x)=3,x)", "9."),
+		("nSolve(sin(x)=1,x)", "1.5708"),
+		("round((nSolve(sin(x)=0,x,2,4)-π)*10^12,1)", "0."),
+		("nSolve(log(x)=2,x)", "100."),
+		("nSolve(1/x=0,x)", "\"No solution found\""),
+		("nSolve(@e^x=−1,x)", "\"No solution found\""),
+		("nSolve(√(x-4)=−1,x)", "\"No solution found\""),
+		("nSolve(1000=100*(1-(1+r)^(−12))/r,r=0.05)", "0.029229"),
+		("nSolve(x^2=4,x,−2,1)", "−2."),
+		("nSolve(x^2=4,x=3,2,3)", "2."),
+		("nSolve(x=x,x=4)", "4."),
+		("nSolve(x^2=9,x)|x<0", "−3."),
+		("nSolve(x^2=9,x=1)|x<0", "−3."),
+		("nSolve(x+1,x)", "Error 310"),
+		("nSolve(x+y=3,x)", "Error 310"),
+		("nSolve(x=1,2)", "Error 140"),
+		("nSolve(x=1)", "Error 930"),
+	]);
+}
+
+#[test]
+fn numeric_derivatives() {
+	auto(&[
+		("(nDeriv(x^3,x=3)-27)*10^6", "1."),
+		("centralDiff(x^3,x=3,0.1)", "27.01"),
+		("avgRC(x^3,x=3)", "27.009"),
+		("avgRC(x^2,x,h)", "2*x+h"),
+		("nDerivative(x^3,x=3)", "27"),
+		("nDerivative(x^3,x=3,2)", "18"),
+		("nDerivative(@e^(20*x),x=1)", "20*@e^20"),
+		("nDerivative(abs(x),x=0)", "undef"),
+		("nDerivative(x^3,x=3,3)", "Error 1270"),
+	]);
+}
+
+#[test]
+fn roots_in_the_order_of_ti() {
+	auto(&[
+		("zeros((x-3)*(x-2)*(x-√(2)),x)", "{√(2),2,3}"),
+		("zeros((x-b)*(x-a),x)", "{a,b}"),
+		("zeros(x*(x-1)*(x+a),x)", "{−a,0,1}"),
+		("cZeros(x^2+1,x)", "{@i,−@i}"),
+		("piecewise(2,u=1,3)", "piecewise(2,u=1,3,u≠1)"),
+		("x^0.5", "√(x)"),
+		("x^2.", "x^2"),
+	]);
+}
+
+#[test]
+fn decimals_are_fractions_in_exact_mode() {
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	session(
+		&exact,
+		&[
+			("0.1+0.2", "3/10"),
+			("sin(0.5)", "sin(1/2)"),
+			("1.5*x", "3*x/2"),
+			("√(2.)", "√(2)"),
+			("{0.5,1.25}", "{1/2,5/4}"),
+			("solve(2.5*x=1,x)", "x=2/5"),
+			("approx(0.5)", "0.5"),
+			("round(0.555,2)", "14/25"),
+			("mean({1.5,2.5})", "2"),
+			("stDevSamp({1.,2.,4.})", "√(21)/3"),
+			("a:=0.5", "1/2"),
+			("a", "1/2"),
+			("nSolve(x^2=2,x)", "1.41421"),
+			("string(0.5)", "\"1/2\""),
+			("5.5%", "11/200"),
+			("gcd(0.5,0.25)", "1/4"),
+			("mod(5.5,2)", "3/2"),
+			("intDiv(5.5,2)", "2"),
+			("npv(10,−100,{50,60})", "−4.95868"),
+		],
+	);
+}
+
+#[test]
+fn statistics_of_lists() {
+	auto(&[
+		("mean({})", "undef"),
+		("median({})", "Error 230"),
+		("max({})", "−∞"),
+		("min({_})", "∞"),
+		("median({1,2,3},{1,2,3})", "5/2"),
+		("median({1/2,1/3})", "5/12"),
+		("median([[1,2][3,4]])", "[[2,3]]"),
+		("median({a,b})", "Error 260"),
+		("median({1,_,3})", "2"),
+		("mean({1,2,3},{1,2,3})", "7/3"),
+		("mean([[1,2][3,4]],[[1,1][2,3]])", "[[7/3,7/2]]"),
+		("mean({a,b})", "(a+b)/2"),
+		("stDevSamp({1000000000.,1000000001.,1000000002.})", "1."),
+		("stDevSamp({1,2,3,4})", "√(15)/3"),
+		("stDevSamp({5})", "Error 230"),
+		("stDevSamp({1,2,3},{0.5,0.5,1})", "Error 260"),
+		("varPop({5,10,15,20,25,30})", "875/12"),
+		("varSamp({1,3,5},{4,6,2})", "68/33"),
+		("varSamp({a,b,c})", "(a^2-a*(b+c)+b^2-b*c+c^2)/3"),
+		("sum({1,3,5,7,9},3)", "21"),
+		("sum({1,3,5,7,9},4,2)", "Error 260"),
+		("sum({1,3,5,7,9},3,10)", "Error 260"),
+		("product({4,5,8,9},2,3)", "40"),
+		("sum([[1,2,3][4,5,6][7,8,9]],2,3)", "[[11,13,15]]"),
+		("ΔList({1,_,3})", "{_,_}"),
+		("ΔList({5})", "Error 230"),
+		("countIf({1/3,0.33333333333333},1/3)", "2"),
+		("l:={3,\"b\",1,\"a\"}", "{3,\"b\",1,\"a\"}"),
+		("SortA l", "Done"),
+		("l", "{1,3,\"a\",\"b\"}"),
+		("nCr(5.5,2)", "12.375"),
+		("nCr(−3,2)", "6"),
+		("nPr(10,−1)", "1/11"),
+		("mod(−7/2,2)", "1/2"),
+		("mod(3/4,1/3)", "1/12"),
+		("remain(−7/2,2)", "−3/2"),
+		("intDiv(7/2,1/3)", "10"),
+		("dotP({1,_},{1,2})", "_"),
+		("ifFn({1,_,3}>2,1,0)", "{0,_,1}"),
+		("freqTable▶list({1,_},{2,1})", "{1,1}"),
+		("OneVar 5", "Error 930"),
+		(
+			"QuadReg {1000000000,1000000001,1000000002,1000000003},{1,2,5,10}",
+			"Done",
+		),
+		("stat.a", "1."),
+		("gcd(3/4,9/8)", "3/8"),
+		("lcm(3/4,9/8)", "9/4"),
+	]);
+}
+
+/// Text that the engine's own reader would change comes back as it was.
+#[test]
+fn texts_keep_their_signs_in_the_engine() {
+	auto(&[(
+		"{\"a..b\",\"x²\",\"μ ≠ μ0\",\"\\\",d(x^2,x)}",
+		"{\"a..b\",\"x²\",\"μ ≠ μ0\",\"\\\",2*x}",
+	)]);
+}
+
+#[test]
+fn functions_with_a_unit_in_each_branch() {
+	auto(&[
+		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
+		("fa(−3)", "3.*_m"),
+		("fa(q)", "piecewise(q,q>0,−q,q≤0)*_m"),
+		("h(n):=when(n<1,0*_m,h(n-1)+1*_m)", "Done"),
+		("h(60)", "60.*_m"),
+	]);
+}

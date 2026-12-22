@@ -99,6 +99,9 @@ pub struct GiacCas {
 	with_units: Vec<String>,
 	/// The values of `|x=3*_m` while units() puts in the variables and functions of the entry.
 	given_units: Vec<(String, MathNode)>,
+	/// Exact mode: the definitions as written, where `vars` has fractions for their decimals.
+	decimals: Vec<(String, Definition)>,
+	exact: bool,
 }
 
 impl Default for GiacCas {
@@ -148,6 +151,8 @@ impl GiacCas {
 			tells: false,
 			with_units: Vec::new(),
 			given_units: Vec::new(),
+			decimals: Vec::new(),
+			exact: false,
 		}
 	}
 
@@ -262,6 +267,36 @@ impl GiacCas {
 		Ok(())
 	}
 
+	/// In Exact mode the variables and functions have fractions for their decimals, as TI answers with; with the
+	/// next mode their decimals are back.
+	fn read_decimals(&mut self, s: &DisplaySettings) {
+		let exact = s.calculation == CalculationMode::Exact;
+		if exact == self.exact {
+			return;
+		}
+		self.exact = exact;
+		let mut written = std::mem::take(&mut self.decimals);
+		let mut changed = Vec::new();
+		for (key, def) in &mut self.vars {
+			let other = if exact {
+				exact_definition(def)
+			} else {
+				let at = written.iter().position(|(k, _)| k == key);
+				at.map(|i| written.swap_remove(i).1)
+			};
+			let Some(other) = other else { continue };
+			let before = std::mem::replace(def, other);
+			if let Some(code) = giac_definition(key, def, s) {
+				changed.push((key.clone(), code));
+			}
+			if exact {
+				self.decimals.push((key.clone(), before));
+			}
+		}
+		self.unsent.retain(|(k, _)| changed.iter().all(|(c, _)| c != k));
+		self.unsent.extend(changed);
+	}
+
 	/// Define the long values a store put off.
 	fn send_unsent(&mut self) -> Result<(), CasError> {
 		while let Some((_, code)) = self.unsent.first().cloned() {
@@ -321,6 +356,27 @@ impl GiacCas {
 	// ---- entries ----
 
 	fn entry(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		// Exact mode reads typed decimals as fractions, but a function keeps the text of its body.
+		let own_text = |t: &MathNode| matches!(t, MathNode::Call { .. });
+		let exact = match n {
+			_ if s.calculation != CalculationMode::Exact || !contains_float(n) => None,
+			MathNode::Statements(_) => None,
+			MathNode::Define { target, body, .. } if own_text(target) || matches!(**body, MathNode::Block { .. }) => {
+				None
+			}
+			MathNode::Binary {
+				op: BinaryOp::Store,
+				rhs: target,
+				..
+			}
+			| MathNode::Binary {
+				op: BinaryOp::Assign,
+				lhs: target,
+				..
+			} if own_text(target) => None,
+			_ => fractions(n),
+		};
+		let n = exact.as_ref().unwrap_or(n);
 		self.points = self.point_variables(n);
 		match n {
 			MathNode::Statements(list) => {
@@ -676,8 +732,14 @@ impl GiacCas {
 				let v = self.expression(value, s)?;
 				let current = match self.find(name) {
 					Some(Definition::Value(c)) => c.clone(),
+					// TI makes a list for nol[1]:=5.
+					None if indices.len() == 1 => MathNode::List(Vec::new()),
+					None => return Err(CasError::ti(680)),
 					_ => return Err(CasError::ti(960)),
 				};
+				if !matches!(current, MathNode::List(_) | MathNode::Matrix(_)) {
+					return Err(CasError::ti(230));
+				}
 				let idx: Vec<usize> = indices
 					.iter()
 					.map(|i| self.index_value(i, s))
@@ -696,11 +758,11 @@ impl GiacCas {
 			Value::Number(num) => {
 				let x = num.to_f64();
 				if x.fract() != 0.0 || x < 1.0 {
-					return Err(CasError::ti(230));
+					return Err(CasError::ti(350));
 				}
 				Ok(x as usize)
 			}
-			_ => Err(CasError::ti(230)),
+			_ => Err(CasError::ti(350)),
 		}
 	}
 
@@ -953,18 +1015,19 @@ impl GiacCas {
 				args.iter().map(|a| self.expression(a, s)).collect::<Result<_, _>>()?,
 			));
 		}
-		// TI keeps `a≠b` when the sides differ by something that is not a number (`x≠2`); Giac would say true.
-		if let MathNode::Binary {
-			op: BinaryOp::Ne,
-			lhs,
-			rhs,
-		} = &n
+		// TI keeps a relation when its sides differ by something that is not a number (`x≠2`, `a≤b`); Giac would say
+		// true, or turn it round.
+		if let MathNode::Binary { op, lhs, rhs } = &n
+			&& (*op == BinaryOp::Ne || is_relation(*op) && self.assumed.is_empty())
+			&& ![lhs, rhs]
+				.iter()
+				.any(|n| matches!(n.as_ref(), MathNode::Binary { op, .. } if is_relation(*op)))
 			&& let Ok(diff) = self.expression(&MathNode::binary(BinaryOp::Sub, (**lhs).clone(), (**rhs).clone()), s)
 			&& !matches!(diff, MathNode::List(_) | MathNode::Matrix(_))
 			&& !free_names(&diff).is_empty()
 		{
 			return Ok(MathNode::binary(
-				BinaryOp::Ne,
+				*op,
 				self.expression(lhs, s)?,
 				self.expression(rhs, s)?,
 			));
@@ -1022,7 +1085,19 @@ impl GiacCas {
 		{
 			return Ok(n);
 		}
-		self.approximate(&n, s)
+		if let Some(r) = self.list_relation(&n, s)? {
+			return Ok(r);
+		}
+		if let MathNode::Index { base, indices } = &n
+			&& let Some(r) = self.open_element(base, indices, s)?
+		{
+			return Ok(r);
+		}
+		let answer = self.approximate(&n, s)?;
+		if commands::has_waited(&answer) {
+			return self.expression(&answer, s);
+		}
+		Ok(answer)
 	}
 
 	/// The number of an `nInt`, before anything else works on its function: `normPdf(x)` alone is an error, and Giac
@@ -1239,6 +1314,84 @@ impl GiacCas {
 		}
 	}
 
+	/// A relation with a list or matrix that holds a name: element by element for two of one size, false (`≠`: true)
+	/// for another size or a value, as it is beside a name.
+	fn list_relation(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let MathNode::Binary { op, lhs, rhs } = n else {
+			return Ok(None);
+		};
+		if !is_relation(*op) && !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+			return Ok(None);
+		}
+		let holds = |n: &MathNode| match n {
+			MathNode::Symbol(v) => {
+				matches!(
+					self.find(v),
+					Some(Definition::Value(MathNode::List(_) | MathNode::Matrix(_)))
+				)
+			}
+			n => matches!(n, MathNode::List(_) | MathNode::Matrix(_)),
+		};
+		if !holds(lhs) && !holds(rhs) {
+			return Ok(None);
+		}
+		let (l, r) = (self.expression(lhs, s)?, self.expression(rhs, s)?);
+		let pairs = |a: Vec<MathNode>, b: Vec<MathNode>| -> Vec<MathNode> {
+			a.into_iter().zip(b).map(|(a, b)| MathNode::binary(*op, a, b)).collect()
+		};
+		let sizes = |m: &[Vec<MathNode>]| m.iter().map(Vec::len).collect::<Vec<_>>();
+		Ok(Some(match (l, r) {
+			(MathNode::List(a), MathNode::List(b)) if a.len() == b.len() => MathNode::List(
+				pairs(a, b)
+					.iter()
+					.map(|p| self.expression(p, s))
+					.collect::<Result<_, _>>()?,
+			),
+			(MathNode::Matrix(a), MathNode::Matrix(b)) if sizes(&a) == sizes(&b) => MathNode::Matrix(
+				a.into_iter()
+					.zip(b)
+					.map(|(a, b)| pairs(a, b).iter().map(|p| self.expression(p, s)).collect())
+					.collect::<Result<_, _>>()?,
+			),
+			(l, r) => {
+				let open =
+					|n: &MathNode| !matches!(n, MathNode::List(_) | MathNode::Matrix(_)) && !free_names(n).is_empty();
+				if open(&l) || open(&r) {
+					MathNode::binary(*op, l, r)
+				} else {
+					MathNode::Constant(if *op == BinaryOp::Ne {
+						Constant::True
+					} else {
+						Constant::False
+					})
+				}
+			}
+		}))
+	}
+
+	/// `l[x]` with a name in the index, and an element of a number or a text, stay as they are.
+	fn open_element(
+		&mut self,
+		base: &MathNode,
+		indices: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let base = self.expression(base, s)?;
+		let indices = indices
+			.iter()
+			.map(|i| self.expression(i, s))
+			.collect::<Result<Vec<_>, _>>()?;
+		let open = match &base {
+			MathNode::Number(_) | MathNode::Str(_) => true,
+			MathNode::List(_) | MathNode::Matrix(_) => indices.iter().any(|i| !free_names(i).is_empty()),
+			_ => false,
+		};
+		Ok(open.then(|| MathNode::Index {
+			base: Box::new(base),
+			indices,
+		}))
+	}
+
 	/// Giac evaluation of a resolved expression.
 	fn symbolic(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		if let MathNode::Call { name, args } = n {
@@ -1251,7 +1404,7 @@ impl GiacCas {
 			{
 				let mut exact = *s;
 				exact.calculation = CalculationMode::Exact;
-				return self.symbolic(inner, &exact);
+				return self.symbolic(&fractions(inner).unwrap_or_else(|| inner.clone()), &exact);
 			}
 			// solve and zeros look for real solutions in every complex format; only an equation with a complex number
 			// in it has others.
@@ -1923,23 +2076,47 @@ impl GiacCas {
 				}
 			}
 		}
-		// zeros lists real numbers in ascending order.
-		if top.as_deref() == Some("zeros")
+		// zeros and czeros list the roots with a name first, then the ones that are not real (the positive imaginary
+		// part first), then the real numbers in ascending order.
+		if matches!(top.as_deref(), Some("zeros" | "czeros"))
 			&& let MathNode::List(items) = &result
 		{
 			let mut approx = *s;
 			approx.calculation = CalculationMode::Approximate;
-			let keyed: Option<Vec<(f64, MathNode)>> = items
-				.iter()
-				.map(|i| match evaluate(i, &nspire_math::eval::NoEnvironment, &approx) {
-					Ok(Value::Number(v)) => Some((v.to_f64(), i.clone())),
-					_ => None,
-				})
-				.collect();
-			if let Some(mut keyed) = keyed {
-				keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-				result = MathNode::List(keyed.into_iter().map(|(_, i)| i).collect());
+			let key = |i: &MathNode| match evaluate(i, &nspire_math::eval::NoEnvironment, &approx) {
+				Ok(Value::Number(v)) => (2, v.to_f64()),
+				_ => (u8::from(free_names(i).is_empty()), 0.0),
+			};
+			let mut keyed: Vec<_> = items.iter().map(|i| (key(i), i.clone())).collect();
+			// Roots that are names come in the order of the alphabet.
+			let name = |i: &MathNode| match i {
+				MathNode::Symbol(v) => Some(name_key(v)),
+				_ => None,
+			};
+			if keyed.iter().all(|((group, _), i)| *group > 0 || name(i).is_some()) {
+				keyed.sort_by_key(|(_, i)| name(i));
 			}
+			keyed.sort_by(|((a, x), _), ((b, y), _)| a.cmp(b).then(x.total_cmp(y)));
+			let mut items: Vec<_> = keyed.into_iter().map(|(_, i)| i).collect();
+			for k in 1..items.len() {
+				let below = |n: &MathNode| {
+					let part = |i: u64| match evaluate(&imaginary_as(n, i), &nspire_math::eval::NoEnvironment, &approx)
+					{
+						Ok(Value::Number(v)) => Some(v.to_f64()),
+						_ => None,
+					};
+					Some((part(0)?, part(1)? - part(0)?))
+				};
+				if has_imaginary(&items[k - 1])
+					&& let (Some((re, im)), Some((re2, im2))) = (below(&items[k - 1]), below(&items[k]))
+					&& im < 0.0
+					&& im2 == -im
+					&& re == re2
+				{
+					items.swap(k - 1, k);
+				}
+			}
+			result = MathNode::List(items);
 		}
 		// Systems: a listed variable no equation mentions is arbitrary (c1), and zeros sorts real rows in ascending
 		// order, symbols taken as 1.
@@ -2484,9 +2661,9 @@ impl GiacCas {
 	/// `expr|conditions` with inequalities: they become Giac assumptions while `expr` is evaluated, and
 	/// solutions that violate them (or a `≠`) are dropped, as TI does.
 	fn constrained(&mut self, body: &MathNode, conds: &[&MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
-		// nSolve(eq,x)|bounds searches between the bounds; fMax and fMin look there.
+		// fMax and fMin look between the bounds.
 		if let MathNode::Call { name, args } = body
-			&& ["nsolve", "fmax", "fmin"].contains(&name.to_lowercase().as_str())
+			&& ["fmax", "fmin"].contains(&name.to_lowercase().as_str())
 			&& let [eq, MathNode::Symbol(x)] = args.as_slice()
 		{
 			let (lo, hi) = bounds_of(conds, x);
@@ -2497,7 +2674,7 @@ impl GiacCas {
 					name,
 					vec![eq.clone(), MathNode::Symbol(x.clone()), lo, hi.unwrap_or(big)],
 				);
-				return self.symbolic(&call, s);
+				return self.expression(&call, s);
 			}
 		}
 		// series and dominantTerm with x>a (or x<a) at the point a take that side.
@@ -3509,6 +3686,7 @@ impl Cas for GiacCas {
 		self.inlined = 0;
 		self.texts = 0;
 		self.warnings.take();
+		self.read_decimals(settings);
 		let value = self.entry(entry, settings)?;
 		if nested_list(&value) {
 			return Err(CasError::ti(INVALID_LIST));
@@ -3545,6 +3723,15 @@ impl Cas for GiacCas {
 		if self.locked.contains(&key) {
 			return Err(CasError::ti(980));
 		}
+		self.read_decimals(settings);
+		self.decimals.retain(|(k, _)| *k != key);
+		let definition = match exact_definition(&definition).filter(|_| self.exact) {
+			Some(exact) => {
+				self.decimals.push((key.clone(), definition));
+				exact
+			}
+			None => definition,
+		};
 		self.unsent.retain(|(k, _)| *k != key);
 		self.with_units.retain(|k| *k != key);
 		if let Definition::Value(v) | Definition::Function { body: v, .. } = &definition
@@ -3593,6 +3780,7 @@ impl Cas for GiacCas {
 		}
 		let before = self.vars.len();
 		self.vars.retain(|(k, _)| *k != key);
+		self.decimals.retain(|(k, _)| *k != key);
 		self.with_units.retain(|k| *k != key);
 		self.unsent.retain(|(k, _)| *k != key);
 		self.spelling.remove(&key);
@@ -3604,11 +3792,19 @@ impl Cas for GiacCas {
 	}
 
 	fn definition(&self, name: &str) -> Option<&Definition> {
-		self.find(name)
+		let key = name_key(name);
+		let written = self.decimals.iter().find(|(k, _)| *k == key);
+		written.map(|(_, d)| d).or_else(|| self.find(name))
 	}
 
 	fn definitions(&self) -> Vec<(String, Definition)> {
-		self.vars.clone()
+		let mut all = self.vars.clone();
+		for (key, def) in &self.decimals {
+			if let Some(slot) = all.iter_mut().find(|(k, _)| k == key) {
+				slot.1 = def.clone();
+			}
+		}
+		all
 	}
 
 	fn break_handle(&self) -> BreakHandle {
@@ -3617,6 +3813,7 @@ impl Cas for GiacCas {
 
 	fn reset(&mut self) {
 		self.vars.clear();
+		self.decimals.clear();
 		self.with_units.clear();
 		self.locked.clear();
 		self.spelling.clear();
@@ -3748,6 +3945,10 @@ impl Host for EngineHost<'_> {
 		}
 	}
 
+	fn go_on(&self) -> Result<(), CasError> {
+		self.cas.go_on()
+	}
+
 	fn set_locked(&mut self, name: &str, locked: bool) {
 		let keys = if name.ends_with('.') {
 			self.members(name)
@@ -3856,6 +4057,20 @@ impl Environment for Env<'_> {
 			}),
 			_ => None,
 		}
+	}
+}
+
+/// A definition with fractions for its decimals (`None`: it has none, or is a program).
+fn exact_definition(def: &Definition) -> Option<Definition> {
+	match def {
+		Definition::Value(v) if contains_float(v) => fractions(v).map(Definition::Value),
+		Definition::Function { params, body } if contains_float(body) => {
+			fractions(body).map(|body| Definition::Function {
+				params: params.clone(),
+				body,
+			})
+		}
+		_ => None,
 	}
 }
 
@@ -4645,6 +4860,14 @@ fn working_body(body: &MathNode) -> MathNode {
 	}
 }
 
+/// `n` with the number `value` for each `i`.
+fn imaginary_as(n: &MathNode, value: u64) -> MathNode {
+	match n {
+		MathNode::Constant(Constant::I) => MathNode::int(value),
+		other => map_children(other, |c| Ok(imaginary_as(c, value))).unwrap_or_else(|_| other.clone()),
+	}
+}
+
 /// Replace every occurrence of the variable `var` (case-insensitive) by `value`.
 pub(crate) fn substitute(n: &MathNode, var: &str, value: &MathNode) -> MathNode {
 	match n {
@@ -4667,7 +4890,7 @@ fn with_arguments(body: &MathNode, params: &[String], args: &[MathNode]) -> Math
 }
 
 /// `nDerivative(f,x)|x=a` is `nDerivative(f,x=a)` (the constraint gives the point), and
-/// `nfMin(f,x)|a≤x and x≤b` is `nfMin(f,x,a,b)`, a missing bound infinite.
+/// `nfMin(f,x)|a≤x and x≤b` is `nfMin(f,x,a,b)`, a missing bound infinite; so is it for `nSolve`.
 fn rewrite_constraint(n: MathNode) -> MathNode {
 	// avgRC(f,x=a,h) and centralDiff(f,x=a,h) are the value at a.
 	if let MathNode::Call { name, args } = &n
@@ -4685,9 +4908,14 @@ fn rewrite_constraint(n: MathNode) -> MathNode {
 		rhs,
 	} = &n
 		&& let MathNode::Call { name, args } = lhs.as_ref()
-		&& ["nfmin", "nfmax"].contains(&name.to_lowercase().as_str())
-		&& let [f, x @ MathNode::Symbol(v)] = args.as_slice()
-	{
+		&& ["nfmin", "nfmax", "nsolve"].contains(&name.to_lowercase().as_str())
+		&& let [f, x] = args.as_slice()
+		&& let MathNode::Symbol(v) = match x {
+			MathNode::Binary {
+				op: BinaryOp::Eq, lhs, ..
+			} => lhs.as_ref(),
+			x => x,
+		} {
 		let mut conds = Vec::new();
 		split_and(rhs, &mut conds);
 		let (bounds, others): (Vec<_>, Vec<_>) = conds
@@ -4943,7 +5171,7 @@ const FORM_COMMANDS: &[&str] = &[
 ];
 
 /// Commands whose results TI factors: det is -(98*x^3-55*x^2+12*x-1), avgRC 2*(x+1).
-const FACTORED_COMMANDS: &[&str] = &["avgrc", "centraldiff", "det"];
+const FACTORED_COMMANDS: &[&str] = &["avgrc", "centraldiff", "nderiv", "det"];
 
 /// Of symbols, these answer in a form of their own: (a^2-a*(b+c)+b^2-b*c+c^2)/3, -(y-z)*(2*y+z).
 const FORMED_COMMANDS: &[&str] = &[
@@ -4976,7 +5204,6 @@ const LIST_RESULTS: &[&str] = &[
 	"linsolve",
 ];
 
-/// Whether an equation stands under `and`/`or`/`xor` (`x=2 and y=2`).
 /// A `≠` among the conditions joined by `and`/`or`.
 fn mentions_unequal(n: &MathNode) -> bool {
 	match n {
@@ -5041,6 +5268,7 @@ fn ascending_conditions(n: MathNode) -> MathNode {
 		.unwrap_or(n)
 }
 
+/// Whether an equation stands under `and`/`or`/`xor` (`x=2 and y=2`).
 fn logic_equation(n: &MathNode) -> bool {
 	match n {
 		MathNode::Binary { op: BinaryOp::Eq, .. } => true,
@@ -5128,28 +5356,32 @@ fn variable_arguments(name: &str) -> usize {
 /// TI's answer for a relation or a calculation of two values with a string in it: a string is not a number (`"a"=0`
 /// is false), two strings have an order, and `"a">0` and `"a"+1` stay as they are.
 fn string_answer(n: &MathNode, value: impl Fn(&MathNode) -> MathNode) -> Option<MathNode> {
-	let MathNode::Binary { op, lhs, rhs } = n else {
-		return None;
-	};
-	let (l, r) = (value(lhs), value(rhs));
-	let truth = match (&l, &r) {
-		(MathNode::Str(a), MathNode::Str(b)) => match op {
-			BinaryOp::Lt => a < b,
-			BinaryOp::Le => a <= b,
-			BinaryOp::Gt => a > b,
-			BinaryOp::Ge => a >= b,
-			_ => return None,
-		},
-		(MathNode::Str(_), MathNode::Number(_)) | (MathNode::Number(_), MathNode::Str(_)) => match op {
-			BinaryOp::Eq => false,
-			BinaryOp::Ne => true,
-			BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Nor | BinaryOp::Nand => return None,
-			BinaryOp::Implies | BinaryOp::Iff | BinaryOp::With | BinaryOp::Convert | BinaryOp::Concat => return None,
-			_ => return Some(MathNode::binary(*op, l, r)),
-		},
+	let (op, lhs, rhs) = match n {
+		MathNode::Binary { op, lhs, rhs } => (*op, lhs, rhs),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => {
+			return Some(value(arg))
+				.filter(|v| matches!(v, MathNode::Str(_)))
+				.map(MathNode::negate);
+		}
 		_ => return None,
 	};
-	Some(MathNode::Constant(if truth { Constant::True } else { Constant::False }))
+	let (l, r) = (value(lhs), value(rhs));
+	let plain = |n: &MathNode| matches!(n, MathNode::Str(_) | MathNode::Number(_));
+	if !plain(&l) || !plain(&r) {
+		return None;
+	}
+	match op {
+		// TI writes the text first in a sum and the number first in a product.
+		BinaryOp::Add if matches!(r, MathNode::Str(_)) => Some(MathNode::binary(op, r, l)),
+		BinaryOp::Mul if matches!(r, MathNode::Number(_)) => Some(MathNode::binary(op, r, l)),
+		BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => {
+			Some(MathNode::binary(op, l, r))
+		}
+		op if is_relation(op) => Some(MathNode::binary(op, l, r)),
+		BinaryOp::Eq => Some(MathNode::Constant(Constant::False)),
+		BinaryOp::Ne => Some(MathNode::Constant(Constant::True)),
+		_ => None,
+	}
 }
 
 /// A string, or with `numbers` a number, where a variable belongs (`solve(x=1,2)`, `solve({x+y=2},{1,2})`).
@@ -5395,6 +5627,20 @@ pub(crate) fn map_children(
 
 /// `list[i] := v` / `matrix[i,j] := v` on a stored value.
 fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode, CasError> {
+	match (&v, idx) {
+		(MathNode::List(_), _) => return Err(CasError::ti(260)),
+		(MathNode::Matrix(row), [i]) => {
+			// m[1]:=[7,8] sets the row.
+			let (MathNode::Matrix(mut rows), [row]) = (current, row.as_slice()) else {
+				return Err(CasError::ti(230));
+			};
+			let old = rows.get_mut(i - 1).filter(|r| r.len() == row.len());
+			*old.ok_or_else(|| CasError::ti(230))? = row.clone();
+			return Ok(MathNode::Matrix(rows));
+		}
+		(MathNode::Matrix(_), _) => return Err(CasError::ti(230)),
+		_ => {}
+	}
 	match (current, idx) {
 		(MathNode::List(mut items), [i]) => {
 			if *i == items.len() + 1 {

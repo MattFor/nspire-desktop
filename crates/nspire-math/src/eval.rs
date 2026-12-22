@@ -663,7 +663,7 @@ impl Evaluator<'_> {
 			DotDiv => map2(a, b, &div),
 			DotPow => map2(a, b, &|x, y| self.pow(x, y)),
 			Concat => concat(a, b),
-			Eq | Ne | Lt | Le | Gt | Ge => map2(a, b, &|x, y| compare(op, x, y)),
+			Eq | Ne | Lt | Le | Gt | Ge => relation(op, a, b),
 			And | Or | Xor | Nor | Nand | Implies | Iff => map2(a, b, &|x, y| logic(op, x, y)),
 			Angle | With | Store | Assign | Convert => Err(CAS),
 		}
@@ -786,10 +786,14 @@ impl Evaluator<'_> {
 		match lower.as_str() {
 			"when" => {
 				let c = self.eval(args.first().ok_or(ARGUMENT)?)?;
-				return match c {
-					Value::Bool(true) => self.eval(args.get(1).ok_or(ARGUMENT)?),
-					Value::Bool(false) => args.get(2).map_or(Ok(Value::Undef), |a| self.eval(a)),
-					_ => args.get(3).map_or(Err(CAS), |a| self.eval(a)),
+				return match truth(&c) {
+					Some(true) => self.eval(args.get(1).ok_or(ARGUMENT)?),
+					Some(false) => args.get(2).map_or(Ok(Value::Undef), |a| self.eval(a)),
+					None => match args.get(3) {
+						Some(a) => self.eval(a),
+						None if matches!(c, Value::Number(_) | Value::Str(_)) => Err(ARGUMENT),
+						None => Err(CAS),
+					},
 				};
 			}
 			"piecewise" => {
@@ -1035,12 +1039,23 @@ impl Evaluator<'_> {
 			"gcd" | "lcm" => {
 				let [a, b] = v else { return Err(ARGUMENT) };
 				map2(a.clone(), b.clone(), &|a, b| {
-					let (x, y) = (int_of(&a)?, int_of(&b)?);
-					Ok(exact(BigRational::from_integer(if lower == "gcd" {
-						x.gcd(&y)
-					} else {
-						x.lcm(&y)
-					})))
+					if let (Num::Exact(x), Num::Exact(y)) = (a.as_num()?, b.as_num()?) {
+						// Of fractions too: gcd(1/2,1/3) is 1/6.
+						let scale = BigRational::from_integer(x.denom() * y.denom());
+						let (p, q) = ((x * &scale).to_integer(), (y * &scale).to_integer());
+						let r = if lower == "gcd" { p.gcd(&q) } else { p.lcm(&q) };
+						return Ok(exact(BigRational::from_integer(r) / scale));
+					}
+					match (int_of(&a), int_of(&b)) {
+						(Ok(x), Ok(y)) => Ok(exact(BigRational::from_integer(if lower == "gcd" {
+							x.gcd(&y)
+						} else {
+							x.lcm(&y)
+						}))),
+						// TI: decimals that are not whole have the gcd 1.
+						_ if lower == "gcd" => self.real(1.0),
+						_ => self.real((a.as_num()?.to_f64() * b.as_num()?.to_f64()).abs()),
+					}
 				})
 			}
 			"ncr" | "npr" => {
@@ -1194,6 +1209,10 @@ impl Evaluator<'_> {
 				"ipart" => r.trunc(),
 				"fpart" => r.fract(),
 				_ if r.is_integer() => r.clone(),
+				_ if self.s.calculation == CalculationMode::Exact && digits.is_some() => {
+					let scale = BigRational::from_integer(BigInt::from(10).pow(digits.unwrap_or(0) as u32));
+					(r * &scale).round() / scale
+				}
 				// TI: round(2/3,2) is 0.67, a decimal.
 				_ => return approx(round_decimal(n.to_f64(), digits.map(i64::from))),
 			})),
@@ -1223,7 +1242,16 @@ impl Evaluator<'_> {
 						Some(a) => pick(a, x)?,
 					}))
 				})?
-				.ok_or(DIMENSION),
+				.map_or_else(
+					|| {
+						Ok(Value::Number(Num::Approx(if max {
+							f64::NEG_INFINITY
+						} else {
+							f64::INFINITY
+						})))
+					},
+					Ok,
+				),
 			[a, b] => map2(a.clone(), b.clone(), &pick),
 			_ => Err(ARGUMENT),
 		}
@@ -1401,9 +1429,76 @@ fn mat_mul(a: &Value, b: &Value) -> Result<Value, EvalError> {
 fn concat(a: Value, b: Value) -> Result<Value, EvalError> {
 	match (a, b) {
 		(Value::Str(x), Value::Str(y)) => Ok(Value::Str(x + &y)),
-		(Value::List(x), Value::List(y)) => Ok(Value::List(x.into_iter().chain(y).collect())),
 		_ => Err(DATA_TYPE),
 	}
+}
+
+/// A condition: a list or matrix of them holds when each one does.
+fn truth(v: &Value) -> Option<bool> {
+	match v {
+		Value::Bool(b) => Some(*b),
+		Value::List(l) => l.iter().map(truth).try_fold(true, |all, b| Some(all && b?)),
+		Value::Matrix(m) => m.iter().flatten().map(truth).try_fold(true, |all, b| Some(all && b?)),
+		_ => None,
+	}
+}
+
+/// `a op b`, element by element. A list and a number, or lists of two lengths, are not equal and have no order.
+fn relation(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
+	let shape = |v: &Value| match v {
+		Value::List(l) => (1, l.len(), 0),
+		Value::Matrix(m) => (2, m.len(), m.first().map_or(0, Vec::len)),
+		_ => (0, 0, 0),
+	};
+	if shape(&a) != shape(&b) && !matches!((&a, &b), (Value::Undef, _) | (_, Value::Undef)) {
+		return Ok(Value::Bool(op == BinaryOp::Ne));
+	}
+	map2(a, b, &|x, y| match (&x, &y) {
+		(Value::Str(p), Value::Str(q)) => Ok(Value::Bool(holds(op, collate(p, q)))),
+		_ => compare(op, x, y),
+	})
+}
+
+/// TI's order of texts: signs, digits, letters; then the accents, then small before capital letters.
+pub fn collate(a: &str, b: &str) -> std::cmp::Ordering {
+	// shortcut: the accents of Latin letters most used here; other letters follow in the order of their code.
+	const LETTERS: [(char, &str); 14] = [
+		('a', "áàâåäãąā"),
+		('c', "ćčç"),
+		('d', "ďđ"),
+		('e', "éèêëěęē"),
+		('i', "íìîïī"),
+		('l', "ĺľł"),
+		('n', "ńňñ"),
+		('o', "óòôöőõøō"),
+		('r', "ŕř"),
+		('s', "śšş"),
+		('t', "ťţ"),
+		('u', "úùûůüűū"),
+		('y', "ýÿ"),
+		('z', "źžż"),
+	];
+	const SIGNS: &str = " _-,;:!?.'\"()[]{}@*/\\&#^%`+<=>|~$";
+	let key = |s: &str| {
+		let (mut base, mut accents, mut capitals) = (Vec::new(), Vec::new(), Vec::new());
+		for c in s.chars() {
+			let small = c.to_lowercase().next().unwrap_or(c);
+			let found = LETTERS
+				.iter()
+				.find_map(|(l, marks)| Some((*l, marks.chars().position(|m| m == small)? + 1)));
+			let (letter, accent) = found.unwrap_or((small, 0));
+			base.push(match SIGNS.chars().position(|m| m == c) {
+				Some(k) => (0, k as u32),
+				None if c.is_ascii_digit() => (2, u32::from(c)),
+				None if c.is_alphabetic() => (3, u32::from(letter)),
+				None => (1, u32::from(c)),
+			});
+			accents.push(accent);
+			capitals.push(small != c);
+		}
+		(base, accents, capitals)
+	};
+	key(a).cmp(&key(b)).then_with(|| a.cmp(b))
 }
 
 /// A list value; TI has no list of lists, so equal lists make a matrix (`{base,ex}` in numtheory\factorsmatrix).
@@ -1427,7 +1522,6 @@ fn list(items: Vec<Value>) -> Value {
 }
 
 fn compare(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
-	use std::cmp::Ordering;
 	let ord = match (&a, &b) {
 		(Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
 		(Value::Bool(x), Value::Bool(y)) if matches!(op, BinaryOp::Eq | BinaryOp::Ne) => Some(x.cmp(y)),
@@ -1441,14 +1535,18 @@ fn compare(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
 	if matches!(a, Value::Str(_)) && !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
 		return Err(DATA_TYPE);
 	}
-	Ok(Value::Bool(match op {
-		BinaryOp::Eq => ord == Ordering::Equal,
-		BinaryOp::Ne => ord != Ordering::Equal,
-		BinaryOp::Lt => ord == Ordering::Less,
-		BinaryOp::Le => ord != Ordering::Greater,
-		BinaryOp::Gt => ord == Ordering::Greater,
-		_ => ord != Ordering::Less,
-	}))
+	Ok(Value::Bool(holds(op, ord)))
+}
+
+fn holds(op: BinaryOp, ord: std::cmp::Ordering) -> bool {
+	match op {
+		BinaryOp::Eq => ord.is_eq(),
+		BinaryOp::Ne => ord.is_ne(),
+		BinaryOp::Lt => ord.is_lt(),
+		BinaryOp::Le => ord.is_le(),
+		BinaryOp::Gt => ord.is_gt(),
+		_ => ord.is_ge(),
+	}
 }
 
 /// The 64-bit two's complement pattern of an integer, for TI's bitwise operators.
@@ -1529,25 +1627,44 @@ fn int_op(op: &str, a: &Value, b: &Value) -> Result<Value, EvalError> {
 }
 
 fn combinatorics(op: &str, a: &Value, b: &Value) -> Result<Value, EvalError> {
-	let (n, k) = (int_of(a)?, int_of(b)?);
-	let (Some(n), Some(k)) = (n.to_i64(), k.to_i64()) else {
-		return Err(CAS);
-	};
-	if n < 0 || k < 0 || n > 100_000 {
-		return Err(CAS);
+	let k = int_of(b).map_err(|_| CAS)?.to_i64().ok_or(CAS)?;
+	let whole = int_of(a).ok().and_then(|n| n.to_i64());
+	if let Some(n) = whole
+		&& n >= 0
+		&& k >= 0
+	{
+		if n > 100_000 {
+			return Err(CAS);
+		}
+		if k > n {
+			return Ok(Value::int(0));
+		}
+		let mut acc = BigInt::one();
+		for i in 0..k {
+			acc *= n - i;
+		}
+		if op == "ncr" {
+			let fact: BigInt = (1..=k).map(BigInt::from).product();
+			acc /= fact;
+		}
+		return Ok(exact(BigRational::from_integer(acc)));
 	}
-	if k > n {
+	if k < 0 && op == "ncr" {
 		return Ok(Value::int(0));
 	}
-	let mut acc = BigInt::one();
-	for i in 0..k {
-		acc *= n - i;
+	if !(-1000..=1000).contains(&k) {
+		return Err(CAS);
 	}
-	if op == "ncr" {
-		let fact: BigInt = (1..=k).map(BigInt::from).product();
-		acc /= fact;
+	// n*(n-1)*…/k! of any number n; nPr(n,-k) is 1/((n+1)*…*(n+k)).
+	let mut acc = Value::int(1);
+	for i in 1..=k.abs() {
+		let step = Value::int(if k < 0 { i } else { 1 - i });
+		acc = mul(acc, add(a.clone(), step)?)?;
+		if op == "ncr" {
+			acc = div(acc, Value::int(i))?;
+		}
 	}
-	Ok(exact(BigRational::from_integer(acc)))
+	if k < 0 { div(Value::int(1), acc) } else { Ok(acc) }
 }
 
 fn statistic(op: &str, v: Value) -> Result<Value, EvalError> {
@@ -1558,7 +1675,7 @@ fn statistic(op: &str, v: Value) -> Result<Value, EvalError> {
 		"product" => items.into_iter().try_fold(Value::int(1), mul),
 		"mean" => {
 			if items.is_empty() {
-				return Err(DIMENSION);
+				return Ok(Value::Undef);
 			}
 			let n = items.len() as i64;
 			div(items.into_iter().try_fold(Value::int(0), add)?, Value::int(n))
@@ -1602,7 +1719,7 @@ fn statistic(op: &str, v: Value) -> Result<Value, EvalError> {
 fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
 	let count = |i: usize| -> Result<Option<usize>, EvalError> {
 		v.get(i)
-			.map(|x| int_of(x).map(|n| n.to_usize().unwrap_or(0)))
+			.map(|x| int_of(x).ok().and_then(|n| n.to_usize()).ok_or(DOMAIN))
 			.transpose()
 	};
 	let pick = |len: usize| -> Result<(usize, usize), EvalError> {
@@ -1613,10 +1730,10 @@ fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
 				(len - n, len)
 			}
 			_ => {
-				let start = count(1)?.ok_or(ARGUMENT)?.max(1) - 1;
+				let start = count(1)?.ok_or(ARGUMENT)?.checked_sub(1).ok_or(DOMAIN)?;
 				let start = start.min(len);
 				let n = count(2)?.unwrap_or(len - start);
-				(start, (start + n).min(len))
+				(start, start.saturating_add(n).min(len))
 			}
 		})
 	};
@@ -1630,14 +1747,16 @@ fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
 			let (a, b) = pick(l.len())?;
 			Ok(Value::List(l[a..b].to_vec()))
 		}
-		_ => Err(CAS),
+		Some(Value::Void) => Ok(Value::Void),
+		_ => Err(ARGUMENT),
 	}
 }
 
 fn index(base: Value, idx: &[Value]) -> Result<Value, EvalError> {
 	let at = |len: usize, i: &Value| -> Result<usize, EvalError> {
-		let k = int_of(i)?
-			.to_usize()
+		let k = int_of(i)
+			.ok()
+			.and_then(|k| k.to_usize())
 			.filter(|k| (1..=len).contains(k))
 			.ok_or(DIMENSION)?;
 		Ok(k - 1)
@@ -1649,7 +1768,11 @@ fn index(base: Value, idx: &[Value]) -> Result<Value, EvalError> {
 			let row = &m[at(m.len(), i)?];
 			Ok(row[at(row.len(), j)?].clone())
 		}
-		(Value::Str(_), _) => Err(DATA_TYPE),
+		(Value::List(_), _) => Err(DIMENSION),
+		(Value::Matrix(_), [_, _, _, ..]) => Err(EvalError::Ti {
+			code: 950,
+			message: "Too many subscripts",
+		}),
 		_ => Err(CAS),
 	}
 }

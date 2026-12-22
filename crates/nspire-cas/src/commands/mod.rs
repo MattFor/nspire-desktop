@@ -18,6 +18,7 @@ mod elements;
 pub mod finance;
 pub mod lists;
 pub mod plain;
+mod root;
 pub mod stats;
 
 use crate::error::CasError;
@@ -61,6 +62,8 @@ pub(crate) trait Host {
 	fn type_of(&self, name: &str) -> &'static str;
 	/// Copy a definition (`CopyVar`), functions included.
 	fn copy(&mut self, from: &str, to: &str) -> Result<(), CasError>;
+	/// Break or the time limit as an error: a loop that asks no engine looks here.
+	fn go_on(&self) -> Result<(), CasError>;
 	/// Every variable: name, `getType` name, library access (`LibPub `, `LibPriv ` or empty), locked.
 	fn variables(&self) -> Vec<(String, &'static str, &'static str, bool)>;
 }
@@ -159,7 +162,84 @@ const OWN: &[&str] = &[
 	"interpolate",
 	"eigvc",
 	"nint",
+	"mean",
+	"median",
+	"varsamp",
+	"varpop",
+	"stdevsamp",
+	"stdevpop",
+	"sum",
+	"product",
+	"δlist",
+	"list▶mat",
+	"dotp",
+	"nsolve",
+	"avgrc",
+	"centraldiff",
+	"nderiv",
+	"left",
+	"right",
+	"mid",
 ];
+
+/// The own functions that keep an argument with a name in it, as TI writes them: `normPdf(x)`, `eff(a,12)`.
+const WAITING: &[&str] = &[
+	"normPdf",
+	"normCdf",
+	"invNorm",
+	"tPdf",
+	"tCdf",
+	"invt",
+	"χ²Pdf",
+	"χ²Cdf",
+	"invχ²",
+	"FPdf",
+	"FCdf",
+	"invF",
+	"binomPdf",
+	"binomCdf",
+	"invBinom",
+	"invBinomN",
+	"poissPdf",
+	"poissCdf",
+	"geomPdf",
+	"geomCdf",
+	"tvmFV",
+	"tvmI",
+	"tvmN",
+	"tvmPmt",
+	"tvmPV",
+	"amortTbl",
+	"bal",
+	"ΣInt",
+	"ΣPrn",
+	"npv",
+	"irr",
+	"mirr",
+	"eff",
+	"nom",
+	"dbd",
+];
+
+/// TI's spelling of a function (in lower case) that waits for its numbers. Giac gets it as one that it does not know.
+pub(crate) fn waits(lower: &str) -> Option<&'static str> {
+	let name = canonical(lower);
+	WAITING
+		.iter()
+		.find(|w| is_own(&name) && canonical(&w.to_lowercase()) == name)
+		.copied()
+}
+
+/// Whether `n` holds an own function that waited for the numbers it has now: Giac puts them in `seq(normPdf(x),x,0,3)`.
+pub(crate) fn has_waited(n: &MathNode) -> bool {
+	let mut found = false;
+	crate::engine::visit(n, &mut |c| {
+		if let MathNode::Call { name, .. } = c {
+			found |= waits(&name.to_lowercase()).is_some() && crate::engine::free_names(c).is_empty();
+		}
+	});
+	found
+}
 
 /// One spelling per name: `χ2` and `χ²`, `Σ` and `∑`, `Δ` folded to the forms in [`OWN`].
 fn canonical(lower: &str) -> String {
@@ -200,6 +280,17 @@ pub(crate) fn call(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathNode>
 			if !OWN.contains(&lower.as_str()) {
 				return Ok(None);
 			}
+			if waits(&lower).is_some() {
+				let value = |a: &MathNode| match a {
+					a if *a == MathNode::Missing || is_infinite(a) => Ok(a.clone()),
+					a => host.evaluate(a),
+				};
+				let args = args.iter().map(value).collect::<Result<Vec<_>, _>>()?;
+				if args.iter().any(|a| !crate::engine::free_names(a).is_empty()) {
+					return Ok(Some(MathNode::call(name, args)));
+				}
+				return function(host, &lower, &args);
+			}
 			function(host, &lower, args)
 		}
 		_ => Ok(None),
@@ -219,14 +310,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		"string" => {
 			let [a] = args else { return Err(arity(args, 1)) };
 			let v = host.evaluate(a)?;
-			let shown = nspire_math::format::format_result(&v, host.settings());
-			Ok(Some(MathNode::Str(nspire_math::to_linear_with(
-				&shown,
-				&nspire_math::PrintOptions {
-					notation: nspire_math::Notation::Ti,
-					explicit_fractions: false,
-				},
-			))))
+			Ok(Some(MathNode::Str(text_of(&v, host.settings()))))
 		}
 		"sign" => {
 			// TI's sign(0) is ±1; everything else is Giac's.
@@ -360,17 +444,25 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			Ok(Some(MathNode::int(u64::from(host.is_locked(name)))))
 		}
 		"format" => {
-			let value = num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?;
-			let spec = match args.get(1) {
-				Some(a) => match host.concrete(a)? {
-					Value::Str(s) => s,
-					_ => return Err(CasError::ti(130)),
-				},
-				None => String::new(),
+			let (value, spec) = match args {
+				[v] => (v, None),
+				[v, spec] => (v, Some(spec)),
+				_ => return Err(arity(args, 1)),
 			};
-			Ok(Some(MathNode::Str(
-				convert::format_number(value, &spec).ok_or_else(|| CasError::ti(40))?,
-			)))
+			let value = match host.concrete(value) {
+				Ok(Value::Number(x)) if x.to_f64().is_finite() => x.to_f64(),
+				Ok(Value::Void) => return Ok(Some(MathNode::Void)),
+				Err(CasError::Ti(e)) if ![210, 1060].contains(&e.code) => return Err(CasError::Ti(e)),
+				_ => return Err(CasError::ti(70)),
+			};
+			let spec = match spec.map(|a| host.concrete(a)).transpose()? {
+				Some(Value::Str(s)) => s,
+				None => String::new(),
+				_ => return Err(CasError::ti(130)),
+			};
+			let general = text_of(&float(value), host.settings());
+			let text = convert::format_number(value, &spec, &general).ok_or_else(|| CasError::ti(260))?;
+			Ok(Some(MathNode::Str(text)))
 		}
 		"nderivative" => numeric_derivative(host, args),
 		"approxrational" => {
@@ -443,6 +535,35 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		}
 		"euler" => euler(host, args).map(Some),
 		"rk23" => rk23(host, args).map(Some),
+		"mean" | "median" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop" => lists::summary(host, lower, args),
+		"sum" | "product" => lists::partial(host, lower, args),
+		"δlist" => lists::differences(host, args),
+		"list▶mat" | "dotp" => lists::sizes(host, lower, args),
+		"nsolve" => root::nsolve(host, args),
+		// avgRC(f,x=a,h) and centralDiff(f,x=a,h) (nDeriv is its other name) are the value at a.
+		"avgrc" | "centraldiff" | "nderiv" => {
+			let ([_, at] | [_, at, _]) = args else {
+				return Err(arity(args, 2));
+			};
+			if args.get(2) == Some(&MathNode::int(0)) {
+				return Ok(Some(MathNode::Constant(Constant::Undef)));
+			}
+			match at {
+				MathNode::Symbol(_) => Ok(None),
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs: x,
+					..
+				} => {
+					let mut free = args.to_vec();
+					free[1] = x.as_ref().clone();
+					let value = MathNode::binary(BinaryOp::With, MathNode::call(lower, free), at.clone());
+					host.evaluate(&value).map(Some)
+				}
+				_ => Err(CasError::ti(140)),
+			}
+		}
+		"left" | "right" | "mid" => part(host, lower, args),
 		"corrmat" => stats::corr_mat(host, args).map(Some),
 		"getvarinfo" => {
 			match args.first() {
@@ -888,6 +1009,55 @@ fn eigvc2(m: &[f64]) -> Option<[[f64; 2]; 2]> {
 	let (v0, v1) = (cs * x - sn, sn * x + cs);
 	let n = v0.hypot(v1);
 	Some([[cs, v0 / n], [sn, v1 / n]])
+}
+
+/// `left`, `right` and `mid` where the first argument is not a plain text or list: a side of a relation, or as typed.
+fn part(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let least = if lower == "mid" { 2 } else { 1 };
+	if args.len() < least || args.len() > least + 1 {
+		return Err(arity(args, least));
+	}
+	for count in &args[1..] {
+		let count = host.evaluate(count)?;
+		// The counter of a seq() has its value later.
+		if !crate::engine::free_names(&count).is_empty() {
+			return Ok(None);
+		}
+		match host.concrete(&count) {
+			Ok(Value::Number(x)) if x.to_f64() >= 0.0 && x.to_f64().fract() == 0.0 => {}
+			_ => return Err(CasError::ti(260)),
+		}
+	}
+	if lower == "mid" || matches!(args[0], MathNode::Str(_) | MathNode::List(_)) {
+		return Ok(None);
+	}
+	match host.evaluate(&args[0])? {
+		MathNode::Binary {
+			op: BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
+			lhs,
+			rhs,
+		} => Ok(Some(if lower == "left" { *lhs } else { *rhs })),
+		MathNode::Str(_) | MathNode::List(_) => Ok(None),
+		MathNode::Void => Ok(Some(MathNode::Void)),
+		MathNode::Matrix(_) => Err(CasError::ti(40)),
+		v if crate::engine::free_names(&v).is_empty() => Err(CasError::ti(40)),
+		v => {
+			let mut args = args.to_vec();
+			args[0] = v;
+			Ok(Some(MathNode::call(lower, args)))
+		}
+	}
+}
+
+/// A result as the text TI shows.
+fn text_of(n: &MathNode, s: &DisplaySettings) -> String {
+	nspire_math::to_linear_with(
+		&nspire_math::format::format_result(n, s),
+		&nspire_math::PrintOptions {
+			notation: nspire_math::Notation::Ti,
+			explicit_fractions: false,
+		},
+	)
 }
 
 pub(crate) fn arity(args: &[MathNode], want: usize) -> CasError {

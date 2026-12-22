@@ -1723,7 +1723,7 @@ fn shared_exponentials_and_tcollect_as_ti() {
 			("tCollect((cos(x))^2)", "(cos(2*x)+1)/2"),
 			("tCollect((sin(x))^2)", "−(cos(2*x)-1)/2"),
 			("sin(\"a\")", "sin(\"a\")"),
-			("format(1.5,\"F70000\")", "Error: Argument error"),
+			("format(1.5,\"F70000\")", "Error: Domain error"),
 			("1+1", "2"),
 		],
 	);

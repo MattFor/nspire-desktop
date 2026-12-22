@@ -479,84 +479,102 @@ fn integer_operand(n: &MathNode) -> bool {
 	}
 }
 
-/// `format(value, spec)`: `F[n]` fixed, `S[n]` scientific, `E[n]` engineering, `G[n][c]` fixed with digit groups,
-/// each optionally followed by `R c` (radix character). An empty spec is TI's general display.
-pub fn format_number(x: f64, spec: &str) -> Option<String> {
-	let spec: Vec<char> = spec.chars().collect();
-	let mut i = 0;
-	let kind = spec.first().map(|c| c.to_ascii_lowercase());
-	if kind.is_some() {
-		i = 1;
-	}
-	let mut digits = String::new();
-	while i < spec.len() && spec[i].is_ascii_digit() {
-		digits.push(spec[i]);
-		i += 1;
-	}
-	// TI takes 0 to 12 digits; more is an argument error (and past 65535 Rust's format! would panic).
-	let n = match digits.as_str() {
-		"" => None,
-		d => Some(d.parse::<usize>().ok().filter(|n| *n <= 12)?),
+/// `format(value, spec)`: `F[n]` fixed, `S[n]` scientific, `E[n]` engineering (`n` digits after the first), `G[n][c]`
+/// fixed with digit groups, each optionally followed by `R c` (radix character), or `R c` alone for `general`, the
+/// document's display of the number. `None`: not such a spec.
+pub fn format_number(x: f64, spec: &str, general: &str) -> Option<String> {
+	let first = spec.chars().next().map(|c| c.to_ascii_lowercase());
+	let kind = first.filter(|c| "fseg".contains(*c));
+	let mut rest = if kind.is_some() { &spec[1..] } else { spec };
+	let digits = if kind.is_some() {
+		rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len()
+	} else {
+		0
 	};
-	let mut group = ',';
-	let mut radix = '.';
-	if kind == Some('g') && i < spec.len() && !spec[i].eq_ignore_ascii_case(&'r') {
-		group = spec[i];
-		i += 1;
-	}
-	if i < spec.len() && spec[i].eq_ignore_ascii_case(&'r') {
-		radix = *spec.get(i + 1)?;
-	} else if i < spec.len() && spec[i] == ',' && spec.get(i + 1).is_some_and(|c| c.eq_ignore_ascii_case(&'r')) {
-		radix = *spec.get(i + 2)?;
-	}
-	if group == '.' {
-		radix = ',';
-	}
-	let text = match kind {
-		None => format!("{x}"),
-		Some('f') => format!("{x:.*}", n.unwrap_or(12)),
-		Some('s') => sci(x, n.unwrap_or(12), 1),
-		Some('e') => sci(x, n.unwrap_or(12), 3),
-		Some('g') => {
-			let fixed = format!("{:.*}", n.unwrap_or(12), x.abs());
-			let (int, frac) = fixed.split_once('.').unwrap_or((&fixed, ""));
-			let mut grouped = String::new();
-			for (k, c) in int.chars().enumerate() {
-				if k > 0 && (int.len() - k) % 3 == 0 {
-					grouped.push(group);
-				}
-				grouped.push(c);
-			}
-			let sign = if x < 0.0 { "-" } else { "" };
-			if frac.is_empty() {
-				format!("{sign}{grouped}")
-			} else {
-				format!("{sign}{grouped}.{frac}")
-			}
-		}
+	// TI takes 0 to 12 digits.
+	let n = match &rest[..digits] {
+		"" => None,
+		d if d.len() <= 2 => Some(d.parse::<i32>().ok().filter(|n| *n <= 12)?),
 		_ => return None,
 	};
-	Some(text.replace('.', &radix.to_string()))
+	rest = &rest[digits..];
+	let sign = |s: &mut &str| {
+		let c = s.chars().next().filter(|c| !c.is_alphanumeric())?;
+		*s = &s[c.len_utf8()..];
+		Some(c)
+	};
+	let group = (kind == Some('g')).then(|| sign(&mut rest).unwrap_or(','));
+	let mut radix = if group == Some('.') { ',' } else { '.' };
+	if let Some(r) = rest.strip_prefix(['r', 'R']) {
+		rest = r;
+		radix = sign(&mut rest)?;
+	}
+	if !rest.is_empty() {
+		return None;
+	}
+	let Some(kind) = kind else {
+		return Some(general.replace('.', &radix.to_string()));
+	};
+	// x is m·10^(e-13): TI counts with 14 digits.
+	let text = format!("{:.13e}", x.abs());
+	let (m, e) = text.split_once('e')?;
+	let (m, e) = (m.replace('.', "").parse::<u128>().ok()?, e.parse::<i32>().ok()?);
+	let fixed = "fg".contains(kind) && (m == 0 || e < 12 && -e <= n.unwrap_or(3));
+	let shift = match kind {
+		_ if fixed => e,
+		'e' => e.rem_euclid(3),
+		_ => 0,
+	};
+	// The decimals, at most 12 digits in all.
+	let places = match n {
+		Some(n) if kind == 'e' => n - shift,
+		Some(n) => n,
+		None => 12,
+	};
+	let places = places.min(if fixed && e < 0 { 12 } else { 11 - shift });
+	let mut number = rounded(m, 13 - shift - places, places);
+	let mut power = e - shift;
+	let step = if kind == 'e' { 3 } else { 1 };
+	if !fixed && number.find('.').is_some_and(|k| k > step) {
+		power += step as i32;
+		number = format!("1.{}", "0".repeat(places.max(0) as usize));
+	}
+	if n.is_none() {
+		number.truncate(number.trim_end_matches('0').len());
+	}
+	let (int, frac) = number.split_once('.')?;
+	let mut out = String::from(if x < 0.0 { "\u{2212}" } else { "" });
+	for (k, c) in int.chars().enumerate() {
+		if let Some(g) = group.filter(|_| k > 0 && (int.len() - k) % 3 == 0) {
+			out.push(g);
+		}
+		out.push(c);
+	}
+	out.push(radix);
+	out.push_str(frac);
+	if !fixed {
+		out.push_str(&format!("\u{F000}{power}").replace('-', "\u{2212}"));
+	}
+	Some(out)
 }
 
-/// Scientific (`step` 1) or engineering (`step` 3) notation with `n` decimals, TI's `E` mark.
-fn sci(x: f64, n: usize, step: i32) -> String {
-	if x == 0.0 {
-		return format!("{:.*}E0", n, 0.0);
+/// `m` without its last `drop` digits, rounded half up, and a point before the last `places` of the rest (below 0:
+/// that many zeros before the point).
+fn rounded(m: u128, drop: i32, places: i32) -> String {
+	let digits = match u32::try_from(drop) {
+		Ok(0) => m,
+		Ok(d) if d > 30 => 0,
+		Ok(d) => (m + 5 * 10u128.pow(d - 1)) / 10u128.pow(d),
+		Err(_) => m * 10u128.pow(drop.unsigned_abs()),
+	};
+	match usize::try_from(places) {
+		Ok(p) => {
+			let text = format!("{digits:0width$}", width = p + 1);
+			let (int, frac) = text.split_at(text.len() - p);
+			format!("{int}.{frac}")
+		}
+		Err(_) => format!("{}.", digits * 10u128.pow(places.unsigned_abs())),
 	}
-	let mut e = x.abs().log10().floor() as i32;
-	e -= e.rem_euclid(step);
-	let mut m = x / 10f64.powi(e);
-	let mut text = format!("{m:.n$}");
-	if text
-		.trim_start_matches('-')
-		.starts_with(&format!("{}", 10i32.pow(step as u32)))
-	{
-		e += step;
-		m = x / 10f64.powi(e);
-		text = format!("{m:.n$}");
-	}
-	format!("{text}E{e}")
 }
 
 #[cfg(test)]
@@ -593,34 +611,68 @@ mod tests {
 
 	#[test]
 	fn format_specs() {
-		assert_eq!(format_number(1.234567, "f3").as_deref(), Some("1.235"));
-		assert_eq!(format_number(1.234567, "s2").as_deref(), Some("1.23E0"));
-		assert_eq!(format_number(1.234567, "e3").as_deref(), Some("1.235E0"));
-		assert_eq!(format_number(1.234567, "g3").as_deref(), Some("1.235"));
-		assert_eq!(format_number(1234.567, "g3").as_deref(), Some("1,234.567"));
-		assert_eq!(format_number(1.234567, "g3,r:").as_deref(), Some("1:235"));
-		assert_eq!(format_number(12345.0, "e2").as_deref(), Some("12.35E3"));
-		assert_eq!(format_number(1.0, "x").as_deref(), None);
-		assert_eq!(format_number(1.5, "f12").as_deref(), Some("1.500000000000"));
+		for (x, spec, want) in [
+			(12345.678, "f", "12345.678"),
+			(12345.678, "F2", "12345.68"),
+			(12345.678, "f12", "12345.6780000"),
+			(12345.678, "f0", "12346."),
+			(-0.00012345, "f12", "-0.000123450000"),
+			(-0.00012345, "f2", "-1.23E-4"),
+			(0.00012, "f", "1.2E-4"),
+			(0.001, "f", "0.001"),
+			(0.05, "f1", "5.0E-2"),
+			(0.0099999, "f2", "1.00E-2"),
+			(99.995, "f2", "100.00"),
+			(0.125, "f2", "0.13"),
+			(0.0, "f12", "0.00000000000"),
+			(1e12, "f2", "1.00E12"),
+			(123456789012.3, "f2", "123456789012."),
+			(99999999999.96, "f1", "100000000000.0"),
+			(12345.678, "s", "1.2345678E4"),
+			(12345.678, "s2", "1.23E4"),
+			(99.995, "s3", "1.000E2"),
+			(12345.678, "S12", "1.23456780000E4"),
+			(12345.678, "e2", "12.3E3"),
+			(12345.678, "e0", "10.E3"),
+			(12345.678, "e", "12.345678E3"),
+			(1.0 / 3.0, "e1", "330.E-3"),
+			(99.995, "e3", "100.00E0"),
+			(0.999999, "e3", "1.0E0"),
+			(999.9, "e0", "1.E3"),
+			(1e-100, "e2", "100.E-102"),
+			(12345.678, "g", "12,345.678"),
+			(-1234.5, "g3 ", "-1 234.500"),
+			(12345.678, "g2:r;", "12:345;68"),
+			(1234.5, "g2.", "1.234,50"),
+			(1234567890123.5, "g2r;", "1;23E12"),
+			(0.0125, "g3", "0.013"),
+			(1.0, "R,", "7,5"),
+			(1.0, "", "7.5"),
+		] {
+			let want = want.replace('-', "\u{2212}").replace('E', "\u{F000}");
+			assert_eq!(
+				format_number(x, spec, "7.5").as_deref(),
+				Some(want.as_str()),
+				"{x} {spec}"
+			);
+		}
+		for spec in [
+			"n", "fx", " f2", "f2 ", "f13", "f012", "f2r", "f2ra", "f2r,,", "g2c,", "F-1",
+		] {
+			assert_eq!(format_number(1.5, spec, ""), None, "{spec}");
+		}
 	}
 
 	/// `format(1.5,"F70000")` once panicked and ended the CAS thread.
 	#[test]
 	fn format_with_a_huge_digit_count_does_not_panic() {
-		let mut panicked = Vec::new();
-		for spec in [
-			"F70000",
-			"S70000",
-			"E70000",
-			"G70000",
-			"F13",
-			"F99999999999999999999999",
-		] {
-			match std::panic::catch_unwind(|| format_number(1.5, spec)) {
-				Ok(text) => assert_eq!(text, None, "{spec}"),
-				Err(_) => panicked.push(spec),
+		for spec in ["F70000", "S70000", "E70000", "G70000", "F99999999999999999999999"] {
+			assert_eq!(format_number(1.5, spec, ""), None, "{spec}");
+		}
+		for x in [f64::MAX, f64::MIN_POSITIVE, 5e-324] {
+			for spec in ["f12", "e0", "e12", "g0", "s"] {
+				assert!(format_number(x, spec, "").is_some(), "{x} {spec}");
 			}
 		}
-		assert!(panicked.is_empty(), "format(1.5, spec) panics for {panicked:?}");
 	}
 }

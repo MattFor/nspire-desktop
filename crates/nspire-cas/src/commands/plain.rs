@@ -42,6 +42,10 @@ impl Host for Plain {
 		Ok(())
 	}
 
+	fn go_on(&self) -> Result<(), CasError> {
+		Ok(())
+	}
+
 	fn delete_prefixed(&mut self, _: &str) -> Result<(), CasError> {
 		Ok(())
 	}
