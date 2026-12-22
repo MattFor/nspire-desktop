@@ -62,12 +62,19 @@ if [ ! -f "$src/.nspire-stamp" ] || [ "$(cat "$src/.nspire-stamp")" != "$stamp" 
     echo "$stamp" >"$src/.nspire-stamp"
 fi
 
+# The names a module offers are collected once: an older build does not see one that this version adds.
+config=$(cd "$here" && find nspire cmodules -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)-$stamp
+if [ "$(cat "$here/build/.nspire-stamp" 2>/dev/null)" != "$config" ]; then
+    rm -rf "${here:?}/build/"*
+fi
+
 make -s -C "$src/ports/unix" -j"${JOBS:-6}" \
     VARIANT_DIR="$here/nspire" \
     BUILD="$here/build" \
     USER_C_MODULES="$here/cmodules" \
     PROG=nspire-micropython
 
+echo "$config" >"$here/build/.nspire-stamp"
 mkdir -p "$here/out"
 cp "$here/build/nspire-micropython" "$here/out/nspire-micropython"
 strip "$here/out/nspire-micropython" 2>/dev/null || true
