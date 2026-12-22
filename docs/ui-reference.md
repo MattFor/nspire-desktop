@@ -824,6 +824,9 @@ in the work area; the toolbox, the menus and the document's tab stay as they are
   `1 Actions` to `7 Table` and `8 Settings...`, without `Geometry`. In the `doc` menu `4 Insert` is grey, and two items
   stand at the end: `A Save to Document...` and `B Clear Scratchpad`. The second empties the page at once, without a
   question. A variable of the open document is not defined in the Scratchpad.
+- **Save to Document** with `Current Document`: the pages become a new problem at the end of the document (`2.1`
+  Calculate, `2.2` Graph), so its variables stay apart, and the document shows. The Scratchpad keeps its contents.
+  Not observed: what `New Document` leaves.
 
 Nspire Desktop shows the home screen and the page sorter as keypad popups over the page. The keypad's arrows, `enter`,
 `esc` and TI's keys drive them. An application of the home screen goes on a page of the document shown last. The Scratchpad
