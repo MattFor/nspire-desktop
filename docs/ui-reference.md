@@ -3065,10 +3065,11 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   `Float 1` to `Float 12` and more; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8). OK
   changes every measurement's digits at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`; an angle in gradians
   shows `50 grad` (TI stores it in gradians, `apre` the digits; `gg_ddig` 7 and `gg_geomang` 3 in the document).
-  This app offers Float 1 to Float 12 and Radian, Degree, Gradian only, and converts angles already on the page to
-  the new unit (TI changed the unit on an empty page only). A rotation's typed angle stays in degrees.
+  This app offers the same choices, but a measurement shows four significant digits at any Fix n. It converts angles
+  already on the page to the new unit (TI changed the unit on an empty page only). A rotation's typed angle stays in
+  degrees.
 - Locus takes the point whose path it is, then the point on a circle or segment that drives it (run 3). TI saves
-  40 places (`nmpt`). This app draws loci of points on circles and segments only.
+  40 places (`nmpt`). This app draws loci of points on graphs, circles and segments only.
 - Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the
   radius (a segment), then the centre. Line and Ray whose second click is on a point go through that point.
 - Transformations: Symmetry, Rotation and Dilation take the object, then the centre; Reflection takes the line,
@@ -3098,8 +3099,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   lower. A saved page reopens the same way. Hide Analytic Window writes it all back (runs 9 and 11).
 - This app does the same: the window is a Graphs page with its own tools.
 - This app draws ellipses and parabolas as exact curves at every zoom, the parabola out to the window's edges.
-  Clicks find a parabola only within 100 units of its vertex. Point On, crossings and measurements do not take
-  conics yet. Geometry Trace traces points only.
+  Clicks find a parabola only within 100 units of its vertex. Crossings and measurements, but for an ellipse's Area,
+  do not take conics yet. Geometry Trace copies lines and shapes too; TI's look of those copies was not seen.
 
 #### Geometry on a Graphs page, the views, the guides (2026-12-21, runs 13 and 14)
 
