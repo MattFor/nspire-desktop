@@ -172,6 +172,11 @@ impl Steps {
 		self.undo.last().copied()
 	}
 
+	/// Whether the step `id` is not undone, also when it became one with a newer step.
+	pub fn stands_or_joined(&self, id: u64) -> bool {
+		self.undo.last().is_some_and(|&newest| newest >= id)
+	}
+
 	/// Whether there are unsaved changes.
 	pub fn dirty(&self) -> bool {
 		self.newest() != self.saved
@@ -635,6 +640,17 @@ mod tests {
 		};
 		assert_eq!(layout_after_delete(three, 3), Some(Layout::LEFT_RIGHT));
 		assert_eq!(layout_after_delete(three, 4), None);
+	}
+
+	#[test]
+	fn a_joined_step_stands_until_it_is_undone() {
+		let mut s = Steps::default();
+		s.did();
+		let first = s.newest().unwrap();
+		s.did();
+		assert!(s.join(Some(first)) && s.stands_or_joined(first));
+		s.undid();
+		assert!(!s.stands_or_joined(first));
 	}
 
 	#[test]

@@ -98,6 +98,7 @@ impl Inner {
 	fn stop(&self) {
 		let Some(t) = self.timer.take() else { return };
 		t.remove();
+		self.live.forget();
 		if let Some(tab) = self.tab.upgrade().filter(|_| self.moved.replace(false)) {
 			tell_engine(&tab, self.pane.problem, vec![self.slider.borrow().clone()]);
 		}
@@ -179,21 +180,29 @@ pub(super) fn new_value(tab: &DocTab, problem: usize, s: &Slider) -> Option<Edit
 	set_variable(tab, problem, &s.name, &s.value)
 }
 
-/// Give `name` the value `text` in the problem's engine, then wait until every view has computed with it.
-async fn drive(tab: &DocTab, problem: usize, name: String, text: &str) {
+/// Give `name` the value `text` in the problem's engine, then wait until every view has computed with it. `passing`:
+/// the document gets the value only when the slider rests.
+async fn drive(tab: &DocTab, problem: usize, name: String, text: &str, passing: bool) {
 	let Ok(node) = nspire_math::parse(text) else {
 		return;
 	};
 	let settings = tab.doc.borrow().display_settings();
 	let cas = tab.cas(problem);
 	let engine = cas.clone();
+	let moving = (problem, nspire_math::name_key(&name));
+	if passing {
+		(tab.moving.borrow_mut()).insert(moving.clone(), Definition::Value(node.clone()));
+	}
 	let names = [name.clone()];
 	cas.call(move |c| {
 		let _ = c.define(&name, Definition::Value(node), &settings);
 	})
 	.await;
 	tab.follow_engine();
-	super::lists::capture(tab, problem, Some(&names));
+	// A value stored meanwhile is captured as each stored one; one that Undo took back is not.
+	if passing && tab.moving.borrow().contains_key(&moving) {
+		super::lists::capture(tab, problem, Some(&names));
+	}
 	// A task of its own: it runs after the ones the views just started, and the engine answers in order.
 	let _ = glib::spawn_future_local(async move { engine.call(|_| ()).await }).await;
 }
@@ -591,7 +600,7 @@ impl Control {
 				c.computed.set(c.computed.get() + 1);
 				drop(c);
 				let started = std::time::Instant::now();
-				drive(&tab, problem, name, &decimal(v)).await;
+				drive(&tab, problem, name, &decimal(v), true).await;
 				drop(tab);
 				glib::timeout_future(FRAME.saturating_sub(started.elapsed())).await;
 			}
@@ -641,6 +650,7 @@ impl Control {
 		if self.live.busy()
 			&& let Ok(node) = nspire_math::parse(&s.value)
 		{
+			self.live.forget();
 			let (cas, settings) = (tab.cas(self.pane.problem), tab.doc.borrow().display_settings());
 			let name = name.clone();
 			glib::spawn_future_local(async move {
@@ -1425,10 +1435,14 @@ impl Control {
 		if value.is_none() && s == *self.slider.borrow() {
 			return;
 		}
+		let was = self.slider.borrow().clone();
 		if self.put(&tab, "Slider Settings", s.clone(), value) {
 			self.moved.set(false);
+			self.live.forget();
 			self.show(s.clone());
-			tell_engine(&tab, problem, vec![s]);
+			// An animation leaves a passing value in the engine, also for the variable that the slider had.
+			let was = Some(was).filter(|w| w.name != s.name);
+			tell_engine(&tab, problem, was.into_iter().chain([s]).collect());
 		}
 	}
 }
@@ -1695,11 +1709,14 @@ pub(super) fn ask_new(tab: &DocTab, problem: usize, there: &[Control], done: imp
 
 /// Give the engine the document's values of the sliders' variables.
 pub(super) fn tell_engine(tab: &DocTab, problem: usize, sliders: Vec<Slider>) {
+	for s in &sliders {
+		tab.moving.borrow_mut().remove(&(problem, nspire_math::name_key(&s.name)));
+	}
 	let tab = tab.clone();
 	glib::spawn_future_local(async move {
 		for s in sliders {
 			if let Some(v) = variable(&tab, problem, &s.name) {
-				drive(&tab, problem, s.name, &v.value).await;
+				drive(&tab, problem, s.name, &v.value, false).await;
 			}
 		}
 	});

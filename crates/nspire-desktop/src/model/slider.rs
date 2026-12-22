@@ -132,6 +132,11 @@ impl<T> Latest<T> {
 		!self.busy.replace(true)
 	}
 
+	/// Drop the value that waits.
+	pub fn forget(&self) {
+		self.waiting.take();
+	}
+
 	/// Whether a value is being worked on.
 	pub fn busy(&self) -> bool {
 		self.busy.get()

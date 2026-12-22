@@ -746,6 +746,13 @@ pub fn editor_lists_capture(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "ctrl+period"])?;
 	c.wait("Ctrl+. twice", || b(&t) == manual(2))
 		.map_err(|e| format!("{e}: {:?}", b(&t)))?;
+	// From another page of the problem too.
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("the Calculator for Ctrl+.", || t.calc_view().is_some())?;
+	t.focus_page();
+	c.h.xdotool(&["key", "ctrl+period"])?;
+	c.wait("Ctrl+. on the Calculator", || b(&t) == manual(3))
+		.map_err(|e| format!("{e}: {:?}", b(&t)))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

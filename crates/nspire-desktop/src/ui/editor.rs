@@ -200,6 +200,9 @@ pub struct TabInner {
 	cas: RefCell<HashMap<usize, InUse>>,
 	/// The Calculator entries that run.
 	pub(super) runs: RefCell<Vec<calc::Run>>,
+	/// The values of sliders that move, by problem and name: the document gets them at rest, an engine that starts
+	/// meanwhile at once.
+	pub(super) moving: RefCell<HashMap<(usize, String), nspire_cas::Definition>>,
 	/// Spreadsheet stores that wait for their values.
 	pub(super) stores: RefCell<Vec<Rc<super::sheetstore::Pending>>>,
 	/// A question about what was typed is open: the text is not in the document.
@@ -356,6 +359,7 @@ impl DocTab {
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
 			runs: RefCell::default(),
+			moving: RefCell::default(),
 			vars_changed: Cell::new(false),
 			own_boxes: RefCell::default(),
 			follows: RefCell::default(),
@@ -1132,6 +1136,7 @@ impl DocTab {
 			match c {
 				Change::Problems => {
 					self.cas.borrow_mut().clear();
+					self.moving.borrow_mut().clear();
 					rerender = true;
 				}
 				Change::Page(_) if self.resizing.get() => {}
@@ -1147,8 +1152,10 @@ impl DocTab {
 						.iter()
 						.any(|v| matches!(v, View::Python(p) if p.stale(name, origin)));
 				}
-				Change::Variables { problem, .. } => {
+				Change::Variables { problem, names } => {
 					variables = true;
+					let set = |n: &str| names.iter().any(|x| nspire_math::name_key(x) == n);
+					(self.moving.borrow_mut()).retain(|(p, n), _| p != problem || !set(n));
 					// Graphs and plots draw the variables.
 					if let Ok(p) = self.doc.borrow().problem(*problem) {
 						for g in p.pages().filter(|g| draws_itself(g)) {
@@ -1168,8 +1175,13 @@ impl DocTab {
 		let outside = origin.is_some_and(|o| self.doc.borrow().pane(o).is_ok_and(|p| p.kind() != AppKind::Lists));
 		if outside {
 			let (tab, changes) = (self.downgrade(), changes.to_vec());
+			let step = self.steps.borrow().newest();
 			glib::idle_add_local_once(move || {
-				if let Some(t) = tab.upgrade() {
+				// A step that Undo took back meanwhile has nothing to follow.
+				if let Some(t) = tab
+					.upgrade()
+					.filter(|t| step.is_none_or(|s| t.steps.borrow().stands_or_joined(s)))
+				{
 					lists::follow(&t, &changes);
 				}
 			});
@@ -1973,6 +1985,11 @@ impl DocTab {
 			.iter()
 			.filter(|v| !v.is_hidden())
 			.filter_map(|v| model::definition_of(v).map(|d| (nspire_math::name_key(&v.name), d)))
+			.chain(
+				(self.moving.borrow().iter())
+					.filter(|((p, _), _)| *p == problem)
+					.map(|((_, name), d)| (name.clone(), d.clone())),
+			)
 			.collect();
 		let c = CasWorker::spawn(defs);
 		self.cas.borrow_mut().insert(problem, InUse(c.clone()));
