@@ -2,7 +2,7 @@
 
 use gtk::glib;
 use gtk::prelude::*;
-use nspire_doc::apps::{GRAPH, GraphHelper, HelperKind, MAX_DATA_ROWS, METER, TABLE, VernierEdit};
+use nspire_doc::apps::{GRAPH, GraphHelper, HelperKind, MAX_DATA_ROWS, METER, NEW_TIMING, TABLE, VernierEdit};
 
 use super::graph::{MARK_ALL, MARK_NONE, MARK_SOME, Trace};
 use super::{DataQuestView, analysis};
@@ -57,9 +57,9 @@ pub(super) fn points(interval: f64, duration: f64) -> usize {
 	((duration / interval + 1e-6) as usize).saturating_add(1)
 }
 
-/// The texts that set the interval and the duration of a collection.
+/// The texts that set the interval and the duration of a collection. TI shows the rate of `tbri` **[TI]**.
 pub(super) fn timing_texts(interval: f64, duration: f64) -> Vec<(String, String)> {
-	[("tbi", interval), ("tbd", duration)]
+	[("tbi", interval), ("tbri", interval), ("tbd", duration)]
 		.map(|(name, n)| (format!("dataCollection/{name}"), format!("{n:.16}")))
 		.to_vec()
 }
@@ -292,11 +292,14 @@ impl DataQuestView {
 				let counted = counted.clone();
 				e.connect_changed(move |_| counted());
 			}
+			let shown = [&between, &duration].map(|e| e.text().to_string());
+			let before = v.recorded().recommended;
 			let rows = vec![
 				("Rate (samples/second):".to_owned(), Input::Plain(rate)),
 				("Interval (seconds/sample):".to_owned(), Input::Plain(between)),
 				("Duration (seconds):".to_owned(), Input::Plain(duration)),
 				("Number of points:".to_owned(), Input::Shown(count)),
+				check("Use Recommended Sensor Settings", before),
 				check("Strip Chart", v.recorded().strip),
 			];
 			let checked =
@@ -305,11 +308,19 @@ impl DataQuestView {
 				return;
 			};
 			let [interval, duration] = [&got[1], &got[2]].map(|t| number(t).unwrap_or(1.0));
-			let mut texts = timing_texts(interval, duration);
-			// A sensor brings its own values no more.
-			texts.push(("dataCollection/usetyp".into(), "0".into()));
-			let strip = u8::from(!got[4].is_empty());
-			texts.push(("dataCollection/strp".into(), strip.to_string()));
+			let mut recommended = !got[4].is_empty();
+			let mut texts = Vec::new();
+			if recommended && !before {
+				// Those of a new experiment stand for the sensor's own.
+				texts = timing_texts(NEW_TIMING.0, NEW_TIMING.1);
+			} else if !recommended || shown != got[1..3] {
+				// Typed values stay with the box ticked **[TI]**, but these would be the sensor's.
+				recommended &= (interval, duration) != NEW_TIMING;
+				texts = timing_texts(interval, duration);
+			}
+			for (name, on) in [("usetyp", recommended), ("strp", !got[5].is_empty())] {
+				texts.push((format!("dataCollection/{name}"), u8::from(on).to_string()));
+			}
 			v.edit(VernierEdit::Data(texts));
 		});
 	}

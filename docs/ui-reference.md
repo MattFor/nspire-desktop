@@ -3593,6 +3593,9 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
 - Start Collection becomes Stop Collection. The run starts with a reading at 0 and ends after the duration of
   Collection Setup. Until somebody sets one, the sensor brings its own rate and duration: 0.5 s and 180 s for Go!Temp,
   0.05 s and 5 s for Go!Motion **[TI]**.
+- **[TI]** `Use Recommended Sensor Settings` in Collection Setup (`vst:usetyp`) lets a sensor bring its own rate and
+  duration when it is connected. Typed values hold with the box on or off. To put it on again brings the sensor's own
+  values back at once.
 - Collection Setup shows the `Number of points:`, the duration divided by the interval plus 1 **[TI]**. With `Strip
   Chart` (`vst:strp`) a collection goes on until Stop Collection. It keeps the newest points of that number, the graph
   moves on with them, and Extend Collection is grey. The Meter view then says `Time Based (Strip Chart)` **[TI]**.

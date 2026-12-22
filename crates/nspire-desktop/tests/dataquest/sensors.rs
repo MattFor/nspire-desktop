@@ -11,6 +11,7 @@ use crate::common::texts;
 pub const TESTS: &[(&str, Test)] = &[
 	("sensor_collection", sensor_collection),
 	("sensor_strip_chart", sensor_strip_chart),
+	("sensor_recommended", sensor_recommended),
 	("sensor_unplugged", sensor_unplugged),
 	("sensor_refit", sensor_refit),
 	("sensor_redraw", sensor_redraw),
@@ -20,6 +21,39 @@ pub const TESTS: &[(&str, Test)] = &[
 
 const TITLE: &str = "Vernier DataQuest";
 const NAME: &str = "Simulated Position";
+
+/// Use Recommended Sensor Settings stays ticked beside a typed rate, keeps it when it is taken off, and brings the
+/// sensor's own back when it is put on again.
+fn sensor_recommended(c: &Ctx) -> Result<(), String> {
+	const TITLE: &str = "Collection Setup";
+	const BOX: &str = "Use Recommended Sensor Settings";
+	with_sensors(c, "zzsensor-recommended.tns", "motion", |t, v| {
+		let now = || world(&t.doc.borrow());
+		let side = || texts(v.root.upcast_ref()).join("\n");
+		c.wait("the sensor's own", || side().contains("20 samples/s"))?;
+		c.w.activate_with("dataquest-menu", "collection-setup");
+		set_fields(c, TITLE, &[("Interval (seconds/sample):", "0.5")])?;
+		c.wait("the typed rate", || side().contains("2 samples/s"))?;
+		check(now().recommended && now().interval == Some(0.5), || "not ticked".into())?;
+		let xml = t.doc.borrow().problem(0).map_err(|e| e.to_string())?.element().to_xml();
+		check(xml.contains("tbri>0.5"), || "TI shows another rate".into())?;
+
+		c.w.activate_with("dataquest-menu", "collection-setup");
+		let (d, _) = c.h.dialog(TITLE, 20)?;
+		let ticked = field(d.upcast_ref(), BOX).and_downcast::<gtk::CheckButton>();
+		let ticked = ticked.filter(|b| b.is_active()).ok_or("no ticked box")?;
+		c.h.shot("sensor-recommended.png")?;
+		ticked.set_active(false);
+		drop((d, ticked));
+		c.h.answer(TITLE, "OK")?;
+		c.wait("the box is off", || !now().recommended)?;
+		check(side().contains("2 samples/s"), side)?;
+
+		c.w.activate_with("dataquest-menu", "collection-setup");
+		set_fields(c, TITLE, &[(BOX, "")])?;
+		c.wait("the sensor's own again", || side().contains("20 samples/s"))
+	})
+}
 
 /// Collection Setup counts the points. A strip chart goes on after its duration, keeps the newest points in a window
 /// that moves with them, and stores those.

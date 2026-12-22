@@ -182,6 +182,9 @@ pub struct DataWorld {
 	pub trigger: Option<Trigger>,
 	/// Average over 10 s of an events mode (`vst:ewea`, `vst:sea`).
 	pub average: bool,
+	/// `vst:usetyp`: Use Recommended Sensor Settings: a sensor brings its interval and duration when it is connected
+	/// **[TI]**.
+	pub recommended: bool,
 	/// Nobody chose the interval and the duration yet: a sensor brings its own.
 	pub untouched: bool,
 	/// `vst:slopeoffset`: the points a slope is taken over.
@@ -219,11 +222,11 @@ pub struct Sensor {
 	pub sensor: String,
 	/// `vst:col`: the column it records into.
 	pub column: Option<u32>,
+	/// `vst:dchn` −1 **[TI]**: it is set up and was never connected.
+	pub offline: bool,
 	/// `vst:reversed`: the readings are turned over.
 	pub reversed: bool,
 	/// `vst:auto`: Vernier's number of the sensor type.
-	/// `vst:dchn` −1 **[TI]**: it is set up and was never connected.
-	pub offline: bool,
 	pub number: u32,
 	/// `vst:k0` to `vst:k2`: its calibration.
 	pub k: [f64; 3],
@@ -248,6 +251,8 @@ pub struct Trigger {
 
 /// `vst:trigtype` of [`Trigger::rising`], then of the other one **[TI]**.
 const TRIGGER_TYPES: [u32; 2] = [3, 4];
+/// The interval and the duration of a new experiment, in seconds.
+pub const NEW_TIMING: (f64, f64) = (0.2, 40.0);
 
 /// One run (data set).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -365,11 +370,6 @@ impl DataWorld {
 			.iter()
 			.find_map(|r| r.columns.iter().find(|c| c.id == Some(id)).map(|c| (r, c)))
 	}
-}
-
-fn number(e: &Element, ns: &Ns, local: &str) -> Option<f64> {
-	ns.text(e, local)?.trim().parse().ok().filter(|v: &f64| v.is_finite())
-}
 
 	/// The places of the offline sensors that still wait when sensors of the kinds `connected` are connected: one that
 	/// the document does not know yet stands for the first offline one of its kind.
@@ -384,6 +384,11 @@ fn number(e: &Element, ns: &Ns, local: &str) -> Option<f64> {
 		let offline = self.sensors.iter().enumerate().filter(|(_, s)| s.offline);
 		offline.filter(|(_, s)| !stands(s)).map(|(i, _)| i).collect()
 	}
+}
+
+fn number(e: &Element, ns: &Ns, local: &str) -> Option<f64> {
+	ns.text(e, local)?.trim().parse().ok().filter(|v: &f64| v.is_finite())
+}
 
 fn whole(e: &Element, ns: &Ns, local: &str) -> Option<u32> {
 	ns.text(e, local)?.trim().parse().ok()
@@ -597,12 +602,12 @@ pub fn data_world(problem: &Element) -> DataWorld {
 			unit: ns.text(s, "sensordispunit").unwrap_or_default(),
 			sensor: ns.text(s, "sensorname").unwrap_or_default(),
 			column: whole(s, &ns, "col").filter(|c| *c != 0),
+			offline: ns.text(s, "dchn").is_some_and(|c| c.trim() == "-1"),
 			reversed: whole(s, &ns, "reversed") == Some(1),
 			number: whole(s, &ns, "auto").unwrap_or(0),
 			k: ["k0", "k1", "k2"].map(|k| number(s, &ns, k).unwrap_or(0.0)),
 			saved: whole(s, &ns, "savecal") == Some(1),
 		})
-			offline: ns.text(s, "dchn").is_some_and(|c| c.trim() == "-1"),
 		.collect();
 	let dc = ns.child(controller, "dataCollection");
 	let trigger = dc.and_then(|d| {
@@ -618,6 +623,7 @@ pub fn data_world(problem: &Element) -> DataWorld {
 	});
 	let interval = dc.and_then(|d| number(d, &ns, "tbi"));
 	let duration = dc.and_then(|d| number(d, &ns, "tbd"));
+	let recommended = dc.is_some_and(|d| whole(d, &ns, "usetyp") == Some(1));
 	let mode = dc.and_then(|d| ns.text(d, "mode")?.trim().parse().ok());
 	let average = match mode {
 		Some(EVENTS_WITH_ENTRY) => "ewea",
@@ -629,9 +635,9 @@ pub fn data_world(problem: &Element) -> DataWorld {
 		mode,
 		average: dc.is_some_and(|d| whole(d, &ns, average) == Some(1)),
 		strip: dc.is_some_and(|d| whole(d, &ns, "strp") == Some(1)),
+		recommended,
 		// `usetyp` stays 1 in TI's documents after a choice, so the values of a new experiment count too **[TI]**.
-		untouched: (interval, duration) == (Some(0.2), Some(40.0))
-			&& dc.is_some_and(|d| whole(d, &ns, "usetyp") == Some(1)),
+		untouched: recommended && interval.zip(duration) == Some(NEW_TIMING),
 		interval,
 		duration,
 		derivative_points: whole(controller, &ns, "slopeoffset").unwrap_or(5),
