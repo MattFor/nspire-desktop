@@ -845,6 +845,116 @@ end
 	discard(c)
 }
 
+/// A math box in a `D2Editor` shows in 2D and takes keys: the script reads TI's expression, arrows go in and out, Tab
+/// goes from field to field, and Undo takes back what was typed.
+fn lua_math_box(c: &Ctx) -> Result<(), String> {
+	let source = "local e, flat = D2Editor.newRichText(), D2Editor.newRichText()
+e:move(20, 20):resize(270, 70):setBorder(1):setFocus()
+flat:move(20, 110):resize(270, 60):setBorder(1):setDisable2DinRT(true):setReadOnly(true)
+flat:setExpression('flat \\\\0el {x^2}')
+local last
+local function show()
+  local text, at = e:getExpressionSelection()
+  if last ~= text .. at then last = text .. at var.store('shown', (text:gsub('\\n', '|'))) end
+end
+e:setSizeChangeListener(function(_, w, h) var.store('tall', h) end)
+e:registerFilter {
+  escapeKey = function() e:createMathBox() return true end,
+  charIn = function(ch)
+    if ch == 'S' then e:setExpression('p \\\\0el {((x+1)/(2))} q', 11) end
+    if ch == 'R' or ch == 'W' then e:setReadOnly(ch == 'R') end
+    return ch:find('%u') ~= nil
+  end,
+}
+function on.timer() show() end
+function on.tabKey() var.store('page', 'tab') end
+timer.start(0.05)
+";
+	open(c, "zzluamath.tns", &[source])?;
+	c.wait("a running host", || hosts() == 1)?;
+	c.h.focus(&c.w.win)?;
+	tab(c)?.focus_page();
+	let typed = |s: &str| c.h.xdotool(&["type", "--delay", "20", s]).map(drop);
+	// The script answers some keys, so each has its time.
+	let keys = |keys: &[&str]| {
+		keys.iter().try_for_each(|k| {
+			c.h.xdotool(&["key", k])?;
+			c.h.pump(120);
+			Ok::<_, String>(())
+		})
+	};
+	let shown = |want: &str| wait_value(c, "shown", &format!("\"{want}\""));
+	c.h.pump(500);
+	typed("a")?;
+	shown("a")?;
+	let line = value(c, "tall").and_then(|v| v.parse::<i32>().ok());
+	keys(&["Escape"])?;
+	shown("a\\0el {}")?;
+	typed("1/2Z")?;
+	shown("a\\0el {((1)/(2))}")?;
+	c.wait("a taller text", || {
+		value(c, "tall").and_then(|v| v.parse::<i32>().ok()) > line.map(|h| h + 5)
+	})?;
+	// Out of the denominator, out of the box, and back.
+	keys(&["Right", "Right"])?;
+	typed("b")?;
+	shown("a\\0el {((1)/(2))}b")?;
+	keys(&["Left", "Left"])?;
+	typed("+x")?;
+	shown("a\\0el {((1)/(2))+x}b")?;
+	c.h.shot("lua-math-box.png")?;
+	// Up to the numerator, Tab to the next field, and from the last one to the script.
+	keys(&["Home", "Right"])?;
+	typed("3")?;
+	shown("a\\0el {((31)/(2))+x}b")?;
+	c.h.shot("lua-math-box-2.png")?;
+	keys(&["Tab"])?;
+	typed("4")?;
+	shown("a\\0el {((31)/(42))+x}b")?;
+	check(value(c, "page").is_none(), || "a Tab went to the script".into())?;
+	keys(&["Tab", "Tab"])?;
+	wait_value(c, "page", "\"tab\"")?;
+	// Each stretch of letters is a step.
+	keys(&["ctrl+z"])?;
+	shown("a\\0el {((31)/(2))+x}b")?;
+	keys(&["ctrl+y"])?;
+	shown("a\\0el {((31)/(42))+x}b")?;
+	// Enter goes on behind the box, in a new line.
+	keys(&["End", "Return"])?;
+	typed("c")?;
+	shown("a\\0el {((31)/(42))+x}|cb")?;
+	// All goes and comes back.
+	keys(&["ctrl+a", "ctrl+x"])?;
+	shown("")?;
+	keys(&["ctrl+z"])?;
+	shown("a\\0el {((31)/(42))+x}|cb")?;
+	// Backspace takes an empty box away.
+	keys(&["ctrl+End", "Escape"])?;
+	shown("a\\0el {((31)/(42))+x}|cb\\0el {}")?;
+	keys(&["BackSpace"])?;
+	shown("a\\0el {((31)/(42))+x}|cb")?;
+	// A click goes into a box: here to its end.
+	let [x, y] = place(c, 75.0, 38.0)?;
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	c.h.pump(300);
+	keys(&["End"])?;
+	typed("5")?;
+	shown("a\\0el {((31)/(42))+x5}|cb")?;
+	// The script's text with the cursor in a numerator.
+	typed("S7")?;
+	shown("p \\0el {((7x+1)/(2))} q")?;
+	typed("R")?;
+	c.h.pump(300);
+	typed("8")?;
+	keys(&["BackSpace"])?;
+	shown("p \\0el {((7x+1)/(2))} q")?;
+	typed("W")?;
+	c.h.pump(300);
+	typed("8")?;
+	shown("p \\0el {((78x+1)/(2))} q")?;
+	discard(c)
+}
+
 /// The Resources panel: an image file goes into the page under a name, the script draws it, and it leaves the document
 /// with its last name.
 fn lua_images(c: &Ctx) -> Result<(), String> {
@@ -995,26 +1105,34 @@ timer.start(0.01)
 	})?;
 	discard(c)?;
 
-	open(
-		c,
-		"zzluafields.tns",
-		&["local big, e, n = string.rep('wide ', 12000), {}, 0
-for i = 1, 10 do e[i] = D2Editor.newRichText():move(i * 10, 10):resize(100, 100) end
+	// Long texts, then as many math boxes as show in 2D, each as deep and as long as a box can be.
+	for (name, big) in [
+		("zzluafields.tns", "string.rep('wide ', 12000)"),
+		(
+			"zzluaboxes.tns",
+			"string.rep('\\\\0el {' .. string.rep('((1)/(', 20) .. string.rep('x+', 40) .. '1' .. string.rep('))', 20) .. '} ', 40)",
+		),
+	] {
+		let source = format!(
+			"local big, e, n = {big}, {{}}, 0
+for i = 1, 10 do e[i] = D2Editor.newRichText():move(i * 10, 10):resize(100, 100):setSizeChangeListener(print) end
 function on.timer()
   n = n + 1
   for i = 1, 10 do e[i]:setText(big .. n):setFontSize(6 + n % 20):setFocus() end
 end
 timer.start(0.01)
-"],
-	)?;
-	c.wait("a running host", || hosts() == 1)?;
-	let (used, slowest) = gtk_time(Duration::from_secs(3), || false);
-	check(
-		used < Duration::from_millis(2000) && slowest < Duration::from_millis(400),
-		|| format!("the GTK thread worked {used:?} of 3 s, {slowest:?} at once"),
-	)?;
-	check(errors(c).is_empty() && hosts() == 1, || format!("{:?}", errors(c)))?;
-	close(c)?;
+"
+		);
+		open(c, name, &[&source])?;
+		c.wait("a running host", || hosts() == 1)?;
+		let (used, slowest) = gtk_time(Duration::from_secs(3), || false);
+		check(
+			used < Duration::from_millis(2000) && slowest < Duration::from_millis(400),
+			|| format!("{name}: the GTK thread worked {used:?} of 3 s, {slowest:?} at once"),
+		)?;
+		check(errors(c).is_empty() && hosts() == 1, || format!("{:?}", errors(c)))?;
+		close(c)?;
+	}
 
 	// Long names in Document Tools, then an error of ten million characters.
 	c.w.show_toolbox("tools");
@@ -1050,6 +1168,7 @@ timer.start(0.01)
 pub const TESTS: &[(&str, super::Test)] = &[
 	("lua_floods", lua_floods),
 	("lua_form", lua_form),
+	("lua_math_box", lua_math_box),
 	("lua_debugger", lua_debugger),
 	("lua_editor", lua_editor),
 	("lua_images", lua_images),

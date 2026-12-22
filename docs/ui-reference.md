@@ -3825,7 +3825,7 @@ The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts ar
 | `timer`, `clipboard`, `document`     | all of it; timers rest while the page does not show, and only the active page reaches the clipboard                                                     |
 | `var`, `math.eval`, `math.evalStr`   | the variables of the page's problem, and the CAS with the document's settings                                                                           |
 | `toolpalette`                        | the menu shows in Document Tools                                                                                                                        |
-| `D2Editor`                           | text fields over the page; math shows as one line of text in a tinted box, and the script reads and writes TI's `\0el {…}`                              |
+| `D2Editor`                           | text fields over the page, with math boxes in 2D; the script reads and writes TI's `\0el {…}`                                                           |
 | `class`, `locale`, `require 'color'` | all of it; the locale is `en`                                                                                                                           |
 | `require 'physics'`                  | left out: Chipmunk is C code that needs unsafe bindings, which this workspace forbids. The script gets TI's error for an API level without this library |
 
@@ -3840,6 +3840,12 @@ narrower. The Computer page was not measured: there every size counts, between t
 gives 0, or −6 for a name that is none; `var.unmonitor` gives −5 for a variable that was not monitored. `var.storeAt`
 on a new name makes a list. Enter calls `on.enterKey`, also on the main keyboard. While the script starts, TI refuses
 `math.eval` and `math.evalStr` with `cannot execute during initialization`; this app answers.
+
+**Math boxes in a `D2Editor`.** An arrow goes into a box and out of it, Tab goes from field to field and then to the
+script, Enter goes on in a new line behind the box, and Backspace takes an empty box away. After an edit the script
+reads a box with every template spelled out, `((1)/(2))` and `x^(2)`, as in TI **[live]**. A box shows as one line of
+text after `setDisable2DinRT(true)`, when it is longer than 256 characters, and from the 65th box of a page on. Chem
+boxes always do. Undo takes back what the user typed in a field, up to the last text that the script put there.
 
 **Variables.** What a script stores is one undo step until the user changes something. A locked variable stays, and
 `var.store` returns `cannot store`. `on.varChange` hears of changes that others make to monitored variables. When it

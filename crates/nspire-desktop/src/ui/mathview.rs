@@ -772,7 +772,7 @@ impl MathEdit {
 		self.imp().entered.set(true);
 	}
 
-	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+	pub(crate) fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		use gdk::Key;
 		use glib::Propagation::{Proceed, Stop};
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
@@ -892,6 +892,14 @@ impl MathEdit {
 		match self.imp().loaded.borrow().as_ref() {
 			Some(t) => t.clone(),
 			None => self.imp().editor.borrow().text(),
+		}
+	}
+
+	/// As [`MathEdit::text`], but an edited field has every template spelled out, as TI's boxes have them.
+	pub fn template_text(&self) -> String {
+		match self.imp().loaded.borrow().as_ref() {
+			Some(t) => t.clone(),
+			None => self.imp().editor.borrow().template_text(),
 		}
 	}
 

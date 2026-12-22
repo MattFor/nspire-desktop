@@ -247,6 +247,7 @@ impl State {
 							let t = Instant::now();
 							let Some(st) = weak.upgrade() else { return };
 							st.call(&c.iter().map(String::as_str).collect::<Vec<_>>());
+							spent += st.editors.get().map_or(Duration::ZERO, |e| e.owed());
 							drop(st);
 							share(&mut spent, t).await;
 						}
@@ -917,6 +918,12 @@ impl LuaView {
 		{
 			s.grab_focus();
 		}
+	}
+
+	/// Undo, or Redo with `again`, in the text editor with the keyboard; `false` when it has nothing.
+	pub fn step(&self, again: bool) -> bool {
+		let editors = self.state.as_ref().and_then(|s| s.editors.get());
+		editors.is_some_and(|e| e.step(again))
 	}
 
 	/// The document's variables changed; `own`: the script changed them.

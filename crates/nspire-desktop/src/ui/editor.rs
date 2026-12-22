@@ -1245,8 +1245,11 @@ impl DocTab {
 		view
 	}
 
-	/// Undo the last step; with a cell open in the editor, only what is typed there.
+	/// Undo the last step; with a cell open in the editor or in a text field of a script, only what is typed there.
 	pub fn undo(&self) {
+		if self.lua_view().is_some_and(|v| v.step(false)) {
+			return;
+		}
 		super::sheetstore::settle(self);
 		let typing = (self.views.borrow().iter()).any(|v| matches!(v, View::Lists(l) if l.is_typing()));
 		let steps = self.steps.borrow().clone();
@@ -1264,6 +1267,9 @@ impl DocTab {
 
 	/// Redo the last undone step.
 	pub fn redo(&self) {
+		if self.lua_view().is_some_and(|v| v.step(true)) {
+			return;
+		}
 		self.flush_views(false);
 		super::sheetstore::settle(self);
 		let changes = self.doc.borrow_mut().redo();

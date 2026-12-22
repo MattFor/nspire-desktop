@@ -637,12 +637,14 @@ for name, key in pairs { setReadOnly = 'readonly', setSelectable = 'selectable' 
     return self
   end
 end
--- The app shows math as one line of text: these change nothing that shows.
-for _, name in ipairs { 'setColorable', 'setDisable2DinRT' } do
-  D2Editor[name] = function(self)
-    ed(self, name)
-    return self
-  end
+function D2Editor:setColorable()
+  ed(self, 'setColorable')
+  return self
+end
+function D2Editor:setDisable2DinRT(on)
+  local s = ed(self, 'setDisable2DinRT')
+  emit('ed', s.id, 'flat', on == false and '0' or '1')
+  return self
 end
 function D2Editor:setWordWrapWidth(width)
   emit('ed', ed(self, 'setWordWrapWidth').id, 'wrap', between(width, -32767, 32767, 1, 'setWordWrapWidth',
