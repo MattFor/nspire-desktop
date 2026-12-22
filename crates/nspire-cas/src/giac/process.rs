@@ -205,7 +205,12 @@ impl GiacProcess {
 				}
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => {
-					self.kill();
+					// How it ended is the only trace of a crash or of the memory limit.
+					let _ = self.child.kill();
+					match self.child.wait() {
+						Ok(status) => eprintln!("nspire-cas: the engine ended: {status}"),
+						Err(e) => eprintln!("nspire-cas: the engine ended: {e}"),
+					}
 					return Err(Failure::Died);
 				}
 			}

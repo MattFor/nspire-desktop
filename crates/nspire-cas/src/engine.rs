@@ -88,6 +88,8 @@ pub struct GiacCas {
 	/// `Define LibPub` / `Define LibPriv` access, by lowercase name; a new definition drops it.
 	access: std::collections::HashMap<String, nspire_math::LibraryAccess>,
 	brk: BreakHandle,
+	/// The engine ended by itself during the work in progress.
+	lost: bool,
 	timeout: Duration,
 	/// When the entry that runs now came in.
 	started: Instant,
@@ -151,6 +153,7 @@ impl GiacCas {
 			access: std::collections::HashMap::new(),
 			constants: (0, 0),
 			brk: BreakHandle::default(),
+			lost: false,
 			timeout: DEFAULT_TIMEOUT,
 			started: Instant::now(),
 			inlining: 0,
@@ -254,8 +257,10 @@ impl GiacCas {
 				.clone()
 				.ok_or_else(|| CasError::Engine("giac is not installed".into()))?;
 			let brk = self.brk.clone();
-			let process = GiacProcess::spawn(&program, self.timeout, brk.flag()).map_err(failure)?;
-			self.process = Some(process);
+			match GiacProcess::spawn(&program, self.timeout, brk.flag()) {
+				Ok(process) => self.process = Some(process),
+				Err(f) => return Err(self.lose(f)),
+			}
 			self.sent_mode = None;
 			self.replay()?;
 		}
@@ -275,6 +280,10 @@ impl GiacCas {
 			if let Some(code) = giac_definition(&name, &def, &settings) {
 				// A definition Giac rejects stays ours only (TI may accept forms Giac cannot represent).
 				let _ = self.raw(&code);
+				// The next request would start one more engine, which would end on the same definition.
+				if self.process.is_none() {
+					break;
+				}
 			}
 		}
 		Ok(())
@@ -310,6 +319,27 @@ impl GiacCas {
 		self.unsent.extend(changed);
 	}
 
+	/// Drop an engine that failed.
+	fn lose(&mut self, f: Failure) -> CasError {
+		self.process = None;
+		self.lost |= !matches!(f, Failure::Timeout | Failure::Break);
+		failure(f)
+	}
+
+	/// `work`, and once more when the engine ended under it. The new engine has the variables, but not what `work`
+	/// had set up in the old one (an assumption, a variable taken free).
+	fn with_engine<T>(&mut self, work: impl Fn(&mut Self) -> Result<T, CasError>) -> Result<T, CasError> {
+		let (place, constants) = (self.random.place(), self.constants);
+		self.lost = false;
+		let answer = work(self);
+		if !std::mem::take(&mut self.lost) {
+			return answer;
+		}
+		self.random.back(place);
+		self.constants = constants;
+		work(self)
+	}
+
 	/// Define the long values a store put off.
 	fn send_unsent(&mut self) -> Result<(), CasError> {
 		while let Some((_, code)) = self.unsent.first().cloned() {
@@ -335,10 +365,7 @@ impl GiacCas {
 				None => Err(CasError::Engine(format!("bad tree {text}"))),
 			},
 			Ok(Reply::Err(message)) => Err(giac_error(&message)),
-			Err(f) => {
-				self.process = None;
-				Err(failure(f))
-			}
+			Err(f) => Err(self.lose(f)),
 		}
 	}
 
@@ -416,11 +443,11 @@ impl GiacCas {
 				lhs,
 				rhs,
 			} => self.assign(lhs, rhs, s),
-			MathNode::Command { name, args } => self.command(name, args, s),
+			MathNode::Command { name, args } => self.with_engine(|me| me.command(name, args, s)),
 			MathNode::Call { name, args } if ["randseed", "sorta", "sortd"].contains(&name.to_lowercase().as_str()) => {
-				self.command(name, args, s)
+				self.with_engine(|me| me.command(name, args, s))
 			}
-			_ => self.current(n, s),
+			_ => self.with_engine(|me| me.current(n, s)),
 		}
 	}
 
@@ -729,7 +756,7 @@ impl GiacCas {
 			}
 			MathNode::Symbol(name) => {
 				check_name(name)?;
-				let v = self.current(value, s)?;
+				let v = self.with_engine(|me| me.current(value, s))?;
 				if free_names(&v).contains(&name.to_lowercase()) {
 					return Err(CasError::ti(190));
 				}
@@ -742,7 +769,7 @@ impl GiacCas {
 				let MathNode::Symbol(name) = base.as_ref() else {
 					return Err(CasError::ti(390));
 				};
-				let v = self.expression(value, s)?;
+				let v = self.with_engine(|me| me.expression(value, s))?;
 				let current = match self.find(name) {
 					Some(Definition::Value(c)) => c.clone(),
 					// TI makes a list for nol[1]:=5.
@@ -3733,10 +3760,12 @@ impl Cas for GiacCas {
 				}
 				return Ok(());
 			}
-			// Mirror into the engine; a value Giac cannot represent stays ours only. Break is the user's. The
-			// reply is one number: the value itself came back coded (seconds for a long string in a program).
+			// Mirror into the engine; a value Giac cannot represent stays ours only, and an engine that ended gets
+			// it when the next one starts. Break is the user's. The reply is one number: the value itself came
+			// back coded (seconds for a long string in a program).
+			let lost = self.lost;
 			match self.raw(&format!("size([{code}])")) {
-				Ok(_) | Err(CasError::Unsupported(_)) => {}
+				Ok(_) | Err(CasError::Unsupported(_) | CasError::Engine(_)) => self.lost = lost,
 				Err(CasError::Ti(e)) if e.code != 180 => {}
 				Err(e) => return Err(e),
 			}
@@ -3766,7 +3795,11 @@ impl Cas for GiacCas {
 		self.spelling.remove(&key);
 		self.access.remove(&key);
 		if self.process.is_some() {
-			self.raw(&format!("purge({})", mangle(&key)))?;
+			let lost = self.lost;
+			match self.raw(&format!("purge({})", mangle(&key))) {
+				Err(CasError::Engine(_)) => self.lost = lost,
+				r => drop(r?),
+			}
 		}
 		Ok(self.vars.len() != before)
 	}
@@ -5677,4 +5710,50 @@ fn giac_error(message: &str) -> CasError {
 		40
 	};
 	CasError::ti(code)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// An engine that the system ends (memory, a crash) costs no answer and no variable.
+	#[test]
+	fn an_engine_that_ends_is_started_again() {
+		if locate_giac().is_none() {
+			eprintln!("skipped: giac is not installed");
+			return;
+		}
+		let s = DisplaySettings::default();
+		let mut cas = GiacCas::new();
+		for (entry, answer) in [
+			("a:=√(8)", "2*√(2)"),
+			("h(t):=t^2+a", "Done"),
+			("h(y)", "y^2+2*√(2)"),
+			// A store, a store of a value with a name in it, a new value for a variable, and a deletion.
+			("b:=5", "5"),
+			("c:=q+1", "q+1"),
+			("b:=b+1", "6"),
+			("DelVar c", "Done"),
+			("{b,c}", "{6,c}"),
+			// A variable taken free for one command, a statistics command, a random number.
+			("y:=3", "3"),
+			("d(y^2,y)", "6"),
+			("LinRegMx {1,2,3},{2,4,6}", "Done"),
+			("stat.RegEqn(q)", "2.*q"),
+			("RandSeed 1", "Done"),
+			("r:=rand()", ""),
+			("RandSeed 1", "Done"),
+			("rand()-r+factor(z^2-1)", "(z-1)*(z+1)"),
+		] {
+			let n = nspire_math::parse(entry).unwrap();
+			let got = cas.evaluate(&n, &s).map(|o| nspire_math::to_linear(&o.display));
+			let got = got.unwrap_or_else(|e| e.display());
+			assert!(answer.is_empty() || got == answer, "{entry}: {got}");
+			if let Some(p) = &cas.process {
+				let pid = p.id().to_string();
+				let killed = std::process::Command::new("kill").args(["-9", &pid]).status();
+				assert!(killed.is_ok_and(|k| k.success()), "{entry}");
+			}
+		}
+	}
 }
