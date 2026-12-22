@@ -11,7 +11,7 @@ use super::edit::{set_text, store_lists};
 use super::new::PAGE;
 use super::{
 	ColumnSpec, DataColumn, DataWorld, EVENTS_WITH_ENTRY, MAX_COLUMNS, Run, SELECTED_EVENTS, TIME_BASED, TRIGGER_TYPES,
-	Trigger, VernierEdit, data_world, variable_name, vernier,
+	Trigger, VernierEdit, data_world, variable_name, vernier, whole,
 };
 use crate::sym::{VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -273,6 +273,7 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 			set_text(controller, &ns, "dataCollection/triggerenable", "0")?;
 		}
 	}
+	forget_sensors(root)?;
 	Ok(out)
 }
 
@@ -318,6 +319,25 @@ fn name_sensors(root: &mut Element, run: u32, ids: &[u32], sensors: &[u32]) -> R
 		}
 		Ok(())
 	})
+}
+
+/// Frees the columns of sensors that the document no longer has. TI's software ends at a meter of a column whose
+/// sensor is missing **[TI]**.
+pub(super) fn forget_sensors(root: &mut Element) -> Result<(), Error> {
+	let (controller, ns) = controller_mut(root)?;
+	let sensors = ns.children(controller, "snsw").flat_map(|s| ns.children(s, "snsr"));
+	let known: Vec<u32> = sensors.filter_map(|s| super::stamp(s, &ns)).collect();
+	fn elements(e: &mut Element) -> impl Iterator<Item = &mut Element> {
+		e.children.iter_mut().filter_map(Node::as_element_mut)
+	}
+	for world in elements(controller).filter(|e| ns.is(e, "dataWorld")) {
+		for column in elements(world).filter(|e| ns.is(e, "dataSet")).flat_map(elements) {
+			if whole(column, &ns, "snst").is_some_and(|s| s != 0 && !known.contains(&s)) {
+				set_text(column, &ns, "snst", "0")?;
+			}
+		}
+	}
+	Ok(())
 }
 
 /// Lists one more sensor, which is not connected yet, with a column of its own and a meter **[TI]**.
@@ -720,7 +740,23 @@ mod tests {
 
 	fn edit(root: &mut Element, e: VernierEdit) -> Result<(DataWorld, Vernier), Error> {
 		apply(root, &PATH, &page_ns(), e, AngleMode::Radian)?;
+		assert_eq!(strangers(root), 0, "a column names a sensor that is gone");
 		Ok((data_world(root), vernier(root.element(&PATH).unwrap(), &page_ns())))
+	}
+
+	/// How many columns name a sensor that the document does not have.
+	fn strangers(root: &Element) -> usize {
+		let xml = root.to_xml();
+		let numbers = |tag: &str, text: &str| -> Vec<u32> {
+			let after = |t: &str| t.split_once(tag).and_then(|t| t.1.split('<').next()?.parse().ok());
+			text.split("</vst:").filter_map(after).collect()
+		};
+		let sensors = xml.split("<vst:snsr ").skip(1);
+		let known: Vec<u32> = sensors
+			.flat_map(|s| numbers("<vst:stamp>", s).first().copied())
+			.collect();
+		let named = numbers("<vst:snst>", &xml).into_iter();
+		named.filter(|n| *n != 0 && !known.contains(n)).count()
 	}
 
 	fn spec(name: &str, short: &str, unit: &str, precision: usize) -> ColumnSpec {

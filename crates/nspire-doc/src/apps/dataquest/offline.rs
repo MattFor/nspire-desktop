@@ -1,6 +1,6 @@
 //! Sensors that are set up before they are connected: `vst:snsr` without a column.
 
-use super::collect::{Recorded, unit_code};
+use super::collect::{Recorded, forget_sensors, unit_code};
 use super::columns::{remove_column, set_columns};
 use super::edit::{child_mut, controller_mut, set_text};
 use super::{ColumnSpec, DataWorld, NEW_TIMING, data_world};
@@ -192,6 +192,7 @@ pub(super) fn remove(root: &mut Element, at: usize) -> Result<(), Error> {
 	let column = data_world(root).sensors.get(at).and_then(|s| s.column);
 	let (list, place, _) = find(root, at)?;
 	list.children.remove(place);
+	forget_sensors(root)?;
 	column.map_or(Ok(()), |c| remove_column(root, c))
 }
 
