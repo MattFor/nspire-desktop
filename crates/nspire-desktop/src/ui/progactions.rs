@@ -166,6 +166,10 @@ pub fn renamed(tab: &DocTab, problem: usize, old: &str, new: &str) {
 
 /// The pane the active editor was opened from, while it is still there.
 fn back(tab: &DocTab) -> Option<PaneId> {
+	// The window asks after each edit, and to read a long program takes time.
+	if tab.program_back.borrow().is_empty() {
+		return None;
+	}
 	let pane = tab.active_pane();
 	let doc = tab.doc.borrow();
 	let name = name_key(&program_at(&doc, pane)?.name);

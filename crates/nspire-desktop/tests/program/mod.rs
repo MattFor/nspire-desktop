@@ -321,6 +321,17 @@ pub fn editor_program_actions(c: &Ctx) -> Result<(), String> {
 	})?;
 	b.set_text("Disp 1\nDISP 2\nLocal a\nDisp 3");
 	b.place_cursor(&b.start_iter());
+	// A long program scrolls in its view: GTK draws a view as high as 2500 lines whole for each key.
+	b.set_text(&"a:=a+1\n".repeat(2500));
+	b.place_cursor(&b.end_iter());
+	c.h.pump(300);
+	v.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+	c.wait("the last line in sight", || {
+		v.view.visible_rect().y() > 2000 && v.view.height() < v.root.height()
+	})?;
+	c.h.shot("program-long.png")?;
+	b.set_text("Disp 1\nDISP 2\nLocal a\nDisp 3");
+	b.place_cursor(&b.start_iter());
 	let selected = |b: &gtk::TextBuffer| {
 		b.selection_bounds()
 			.map(|(s, e)| (s.line(), s.line_offset(), b.text(&s, &e, false).to_string()))

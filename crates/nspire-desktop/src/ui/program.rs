@@ -422,9 +422,12 @@ async fn form(
 }
 
 /// Words TI's editor shows in blue: control, input and output. Other built-in names are upright.
-const BLUE_WORDS: &str = "define local if then else elseif endif for endfor while endwhile loop endloop try endtry \
-                          cycle exit goto lbl disp dispat request requeststr text getkey send get getstr \
-                          refreshprobevars";
+static BLUE_WORDS: std::sync::LazyLock<std::collections::HashSet<&str>> = std::sync::LazyLock::new(|| {
+	"define local if then else elseif endif for endfor while endwhile loop endloop try endtry cycle exit goto lbl disp \
+	 dispat request requeststr text getkey send get getstr refreshprobevars"
+		.split_whitespace()
+		.collect()
+});
 
 /// The built-in names in lowercase, from the Catalog.
 static BUILT_IN: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
@@ -518,7 +521,7 @@ impl ProgramView {
 		// As wide as its text, as TI's header field.
 		let fit = |e: &gtk::Entry| {
 			let n = i32::try_from(e.text().chars().count()).unwrap_or(0).max(1);
-			e.set_width_chars(n);
+			e.set_width_chars(1);
 			e.set_max_width_chars(n);
 		};
 		fit(&params);
@@ -546,11 +549,18 @@ impl ProgramView {
 		page.set_margin_top(6);
 		page.append(&define);
 		page.append(&block[0]);
-		page.append(&view);
+		// The view scrolls itself, so GTK draws only the lines in sight.
+		page.append(
+			&gtk::ScrolledWindow::builder()
+				.child(&view)
+				.propagate_natural_height(true)
+				.build(),
+		);
 		page.append(&block[1]);
+		page.set_vexpand(true);
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		root.append(&top);
-		root.append(&gtk::ScrolledWindow::builder().child(&page).vexpand(true).build());
+		root.append(&page);
 		let v = ProgramView(Rc::new(ViewInner {
 			root,
 			view,
@@ -568,7 +578,6 @@ impl ProgramView {
 		}));
 		v.show_program(tab, p);
 		v.show_position();
-		v.colour(0, i32::MAX);
 		super::notes::keep_xml_chars(&v.buffer);
 		super::notes::keep_xml_chars_in(&v.params);
 		// Only the lines an edit touched are coloured again.
@@ -839,18 +848,20 @@ impl ProgramView {
 			return;
 		}
 		let (params, body) = (self.params.text().trim().to_owned(), self.body());
-		let same = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			Ok(App::Program(p)) => p.params == params && p.body == body,
-			_ => return,
-		};
-		if !same {
+		let app = tab.doc.borrow().pane(self.pane).and_then(|p| p.app());
+		let Ok(App::Program(mut p)) = app else { return };
+		if p.params != params || p.body != body {
 			let edit = Edit::Program {
 				pane: self.pane,
 				edit: ProgramEdit::SetBody { params, body },
 			};
-			tab.apply_from(edit, Some(self.pane));
+			p.dirty |= tab.apply_from(edit, Some(self.pane));
+			// More than one line makes a block of an expression.
+			if p.expression {
+				return self.refresh_header();
+			}
 		}
-		self.refresh_header();
+		self.show_program(&tab, &p);
 	}
 
 	fn refresh_header(&self) {
@@ -1210,7 +1221,7 @@ pub(super) fn colour(view: &gtk::TextView, from: i32, to: i32) {
 					.take_while(|c| c.is_alphanumeric() || **c == '_')
 					.count();
 				let word = chars[i..i + n].iter().collect::<String>().to_lowercase();
-				let tag = if BLUE_WORDS.split_whitespace().any(|w| w == word) {
+				let tag = if BLUE_WORDS.contains(word.as_str()) {
 					Some("word")
 				} else {
 					(!BUILT_IN.contains(&word)).then_some("name")
