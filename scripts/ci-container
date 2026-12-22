@@ -64,8 +64,11 @@ done
 if [ $# -eq 0 ]; then
     set -- cargo test --workspace --locked
 fi
+# A container sees the host's USB devices in /sys: hide them, so that nothing here finds a connected calculator.
+usb=/sys/bus/usb/devices
+[ -d "$usb" ] || usb=
 # A user with the caller's uid, so files in the cache stay the caller's; root would also skip permission checks.
-docker run --rm -i \
+docker run --rm -i ${usb:+--tmpfs "$usb:ro"} \
     --cpuset-cpus "${CI_CPUS:-0-3}" --memory 16g --shm-size 2g \
     -v "$cache:/cache" -v "$work:/work" \
     -e CI=true -e CARGO_TERM_COLOR=always -e RUST="$rust" -e UID_GID="$(id -u):$(id -g)" -e LANG=C.UTF-8 \
