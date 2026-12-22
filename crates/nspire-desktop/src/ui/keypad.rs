@@ -802,11 +802,13 @@ impl Keypad {
 			};
 			draw(&scroll);
 			let weak = scroll.downgrade();
-			scroll.vadjustment().connect_value_changed(move |_| {
+			let again = move |_: &gtk::Adjustment| {
 				if let Some(s) = weak.upgrade() {
 					draw(&s);
 				}
-			});
+			};
+			scroll.vadjustment().connect_value_changed(again.clone());
+			scroll.vadjustment().connect_page_size_notify(again);
 		}
 		drop(popup);
 		self.mark();

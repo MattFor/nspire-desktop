@@ -6,6 +6,7 @@ use super::*;
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("keyboard_python_indent", keyboard_python_indent),
 	("sorter_many_pages", sorter_many_pages),
+	("keypad_many_pages", keypad_many_pages),
 	("keyboard_graph_tools", keyboard_graph_tools),
 	("keyboard_geometry_tools", keyboard_geometry_tools),
 ];
@@ -63,13 +64,12 @@ fn keyboard_python_indent(c: &Ctx) -> Result<(), String> {
 	close(c, open)
 }
 
-/// With many pages the Page Sorter makes only the pictures in sight, and the others as they come into sight.
-fn sorter_many_pages(c: &Ctx) -> Result<(), String> {
-	const PAGES: usize = 300;
+/// Open a document with this many Notes pages, `Note 0` and on, 50 in a problem.
+fn open_notes(c: &Ctx, pages: usize) -> Result<DocTab, String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
 	let mut doc = nspire_doc::Document::new(NewApp::Notes);
-	for i in 0..PAGES {
+	for i in 0..pages {
 		let at = PageId {
 			problem: i / 50,
 			page: i % 50,
@@ -90,21 +90,85 @@ fn sorter_many_pages(c: &Ctx) -> Result<(), String> {
 			doc.apply(e).map_err(|e| e.to_string())?;
 		}
 	}
-	let path = c.docs.join("sorter-many.tns");
+	let path = c.docs.join(format!("notes-{pages}.tns"));
 	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
 	w.open_computer_document(path);
 	c.wait("opened", || w.document_titles().len() == open + 1)?;
-	let t = tab(c)?;
-	w.show_toolbox("sorter");
-	let notes = || -> Vec<String> {
-		let all = texts(w.sorter.upcast_ref()).into_iter();
-		all.filter(|s| s.starts_with("Note ")).collect()
+	tab(c)
+}
+
+/// The notes of [`open_notes`] that `w` shows.
+fn notes_in(w: &impl IsA<gtk::Widget>) -> Vec<String> {
+	let all = texts(w.upcast_ref()).into_iter();
+	all.filter(|s| s.starts_with("Note ")).collect()
+}
+
+/// The keypad's page sorter, `ctrl ▲`, in a document longer than the screen: the arrow keys and the mouse wheel both
+/// reach the last page.
+fn keypad_many_pages(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = open_notes(c, 40)?;
+	w.show_toolbox("keypad");
+	c.h.pump(300);
+	focus_main(c)?;
+	t.focus_page();
+	let show = || -> Result<(), String> {
+		for key in ["ctrl", "up"] {
+			w.keypad.key(key).ok_or("no such key")?.emit_clicked();
+		}
+		c.wait("the first pages", || notes_in(&t.root).iter().any(|n| n == "Note 1"))?;
+		let made = notes_in(&t.root).len();
+		check(made < 30, || format!("{made} pictures at first"))
 	};
+	show()?;
+	press(c, "Down", 13)?;
+	c.wait("the last pages", || notes_in(&t.root).iter().any(|n| n == "Note 39"))?;
+	c.h.pump(300);
+	c.h.shot("keypad-pages-keys.png")?;
+	press(c, "Return", 1)?;
+	c.wait("page 1.40", || t.page().page == 39)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.h.pump(300);
+	show()?;
+	let (x, y) = (t.root.width() as f32 / 2.0, 150.0);
+	let at = t.root.compute_point(&w.win, &gtk::graphene::Point::new(x, y));
+	let at = at.ok_or("the page's place")?;
+	c.h.xdotool(&["mousemove", &(at.x() as i32).to_string(), &(at.y() as i32).to_string()])?;
+	c.h.xdotool(&["click", "--repeat", "60", "--delay", "15", "5"])?;
+	c.wait("the last page by wheel", || {
+		notes_in(&t.root).iter().any(|n| n == "Note 39")
+	})?;
+	c.h.pump(300);
+	c.h.shot("keypad-pages-wheel.png")?;
+	w.keypad.close();
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// With many pages the Page Sorter makes only the pictures in sight, and the others as they come into sight.
+fn sorter_many_pages(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = open_notes(c, 300)?;
+	w.show_toolbox("sorter");
+	let notes = || notes_in(&w.sorter);
 	c.wait("the pages in sight", || notes().iter().any(|n| n == "Note 2"))?;
 	c.h.pump(300);
 	c.h.shot("sorter-many.png")?;
 	let made = notes().len();
 	check(made < 20, || format!("{made} pictures for the pages in sight"))?;
+	// Page 3.1 comes in at the lower edge. A higher window shows the one below too, without a scroll.
+	t.go_to(PageId { problem: 2, page: 0 });
+	c.wait("page 2.50", || notes().iter().any(|n| n == "Note 99"))?;
+	c.h.pump(300);
+	check(!notes().iter().any(|n| n == "Note 101"), || {
+		"page 3.2 is in sight".into()
+	})?;
+	let (width, height) = (w.win.width(), w.win.height());
+	w.win.set_default_size(width, height + 80);
+	c.wait("page 3.2", || notes().iter().any(|n| n == "Note 101"))?;
+	w.win.set_default_size(width, height);
 	t.go_to(PageId { problem: 5, page: 49 });
 	c.wait("the last pages", || notes().iter().any(|n| n == "Note 298"))?;
 	c.h.pump(300);
@@ -116,10 +180,7 @@ fn sorter_many_pages(c: &Ctx) -> Result<(), String> {
 	for key in ["ctrl", "up"] {
 		w.keypad.key(key).ok_or("no such key")?.emit_clicked();
 	}
-	let notes = || -> Vec<String> {
-		let all = texts(t.root.upcast_ref()).into_iter();
-		all.filter(|s| s.starts_with("Note ")).collect()
-	};
+	let notes = || notes_in(&t.root);
 	c.wait("its last pages", || notes().iter().any(|n| n == "Note 295"))?;
 	c.h.pump(300);
 	c.h.shot("keypad-many-pages.png")?;

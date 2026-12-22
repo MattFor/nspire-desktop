@@ -1827,13 +1827,15 @@ impl Window {
 		});
 		if let Some(a) = self.sorter.adjustment() {
 			let weak = self.downgrade();
-			a.connect_value_changed(move |_| {
+			let draw = move |_: &gtk::Adjustment| {
 				if let Some(w) = weak.upgrade()
 					&& let Some(t) = w.current_tab()
 				{
 					t.draw_sorter(&w.sorter);
 				}
-			});
+			};
+			a.connect_value_changed(draw.clone());
+			a.connect_page_size_notify(draw);
 		}
 		let weak = self.downgrade();
 		self.sorter.connect_row_selected(move |_, row| {
