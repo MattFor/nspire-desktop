@@ -228,6 +228,8 @@ impl<'a> Translator<'a> {
 			Number::Float(d) => {
 				if self.settings.calculation == CalculationMode::Exact {
 					exact_decimal(d)
+				} else if d.to_f64().is_infinite() {
+					"(+infinity)".into()
 				} else {
 					float_text(d)
 				}

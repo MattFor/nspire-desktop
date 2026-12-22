@@ -590,7 +590,7 @@ impl Evaluator<'_> {
 				m.abs().powf(e * k)
 			}
 		};
-		let v = self.power(&raise, tens as f64 * e)?;
+		let v = self.power(&raise, if tens == 0 { 0.0 } else { tens as f64 * e })?;
 		if m < 0.0 && e % 2.0 != 0.0 { neg(v) } else { Ok(v) }
 	}
 
@@ -1744,7 +1744,7 @@ fn logic(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
 
 fn int_of(v: &Value) -> Result<BigInt, EvalError> {
 	match v.as_num()? {
-		Num::Exact(r) if r.is_integer() => Ok(r.numer().clone()),
+		Num::Exact(r) | Num::Far(r) if r.is_integer() => Ok(r.numer().clone()),
 		Num::Approx(f) if f.fract() == 0.0 && f.abs() < 9e15 => Ok(BigInt::from(*f as i64)),
 		_ => Err(DOMAIN),
 	}
@@ -1755,15 +1755,21 @@ fn int_op(op: &str, a: &Value, b: &Value) -> Result<Value, EvalError> {
 	if b.as_num()?.is_zero() {
 		return Ok(if op == "intdiv" { Value::Undef } else { a.clone() });
 	}
-	if let (Num::Exact(x), Num::Exact(y)) = (a.as_num()?, b.as_num()?) {
+	let of = |x: &BigRational, y: &BigRational| {
 		let q = x / y;
-		return Ok(exact(match op {
+		match op {
 			"mod" => x - y * q.floor(),
 			"remain" => x - y * q.trunc(),
 			_ => q.trunc(),
-		}));
+		}
+	};
+	let (x, y) = (a.as_num()?, b.as_num()?);
+	match (x, y, x.rational(), y.rational()) {
+		(Num::Exact(x), Num::Exact(y), ..) => return Ok(exact(of(x, y))),
+		(.., Some(p), Some(q)) if x.is_far() || y.is_far() => return approx_ratio(&of(&p, &q)),
+		_ => {}
 	}
-	let (x, y) = (a.as_num()?.to_f64(), b.as_num()?.to_f64());
+	let (x, y) = (x.to_f64(), y.to_f64());
 	// 0.3/0.1 is 3 with 14 digits, not the 2.9999999999999996 of binary numbers.
 	let q = round14(x / y);
 	approx(match op {
@@ -3219,11 +3225,16 @@ mod tests {
 			("1.{e}400>1.{e}399", "true"),
 			("\u{221A}(10.^(-401))", "3.16228{e}\u{2212}201"),
 			("(10.^(-400))^3", "0."),
+			("2.^(\u{2212}9{e}999)", "0."),
 			("abs(-1.{e}\u{2212}400)", "1.{e}\u{2212}400"),
 			("200.!", "7.88658{e}374"),
 			("449.!/448.!", "449."),
 			("10^400*1.", "1.{e}400"),
 			("9.99{e}999", "9.99{e}999"),
+			("mod(1.{e}400,7)", "4."),
+			("mod(1.{e}\u{2212}400,7)", "1.{e}\u{2212}400"),
+			("mod(\u{2212}1.{e}400,1.{e}400)", "0."),
+			("intDiv(1.{e}400,1.{e}399)", "10."),
 			("min(5,\u{2212}9{e}999)", "\u{2212}9.{e}999"),
 			("1.{e}\u{2212}999>0", "true"),
 			("2.^(-1100)+1", "1."),
@@ -3271,6 +3282,8 @@ mod tests {
 			"approx(10^1000)",
 			"10^1000*1.",
 			"exp(2303.)",
+			"exp(9\u{F000}999)",
+			"2.^(9\u{F000}999)",
 			"log(2.)+2*5\u{F000}999",
 		] {
 			assert_eq!(run(t), Err(OVERFLOW), "{t}");

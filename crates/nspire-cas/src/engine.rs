@@ -1808,8 +1808,8 @@ impl GiacCas {
 	}
 
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
-		// The engine would read these as 0.
-		if let Some(kept) = with_tiny_numbers(n, s)? {
+		// The engine would read these as 0 or ∞, in the body of a function too.
+		if let Some(kept) = with_far_numbers(&self.with_definitions(n, calculus::DEPTH), s)? {
 			return Ok(kept);
 		}
 		match self.prepared(&self.split_powers(n), s)? {
@@ -3513,7 +3513,7 @@ impl GiacCas {
 		let mut approx = *s;
 		approx.calculation = CalculationMode::Approximate;
 		let number = |n: &MathNode| match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
-			Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
+			Ok(Value::Number(v)) => Some(v.to_f64()),
 			_ => None,
 		};
 		let (lo_v, hi_v) = (lo.as_ref().and_then(number), hi.as_ref().and_then(number));
@@ -6098,28 +6098,29 @@ fn not_too_tall(n: MathNode) -> Result<MathNode, CasError> {
 	Ok(n)
 }
 
-/// `n` with its powers and products of numbers worked out, when it has a decimal below 10^−308.
-fn with_tiny_numbers(n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
-	fn fold(n: &MathNode, s: &DisplaySettings, tiny: &mut bool) -> Result<MathNode, CasError> {
+/// `n` with its powers and products of numbers worked out, when it has a decimal below 10^−308 or above 10^308. A
+/// large one in a command or a condition is a bound, as good as ∞.
+fn with_far_numbers(n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+	fn fold(n: &MathNode, s: &DisplaySettings, bound: bool, far: &mut bool) -> Result<MathNode, CasError> {
 		if let MathNode::Number(nspire_math::Number::Float(d)) = n {
-			*tiny |= !d.is_zero() && d.to_f64() == 0.0;
+			let x = d.to_f64();
+			*far |= x == 0.0 && !d.is_zero() || x.is_infinite() && !bound;
 			return Ok(n.clone());
 		}
 		if matches!(n, MathNode::Binary { op, .. } if matches!(op, BinaryOp::Pow | BinaryOp::Mul | BinaryOp::Div))
-			&& let Ok(v) = evaluate(n, &NoEnvironment, s)
-			&& matches!(&v, Value::Number(x @ Num::Far(_)) if x.to_f64() == 0.0)
+			&& let Ok(v @ Value::Number(Num::Far(_))) = evaluate(n, &NoEnvironment, s)
 		{
-			*tiny = true;
-			return Ok(v.to_node());
+			return fold(&v.to_node(), s, bound, far);
 		}
-		map_children(n, |c| fold(c, s, tiny))
+		let bound = bound || matches!(n, MathNode::Call { .. } | MathNode::Binary { op: BinaryOp::With, .. });
+		map_children(n, |c| fold(c, s, bound, far))
 	}
-	if !contains_float(n) {
+	if s.calculation == CalculationMode::Exact || !contains_float(n) {
 		return Ok(None);
 	}
-	let mut tiny = false;
-	let folded = fold(n, s, &mut tiny)?;
-	Ok(tiny.then_some(folded))
+	let mut far = false;
+	let folded = fold(n, s, false, &mut far)?;
+	Ok(far.then_some(folded))
 }
 
 /// Rebuild a node with each direct child mapped.
