@@ -345,7 +345,7 @@ enum Answer {
 	Edit(Box<dyn FnOnce(&mut Editor)>),
 	/// The same, as text.
 	Text(String),
-	/// A whole command, which the Calculator evaluates.
+	/// A whole command, which the Calculator or the math box evaluates.
 	Command(String),
 }
 
@@ -401,11 +401,15 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 			(_, None) => w.math_target(),
 		};
 		if let Some(field) = field.filter(MathEdit::is_editable) {
+			field.grab_focus();
 			match answer {
 				Answer::Edit(put) => field.edit(put),
-				Answer::Text(t) | Answer::Command(t) => field.insert_text(&t),
+				Answer::Text(t) => field.insert_text(&t),
+				Answer::Command(t) => {
+					field.insert_text(&t);
+					field.emit_activate();
+				}
 			}
-			field.grab_focus();
 		}
 	});
 }

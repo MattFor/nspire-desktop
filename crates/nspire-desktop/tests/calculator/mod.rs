@@ -156,6 +156,12 @@ fn keypad_screens(c: &Ctx) -> Result<(), String> {
 		|| "the Scratchpad's pages can change".into(),
 	)?;
 	let rows = |s: &DocTab| s.calc_view().map(|v| v.rows()).unwrap_or_default();
+	// The Calculator's menu without Functions & Programs, the Graphs menu without Geometry.
+	let items = || {
+		let menu = s.tools_menu().and_then(|m| m.item_link(0, "section"));
+		menu.map_or(0, |m| m.n_items())
+	};
+	check(items() == 8, || format!("{} items in the Calculate menu", items()))?;
 	press(&["two", "plus", "three", "enter"])?;
 	c.wait("2+3", || rows(&s) == [("2+3".to_owned(), "5".to_owned())])?;
 	c.h.pump(300);
@@ -164,6 +170,7 @@ fn keypad_screens(c: &Ctx) -> Result<(), String> {
 	c.wait("Graph", || s.graphs_view().is_some())?;
 	c.h.pump(300);
 	c.h.shot("keypad-scratchpad-graph.png")?;
+	check(items() == 8, || format!("{} items in the Graph menu", items()))?;
 	// 4 Current goes back to the document; closing the Scratchpad asks nothing and keeps what is in it.
 	press(&["home", "four"])?;
 	c.wait("Current", || w.current_tab().as_ref() == Some(&t))?;
@@ -175,10 +182,6 @@ fn keypad_screens(c: &Ctx) -> Result<(), String> {
 	c.wait("kept", || {
 		rows(&s) == [("2+3".to_owned(), "5".to_owned())] && s.root.is_mapped()
 	})?;
-	// All but Functions & Programs.
-	let menu = s.tools_menu().and_then(|m| m.item_link(0, "section"));
-	let menu = menu.map_or(0, |m| m.n_items());
-	check(menu == 8, || format!("{menu} items in the Calculate menu"))?;
 	// Save copies its pages to the document shown last, as a problem of their own.
 	press(&["ctrl", "scratchpad"])?;
 	let (dlg, text) = c.h.dialog("Save to Document", 10)?;
@@ -220,11 +223,14 @@ fn keypad_screens(c: &Ctx) -> Result<(), String> {
 	c.wait("the doc menu", || labels().iter().any(|l| l == "Clear Scratchpad"))?;
 	press(&["esc"])?;
 	w.activate("clear-scratchpad");
-	c.h.answer("Clear Scratchpad", "OK")?;
-	c.wait("cleared", || {
-		w.current_tab()
-			.is_some_and(|n| n != s && w.is_scratchpad(&n) && rows(&n).is_empty())
+	c.wait("cleared", || rows(&s).is_empty() && pages(&s) == [2])?;
+	check(w.current_tab().as_ref() == Some(&s) && s.page().page == 0, || {
+		format!("at {:?}", s.page())
 	})?;
+	w.activate("undo");
+	c.wait("back", || rows(&s) == [("2+3".to_owned(), "5".to_owned())])?;
+	w.activate("clear-scratchpad");
+	c.wait("cleared again", || rows(&s).is_empty())?;
 	w.activate("close-document");
 	c.wait("closed again", || w.document_titles().len() == open + 1)?;
 	// ctrl ▲: the pages, the shown one chosen; enter goes to one, ctrl ▼ leaves.

@@ -211,7 +211,7 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", m.editor().selection())
 	})?;
 	c.h.shot("notes-evaluate-replace.png")?;
-	// The dialogs answer into a math box too; the command waits there for Enter.
+	// The dialogs answer into a math box too, which evaluates the command.
 	m.set_text("");
 	c.wait("the dialogs in a math box", || w.action_enabled("calc-dialog"))?;
 	activate_with(c, "calc-dialog", "normCdf")?;
@@ -219,6 +219,7 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	fill(&dlg, "Upper Bound:", "1.96")?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	c.wait("normCdf in the box", || m.text() == "normCdf(\u{2212}∞,1.96,0,1)")?;
+	c.wait("its result", || n.results().iter().any(|r| r.contains("0.975")))?;
 	// The Finance Solver stores its values in the problem; the box keeps its text.
 	w.activate("finance-solver");
 	let (dlg, _) = c.h.dialog("Finance Solver", 10)?;

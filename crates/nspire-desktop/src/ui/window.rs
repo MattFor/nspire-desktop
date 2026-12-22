@@ -1242,9 +1242,7 @@ impl Window {
 		self.add_action("scratchpad-calculate", |w| w.show_scratchpad(Some(0)));
 		self.add_action("scratchpad-graph", |w| w.show_scratchpad(Some(1)));
 		self.add_action("last-document", Window::show_last_document);
-		self.add_action("clear-scratchpad", |w| {
-			w.spawn(|w| async move { w.clear_scratchpad().await });
-		});
+		self.add_action("clear-scratchpad", Window::clear_scratchpad);
 		self.add_doc_action("save", |w, t| {
 			let t = t.clone();
 			w.spawn(|w| async move {

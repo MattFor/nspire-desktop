@@ -1871,10 +1871,13 @@ impl DocTab {
 			AppKind::Graphs if self.geometry_view().is_some() => {
 				self.geometry_view().map(|v| calc_menu(&v.tools(), "geometry-menu"))
 			}
-			AppKind::Graphs => Some(action_menu(
-				crate::model::graphsmenu::MENU,
-				&crate::model::graphsmenu::action,
-			)),
+			AppKind::Graphs => {
+				let mut menu = crate::model::graphsmenu::MENU.to_vec();
+				if self.is_scratchpad() {
+					menu.retain(|i| i.label() != "Geometry");
+				}
+				Some(action_menu(&menu, &crate::model::graphsmenu::action))
+			}
 			// Each item's action greys with the selection as TI's (facts "Enable rules").
 			AppKind::Lists => {
 				let items = self.lists_view().map_or(crate::model::lists::MENU, |v| v.items());

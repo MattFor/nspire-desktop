@@ -59,11 +59,7 @@ impl Window {
 			self.show_tab(&t);
 		} else {
 			let t = self.new_document_sized(tab.doc.borrow().page_size_kind());
-			let edits = vec![
-				Edit::PasteProblem { at: 1, problem: clip },
-				Edit::DeleteProblem { problem: 0 },
-			];
-			t.transaction("Save to Document", edits, None, false);
+			t.transaction("Save to Document", only(clip), None, false);
 		}
 		true
 	}
@@ -110,18 +106,13 @@ impl Window {
 		}
 	}
 
-	/// TI's `Clear Scratchpad`: both pages empty again, after a question.
-	pub async fn clear_scratchpad(&self) {
-		let Some(old) = self.scratchpad.borrow().clone() else {
+	/// `Clear Scratchpad`: both pages empty again, without a question as in TI. Undo brings them back.
+	pub fn clear_scratchpad(&self) {
+		let Some(tab) = self.scratchpad.borrow().clone() else {
 			return;
 		};
-		if !super::dialogs::proceed(&self.win, "Clear Scratchpad", "Clear Calculate and Graph?").await {
-			return;
-		}
-		let page = old.page().page;
-		if self.close_tab(&old).await {
-			self.scratchpad.take();
-			self.show_scratchpad(Some(page));
+		if let Ok(clip) = self.scratch_pages().copy_problem(0) {
+			tab.transaction("Clear Scratchpad", only(clip), None, false);
 		}
 	}
 
@@ -152,6 +143,14 @@ impl Window {
 		doc.clear_history();
 		doc
 	}
+}
+
+/// The edits that put `problem` in place of a document's one problem.
+fn only(problem: ProblemClip) -> Vec<Edit> {
+	vec![
+		Edit::PasteProblem { at: 1, problem },
+		Edit::DeleteProblem { problem: 0 },
+	]
 }
 
 /// The Scratchpad's problem with the pages `keep` names.

@@ -820,15 +820,17 @@ in the work area; the toolbox, the menus and the document's tab stay as they are
 - **Scratchpad menus.** The `Calculate` menu has the Calculator's items 1 to 8, without `9 Functions & Programs`.
   `ctrl scratch` (`save`) opens the dialog `Save to Document...`: `Select Scratchpad contents to save to a document:`
   with the check boxes `Calculate` and `Graph` (both checked), then `Save to:` with `New Document` and
-  `Current Document` (chosen while a document is open); buttons `Save`, `Cancel`. TI's strings also have
-  `Clear Scratchpad` and `Scratchpad has been cleared.` `[str: phoenix/syst]`.
+  `Current Document` (chosen while a document is open); buttons `Save`, `Cancel`. The `Graph` menu has the items
+  `1 Actions` to `7 Table` and `8 Settings...`, without `Geometry`. In the `doc` menu `4 Insert` is grey, and two items
+  stand at the end: `A Save to Document...` and `B Clear Scratchpad`. The second empties the page at once, without a
+  question. A variable of the open document is not defined in the Scratchpad.
 
 Nspire Desktop shows the home screen and the page sorter as keypad popups over the page. The keypad's arrows, `enter`,
 `esc` and TI's keys drive them. An application of the home screen goes on a page of the document shown last. The Scratchpad
 is a document tab of its own with the two pages `Calculate` and `Graph`. It never asks to be saved, and closing its tab
 keeps its contents until the app ends. File ▸ Save opens `Save to Document`. It copies the pages chosen to a new document,
 or to the document shown last as a new problem, so no variable of that document changes. The keypad's `doc` menu has both
-Scratchpad items while the Scratchpad shows; `Clear Scratchpad` asks first.
+Scratchpad items while the Scratchpad shows. Undo takes `Clear Scratchpad` back.
 
 A realistic later phase for us: a "Handheld view" pane that mirrors the real handheld's screen by repeated
 screenshots, with an on-screen keypad that sends key presses (the protocol has a key-press service, 0x4042, see
@@ -1474,8 +1476,8 @@ Conversions categories open and close as in TI, all closed at first. Unit Conver
 above its list; the units show only their names, the description shows in the box. `Wizards On` sits under the
 Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
 Calculator dialog (`normCdf(` opens `Normal Cdf`). With the caret in a Notes math box the dialog's command goes in the
-box and waits for Enter; elsewhere the text goes in as before. TI opens the wizard over a math box too **[TI]**, seen
-with `ANOVA`. The Finance Solver opens from a math box too.
+box, which evaluates it; elsewhere the text goes in as before. TI does the same **[TI]**, seen with `ANOVA`, and leaves
+the caret in an empty math box under the result; ours stays in the box. The Finance Solver opens from a math box too.
 Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
 the list is read again when the section opens and on Refresh. The Conversion Assistant has TI's three fields;
 TI's 11 categories each start on TI's unit. `Current Problem` comes first, closed: the current problem's `LibPub`
