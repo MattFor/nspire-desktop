@@ -13,6 +13,7 @@ pub(crate) use edit::apply;
 use crate::xml::{Element, Ns};
 
 pub(super) mod new;
+pub(super) mod paste;
 
 /// The most runs, columns per run and cells per column read: far above what the handheld records, low enough
 /// that a hostile file cannot make the page build without end.

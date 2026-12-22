@@ -1,8 +1,8 @@
 //! A new DataQuest page, and the empty experiment of a problem without DataQuest data, as TI 6.3 writes them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use super::edit::{child_mut, show};
+use super::edit::{child_mut, last_stamp, show};
 use super::{CONTROLLER, METER, data_world, vernier};
 use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
@@ -19,53 +19,56 @@ const STAMPS: [&str; 5] = ["stamp", "baseId", "traceId", "tableinfo", "replay_da
 pub(crate) fn new_page(root: &mut Element) -> Result<Element, Error> {
 	let above = last_stamp(root);
 	let mut page = template(include_str!("empty-page.xml"), above)?;
-	let has_data = root
-		.elements()
-		.filter(|e| e.name == "controller")
-		.flat_map(Element::elements)
-		.any(|c| Ns::of(c, CONTROLLER).is_some());
-	if !has_data {
+	if controller(root).is_none() {
 		return empty_experiment(root).map(|()| page);
 	}
 	let world = data_world(root);
 	let ids = |r: &super::Run| r.columns.iter().filter_map(|c| c.id).collect::<Vec<u32>>();
 	let newest = world.runs.last().map(ids).unwrap_or_default();
 	let id = |i: usize| newest.get(i).or(newest.first()).copied().unwrap_or(0).to_string();
-	let ns = Ns::of(&page, PAGE).ok_or_else(|| structure("DataQuest page"))?;
-	each(&mut page, &mut |e| {
-		match e.local_name() {
-			"baseId" => e.set_text(&id(0)),
-			"traceId" => e.set_text(&id(1)),
-			"table" => {
-				let at = ns.find(e, "tableinfo").map_or(0, |(i, _)| i);
-				e.children
-					.retain(|c| c.as_element().is_none_or(|c| c.local_name() != "tableinfo"));
-				let rows = world.runs.iter().flat_map(ids);
-				let rows = rows.map(|c| Node::Element(ns.text_element("tableinfo", &format!("{c} 1 65 1 0"))));
-				e.children.splice(at..at, rows.collect::<Vec<_>>());
-			}
-			_ => {}
-		};
+	let all: Vec<u32> = world.runs.iter().flat_map(ids).collect();
+	each(&mut page, &mut |e| match e.local_name() {
+		"baseId" => e.set_text(&id(0)),
+		"traceId" => e.set_text(&id(1)),
+		"table" => list_columns(e, &all, &HashMap::new()),
+		_ => {}
 	});
 	Ok(page)
 }
 
+/// The problem's DataQuest data.
+pub(super) fn controller(root: &Element) -> Option<&Element> {
+	root.elements()
+		.filter(|e| e.name == "controller")
+		.flat_map(Element::elements)
+		.find(|c| Ns::of(c, CONTROLLER).is_some())
+}
+
+/// Whether `e` is a DataQuest application.
+pub(super) fn is_page(e: &Element) -> bool {
+	e.name == "wdgt" && Ns::of(e, PAGE).is_some()
+}
+
+/// Makes the `vst:table` of a page list the columns `ids`, each as `shown` says or as a new one.
+pub(super) fn list_columns(table: &mut Element, ids: &[u32], shown: &HashMap<u32, String>) {
+	let info = |c: &Node| c.as_element().is_some_and(|c| c.local_name() == "tableinfo");
+	let Some(at) = table.children.iter().position(info) else {
+		return;
+	};
+	let Some(name) = table.children[at].as_element().map(|c| c.name.clone()) else {
+		return;
+	};
+	table.children.retain(|c| !info(c));
+	let row = |id: &u32| {
+		let how = shown.get(id).map_or("1 65 1 0", String::as_str);
+		Node::Element(Element::with_text(&name, &format!("{id} {how}")))
+	};
+	table.children.splice(at..at, ids.iter().map(row).collect::<Vec<_>>());
+}
+
 /// Puts the empty experiment into the problem `root`: `run1` with the columns `x` and `y`, and their variables.
 pub(crate) fn empty_experiment(root: &mut Element) -> Result<(), Error> {
-	let data = Node::Element(template(include_str!("empty-experiment.xml"), last_stamp(root))?);
-	let mut nodes = root.children.iter_mut().filter_map(Node::as_element_mut);
-	if let Some(outer) = nodes.find(|e| e.name == "controller") {
-		outer.self_closing = false;
-		outer.children.push(data);
-	} else {
-		let mut outer = Element::new("controller");
-		outer.children.push(data);
-		let after_sym = root
-			.indexed_elements()
-			.find(|(_, e)| e.local_name() == "sym")
-			.map_or(0, |(i, _)| i + 1);
-		root.children.insert(after_sym, Node::Element(outer));
-	}
+	add_controller(root, template(include_str!("empty-experiment.xml"), last_stamp(root))?);
 	let taken = sym::read(root);
 	for (name, kind, value) in [
 		("meter.x", VarKind::Number, "0."),
@@ -82,18 +85,39 @@ pub(crate) fn empty_experiment(root: &mut Element) -> Result<(), Error> {
 	Ok(())
 }
 
-/// Experiment ▸ New Experiment: the data of the problem `root` goes, each of its DataQuest pages starts again on the
-/// empty experiment. The page at `path` goes to Meter, the others keep their view.
-pub(super) fn new_experiment(root: &mut Element, path: &[usize]) -> Result<(), Error> {
+/// Puts DataQuest data into a problem without any, in front of its pages.
+pub(super) fn add_controller(root: &mut Element, data: Element) {
+	let mut nodes = root.children.iter_mut().filter_map(Node::as_element_mut);
+	if let Some(outer) = nodes.find(|e| e.name == "controller") {
+		outer.self_closing = false;
+		outer.children.push(Node::Element(data));
+		return;
+	}
+	let outer = Element::new("controller").child_with(data);
+	let after_sym = root
+		.indexed_elements()
+		.find(|(_, e)| e.local_name() == "sym")
+		.map_or(0, |(i, _)| i + 1);
+	root.children.insert(after_sym, Node::Element(outer));
+}
+
+/// Picks the variables of the problem's runs and meters.
+pub(super) fn data_variables(root: &Element) -> impl Fn(&Variable) -> bool + use<> {
 	// `run1.time`, `meter.time`: a column without a name has variables too.
 	let mut owners: HashSet<String> = data_world(root).runs.iter().map(|r| r.name.to_lowercase()).collect();
 	owners.insert("meter".into());
-	let mut vars = sym::read(root);
-	vars.retain(|v| {
+	move |v| {
 		v.name
 			.split_once('.')
 			.is_some_and(|(o, _)| owners.contains(&o.to_lowercase()))
-	});
+	}
+}
+
+/// Experiment ▸ New Experiment: the data of the problem `root` goes, each of its DataQuest pages starts again on the
+/// empty experiment. The page at `path` goes to Meter, the others keep their view.
+pub(super) fn new_experiment(root: &mut Element, path: &[usize]) -> Result<(), Error> {
+	let mut vars = sym::read(root);
+	vars.retain(data_variables(root));
 	if let Some(v) = vars.iter().find(|v| v.is_locked()) {
 		return Err(invalid(format!("{} is locked", v.name)));
 	}
@@ -127,7 +151,7 @@ fn find_pages(e: &Element, at: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, u8)>)
 	for (i, c) in e.indexed_elements() {
 		at.push(i);
 		match Ns::of(c, PAGE) {
-			Some(ns) if c.name == "wdgt" => {
+			Some(ns) if is_page(c) => {
 				let view = vernier(c, &ns).view.and_then(|v| v.trim().parse().ok());
 				out.push((at.clone(), view.unwrap_or(METER)));
 			}
@@ -135,14 +159,6 @@ fn find_pages(e: &Element, at: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, u8)>)
 		}
 		at.pop();
 	}
-}
-
-/// The highest stamp in use: TI numbers the objects of a problem's DataQuest pages and data together.
-fn last_stamp(e: &Element) -> u32 {
-	let own = (e.local_name() == "stamp")
-		.then(|| e.text().trim().parse().ok())
-		.flatten();
-	e.elements().map(last_stamp).max().max(own).unwrap_or(0)
 }
 
 /// TI's objects in `text`, numbered after the stamp `above`.
@@ -169,7 +185,7 @@ fn template(text: &str, above: u32) -> Result<Element, Error> {
 	Ok(root)
 }
 
-fn each(e: &mut Element, f: &mut dyn FnMut(&mut Element)) {
+pub(super) fn each(e: &mut Element, f: &mut dyn FnMut(&mut Element)) {
 	f(e);
 	e.children
 		.iter_mut()

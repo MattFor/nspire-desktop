@@ -403,6 +403,7 @@ impl crate::Document {
 		Ok(crate::AppClip {
 			widget: w,
 			variables: Vec::new(),
+			data: None,
 			files: Vec::new(),
 		})
 	}

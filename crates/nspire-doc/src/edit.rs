@@ -64,8 +64,8 @@ pub enum Edit {
 		/// The page.
 		page: PageId,
 	},
-	/// Moves a page, also into another problem, which gets the variables it uses as with [`Edit::PastePage`]; the
-	/// old problem keeps them too.
+	/// Moves a page, also into another problem, which gets the variables and the runs it uses as with
+	/// [`Edit::PastePage`]; the old problem keeps them too.
 	MovePage {
 		/// The page.
 		page: PageId,
@@ -75,7 +75,7 @@ pub enum Edit {
 	/// Inserts a copied page (from this or another document) with the attachments it names. A same-named
 	/// attachment is shared when identical, except Python sources, which belong to one page. Application GUIDs
 	/// the document already has get fresh ones. The problem gets the variables the page uses; when it has one with
-	/// another value, the edit ends with [`Error::NameTaken`].
+	/// another value, the edit ends with [`Error::NameTaken`]. A DataQuest page brings the runs of its problem.
 	PastePage {
 		/// Position: problem and page index (`page_count` appends).
 		at: PageId,
@@ -130,7 +130,7 @@ pub enum Edit {
 		app: NewApp,
 	},
 	/// Puts a copied application (from this or another document) on a page at pane position `pane.pane`.
-	/// Variables, attachments and application GUIDs as with [`Edit::PastePage`].
+	/// Variables, runs, attachments and application GUIDs as with [`Edit::PastePage`].
 	PasteApp {
 		/// Page and position.
 		pane: PaneId,
@@ -476,16 +476,18 @@ impl Document {
 				if self.problem(page.problem)?.page_count() <= 1 {
 					return Err(invalid("a problem keeps at least one page"));
 				}
-				let card = self.problems[page.problem].dom.root.children[ci].clone();
-				let variables = self.variables_of(page.problem, |p| p.page == page.page)?;
+				let mut clip = self.copy_page(page)?;
 				self.mutate_problem(page.problem, |root| {
 					root.children.remove(ci);
 					Ok(())
 				})?;
 				self.mutate_problem(to.problem, |root| {
-					sym::bring(root, variables)?;
+					sym::bring(root, clip.variables)?;
+					if let Some(data) = &clip.data {
+						apps::paste_data(root, &mut clip.card, data)?;
+					}
 					let pos = page_insert_position(root, to.page);
-					root.children.insert(pos, card);
+					root.children.insert(pos, Node::Element(clip.card));
 					Ok(())
 				})
 			}
@@ -1028,9 +1030,11 @@ impl Document {
 			.ok_or_else(|| structure("wdgt"))?;
 		let files = self.files_with_data(&widget);
 		let variables = self.variables_of(pane.problem, |p| p == pane)?;
+		let data = apps::copied_data(&self.problems[pane.problem].dom.root, &widget);
 		Ok(AppClip {
 			widget,
 			variables,
+			data,
 			files,
 		})
 	}
@@ -1067,10 +1071,13 @@ impl Document {
 	}
 
 	fn paste_app(&mut self, pane: PaneId, clip: AppClip) -> Result<(), Error> {
-		// First: a new `sym` element moves the cards.
-		self.mutate_problem(pane.problem, |root| sym::bring(root, clip.variables))?;
+		let mut widget = self.adopt(clip.widget, &clip.files)?;
+		// First: a new `sym` or `controller` element moves the cards.
+		self.mutate_problem(pane.problem, |root| {
+			sym::bring(root, clip.variables)?;
+			clip.data.map_or(Ok(()), |d| apps::paste_data(root, &mut widget, &d))
+		})?;
 		let ci = self.app_room(pane)?;
-		let widget = self.adopt(clip.widget, &clip.files)?;
 		self.put_widget(pane, ci, widget)
 	}
 
@@ -1086,7 +1093,13 @@ impl Document {
 			.ok_or_else(|| structure("card"))?;
 		let files = self.files_with_data(&card);
 		let variables = self.variables_of(page.problem, |p| p.page == page.page)?;
-		Ok(PageClip { card, variables, files })
+		let data = apps::copied_data(&self.problems[page.problem].dom.root, &card);
+		Ok(PageClip {
+			card,
+			variables,
+			data,
+			files,
+		})
 	}
 
 	/// A problem with its variables and the attachments it names, for [`Edit::PasteProblem`] (also from read-only
@@ -1121,9 +1134,10 @@ impl Document {
 		if count >= MAX_PAGES {
 			return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
 		}
-		let card = self.adopt(clip.card, &clip.files)?;
+		let mut card = self.adopt(clip.card, &clip.files)?;
 		self.mutate_problem(at.problem, |root| {
 			sym::bring(root, clip.variables)?;
+			clip.data.map_or(Ok(()), |d| apps::paste_data(root, &mut card, &d))?;
 			let pos = page_insert_position(root, at.page);
 			root.children.insert(pos, Node::Element(card));
 			Ok(())

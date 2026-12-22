@@ -72,7 +72,7 @@ pub enum FormulaFault {
 }
 
 /// Whether two names are the same column: the case of letters does not count.
-fn same(a: &str, b: &str) -> bool {
+pub(super) fn same(a: &str, b: &str) -> bool {
 	a.to_lowercase() == b.to_lowercase()
 }
 
@@ -312,7 +312,7 @@ fn store_meter(root: &mut Element, old: Option<&str>, column: &str) -> Result<()
 }
 
 /// The highest number the elements `local` below `e` hold.
-fn highest(e: &Element, local: &str) -> u32 {
+pub(super) fn highest(e: &Element, local: &str) -> u32 {
 	let own = if e.local_name() == local {
 		e.text().trim().parse().unwrap_or(0)
 	} else {
@@ -386,7 +386,7 @@ pub(super) fn add_column(root: &mut Element, spec: &ColumnSpec, values: &[Option
 
 /// Adds columns to the tables of the problem's pages, each after its neighbour or at the end: `COLUMN shown width
 /// new 0`, where `new` is 1 for the columns of a new data set **[TI]**.
-fn show_in_tables(e: &mut Element, columns: &[(Option<u32>, u32)], new: u8) {
+pub(super) fn show_in_tables(e: &mut Element, columns: &[(Option<u32>, u32)], new: u8) {
 	if e.local_name() == "table" {
 		let info = |c: &Node| {
 			c.as_element()

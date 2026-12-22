@@ -873,6 +873,132 @@ fn a_dataquest_page_brings_an_empty_run() {
 }
 
 #[test]
+fn a_copied_dataquest_page_brings_its_runs() {
+	use nspire_doc::apps::{ColumnSpec, DataWorld, Run, VernierEdit, data_world};
+	let page = |problem: usize, page: usize| PageId { problem, page };
+	let pane = |at: PageId, pane: usize| PaneId {
+		problem: at.problem,
+		page: at.page,
+		pane,
+	};
+	let world = |d: &Document, p: usize| -> DataWorld { data_world(d.problem(p).unwrap().element()) };
+	let type_run = |d: &mut Document, problem: usize, xs: &[f64], ys: &[f64]| {
+		let ids: Vec<u32> = world(d, problem).runs[0].columns.iter().filter_map(|c| c.id).collect();
+		for (column, values) in ids.into_iter().zip([xs, ys]) {
+			let values = values.iter().copied().map(Some).collect();
+			let edit = VernierEdit::SetCells { column, row: 0, values };
+			let pane = pane(page(problem, 0), 0);
+			d.apply(Edit::Vernier { pane, edit }).unwrap();
+		}
+	};
+	// What a run holds, whatever its stamps are.
+	let shown = |r: &Run| {
+		let columns = r.columns.iter().map(|c| (c.name.clone(), c.values.clone()));
+		(r.name.clone(), columns.collect::<Vec<_>>())
+	};
+	let value = |d: &Document, p: usize, n: &str| {
+		let vars = d.problem(p).unwrap().variables();
+		vars.into_iter().find(|v| v.name == n).map(|v| v.value)
+	};
+	// The run and the column that graph 1 of a page shows.
+	let traced = |d: &Document, at: PageId| {
+		let App::Vernier(v) = d.pane(pane(at, 0)).unwrap().app().unwrap() else {
+			panic!("no DataQuest page")
+		};
+		let world = world(d, at.problem);
+		let name = |id: u32| world.column(id).map(|(r, c)| (r.name.clone(), c.name.clone()));
+		(name(v.base.unwrap()).unwrap(), name(v.graphs[0].traces[0]).unwrap())
+	};
+	let on = |run: &str| ((run.to_owned(), "x".to_owned()), (run.to_owned(), "y".to_owned()));
+
+	let mut doc = Document::new(NewApp::DataQuest);
+	for (at, app) in [(1, NewApp::Notes), (2, NewApp::DataQuest)] {
+		doc.apply(Edit::AddProblem { at, app: Some(app) }).unwrap();
+	}
+	type_run(&mut doc, 0, &[1.0, 2.0, 3.0], &[1.0 / 3.0, 5.0, 6.0]);
+	let spec = ColumnSpec {
+		name: "T".into(),
+		..ColumnSpec::default()
+	};
+	let values = vec![Some(7.0)];
+	let edit = VernierEdit::AddColumn { spec, values };
+	doc.apply(Edit::Vernier { pane: P0, edit }).unwrap();
+	type_run(&mut doc, 2, &[9.0], &[8.0]);
+	// TI's lists hold more digits than the cells.
+	let variable = Variable::new("run1.y", VarKind::List, "{0.3333333333333,5.,6.}");
+	doc.apply(Edit::SetVariable { problem: 0, variable }).unwrap();
+	let source = shown(&world(&doc, 0).runs[0]);
+	let start = doc.save().unwrap();
+
+	// Into a problem without data, there again, into its own problem and into one with another run1.
+	let clip = doc.copy_page(page(0, 0)).unwrap();
+	for at in [page(1, 1), page(1, 2), page(0, 1), page(2, 1)] {
+		doc.apply(Edit::PastePage { at, page: clip.clone() }).unwrap();
+	}
+	let doc_after = reopen(&doc);
+	for (problem, pages) in [(0, 0..2), (1, 1..3)] {
+		let runs = world(&doc_after, problem).runs;
+		assert_eq!(runs.len(), 1, "problem {problem}");
+		assert_eq!(shown(&runs[0]), source, "problem {problem}");
+		for at in pages {
+			assert_eq!(traced(&doc_after, page(problem, at)), on("run1"));
+		}
+	}
+	assert_eq!(value(&doc_after, 1, "run1.y"), value(&doc, 0, "run1.y"));
+	let runs = world(&doc_after, 2).runs;
+	let own = |name: &str, v: &[f64]| (name.to_owned(), v.iter().copied().map(Some).collect::<Vec<_>>());
+	let columns = vec![own("x", &[9.0]), own("y", &[8.0]), own("T", &[])];
+	assert_eq!(shown(&runs[0]), ("run1".into(), columns));
+	assert_eq!(shown(&runs[1]), ("run2".into(), source.1.clone()));
+	assert_eq!(
+		(
+			runs.len(),
+			traced(&doc_after, page(2, 0)),
+			traced(&doc_after, page(2, 1))
+		),
+		(2, on("run1"), on("run2"))
+	);
+	let list = value(&doc_after, 2, "run2.y").unwrap();
+	assert!(
+		list.starts_with("{0.3333333333333"),
+		"the list keeps its digits: {list}"
+	);
+	assert_eq!(value(&doc_after, 2, "run1.t").as_deref(), Some("{}"));
+	let xml = doc_after.problem(2).unwrap().element().to_xml();
+	let mut stamps: Vec<&str> = xml
+		.split("<vst:stamp>")
+		.skip(1)
+		.filter_map(|s| s.split('<').next())
+		.collect();
+	let all = stamps.len();
+	stamps.sort_unstable();
+	stamps.dedup();
+	assert_eq!(stamps.len(), all, "every object has a stamp of its own");
+
+	while doc.save().unwrap() != start {
+		doc.undo().unwrap();
+	}
+	// A page alone in its problem cannot move, so the source gets a second one.
+	doc.apply(Edit::PastePage {
+		at: page(0, 1),
+		page: clip,
+	})
+	.unwrap();
+	let (from, to) = (page(0, 0), page(1, 0));
+	doc.apply(Edit::MovePage { page: from, to }).unwrap();
+	assert_eq!(traced(&doc, to), on("run1"));
+	assert_eq!(shown(&world(&doc, 1).runs[0]), source);
+	assert_eq!(shown(&world(&doc, 0).runs[0]), source, "the old problem keeps its data");
+	let app = doc.copy_app(pane(to, 0)).unwrap();
+	doc.apply(Edit::PasteApp {
+		pane: pane(page(2, 0), 1),
+		app,
+	})
+	.unwrap();
+	assert_eq!(world(&doc, 2).runs.len(), 2);
+}
+
+#[test]
 fn dependencies_follow_variables() {
 	let mut doc = Document::new(NewApp::Notes);
 	for v in [

@@ -3166,6 +3166,14 @@ set holds at most 2500 rows. The list of a column is `run1.temperature`; a name 
 with Yes and No. Yes leaves the problem one empty `run1` with the columns `x` and `y`, and every DataQuest page of it
 starts again: axes from 0 to 100, no title, no analysis, no meters. The page shown goes to Meter.
 
+**Copy and paste [TI].** A copied page brings the runs of its problem, their lists and the `meter.…` variables. A run
+that the problem has already does not come twice, so a copy in the same problem adds none. A run whose name is taken
+gets the first free name: `run1` becomes `run3` beside `run1` and `run2`. All runs of a problem have the same columns,
+so each run gets the missing ones, empty. A problem without data also gets the sensors and the collection settings.
+This app does the same when a page moves to another problem. It compares the readings: a run that changed after the
+copy comes as a run of its own. It also brings empty runs into a problem without data, where TI's first paste leaves
+them out.
+
 **Replay [TI].** Experiment ▸ Replay plays a recorded run as if it were being collected. Start Playback becomes Stop
 Playback, and Pause/Resume works, while it plays. Advance One works while it is paused. Playback Rate... has `Playback
 Rate:`, a number greater than 0, and `Repeat`. Advanced Settings... opens `Advanced Replay Settings`: `Data Set:`

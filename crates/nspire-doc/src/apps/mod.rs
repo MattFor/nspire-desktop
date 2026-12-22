@@ -21,6 +21,7 @@ mod slider;
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
 pub(crate) use dataquest::apply as apply_vernier;
 pub(crate) use dataquest::new::new_page as new_dataquest_page;
+pub(crate) use dataquest::paste::{copied_data, paste_data};
 pub use dataquest::{
 	ColumnSpec, DataColumn, DataWorld, FormulaFault, GRAPH, GraphHelper, HelperKind, MAX_CELLS, MAX_COLUMN_NAME,
 	MAX_DATA_ROWS, METER, Replay, Run, TABLE, Vernier, VernierAxis, VernierEdit, VernierGraph, check_formula,

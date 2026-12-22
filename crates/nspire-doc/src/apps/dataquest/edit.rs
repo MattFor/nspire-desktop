@@ -518,9 +518,6 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 	for (i, c) in r.columns.iter().enumerate() {
 		let Some(name) = r.variable(i) else { continue };
 		let old = vars.iter().find(|v| crate::sym::same_name(&v.name, &name));
-		if old.is_some_and(Variable::is_locked) {
-			return Err(invalid(format!("{name} is locked")));
-		}
 		let had = old.and_then(|v| super::super::list_items(&v.value)).unwrap_or_default();
 		let items: Vec<String> = (0..c.values.len())
 			.map(|i| match (c.kept(i), had.get(i)) {
@@ -533,6 +530,9 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 		let value = format!("{{{}}}", items.join(","));
 		if old.is_some_and(|v| v.value == value) {
 			continue;
+		}
+		if old.is_some_and(Variable::is_locked) {
+			return Err(invalid(format!("{name} is locked")));
 		}
 		let mut var = Variable::new(&name, VarKind::List, &value);
 		// TI drops the flag of a list with a struck element **[TI]**.
