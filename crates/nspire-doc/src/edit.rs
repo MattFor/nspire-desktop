@@ -339,6 +339,71 @@ impl Document {
 		Ok(changes)
 	}
 
+	/// [`Document::apply`] for many edits, as one. Variables of one problem that follow each other are set in one go,
+	/// and so are the edits of one Notes page: each edit alone copies what it changes.
+	///
+	/// # Errors
+	/// As [`Document::apply`]; then no edit has changed anything.
+	pub fn apply_all(&mut self, edits: Vec<Edit>) -> Result<Vec<Change>, Error> {
+		if edits.is_empty() {
+			return Ok(Vec::new());
+		}
+		if self.read_only() {
+			return Err(invalid("document is read-only"));
+		}
+		let label = edits.first().map_or("", Edit::label).to_owned();
+		let mut edits = edits.into_iter().peekable();
+		let (_, changes) = self.transact(&label, |d| {
+			while let Some(edit) = edits.next() {
+				match edit {
+					Edit::SetVariable { problem, variable } => {
+						let mut all = vec![variable];
+						while let Some(Edit::SetVariable { variable, .. }) =
+							edits.next_if(|e| matches!(e, Edit::SetVariable { problem: p, .. } if *p == problem))
+						{
+							all.push(variable);
+						}
+						d.set_variables(problem, &all)?;
+					}
+					Edit::Notes { pane, edit } => {
+						let mut all = vec![edit];
+						while let Some(Edit::Notes { edit, .. }) =
+							edits.next_if(|e| matches!(e, Edit::Notes { pane: p, .. } if *p == pane))
+						{
+							all.push(edit);
+						}
+						d.edit_notes(pane, all)?;
+					}
+					edit => d.run_edit(edit)?,
+				}
+			}
+			Ok(())
+		})?;
+		Ok(changes)
+	}
+
+	fn set_variables(&mut self, problem: usize, all: &[Variable]) -> Result<(), Error> {
+		let mut locked = self.problem(problem)?.variables();
+		locked.retain(Variable::is_locked);
+		if let Some(old) = (locked.iter()).find(|l| all.iter().any(|v| sym::same_name(&v.name, &l.name))) {
+			return Err(invalid(format!("{} is locked", old.name)));
+		}
+		self.mutate_problem(problem, |root| {
+			all.iter().try_for_each(|v| {
+				sym::set(root, v)?;
+				apps::redefine_function(root, v)
+			})
+		})?;
+		all.iter().try_for_each(|v| self.follow_list(problem, v))
+	}
+
+	fn edit_notes(&mut self, pane: PaneId, edits: Vec<NotesEdit>) -> Result<(), Error> {
+		// An image may leave the text and come back (a split paragraph): judged at the end of the step.
+		let named = self.files_named_in(self.pane(pane)?.element());
+		self.journal.sweep.extend(named);
+		self.edit_widget(pane, AppKind::Notes, |w, ns| apps::apply_notes(w, ns, edits))
+	}
+
 	fn run_edit(&mut self, edit: Edit) -> Result<(), Error> {
 		match edit {
 			Edit::SetSetting { name, value } => {
@@ -676,18 +741,7 @@ impl Document {
 				let names = widget.map(|w| self.files_named_in(&w)).unwrap_or_default();
 				self.drop_unreferenced(&names)
 			}
-			Edit::SetVariable { problem, variable } => {
-				if let Some(old) = self.problem(problem)?.variable(&variable.name)
-					&& old.is_locked()
-				{
-					return Err(invalid(format!("{} is locked", old.name)));
-				}
-				self.mutate_problem(problem, |root| {
-					sym::set(root, &variable)?;
-					apps::redefine_function(root, &variable)
-				})?;
-				self.follow_list(problem, &variable)
-			}
+			Edit::SetVariable { problem, variable } => self.set_variables(problem, &[variable]),
 			Edit::DeleteVariable { problem, name } => {
 				let var = self
 					.problem(problem)?
@@ -739,12 +793,7 @@ impl Document {
 				let name = self.fresh_image_name(&data);
 				self.set_file(&name, Some(data))
 			}
-			Edit::Notes { pane, edit } => {
-				// An image may leave the text and come back (a split paragraph): judged at the end of the step.
-				let named = self.files_named_in(self.pane(pane)?.element());
-				self.journal.sweep.extend(named);
-				self.edit_widget(pane, AppKind::Notes, |w, ns| apps::apply_notes(w, ns, edit))
-			}
+			Edit::Notes { pane, edit } => self.edit_notes(pane, vec![edit]),
 			Edit::Calculator { pane, edit } => {
 				let ctx = self.eval_context();
 				self.edit_widget(pane, AppKind::Calculator, |w, ns| {

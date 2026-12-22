@@ -503,7 +503,7 @@ pub(super) fn editor_notes_endless_box(c: &Ctx) -> Result<(), String> {
 /// One variable that hundreds of math boxes follow, half of them one after the other: they run once for the change, and
 /// the window goes on meanwhile.
 pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
-	const HALF: usize = 100;
+	const HALF: usize = 150;
 	let w = &c.w;
 	if !giac("editor_notes_many_followers") {
 		return Ok(());
@@ -520,14 +520,14 @@ pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
 	c.wait("opened", || w.document_titles().len() == open + 1)?;
 	let t = tab(c)?;
 	let ends = |values: [&str; 4]| {
-		let names = ["c100", "c1", "b100", "b1"];
+		let names = ["c150", "c1", "b150", "b1"];
 		names
 			.iter()
 			.zip(values)
 			.all(|(n, v)| value_of(&t, n).as_deref() == Some(v))
 	};
-	let have = || ["c100", "c1", "b100", "b1"].map(|n| value_of(&t, n));
-	c.wait("the boxes run as it opens", || ends(["a+100", "a+1", "a+100", "a+1"]))
+	let have = || ["c150", "c1", "b150", "b1"].map(|n| value_of(&t, n));
+	c.wait("the boxes run as it opens", || ends(["a+150", "a+1", "a+150", "a+1"]))
 		.map_err(|e| format!("{e}: {:?}", have()))?;
 	let timed = |what: &str, change: &dyn Fn() -> Result<(), String>, values: [&str; 4]| {
 		let last = Rc::new(Cell::new((CpuInstant::now(), Duration::ZERO)));
@@ -543,18 +543,18 @@ pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
 		ticks.remove();
 		eprintln!("many followers, {what}: {took:?}, longest stop {longest:?}");
 		done.map_err(|e| format!("{what}: {e}: {:?}", have()))?;
-		check(longest.as_secs() < 3, || {
+		check(longest.as_secs() < 1, || {
 			format!("{what}: the window stood for {longest:?}")
 		})?;
 		t.undo();
-		check(ends(["a+100", "a+1", "a+100", "a+1"]), || {
+		check(ends(["a+150", "a+1", "a+150", "a+1"]), || {
 			format!("{what}, undone: {:?}", have())
 		})
 	};
 	t.go_to(PageId { problem: 0, page: 1 });
 	c.wait("Calculator", || t.calc_view().is_some())?;
 	let calc = || calc_type(c, "a:=5", false).map(|_| ());
-	timed("on another page", &calc, ["105", "6", "105", "6"])?;
+	timed("on another page", &calc, ["155", "6", "155", "6"])?;
 	t.go_to(PageId { problem: 0, page: 0 });
 	c.wait("Notes page", || t.notes_view().is_some() && t.settled())?;
 	let v = t.notes_view().ok_or("notes")?;
@@ -566,7 +566,7 @@ pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	m.grab_focus();
 	let enter = || c.h.xdotool(&["key", "Return"]).map(|_| ());
-	timed("on the page in sight", &enter, ["107", "8", "107", "8"])?;
+	timed("on the page in sight", &enter, ["157", "8", "157", "8"])?;
 	// Undo takes back an entry that still runs before the change whose boxes it waited for.
 	t.go_to(PageId { problem: 0, page: 1 });
 	c.wait("Calculator again", || t.calc_view().is_some())?;
@@ -575,10 +575,10 @@ pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
 	let calc = t.calc_view().ok_or("Calculator")?;
 	calc.entry.set_text("w()");
 	calc.entry.emit_activate();
-	c.wait("the boxes follow before the entry", || ends(["109", "10", "109", "10"]))?;
+	c.wait("the boxes follow before the entry", || ends(["159", "10", "159", "10"]))?;
 	c.h.pump(200);
 	t.undo();
-	check(calc.entry.text() == "w()" && ends(["109", "10", "109", "10"]), || {
+	check(calc.entry.text() == "w()" && ends(["159", "10", "159", "10"]), || {
 		format!("Undo: {:?} in the line, {:?}", calc.entry.text(), have())
 	})?;
 	drop((m, v, calc, t));

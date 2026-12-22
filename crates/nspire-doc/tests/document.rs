@@ -2726,3 +2726,17 @@ fn a_saved_file_never_comes_back_with_older_contents() {
 	assert_eq!((saved(&back, NAME), saved(&back, "B.BMP")), (Some(5), Some(3)));
 	assert_eq!(saved(&doc, NAME), Some(4));
 }
+
+/// The step that marks a document read-only ends with no more edits: that is no refusal, and the mark stays.
+#[test]
+fn no_edits_fit_a_read_only_document() {
+	let mut doc = Document::new(NewApp::Notes);
+	let mark = Edit::SetSetting {
+		name: "readOnlyMode".into(),
+		value: "1".into(),
+	};
+	doc.apply_all(vec![mark.clone()]).expect("marks it");
+	assert!(doc.read_only());
+	assert!(doc.apply_all(Vec::new()).expect("nothing to do").is_empty());
+	assert!(doc.apply_all(vec![mark]).is_err());
+}

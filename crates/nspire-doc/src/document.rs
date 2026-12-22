@@ -849,10 +849,7 @@ impl Document {
 			return None;
 		}
 		self.begin("");
-		let mut changes = Vec::new();
-		let fits = edits
-			.iter()
-			.try_for_each(|e| self.apply(e.clone()).map(|c| changes.extend(c)));
+		let fits = self.apply_all(edits.to_vec());
 		let stays = |op: &Op| match op {
 			Op::Dom { op, .. } => match op {
 				DomOp::Replace(old) => !matches!(old, Node::Element(_)),
@@ -869,7 +866,7 @@ impl Document {
 		}
 		let (step, _) = self.journal.open.take()?;
 		self.journal.undo.last_mut()?.ops.extend(step.ops);
-		Some(changes)
+		fits.ok()
 	}
 
 	/// Abandons the outermost open transaction, reverting every edit made in it.

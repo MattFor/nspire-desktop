@@ -1425,9 +1425,33 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Notes, Error> {
 	})
 }
 
-pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Error> {
-	let (_, first, second) = parts(w, ns);
-	let (local, edit) = match edit {
+#[cfg(test)]
+fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Error> {
+	apply_all(w, ns, vec![edit])
+}
+
+/// Applies `edits` in order; those of one text that follow each other read and write it once.
+pub(crate) fn apply_all(w: &mut Element, ns: &Ns, edits: Vec<NotesEdit>) -> Result<(), Error> {
+	let on_text = |e: &NotesEdit| !matches!(e, NotesEdit::Template(_) | NotesEdit::HideAnswer(_));
+	let mut edits = edits.into_iter().peekable();
+	while let Some(edit) = edits.next() {
+		if !on_text(&edit) {
+			change_page(w, ns, edit)?;
+			continue;
+		}
+		let answer = matches!(edit, NotesEdit::Answer(_));
+		let mut same = vec![edit];
+		while let Some(e) = edits.next_if(|e| on_text(e) && matches!(e, NotesEdit::Answer(_)) == answer) {
+			same.push(e);
+		}
+		change_text(w, ns, answer, same)?;
+	}
+	Ok(())
+}
+
+/// The template, and whether the answer shows.
+fn change_page(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Error> {
+	match edit {
 		NotesEdit::Template(t) => return set_template(w, ns, t),
 		NotesEdit::HideAnswer(hide) => {
 			let (i, _) = ns
@@ -1436,19 +1460,16 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Err
 			if let Some(a) = w.children[i].as_element_mut() {
 				a.set_attr("qah", if hide { "1" } else { "0" });
 			}
-			return Ok(());
 		}
-		NotesEdit::Answer(e)
-			if matches!(
-				*e,
-				NotesEdit::Answer(_) | NotesEdit::Template(_) | NotesEdit::HideAnswer(_)
-			) =>
-		{
-			return Err(invalid("an answer has no answer or template"));
-		}
-		NotesEdit::Answer(e) => (second, *e),
-		e => (first, e),
-	};
+		_ => {}
+	}
+	Ok(())
+}
+
+/// Applies `edits` to the text of the page, or of its `answer`.
+fn change_text(w: &mut Element, ns: &Ns, answer: bool, edits: Vec<NotesEdit>) -> Result<(), Error> {
+	let (_, first, second) = parts(w, ns);
+	let local = if answer { second } else { first };
 	let (fi, fm) = ns.find(w, local).ok_or_else(|| {
 		structure(if local == "fmtxt" {
 			"this Notes page has the OS 1.x format, which is read-only"
@@ -1457,16 +1478,30 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Err
 		})
 	})?;
 	let mut inner = parse_inner(&fm.text(), &ns.name(local))?;
-	if let NotesEdit::AddFormat { id, format } = edit {
-		add_format(&mut inner.root, id, format)?;
-		let text = inner.to_xml();
-		if let Some(fm) = w.children[fi].as_element_mut() {
-			fm.set_text(&text);
+	for edit in edits {
+		match edit {
+			NotesEdit::Answer(e) => match *e {
+				NotesEdit::Answer(_) | NotesEdit::Template(_) | NotesEdit::HideAnswer(_) => {
+					return Err(invalid("an answer has no answer or template"));
+				}
+				e => edit_text(&mut inner.root, e)?,
+			},
+			e => edit_text(&mut inner.root, e)?,
 		}
-		return Ok(());
 	}
-	let path = doc_node(&inner.root).ok_or_else(|| structure("Notes text without a 1doc node"))?;
-	let doc = inner.root.element_mut(&path).ok_or_else(|| structure("1doc"))?;
+	let text = inner.to_xml();
+	if let Some(fm) = w.children[fi].as_element_mut() {
+		fm.set_text(&text);
+	}
+	Ok(())
+}
+
+fn edit_text(root: &mut Element, edit: NotesEdit) -> Result<(), Error> {
+	if let NotesEdit::AddFormat { id, format } = edit {
+		return add_format(root, id, format);
+	}
+	let path = doc_node(root).ok_or_else(|| structure("Notes text without a 1doc node"))?;
+	let doc = root.element_mut(&path).ok_or_else(|| structure("1doc"))?;
 	let paras: Vec<usize> = doc
 		.indexed_elements()
 		.filter(|(_, c)| named(c, "node", "1para"))
@@ -1511,10 +1546,6 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Err
 			}
 		}
 		NotesEdit::AddFormat { .. } | NotesEdit::Answer(_) | NotesEdit::Template(_) | NotesEdit::HideAnswer(_) => {}
-	}
-	let text = inner.to_xml();
-	if let Some(fm) = w.children[fi].as_element_mut() {
-		fm.set_text(&text);
 	}
 	Ok(())
 }

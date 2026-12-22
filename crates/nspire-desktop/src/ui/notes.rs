@@ -411,6 +411,8 @@ pub struct Inner {
 	drawn: RefCell<Arc<AtomicBool>>,
 	/// How often all boxes ran again for the page.
 	refreshed: Cell<usize>,
+	/// The boxes whose stored result is of older values, for the `refreshed` they were looked up at.
+	outdated: RefCell<Option<(usize, Vec<MathBox>)>>,
 	/// Runs of Enter that go on: Esc stops them.
 	running: Cell<usize>,
 	/// Edits stored before the next paragraph changes (an inserted image's attachment).
@@ -1365,6 +1367,7 @@ impl NotesView {
 			asked: Arc::default(),
 			drawn: RefCell::default(),
 			refreshed: Cell::default(),
+			outdated: RefCell::default(),
 			running: Cell::new(0),
 			pending: RefCell::new(Vec::new()),
 			in_box: Cell::new(false),
@@ -3338,7 +3341,7 @@ impl NotesView {
 		let Some(node) = node else { return };
 		let r = result.clone();
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
-		let (asked, pane, problem) = (store.is_some(), self.pane, self.pane.problem);
+		let (asked, problem) = (store.is_some(), self.pane.problem);
 		let end = if asked {
 			self.asked.clone()
 		} else {
@@ -3391,7 +3394,7 @@ impl NotesView {
 			}
 			let w: gtk::Widget = match &out {
 				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
-				_ if keep && !tab.upgrade().is_some_and(|t| t.outdated(pane, &m)) => return,
+				_ if keep && !weak.upgrade().is_some_and(|v| NotesView(v).outdated(&m)) => return,
 				Some(Err(e)) => error_label(&model::error_text(e)),
 				None => error_label("Error: Internal error"),
 			};
@@ -3488,6 +3491,19 @@ impl NotesView {
 			settings.calculation = CalculationMode::Approximate;
 		}
 		Ok((tab.cas(self.pane.problem), node, settings))
+	}
+
+	/// Whether the stored result of `m` is of older values. The boxes are looked up once each time they all run.
+	fn outdated(&self, m: &MathBox) -> bool {
+		let Some(tab) = self.tab.upgrade().filter(|_| !self.detached.get()) else {
+			return false;
+		};
+		let pass = self.refreshed.get();
+		let mut known = self.outdated.borrow_mut();
+		if known.as_ref().is_none_or(|k| k.0 != pass) {
+			*known = Some((pass, tab.outdated(self.pane)));
+		}
+		known.as_ref().is_some_and(|k| k.1.contains(m))
 	}
 
 	/// Stores `change` of the box of `entry` and `with` as one undo step; with `redraw` the page is then drawn again

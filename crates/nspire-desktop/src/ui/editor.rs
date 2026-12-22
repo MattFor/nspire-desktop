@@ -998,9 +998,7 @@ impl DocTab {
 			let mut doc = self.doc.borrow_mut();
 			doc.begin(label);
 			let mut all = Vec::new();
-			let mut apply = |doc: &mut Document, edits: Vec<Edit>| {
-				edits.into_iter().try_for_each(|e| doc.apply(e).map(|c| all.extend(c)))
-			};
+			let mut apply = |doc: &mut Document, edits| doc.apply_all(edits).map(|c| all.extend(c));
 			let done = apply(&mut doc, edits).and_then(|()| {
 				let more = then(&doc);
 				apply(&mut doc, more)
@@ -2258,20 +2256,34 @@ impl DocTab {
 		self.cas.borrow().get(&problem).is_some_and(|c| c.0.is(cas))
 	}
 
-	/// Whether a variable that math box `m` of `pane` reads has changed since its result was stored.
-	pub(super) fn outdated(&self, pane: PaneId, m: &MathBox) -> bool {
+	/// The math boxes of `pane` that read a variable which has changed since their result was stored.
+	pub(super) fn outdated(&self, pane: PaneId) -> Vec<MathBox> {
 		let ages = self.ages.borrow();
-		let names = ages.since(m);
+		if ages.names.is_empty() {
+			return Vec::new();
+		}
 		let doc = self.doc.borrow();
-		let Ok(p) = doc.problem(pane.problem) else { return false };
-		let hit = p.dependencies().affected(&names);
-		hit.iter().any(|d| match d {
-			Dependent::MathBox { pane: at, index } if *at == pane => {
-				let app = p.page(at.page).ok().and_then(|g| g.panes().nth(at.pane)?.app().ok());
-				matches!(app, Some(App::Notes(n)) if n.boxes().nth(*index) == Some(m))
-			}
-			_ => false,
-		})
+		let Ok(p) = doc.problem(pane.problem) else {
+			return Vec::new();
+		};
+		let app = p
+			.page(pane.page)
+			.ok()
+			.and_then(|g| g.panes().nth(pane.pane)?.app().ok());
+		let Some(App::Notes(notes)) = app else {
+			return Vec::new();
+		};
+		let graph = p.dependencies();
+		let mut old = notes
+			.boxes()
+			.enumerate()
+			.map(|(index, m)| (index, m.clone()))
+			.collect::<Vec<_>>();
+		old.retain(|(index, m)| {
+			let me = Dependent::MathBox { pane, index: *index };
+			graph.affected(&ages.since(m)).contains(&me)
+		});
+		old.into_iter().map(|(_, m)| m).collect()
 	}
 
 	/// Whether what ran on `cas` since variables had changed `sets` times has the document's values.
