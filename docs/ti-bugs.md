@@ -29,16 +29,16 @@ The mode does not repeat these: the rule behind TI's answers is not known, or is
 
 | Entry                                                       | TI 6.3        | Right                       | Nspire Desktop     | Seen |
 |-------------------------------------------------------------|---------------|-----------------------------|--------------------|------|
-| `solve(x^2+100000000.*x+1=0,x)`, the root near 0            | `1.ᴇ−6`       | `−1.ᴇ−8`                    | `0.`, wrong too    | run  |
-| `solve(x^2+1.ᴇ12*x+1=0,x)`, the root near 0                 | `0.`          | `−1.ᴇ−12`                   | `0.`, wrong too    | run  |
-| `solve(x^2+1.ᴇ20*x+1=0,x)`, the root near 0                 | `2000000.`    | `−1.ᴇ−20`                   | `0.`, wrong too    | run  |
-| `solve(x^2+x=1.ᴇ−20,x)`, the root near 0                    | `1.ᴇ−14`      | `1.ᴇ−20`                    | `0.`, wrong too    | run  |
+| `solve(x^2+100000000.*x+1=0,x)`, the root near 0            | `1.ᴇ−6`       | `−1.ᴇ−8`                    | right              | run  |
+| `solve(x^2+1.ᴇ12*x+1=0,x)`, the root near 0                 | `0.`          | `−1.ᴇ−12`                   | right              | run  |
+| `solve(x^2+1.ᴇ20*x+1=0,x)`, the root near 0                 | `2000000.`    | `−1.ᴇ−20`                   | right              | run  |
+| `solve(x^2+x=1.ᴇ−20,x)`, the root near 0                    | `1.ᴇ−14`      | `1.ᴇ−20`                    | right              | run  |
 | `sec⁻¹([[0.1,0.2][0.3,0.1]])` in Real mode, `csc⁻¹` too     | a real matrix | the error `Non-real result` | right              | run  |
 | `sin(1ᴇ12)`                                                 | −0.643741     | −0.611239                   | right              | run  |
 | `sin(100000.)`                                              | 0.035748802   | 0.035748798                 | right              | run  |
 | `nDerivative(mod(x,2),x=2)`, where the function jumps       | 1             | `undef`                     | right              | run  |
 | `nDerivative(when(x=1,5,x),x=1)`, where the function jumps  | 0             | `undef`                     | right              | run  |
-| the derivative of `mod(x,2)` at 2, where the function jumps | 1             | `undef`                     | 1, wrong too       | run  |
+| the derivative of `mod(x,2)` at 2, where the function jumps | 1             | `undef`                     | right              | run  |
 | `nInt(floor(x),x,0,10.5)`                                   | 49.875        | 50                          | right              | run  |
 | `nInt(x^(−0.99),x,0,1)`                                     | 28.1766       | 100                         | `undef`, no answer | run  |
 | `nInt(sin(1000*x),x,0,100)`                                 | 0.00199930    | 0.00199936                  | `undef`, no answer | run  |
@@ -57,10 +57,14 @@ The mode does not repeat these: the rule behind TI's answers is not known, or is
 
 Nspire Desktop works in another way here on purpose, in both states of the mode.
 
-| Where                                     | TI 6.3                                             | Nspire Desktop                                  |
-|-------------------------------------------|----------------------------------------------------|-------------------------------------------------|
-| Undo after a fourth Draw                  | takes back the cell only                           | takes back the cell, the variables and the pane |
-| A picture over 10 MB                      | is refused                                         | is made smaller and inserted                    |
-| Save while the Script Editor is open      | the text in the editor is not saved                | the text is saved                               |
-| `SinReg` and Show Sinusoidal on some data | another curve; its rule for the start is not known | the curve with the smaller squared error        |
-| `sin(π/6.)=0.5`, `1/3*3.=1`               | false, from rounding to 14 digits                  | true                                            |
+| Where                                                  | TI 6.3                                             | Nspire Desktop                                  |
+|--------------------------------------------------------|----------------------------------------------------|-------------------------------------------------|
+| Undo after a fourth Draw                               | takes back the cell only                           | takes back the cell, the variables and the pane |
+| A picture over 10 MB                                   | is refused                                         | is made smaller and inserted                    |
+| Save while the Script Editor is open                   | the text in the editor is not saved                | the text is saved                               |
+| `SinReg` and Show Sinusoidal on some data              | another curve; its rule for the start is not known | the curve with the smaller squared error        |
+| `sin(π/6.)=0.5`, `1/3*3.=1`                            | false, from rounding to 14 digits                  | true                                            |
+| Data Capture of a variable without a value             | writes 0                                           | writes nothing                                  |
+| Undo after Data Capture of a moving slider             | does not take the captures back                    | takes back all captures of one move             |
+| A spreadsheet formula that uses `f1` when `f1` changes | keeps the old value                                | computes it again                               |
+| Label of a fit with a negative term                    | `y = 3.·x+−1.66667`                                | `y = 3.·x−1.66667`; the file keeps TI's text    |
