@@ -69,7 +69,7 @@ recorded in TI's own software, 98.6 % are identical, and the rest have the right
 | Window frame and menus        | 102        | 101  | 1       |
 | Content Explorer and handheld | 38         | 37   | 1       |
 | Calculator                    | 346        | 346  | 0       |
-| Notes                         | 40         | 38   | 1       |
+| Notes                         | 40         | 39   | 0       |
 | Python                        | 367        | 367  | 0       |
 | Utilities and Catalog         | 1200       | 1199 | 0       |
 | Keypad                        | 74         | 74   | 0       |
@@ -321,8 +321,8 @@ is copied in as the scratch home's `gtk.css`.
     `Use Document Settings` (12.13: `Auto`). `None` and `≡` of
     Insert Symbol are left out (their saved values are not recorded). Display Digits values other than 0, 1, 2,
     14 and 16 follow the list position (not seen in files). The dialog is a window over the document (TI draws
-    it in the page). How Hide Input lets the input be edited again, Wrap expressions and the warning indicator
-    are not honoured or not known;
+    it in the page). How Hide Input lets the input be edited again is not known, and Wrap expressions is stored
+    only;
   - Chem boxes: a digit after a letter, a bracket or another subscript digit becomes a subscript, a leading
     coefficient stays as typed, and a charge is not formatted (only `H2O+O2` is recorded); a
     new box's text has no format run of its own (TI's has one); the box is a plain text field: what TI's chem
@@ -338,7 +338,6 @@ is copied in as the scratch home's `gtk.css`.
   - Install as Python module: TI moves the document into PyLib and adds the module to More Modules; here the
     program is sent as a new module document to a handheld, the open document stays as it is and More Modules
     keeps TI's five entries.
-- The name "Nspire Desktop" contains TI's mark (ui-reference 13.4); decide before release.
 - Editor, deliberate or not yet done:
   - The structural editor keeps its own rows (characters and templates) because `MathNode` cannot hold half-typed
     input; the linear text stays what is evaluated and stored, so documents and CAS results are unchanged. A math
@@ -347,23 +346,19 @@ is copied in as the scratch home's `gtk.css`.
   - The Calculator's entry line is stored when the page is left or the document saved or closed, and only when
     its text parses: the document holds it as a math tree. Undo and Redo do not store it, and text typed there is
     lost when they change the page it is on.
-  - A math box's result is stored when the box is evaluated with Enter, Ctrl+Enter, Evaluate or Approximate. A
-    box evaluated again because variables changed, or because it was activated, shows the new result but keeps
-    the stored one until it is evaluated that way. A page drawn again shows the stored results, and once a
-    variable has changed in the open document its active boxes are evaluated again for display. Undo right after Enter takes back only the stored result, so the
-    box, evaluated again for display, looks unchanged. Editing a box's text, or changing its Display Digits or Angle
+  - A math box's result is stored when the box is evaluated with Enter, Ctrl+Enter, Evaluate or Approximate, and
+    when a box that defines a variable runs again because a variable it reads changed. Any other box that reads a
+    changed variable, or that is activated, shows the new result but keeps the stored one until it is evaluated
+    that way. Undo right after Enter takes back the result and the variables that the box
+    defined, and keeps its text. Editing a box's text, or changing its Display Digits or Angle
     or choosing No Calculation, resets it to TI's never-evaluated form (`comp="1"`, no result). An evaluation
     error is not stored (tns-format 7.1 records results only).
   - Formatting a run that has a colour, size or font of its own gives it the first format entry's look: only
     entries that differ from the first in their attributes are reused or added.
-  - `plot_xy` draws every one of its 13 symbols as a 3 × 3 dot: TI's symbols are not recorded.
-  - Empty snippet fields in the Python editor are grey boxes; TI draws the field's grey hint word (`size`,
-    `block`) instead. Check Syntax & Save on a program that compiles shows nothing; TI's header reads
-    `<name>.py saved successfully` (ui-reference 12.14). The Shell's Ctrl+R does not rerun the last program.
+  - Check Syntax & Save on a program that compiles shows nothing; TI's header reads `<name>.py saved successfully`
+    (ui-reference 12.14). The Shell's Ctrl+R does not rerun the last program; its menu item does.
   - A copied Python page does not paste into the document that holds its program: the file name is taken, and
     TI's renaming rule is not known.
-  - Q&A pages always show the answer: TI's Templates ▸ Hide Answer (Q&A) (`qah="1"`) hides it; the value is kept
-    as found but not applied.
   - Notes formats are bold, italic, underline, strikethrough, subscript and superscript (`formatEntry` `fst` 1
     and 2, `feun`, `fest`, `fesub`, `fesup`), as TI's software writes them (tns-format 7.1). Bold was confirmed
     on a CX II-T CAS (OS 6.4.0.74), the others not yet on hardware.
