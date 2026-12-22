@@ -1483,7 +1483,8 @@ Operators and Unit Conversions lists and under the Math Templates grid, and list
 has Symbols with TI's 535 characters in TI's order, without TI's 8 icons. The Math Operators and Unit
 Conversions categories open and close as in TI, all closed at first. Unit Conversions has TI's two buttons
 above its list; the units show only their names, the description shows in the box. `Wizards On` sits under the
-Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
+Math Templates grid and the Catalog and Math Operators lists, one setting for all three, off at first. The three
+templates with a dialog open it in both states (**[TI]**: seen with the check cleared). Checked, a double-click on an entry with a wand opens its
 Calculator dialog (`normCdf(` opens `Normal Cdf`). With the caret in a Notes math box the dialog's command goes in the
 box, which evaluates it; elsewhere the text goes in as before. TI does the same **[TI]**, seen with `ANOVA`, and leaves
 the caret in an empty math box under the result; ours stays in the box. The Finance Solver opens from a math box too.
@@ -2141,7 +2142,7 @@ shown as `Math Box (Ctrl+M)`). In Notes the submenu items have icons too.
   outside a Q&A page; `Show Answer (Q&A)` is the other state `[str: phoenix/ntpd]`).
 - `3:Insert`: `1:Math Box (Ctrl+M)`, `2:Chem Box (Ctrl+E)`, `3:Shape ▸`, `4:Comment ▸`, `5:Slider`. With a
   selection the first reads `Convert to Math Box (Ctrl+M)` `[str: phoenix/ntpd]`.
-- `4:Format`: `1:Format text...`, `2:Line color` (disabled for text), `3:Fill color`, `4:Text color`.
+- `4:Format`: `1:Format text...`, `2:Line color` (disabled for text and for a shape), `3:Fill color`, `4:Text color`.
 - `5:Math Box Options`: `1:Math Box Attributes...`, `2:Show Warning Info...`, `3:Show Error...`, all disabled
   outside a math box.
 - `6:Calculations`: `1:Define Variables ▸`, `2:Number ▸`, `3:Algebra ▸`, `4:Calculus ▸`, `5:Probability ▸`,
@@ -3444,7 +3445,9 @@ if the teacher chose that. Every label must have a text. The points must be exac
 **This app.** Every type is answered in boxes and stored as TI stores it. A Drop Points question (`type="2"`) also
 has a graph from −10 to 10: a click puts the first point without coordinates on the nearest whole numbers, or moves
 the nearest point there. The window and the snap are not TI's: no document with such a question was at hand. With
-`show="1"` each point has its coordinates beside it. Format text... is grey: TI's saved response holds no formatting.
+`show="1"` each point has its coordinates beside it. Format text... is grey. In TI's software it is on for an open
+response, but every control of its Format Text panel is grey, with a selection too **[TI]**; on an image question the
+item itself is grey. The saved response holds no formatting.
 Authoring (Teacher Software) is left out.
 
 ### 12.26 Vernier DataQuest

@@ -44,6 +44,13 @@ pub fn pane(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Stack {
 			sections.append(bar);
 		}
 		accordion(&bars);
+		// Wizards On is one setting, whichever section it is changed in.
+		let mut checks = bars.iter().filter_map(wizards_on);
+		if let Some(first) = checks.next() {
+			for other in checks {
+				first.bind_property("active", &other, "active").bidirectional().build();
+			}
+		}
 	});
 	let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
 	// The first one shows until a document opens.
@@ -52,6 +59,18 @@ pub fn pane(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Stack {
 	stack.add_named(&none, Some("none"));
 	stack.add_named(&sections, Some("sections"));
 	stack
+}
+
+/// The check Wizards On of a section.
+fn wizards_on(bar: &gtk::Expander) -> Option<gtk::CheckButton> {
+	let mut next = bar.child()?.first_child();
+	while let Some(w) = next {
+		next = w.next_sibling();
+		if let Ok(check) = w.downcast() {
+			return Some(check);
+		}
+	}
+	None
 }
 
 /// Keep exactly one of `bars` open, as TI does: opening one closes the open one, and a click on the open one's bar

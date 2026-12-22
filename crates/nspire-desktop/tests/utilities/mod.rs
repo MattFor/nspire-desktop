@@ -179,6 +179,17 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	check(right <= f64::from(pane.width()) - 8.0, || {
 		format!("template 6 ends at {right} in a {} px pane", pane.width())
 	})?;
+	// Wizards On is one setting for every section.
+	let here = named("templates-wizards")?
+		.downcast::<gtk::CheckButton>()
+		.map_err(|_| "Wizards On")?;
+	check(here.is_mapped() && !here.is_active(), || {
+		"Wizards On starts checked".into()
+	})?;
+	here.set_active(true);
+	check(wizards.is_active(), || "the Catalog does not follow".into())?;
+	wizards.set_active(false);
+	check(!here.is_active(), || "Math Templates does not follow".into())?;
 	// The Math Templates box names the selected template.
 	let grid = named("template-21")?
 		.parent()

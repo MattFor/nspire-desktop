@@ -1057,6 +1057,10 @@ pub fn template_palette() -> gtk::Expander {
 			.vexpand(true)
 			.build(),
 	);
+	// The templates with a dialog open it whether this is checked or not, as in TI's software.
+	let wizards = gtk::CheckButton::builder().label("Wizards On").margin_start(4).build();
+	wizards.set_widget_name("templates-wizards");
+	content.append(&wizards);
 	content.append(&help);
 	gtk::Expander::builder()
 		.label("Math Templates")
