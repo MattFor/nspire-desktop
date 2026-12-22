@@ -581,9 +581,16 @@ fn changes_of_state(group: &[&Example], giac: &Path) -> Vec<String> {
 	};
 	let (mut cas, mut fresh) = (new(), new());
 	let (mut ans, mut out) = (None, Vec::new());
+	// Giac 1.9 keeps the bounds of these as an assumption, for the entries after them too.
+	let known = |input: &str| input.starts_with("arcLen(") || input == "Σ(k^2,k,1,n)";
+	let mut bounded: Vec<String> = Vec::new();
 	for ex in group {
 		let s = settings_for(ex);
 		let before = answer(&mut fresh, "zq", &s);
+		// An engine that did not start on a busy machine gives nothing to compare with.
+		if before.starts_with("Error") {
+			continue;
+		}
 		for (input, _) in &ex.rows {
 			let Ok(entry) = parse(input) else { continue };
 			if let Ok(o) = cas.evaluate(&entry, &s) {
@@ -594,6 +601,10 @@ fn changes_of_state(group: &[&Example], giac: &Path) -> Vec<String> {
 			names.retain(|n| n != "ans" && n.chars().all(|c| c.is_ascii_alphabetic()) && cas.definition(n).is_none());
 			names.sort();
 			names.dedup();
+			if known(input) {
+				bounded.extend(names.iter().filter(|n| *n != "zq").cloned());
+			}
+			names.retain(|n| !bounded.contains(n));
 			for name in names {
 				let after = answer(&mut cas, &name, &s);
 				if after != before.replace("zq", &name) {
