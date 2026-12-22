@@ -1454,3 +1454,24 @@ fn systems_have_the_cases_of_their_letters() {
 		("solve(x*y=a^2+b^2 and x*y=0,{x,y})", "x*y=a^2+b^2 and x*y=0"),
 	]);
 }
+
+#[test]
+fn systems_of_products_have_a_solution_for_each_factor() {
+	auto(&[
+		("solve(sin(x)*y=0 and x*y=0,{x,y})", "x=@c1 and y=0 or x=0 and y=@c2"),
+		("solve(abs(x)*y=0 and x*y=0,{x,y})", "x=@c3 and y=0 or x=0 and y=@c4"),
+		("solve(√(x)*y=0 and x*y=0,{x,y})", "x=@c5 and y=0 or x=0 and y=@c6"),
+		("solve(ln(x)*y=0 and x*y=0,{x,y})", "x=@c7 and y=0"),
+		(
+			"solve(sin(x)*y=0 and x+y=0,{x,y})",
+			"x=0 and y=0 or x=−@n1*π and y=@n1*π",
+		),
+		("solve(sin(x)*y=0 and x*y=1,{x,y})", "x=@n2*π and y=1/(@n2*π)"),
+		("solve(sin(x)=sin(y) and x+y=0,{x,y})", "x=−@n3*π and y=@n3*π"),
+		("zeros({abs(x)*y,x*y},{x,y})", "[[@c8,0][0,@c9]]"),
+		(
+			"solve(sin(x)*y=a and x*y=0,{x,y})",
+			"x=@c10 and y=0 and a=0 or x=0 and y=@c11 and a=0",
+		),
+	]);
+}

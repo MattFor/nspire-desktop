@@ -95,6 +95,28 @@ impl GiacCas {
 		Some(r)
 	}
 
+	/// The same for a system with a product in it, which the engine need not see whole: sin(x)*y=0 and x+y=0. With
+	/// `any` a product is not needed.
+	pub(super) fn with_factors(&mut self, n: &MathNode, any: bool, s: &DisplaySettings) -> Option<MathNode> {
+		let (sides, unknowns, letters) = self.sides_of(n).filter(|_| self.splits < 2)?;
+		let names = [unknowns.as_slice(), &letters].concat();
+		let factors = self.factors(&sides, &names, s).ok()??;
+		if !any && factors.iter().all(|f| f.len() < 2) {
+			return None;
+		}
+		let before = std::mem::replace(&mut self.splits, 2);
+		let r = self.completed(
+			n,
+			Err(CasError::ti(130)),
+			self.constants,
+			&sides,
+			(&unknowns, &letters),
+			s,
+		);
+		self.splits = before;
+		r.ok()
+	}
+
 	/// What is 0 in a system of equations, its unknowns and its other letters.
 	fn sides_of(&self, n: &MathNode) -> Option<(Vec<MathNode>, Vec<MathNode>, Vec<MathNode>)> {
 		let MathNode::Call { name, args } = n else { return None };

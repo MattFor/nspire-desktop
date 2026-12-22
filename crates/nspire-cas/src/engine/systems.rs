@@ -90,6 +90,10 @@ impl GiacCas {
 				_ => None,
 			});
 		}
+		let whole = MathNode::call(name, vec![what.clone(), MathNode::List(unknowns.to_vec())]);
+		if let Some(r) = self.with_factors(&whole, false, s) {
+			return Ok(Some(r));
+		}
 		if let Some(rows) = self.one_by_one("solve", &equations, unknowns, s)? {
 			return Ok(if !zeros {
 				Some(alternatives(rows, unknowns))
@@ -121,6 +125,18 @@ impl GiacCas {
 		for v in &names {
 			let period = self.period(&turned, v, &radian);
 			periods.push(period.map(|p| (p, self.fresh_count())));
+		}
+		// sin(x)=sin(y) and x+y=0: the solutions of one period are not all.
+		let turns = |v: &&String| {
+			holds(&turned, &|c| {
+				matches!(c, MathNode::Call { name, args } if matches!(angle_use(name), Some(AngleUse::Argument))
+					&& args.iter().any(|a| free_names(a).contains(&name_key(v))))
+			})
+		};
+		if names.iter().zip(&periods).any(|(v, p)| p.is_none() && turns(v))
+			&& let Some(r) = self.with_factors(&whole, true, s)
+		{
+			return Ok(Some(r));
 		}
 		let mut alts = Vec::new();
 		split_or(&r, &mut alts);
