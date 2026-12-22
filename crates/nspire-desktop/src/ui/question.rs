@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, CasError, GiacCas};
 use nspire_doc::apps::{
-	Answer, AnswerRun, App, FieldRole, Question, QuestionEdit, QuestionKind, answer_runs, answer_text,
+	Answer, AnswerRun, App, FieldRole, Question, QuestionEdit, QuestionKind, answer_runs, answer_text, number,
 };
 use nspire_doc::{Edit, PaneId};
 use nspire_math::BinaryOp;
@@ -39,6 +39,9 @@ pub const CORRECT: &str = "Your current answer is correct.";
 /// The other one.
 pub const INCORRECT: &str = "Your current answer is incorrect.";
 
+/// The graph of a Drop Points question goes from this far below zero to this far above it, both ways.
+const SPAN: f64 = 10.0;
+
 /// A Question pane. Clones share it.
 #[derive(Clone)]
 pub struct QuestionView(Rc<Inner>);
@@ -57,6 +60,8 @@ pub struct Inner {
 	pub chem: Option<gtk::Entry>,
 	/// The boxes of the other questions, with the teacher's start, in the document's order.
 	pub fields: Vec<MathEdit>,
+	/// The graph of a Drop Points question.
+	pub graph: Option<gtk::DrawingArea>,
 	/// `Correct Answer:` after Show Correct Answer, or why an answer is not stored.
 	pub shown: gtk::Label,
 	/// The expression and chem boxes in the open response.
@@ -176,6 +181,47 @@ fn field_boxes(q: &Question, editable: bool, answer: &gtk::Box) -> Vec<MathEdit>
 	out
 }
 
+/// The graph of a Drop Points question: grid, axes and `points`, with their coordinates if `labels`.
+fn draw_points(
+	cr: &gtk::cairo::Context,
+	ink: &gdk::RGBA,
+	(w, h): (f64, f64),
+	points: impl Iterator<Item = (f64, f64)>,
+	labels: bool,
+) {
+	let place = |x: f64, y: f64| ((x / SPAN + 1.0) * w / 2.0, (1.0 - y / SPAN) * h / 2.0);
+	let colour = |alpha: f32| {
+		let part = f64::from;
+		cr.set_source_rgba(part(ink.red()), part(ink.green()), part(ink.blue()), part(alpha));
+	};
+	cr.set_line_width(1.0);
+	for k in nspire_plot::ticks(-SPAN, SPAN, 1.0) {
+		let (x, y) = place(k, k);
+		colour(if k == 0.0 { 1.0 } else { 0.2 });
+		cr.move_to(x, 0.0);
+		cr.line_to(x, h);
+		cr.move_to(0.0, y);
+		cr.line_to(w, y);
+		let _ = cr.stroke();
+	}
+	colour(1.0);
+	for (px, py) in points {
+		let (x, y) = place(px, py);
+		cr.new_path();
+		cr.arc(x, y, 4.0, 0.0, std::f64::consts::TAU);
+		let _ = cr.fill();
+		let text = format!("({px},{py})").replace('-', "\u{2212}");
+		if let Some(size) = cr.text_extents(&text).ok().filter(|_| labels) {
+			// Inside the graph, also beside its right edge and under its top one.
+			cr.move_to(
+				(x + 6.0).min(w - size.width() - 4.0),
+				(y - 6.0).max(size.height() + 2.0),
+			);
+			let _ = cr.show_text(&text);
+		}
+	}
+}
+
 impl QuestionView {
 	/// The view of the Question page on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, q: &Question) -> QuestionView {
@@ -197,6 +243,7 @@ impl QuestionView {
 		let mut text = None;
 		let mut chem = None;
 		let mut fields = Vec::new();
+		let mut graph = None;
 		match q.kind {
 			QuestionKind::MultipleChoice | QuestionKind::MultipleResponse => {
 				let single = q.kind == QuestionKind::MultipleChoice;
@@ -237,6 +284,22 @@ impl QuestionView {
 				l.add_css_class("dim-label");
 				answer.append(&l);
 			}
+			_ if q.dropped => {
+				let boxes = gtk::Box::new(gtk::Orientation::Vertical, 8);
+				fields = field_boxes(q, editable, &boxes);
+				let g = gtk::DrawingArea::builder()
+					.content_width(220)
+					.content_height(220)
+					.valign(gtk::Align::Start)
+					.accessible_role(gtk::AccessibleRole::Img)
+					.build();
+				g.update_property(&[gtk::accessible::Property::Label("Graph of the points")]);
+				let beside = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+				beside.append(&boxes);
+				beside.append(&g);
+				answer.append(&beside);
+				graph = Some(g);
+			}
 			_ => fields = field_boxes(q, editable, &answer),
 		}
 		let shown = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
@@ -253,6 +316,7 @@ impl QuestionView {
 			text,
 			chem,
 			fields,
+			graph,
 			shown,
 			insets: RefCell::default(),
 			question: q.clone(),
@@ -287,8 +351,58 @@ impl QuestionView {
 				}
 			});
 		}
+		v.connect_graph(editable);
 		v.quiet.set(false);
 		v
+	}
+
+	/// Draws the points that the boxes hold. A click puts the first point without coordinates, or else the nearest
+	/// one, on the nearest whole numbers; the boxes take every other value.
+	fn connect_graph(&self, editable: bool) {
+		let Some(graph) = &self.graph else { return };
+		let weak = Rc::downgrade(&self.0);
+		graph.set_draw_func(move |g, cr, w, h| {
+			if let Some(v) = weak.upgrade() {
+				let points = QuestionView(v.clone()).points().into_iter().flatten();
+				draw_points(cr, &g.color(), (w.into(), h.into()), points, v.question.show_labels);
+			}
+		});
+		for f in &self.fields {
+			let graph = graph.clone();
+			f.connect_changed(move |_| graph.queue_draw());
+		}
+		if !editable {
+			return;
+		}
+		let click = gtk::GestureClick::new();
+		let weak = Rc::downgrade(&self.0);
+		click.connect_released(move |c, _, x, y| {
+			let (Some(v), Some(g)) = (weak.upgrade().map(QuestionView), c.widget()) else {
+				return;
+			};
+			let at = |p: f64, size: i32| ((p / f64::from(size) * 2.0 - 1.0) * SPAN).round().clamp(-SPAN, SPAN);
+			// Adding zero takes the sign off a zero.
+			let (x, y) = (at(x, g.width()) + 0.0, 0.0 - at(y, g.height()));
+			let points = v.points();
+			let far = |p: &Option<(f64, f64)>| p.map_or(-1.0, |p| (p.0 - x).hypot(p.1 - y));
+			let nearest = (0..points.len()).min_by(|&a, &b| far(&points[a]).total_cmp(&far(&points[b])));
+			if let Some(i) = nearest {
+				v.fields[2 * i].set_text(&x.to_string());
+				v.fields[2 * i + 1].set_text(&y.to_string());
+				g.queue_draw();
+				v.flush();
+			}
+		});
+		graph.add_controller(click);
+	}
+
+	/// The points that the boxes of a points question hold; `None` for one without two numbers.
+	fn points(&self) -> Vec<Option<(f64, f64)>> {
+		let boxes = self.fields.as_chunks::<2>().0;
+		boxes
+			.iter()
+			.map(|[x, y]| number(&x.text()).zip(number(&y.text())))
+			.collect()
 	}
 
 	/// Insert ▸ Expression Box and Chem Box: an empty box at the cursor of the open response, with the keyboard.

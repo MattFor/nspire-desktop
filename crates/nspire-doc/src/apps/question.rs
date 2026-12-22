@@ -37,6 +37,10 @@ pub struct Question {
 	pub show_work: bool,
 	/// `type="2"` of an equation: `f(x)=` instead of `y=`.
 	pub function: bool,
+	/// `type="2"` of a points question: the student drops the points on a graph.
+	pub dropped: bool,
+	/// `show`: a dropped point shows its coordinates.
+	pub show_labels: bool,
 	/// The teacher allows Check Answer (`qn:schk`, a self-check document).
 	pub self_check: bool,
 	/// The student's response as TI stores it (`qn:srsp/qn:frsp`), if any.
@@ -594,6 +598,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 		equivalent: attr("eqve") == "1",
 		show_work: attr("sywk") == "1",
 		function: kind == QuestionKind::Equation && attr("type") == "2",
+		dropped: kind == QuestionKind::Coordinates && attr("type") == "2",
+		show_labels: attr("show") == "1",
 		self_check: ns.text(w, "schk").as_deref() == Some("true"),
 		response,
 		variable: variables.into_iter().next(),

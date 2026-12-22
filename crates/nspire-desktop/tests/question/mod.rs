@@ -11,6 +11,7 @@ use super::{Ctx, Test, check, tab};
 pub const TESTS: &[(&str, Test)] = &[
 	("question_boxes", question_boxes),
 	("question_open_boxes", question_open_boxes),
+	("question_drop_points", question_drop_points),
 ];
 
 /// Opens a self-check document of `bodies`, one question a page; `test` gets a call that shows a page.
@@ -64,6 +65,45 @@ fn stored(d: &Document, page: usize) -> Option<Question> {
 		Ok(App::Question(q)) => Some(q),
 		_ => None,
 	}
+}
+
+/// A Drop Points question: a click on its graph fills the next point, a click with all of them set moves the nearest
+/// one, and the boxes still take typed values.
+fn question_drop_points(c: &Ctx) -> Result<(), String> {
+	let body = format!(
+		"<qn:coor type=\"2\" prev=\"0\" show=\"1\" eqve=\"0\"><qn:mtxt>{}</qn:mtxt><qn:crct><qn:crcp>point(3,4)\
+		 </qn:crcp><qn:crcp>point(-5,0)</qn:crcp></qn:crct></qn:coor>",
+		r2d("Question 0")
+	);
+	on_questions(c, "zzquestion-drop.tns", &[body], |t, show| {
+		let v = show(0)?;
+		let graph = v.graph.clone().ok_or("no graph")?;
+		let response = || stored(&t.doc.borrow(), 0).and_then(|q| q.response).unwrap_or_default();
+		let click = |x: f32, y: f32| -> Result<(), String> {
+			let (w, h) = (graph.width() as f32, graph.height() as f32);
+			let at = gtk::graphene::Point::new((x / 10.0 + 1.0) * w / 2.0, (1.0 - y / 10.0) * h / 2.0);
+			let p = graph.compute_point(&c.w.win, &at).ok_or("graph position")?;
+			let [x, y] = [p.x(), p.y()].map(|v| v.round().to_string());
+			c.h.xdotool(&["mousemove", &x, &y, "click", "1"]).map(|_| ())
+		};
+		for (x, y, want) in [
+			(3.2, 3.8, "point(3,4);point(_,_)"),
+			(-4.8, 1.1, "point(3,4);point(\u{2212}5,1)"),
+			(-5.1, 0.2, "point(3,4);point(\u{2212}5,0)"),
+		] {
+			click(x, y)?;
+			c.wait("the dropped point", || response() == want)
+				.map_err(|e| format!("{e}: {}, not {want}", response()))?;
+		}
+		c.h.shot("question-drop-points.png")?;
+		c.w.activate_with("question-menu", "check");
+		let (_, text) = c.h.dialog("Check Answer", 60)?;
+		check(text.contains(CORRECT), || text.clone())?;
+		c.h.answer("Check Answer", "OK")?;
+		v.fields[0].set_text("1/2");
+		v.flush();
+		check(response() == "point(1/2,4);point(\u{2212}5,0)", response)
+	})
 }
 
 /// Expression, number, equation, point and list questions: answers typed into their boxes are stored as TI saves

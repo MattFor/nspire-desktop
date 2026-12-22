@@ -3361,8 +3361,10 @@ until the document is opened again. A number is right within the tolerance of th
 equation is compared as text, without spaces, case and extra parentheses. If the question accepts equivalent
 answers, the math engine compares the two instead.
 
-**This app.** Every type is answered in boxes and stored as TI stores it. Points of a question with a graph
-are typed as numbers; the graph to drop them on is not drawn. An image question is a script inside TI's
+**This app.** Every type is answered in boxes and stored as TI stores it. A Drop Points question (`type="2"`) also
+has a graph from −10 to 10: a click puts the first point without coordinates on the nearest whole numbers, or moves
+the nearest point there. The window and the snap are not TI's: no document with such a question was at hand. With
+`show="1"` each point has its coordinates beside it. An image question is a script inside TI's
 software and shows its text only. Format text... is grey: TI's saved response holds no formatting. Authoring
 (Teacher Software) is left out.
 
