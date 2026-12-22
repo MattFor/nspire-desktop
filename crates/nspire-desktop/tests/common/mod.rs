@@ -333,6 +333,8 @@ const HARMLESS: &[(&str, u32)] = &[
 	// The box layout tries wider and wider sizes for a window that is too low for its content, and complains when
 	// wrapped text needs more height at some width. It then takes the smaller height, as later versions do at once.
 	("Expect overlapping widgets.", 18),
+	// A notebook with arrows gives the two hidden ones a height of 0 once, less than their own padding.
+	("gtk_widget_measure: assertion 'for_size >= -1' failed", 18),
 ];
 
 /// Fails with the critical messages since the last call: GTK goes on after one, but on freed or wrong objects.
