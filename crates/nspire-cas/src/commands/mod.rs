@@ -1527,9 +1527,10 @@ fn tvm_args(host: &mut dyn Host, args: &[MathNode], skip: usize) -> Result<finan
 	let ppy = opt_num(host, args.get(4), 1.0)?;
 	let cpy = opt_num(host, args.get(5), 1.0)?;
 	let at = opt_num(host, args.get(6), 0.0)?;
-	if ppy <= 0.0 || cpy <= 0.0 {
+	if ppy <= 0.0 || cpy <= 0.0 || at != 0.0 && at != 1.0 {
 		return Err(CasError::ti(260));
 	}
+	above_all(v[1] / cpy)?;
 	Ok(finance::Tvm {
 		n: v[0],
 		i: v[1],
@@ -1540,6 +1541,15 @@ fn tvm_args(host: &mut dyn Host, args: &[MathNode], skip: usize) -> Result<finan
 		cpy,
 		begin: at == 1.0,
 	})
+}
+
+/// A rate of −100 % for one period takes all there is, a lower one has no meaning.
+fn above_all(rate_percent: f64) -> Result<f64, CasError> {
+	if rate_percent <= -100.0 {
+		Err(CasError::ti(260))
+	} else {
+		Ok(rate_percent)
+	}
 }
 
 /// The cash-flow list and frequencies of `npv`, `irr`, `mirr`.
@@ -1577,7 +1587,12 @@ fn amort_args(host: &mut dyn Host, args: &[MathNode]) -> Result<(finance::Tvm, i
 	let fv = opt_num(host, args.get(4), 0.0)?;
 	let ppy = opt_num(host, args.get(5), 1.0)?;
 	let cpy = opt_num(host, args.get(6), 1.0)?;
-	let begin = opt_num(host, args.get(7), 0.0)? == 1.0;
+	let at = opt_num(host, args.get(7), 0.0)?;
+	if at != 0.0 && at != 1.0 {
+		return Err(CasError::ti(260));
+	}
+	above_all(i / cpy)?;
+	let begin = at == 1.0;
 	let round = opt_num(host, args.get(8), 2.0)? as i32;
 	let mut tvm = finance::Tvm {
 		n,
@@ -1629,8 +1644,17 @@ fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Resu
 	let out = match lower {
 		"tvmfv" => float(tvm_args(host, args, 4)?.future_value()),
 		"tvmpv" => float(tvm_args(host, args, 2)?.present_value()),
-		"tvmpmt" => float(tvm_args(host, args, 3)?.payment()),
-		"tvmn" => float(tvm_args(host, args, 0)?.periods()),
+		"tvmpmt" => {
+			let tvm = tvm_args(host, args, 3)?;
+			if tvm.n == 0.0 {
+				return Err(CasError::ti(780));
+			}
+			float(tvm.payment())
+		}
+		"tvmn" => match tvm_args(host, args, 0)?.periods() {
+			n if n.is_finite() => float(n),
+			_ => return Err(CasError::ti(260)),
+		},
 		"tvmi" => float(tvm_args(host, args, 1)?.interest().ok_or_else(|| CasError::ti(780))?),
 		"amorttbl" => {
 			let npmt = length_arg(num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?)?;
@@ -1662,7 +1686,7 @@ fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Resu
 			let [rate, cf0, list, rest @ ..] = args else {
 				return Err(CasError::ti(930));
 			};
-			let (rate, cf0) = (num_arg(host, rate)?, num_arg(host, cf0)?);
+			let (rate, cf0) = (above_all(num_arg(host, rate)?)?, num_arg(host, cf0)?);
 			let flows = cash_flows(host, list, rest.first())?;
 			float(finance::npv(rate, cf0, &flows))
 		}
@@ -1678,26 +1702,32 @@ fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Resu
 			let [fr, rr, cf0, list, rest @ ..] = args else {
 				return Err(CasError::ti(930));
 			};
-			let (fr, rr, cf0) = (num_arg(host, fr)?, num_arg(host, rr)?, num_arg(host, cf0)?);
+			let (fr, rr) = (above_all(num_arg(host, fr)?)?, above_all(num_arg(host, rr)?)?);
+			let cf0 = num_arg(host, cf0)?;
 			let flows = cash_flows(host, list, rest.first())?;
 			float(finance::mirr(fr, rr, cf0, &flows).ok_or_else(|| CasError::ti(40))?)
 		}
 		"eff" | "nom" => {
-			let [rate, cpy] = args else { return Err(arity(args, 2)) };
-			let (rate, cpy) = (num_arg(host, rate)?, num_arg(host, cpy)?);
-			if cpy <= 0.0 {
-				return Err(CasError::ti(260));
+			if args.len() != 2 {
+				return Err(arity(args, 2));
 			}
-			float(if lower == "eff" {
-				finance::eff(rate, cpy)
-			} else {
-				finance::nom(rate, cpy)
-			})
+			broadcast(host, args, &|v| {
+				let (rate, cpy) = (v[0], v[1]);
+				if cpy <= 0.0 {
+					return Err(CasError::ti(260));
+				}
+				Ok(float(if lower == "eff" {
+					above_all(rate / cpy)?;
+					finance::eff(rate, cpy)
+				} else {
+					finance::nom(above_all(rate)?, cpy)
+				}))
+			})?
 		}
 		"dbd" => {
 			let [a, b] = args else { return Err(arity(args, 2)) };
-			let (a, b) = (num_arg(host, a)?, num_arg(host, b)?);
-			integer(finance::dbd(a, b).ok_or_else(|| CasError::ti(260))?)
+			let days = |v: &[f64]| finance::dbd(v[0], v[1]).map(integer).ok_or_else(|| CasError::ti(260));
+			broadcast(host, &[a.clone(), b.clone()], &days)?
 		}
 		"dbd_mdy" | "dbd_dmy" => {
 			let [a, b] = args else { return Err(arity(args, 2)) };

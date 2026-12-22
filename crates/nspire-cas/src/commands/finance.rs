@@ -45,8 +45,8 @@ impl Tvm {
 		if i == 0.0 {
 			return self.pv + self.pmt * self.n + self.fv;
 		}
-		let growth = (1.0 + i).powf(self.n);
-		self.pv * growth + self.pmt * (1.0 + i * self.g()) * (growth - 1.0) / i + self.fv
+		let gain = grown(i, self.n);
+		self.pv * (1.0 + gain) + self.pmt * (1.0 + i * self.g()) * gain / i + self.fv
 	}
 
 	/// `tvmFV`.
@@ -60,8 +60,8 @@ impl Tvm {
 		if i == 0.0 {
 			return -(self.pmt * self.n + self.fv);
 		}
-		let growth = (1.0 + i).powf(self.n);
-		-(self.pmt * (1.0 + i * self.g()) * (growth - 1.0) / i + self.fv) / growth
+		let gain = grown(i, self.n);
+		-(self.pmt * (1.0 + i * self.g()) * gain / i + self.fv) / (1.0 + gain)
 	}
 
 	/// `tvmPmt`.
@@ -70,8 +70,8 @@ impl Tvm {
 		if i == 0.0 {
 			return -(self.pv + self.fv) / self.n;
 		}
-		let growth = (1.0 + i).powf(self.n);
-		-(self.pv * growth + self.fv) * i / ((1.0 + i * self.g()) * (growth - 1.0))
+		let gain = grown(i, self.n);
+		-(self.pv * (1.0 + gain) + self.fv) * i / ((1.0 + i * self.g()) * gain)
 	}
 
 	/// `tvmN`.
@@ -81,7 +81,9 @@ impl Tvm {
 			return -(self.pv + self.fv) / self.pmt;
 		}
 		let a = self.pmt * (1.0 + i * self.g());
-		((a - self.fv * i) / (a + self.pv * i)).ln() / (1.0 + i).ln()
+		// ln((a−FV·i)/(a+PV·i)), with its digits for a small rate.
+		let share = -(self.fv + self.pv) * i / (a + self.pv * i);
+		share.ln_1p() / i.ln_1p()
 	}
 
 	/// `tvmI`: the annual rate in percent that solves the equation (`None` if there is none).
@@ -91,9 +93,14 @@ impl Tvm {
 	}
 }
 
+/// (1+rate)ⁿ−1, with all its digits for a small rate.
+fn grown(rate: f64, n: f64) -> f64 {
+	(n * rate.ln_1p()).exp_m1()
+}
+
 /// Interest rate per payment period for an annual percentage rate.
 pub fn periodic_rate(annual_percent: f64, ppy: f64, cpy: f64) -> f64 {
-	(1.0 + annual_percent / 100.0 / cpy).powf(cpy / ppy) - 1.0
+	grown(annual_percent / 100.0 / cpy, cpy / ppy)
 }
 
 /// A root of `f` in `[lo, hi]`: a scan for a sign change, then bisection.
@@ -225,12 +232,12 @@ pub fn mirr(finance_percent: f64, reinvest_percent: f64, cf0: f64, flows: &[(f64
 
 /// `eff(nominalRate, CpY)`.
 pub fn eff(nominal_percent: f64, cpy: f64) -> f64 {
-	100.0 * ((1.0 + nominal_percent / 100.0 / cpy).powf(cpy) - 1.0)
+	100.0 * grown(nominal_percent / 100.0 / cpy, cpy)
 }
 
 /// `nom(effectiveRate, CpY)`.
 pub fn nom(effective_percent: f64, cpy: f64) -> f64 {
-	100.0 * cpy * ((1.0 + effective_percent / 100.0).powf(1.0 / cpy) - 1.0)
+	100.0 * cpy * grown(effective_percent / 100.0, 1.0 / cpy)
 }
 
 /// A `dbd` date: `MM.DDYY` (US) or, with two decimals, `DDMM.YY` (Europe). Years 1950-2049.
