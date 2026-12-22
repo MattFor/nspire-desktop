@@ -714,7 +714,7 @@ mod tests {
 		assert_eq!(follow(&["b"], &[]), ["c:=b+f(1)"]);
 		assert_eq!(follow(&["l"], &[]), ["s:=sum(l)"]);
 		// Boxes run once for a change, and not when they lead back to it.
-		assert_eq!(follow(&["A"], &[math("b:=a+1")]), ["v:=u+a", "c:=b+f(1)", "u:=v+1"]);
+		assert_eq!(follow(&["A"], &[math("b:=a+1")]), ["c:=b+f(1)", "v:=u+a", "u:=v+1"]);
 		assert!(follow(&["m"], &[]).is_empty() && follow(&["u"], &[]).is_empty());
 
 		// The document has no b yet: its boxes run as it opens, without those that count on themselves.

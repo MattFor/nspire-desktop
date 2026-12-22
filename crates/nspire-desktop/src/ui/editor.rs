@@ -190,6 +190,10 @@ pub struct TabInner {
 	pub vars_changed: Cell<bool>,
 	/// The math boxes whose run made the change that is being applied ([`notes::follow`] takes them).
 	pub own_boxes: RefCell<Vec<MathBox>>,
+	/// The changes of variables whose math boxes have to run, or ran for a later step.
+	pub(super) follows: RefCell<Vec<notes::Follow>>,
+	/// How often variables changed, but for what ran on their engine.
+	pub(super) sets: Cell<u64>,
 	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
 	pub(super) entry_lines: RefCell<HashMap<PaneId, bool>>,
 	/// Where Go Back leads from a Program Editor: by problem and lowercase program name.
@@ -331,6 +335,8 @@ impl DocTab {
 			runs: RefCell::default(),
 			vars_changed: Cell::new(false),
 			own_boxes: RefCell::default(),
+			follows: RefCell::default(),
+			sets: Cell::default(),
 			entry_lines: RefCell::default(),
 			program_back: RefCell::default(),
 			cases: RefCell::default(),
@@ -841,6 +847,19 @@ impl DocTab {
 		origin: Option<PaneId>,
 		cas_sync: bool,
 	) -> bool {
+		self.store_step(label, edits, then, origin, cas_sync, true)
+	}
+
+	/// With `follow`, the math boxes that define from a changed variable run after it.
+	fn store_step(
+		&self,
+		label: &str,
+		edits: Vec<Edit>,
+		then: impl FnOnce(&Document) -> Vec<Edit>,
+		origin: Option<PaneId>,
+		cas_sync: bool,
+		follow: bool,
+	) -> bool {
 		if edits.is_empty() {
 			return true;
 		}
@@ -869,7 +888,7 @@ impl DocTab {
 		match result {
 			Ok(changes) => {
 				self.steps.borrow_mut().did();
-				self.changed(&changes, origin, cas_sync);
+				self.changed(&changes, origin, cas_sync, follow);
 				true
 			}
 			Err(msg) => {
@@ -891,13 +910,57 @@ impl DocTab {
 			runs.iter_mut()
 				.filter(|r| r.after == with)
 				.for_each(|r| r.after = newest);
+			for f in self.follows.borrow_mut().iter_mut() {
+				f.cause = newest.filter(|_| with == Some(f.cause)).unwrap_or(f.cause);
+				f.done = if f.done == with { newest } else { f.done };
+			}
+		}
+	}
+
+	/// Stores what ran on the engine as one undo step. The runs behind it there have read its variables.
+	pub(super) fn store_ran(&self, label: &str, edits: Vec<Edit>, origin: Option<PaneId>) -> bool {
+		let sets = self.sets.get();
+		let stored = self.transaction(label, edits, origin, true);
+		self.sets.set(sets);
+		stored
+	}
+
+	/// The changes in `problem` whose math boxes have to run, oldest first.
+	pub(super) fn waiting(&self, problem: usize) -> Vec<notes::Follow> {
+		let steps = self.steps.borrow();
+		let mut all = self.follows.borrow_mut();
+		// Undo takes the boxes back with these, or never brings them again.
+		all.retain(|f| f.done != Some(f.cause) && steps.knows(f.cause));
+		let waits = |f: &&notes::Follow| steps.stands(f.cause) && !f.done.is_some_and(|d| steps.stands(d));
+		all.iter()
+			.filter(|f| f.problem == problem)
+			.filter(waits)
+			.cloned()
+			.collect()
+	}
+
+	/// The math boxes that waited for the steps `causes` in `problem` have run.
+	pub(super) fn followed(&self, problem: usize, causes: &[u64]) {
+		let newest = self.newest_step();
+		let mut all = self.follows.borrow_mut();
+		for f in all
+			.iter_mut()
+			.filter(|f| f.problem == problem && causes.contains(&f.cause))
+		{
+			(f.done, f.on) = (newest, None);
 		}
 	}
 
 	/// Stores what the document's own boxes gave as it opened: no step, and nothing to save. After an edit it is one.
 	pub fn settle(&self, edits: Vec<Edit>) {
-		if edits.is_empty() || self.doc.borrow().can_undo() {
-			self.transaction("Evaluate", edits, None, true);
+		if edits.is_empty() {
+			return;
+		}
+		if self.doc.borrow().can_undo() {
+			let step = self.newest_step();
+			if self.store_step("Evaluate", edits, |_| Vec::new(), None, true, false) {
+				self.join(step);
+			}
 			return;
 		}
 		let mut changes = Vec::new();
@@ -911,7 +974,7 @@ impl DocTab {
 		}
 		doc.clear_history();
 		drop(doc);
-		self.changed(&changes, None, true);
+		self.changed(&changes, None, true, false);
 	}
 
 	/// Undo the last step.
@@ -923,7 +986,7 @@ impl DocTab {
 		let changes = self.doc.borrow_mut().undo();
 		if let Some(c) = changes {
 			self.steps.borrow_mut().undid();
-			self.changed(&c, None, false);
+			self.changed(&c, None, false, false);
 		}
 	}
 
@@ -933,7 +996,7 @@ impl DocTab {
 		let changes = self.doc.borrow_mut().redo();
 		if let Some(c) = changes {
 			self.steps.borrow_mut().redid();
-			self.changed(&c, None, false);
+			self.changed(&c, None, false, false);
 		}
 	}
 
@@ -948,7 +1011,7 @@ impl DocTab {
 		(d.can_undo(), d.can_redo())
 	}
 
-	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool) {
+	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool, follow: bool) {
 		let page = self.page.get();
 		let mut rerender = false;
 		let mut variables = false;
@@ -1028,9 +1091,10 @@ impl DocTab {
 				}
 			});
 		}
-		// So do the math boxes that define a variable from it. Undo (no origin) takes back their steps itself.
-		if variables && origin.is_some() {
-			notes::follow(self, changes);
+		// So do the math boxes that define a variable from it. Undo and Redo bring theirs along.
+		if variables {
+			self.sets.set(self.sets.get() + 1);
+			notes::follow(self, changes, !follow);
 		}
 		// DataQuest views read their page and data again in place: the selected region and the examined reading stay.
 		let edits_only = changes
@@ -1833,6 +1897,16 @@ impl DocTab {
 	/// The next evaluation in `problem` starts from the document's variables.
 	pub fn reset_cas(&self, problem: usize) {
 		self.cas.borrow_mut().remove(&problem);
+	}
+
+	/// Whether `cas` is still the engine of `problem`. Undo and most changes of variables replace it.
+	pub(super) fn is_engine(&self, problem: usize, cas: &CasWorker) -> bool {
+		self.cas.borrow().get(&problem).is_some_and(|c| c.0.is(cas))
+	}
+
+	/// Whether what ran on `cas` since variables had changed `sets` times has the document's values.
+	pub(super) fn is_current(&self, problem: usize, cas: &CasWorker, sets: u64) -> bool {
+		self.sets.get() == sets && self.is_engine(problem, cas)
 	}
 
 	/// After what ran on `cas` was stored: an engine that took its place meanwhile starts again from the document.

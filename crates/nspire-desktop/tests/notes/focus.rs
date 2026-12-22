@@ -134,6 +134,26 @@ pub(super) fn editor_notes_click_in_box(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["type", "5"])?;
 	c.wait("typed in the box", || m.text() == "1+15")
 		.map_err(|e| format!("{e}: box {:?}, page {:?}", m.text(), v.text()))?;
+	// A drag selects, also one that ends far outside the box; the next click takes the selection away.
+	let (left, x, y) = ((b.x() + 3.0).round().to_string(), x.to_string(), y.to_string());
+	let end = (b.y() + b.height() + 120.0).round().to_string();
+	for (to_x, to_y) in [(&x, &y), (&x, &end)] {
+		c.h.pump(600);
+		c.h.xdotool(&["mousemove", &left, &y, "mousedown", "1"])?;
+		c.h.xdotool(&["mousemove", "--sync", to_x, to_y, "mousemove_relative", "--", "-1", "0"])?;
+		c.h.xdotool(&["mouseup", "1"])?;
+		c.wait("the drag selects", || m.has_focus() && m.editor().selection().is_some())
+			.map_err(|e| format!("{e}: to {to_x} {to_y}"))?;
+		check(!v.buffer().has_selection(), || "a selection in the page".into())?;
+		c.h.pump(600);
+		c.h.xdotool(&["mousemove", &left, &y, "click", "--repeat", "2", "--delay", "60", "1"])?;
+		c.wait("the click sets the caret", || {
+			m.has_focus() && m.editor().selection().is_none()
+		})?;
+	}
+	c.h.xdotool(&["type", "2"])?;
+	c.wait("typed at the click", || m.text() == "21+15")
+		.map_err(|e| format!("{e}: {:?}", m.text()))?;
 	drop((m, v));
 	close(c)
 }

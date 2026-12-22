@@ -2049,7 +2049,7 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Right", "Return"])?;
 	c.wait("math box result", || n.results() == ["3/4"])?;
 	n.flush();
-	check(notes_text(&t, t.active_pane()) == "1/2+1/4", || {
+	check(notes_text(&t, t.active_pane()) == "1/2+1/4\n", || {
 		notes_text(&t, t.active_pane())
 	})?;
 	w.activate("close-document");
@@ -2423,7 +2423,7 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	c.wait("output hidden", || {
 		attr(&t, "iomode").as_deref() == Some("3") && t.notes_view().is_some_and(|v| v.results().is_empty())
 	})?;
-	check(t.notes_view().is_some_and(|v| v.text() == "2/(3.)"), || {
+	check(t.notes_view().is_some_and(|v| v.text() == "2/(3.) "), || {
 		format!("input lost: {:?}", t.notes_view().map(|v| v.text()))
 	})?;
 	keep_sample(&t, "notes-hide-output")?;
@@ -2835,7 +2835,8 @@ fn editor_notes(c: &Ctx) -> Result<(), String> {
 		Ok(nspire_doc::App::Notes(n)) => n,
 		other => return Err(format!("{other:?}")),
 	};
-	check(notes.plain_text() == "Hello world\nSum: 2+3*a", || notes.plain_text())?;
+	// Enter opened an empty box in a new line.
+	check(notes.plain_text() == "Hello world\nSum: 2+3*a\n", || notes.plain_text())?;
 	let bold: Vec<String> = notes.paragraphs[0]
 		.items
 		.iter()
@@ -2851,15 +2852,15 @@ fn editor_notes(c: &Ctx) -> Result<(), String> {
 	w.activate("notes-italic");
 	b.insert_at_cursor(" done");
 	v.flush();
-	check(v.text().ends_with("2+3*a done"), || v.text())?;
+	check(v.text().ends_with("2+3*a\n done"), || v.text())?;
 	let stored = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
 		Ok(nspire_doc::App::Notes(n)) => n.plain_text(),
 		other => format!("{other:?}"),
 	};
-	check(stored.ends_with("2+3*a done"), || format!("stored: {stored:?}"))?;
+	check(stored.ends_with("2+3*a\n done"), || format!("stored: {stored:?}"))?;
 	w.activate("undo");
 	c.wait("typing undone", || {
-		t.notes_view().is_some_and(|v| v.text() == "Hello world\nSum: 2+3*a")
+		t.notes_view().is_some_and(|v| v.text() == "Hello world\nSum: 2+3*a\n")
 	})
 	.map_err(|e| format!("{e}: {:?}", t.notes_view().map(|v| v.text())))?;
 	Ok(())
@@ -3338,7 +3339,7 @@ fn editor_save_reopen(c: &Ctx) -> Result<(), String> {
 	t.go_to(PageId { problem: 0, page: 1 });
 	c.wait("notes", || t.notes_view().is_some())?;
 	let v = t.notes_view().ok_or("notes")?;
-	check(v.text() == "Hello world\nSum: 2+3*a", || v.text())?;
+	check(v.text() == "Hello world\nSum: 2+3*a\n", || v.text())?;
 	c.wait("math box evaluated", || v.results() == ["17"])?;
 	let b = v.buffer();
 	let bold = b.tag_table().lookup("bold").ok_or("bold tag")?;

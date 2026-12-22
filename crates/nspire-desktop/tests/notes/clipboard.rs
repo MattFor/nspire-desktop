@@ -50,13 +50,13 @@ pub(super) fn editor_notes_clipboard(c: &Ctx) -> Result<(), String> {
 	b.select_range(&b.start_iter(), &b.end_iter());
 	c.h.xdotool(&["key", "ctrl+c"])?;
 	let text = Rc::new(RefCell::new(None));
-	let got = text.clone();
-	v.view
-		.clipboard()
-		.read_text_async(None::<&gtk::gio::Cancellable>, move |r| *got.borrow_mut() = Some(r));
-	c.wait("clipboard text", || text.borrow().is_some())?;
-	let text = text.borrow_mut().take().and_then(Result::ok).flatten();
-	check(text.as_deref() == Some("one two\n1/2+1/4"), || format!("{text:?}"))?;
+	c.wait("clipboard text", || {
+		let got = text.clone();
+		let read = move |r: Result<Option<gtk::glib::GString>, _>| *got.borrow_mut() = r.ok().flatten();
+		v.view.clipboard().read_text_async(None::<&gtk::gio::Cancellable>, read);
+		text.borrow().as_deref() == Some("one two\n1/2+1/4")
+	})
+	.map_err(|e| format!("{e}: {text:?}"))?;
 	// Pasted after itself: the first paragraph joins the last one.
 	b.place_cursor(&b.end_iter());
 	c.h.xdotool(&["key", "ctrl+v"])?;

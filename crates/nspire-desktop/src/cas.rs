@@ -1,7 +1,6 @@
 //! One computer-algebra engine per problem on its own thread: Giac evaluations can take seconds (and up to the
 //! time limit), so the main loop only waits on a channel.
 
-use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -45,14 +44,28 @@ impl Drop for InUse {
 /// How long a math box may run when nobody asked for it: as a page is drawn, a document opens or a variable changes.
 const UNASKED: Duration = Duration::from_secs(10);
 
+/// Why math boxes run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+	/// Enter in a box.
+	Enter,
+	/// A variable changed, or the document opened.
+	Change,
+	/// Their page is drawn.
+	Page,
+}
+
 /// The [`nspire_basic::Io`] of math boxes: no dialogs, no keys. Break ends their runs, and so does `end`; those
-/// nobody asked for have a time limit, and one stopped by it sets `end` for the others.
+/// nobody asked for have a time limit, and one stopped by it sets `end` for the others. A run whose results are to
+/// be stored ends with its engine: the values it read are gone.
 pub struct BoxIo {
 	worker: CasWorker,
 	breaks: usize,
 	end: Arc<AtomicBool>,
 	limit: Option<Duration>,
-	until: Cell<Option<Instant>>,
+	until: Option<Instant>,
+	/// The engine that was put away finishes them.
+	outlives: bool,
 }
 
 impl BoxIo {
@@ -62,7 +75,7 @@ impl BoxIo {
 	/// TI's error.
 	pub fn run(&mut self, c: &mut GiacCas, node: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
 		use nspire_basic::Io;
-		self.until.set(self.limit.map(|l| Instant::now() + l));
+		self.until = self.limit.map(|l| Instant::now() + l);
 		if self.interrupted() {
 			return Err(CasError::ti(180));
 		}
@@ -74,7 +87,7 @@ impl BoxIo {
 	}
 
 	fn late(&self) -> bool {
-		self.until.get().is_some_and(|u| Instant::now() > u)
+		self.until.is_some_and(|u| Instant::now() > u)
 	}
 }
 
@@ -89,10 +102,10 @@ impl nspire_basic::Io for BoxIo {
 
 	fn interrupted(&self) -> bool {
 		let w = &self.worker;
-		if self.until.get().is_none() && w.replaced.load(Ordering::Relaxed) {
-			self.until.set(Some(Instant::now() + UNASKED));
-		}
-		w.breaks.load(Ordering::Relaxed) != self.breaks || self.end.load(Ordering::Relaxed) || self.late()
+		w.breaks.load(Ordering::Relaxed) != self.breaks
+			|| self.end.load(Ordering::Relaxed)
+			|| !self.outlives && w.replaced.load(Ordering::Relaxed)
+			|| self.late()
 	}
 }
 
@@ -176,14 +189,15 @@ impl CasWorker {
 		rx.recv().await.ok()
 	}
 
-	/// What runs math boxes on this engine until `end` is set; `asked` for Enter in a box.
-	pub fn box_io(&self, end: Arc<AtomicBool>, asked: bool) -> BoxIo {
+	/// What runs math boxes on this engine until `end` is set.
+	pub fn box_io(&self, end: Arc<AtomicBool>, cause: Cause) -> BoxIo {
 		BoxIo {
 			worker: self.clone(),
 			breaks: self.breaks.load(Ordering::Relaxed),
 			end,
-			limit: (!asked).then_some(UNASKED),
-			until: Cell::default(),
+			limit: (cause != Cause::Enter).then_some(UNASKED),
+			until: None,
+			outlives: cause == Cause::Page,
 		}
 	}
 
@@ -240,27 +254,28 @@ mod tests {
 		};
 		let pause = || thread::sleep(Duration::from_millis(200));
 		// Break stops the one that runs and the one that waits.
-		let runs = [true, true].map(|asked| endless(&worker, worker.box_io(Arc::default(), asked)));
+		let runs = [Cause::Enter, Cause::Change].map(|why| endless(&worker, worker.box_io(Arc::default(), why)));
 		pause();
 		worker.interrupt();
 		runs.into_iter().for_each(stopped);
 		// So does the end of the page.
 		let end: Arc<AtomicBool> = Arc::default();
-		let run = endless(&worker, worker.box_io(end.clone(), true));
+		let run = endless(&worker, worker.box_io(end.clone(), Cause::Enter));
 		pause();
 		end.store(true, Ordering::Relaxed);
 		stopped(run);
 		// A run nobody asked for ends by itself, and those behind it do not start.
 		let end: Arc<AtomicBool> = Arc::default();
-		let mut io = worker.box_io(end.clone(), false);
+		let mut io = worker.box_io(end.clone(), Cause::Page);
 		assert_eq!(io.limit, Some(UNASKED));
 		io.limit = Some(Duration::from_millis(200));
 		stopped(endless(&worker, io));
 		assert!(end.load(Ordering::Relaxed));
-		// The engine that Undo put away gives it a time limit too.
-		let io = worker.box_io(Arc::default(), true);
-		assert!(!nspire_basic::Io::interrupted(&io) && io.until.get().is_none());
+		// The engine that Undo put away finishes only what a page draws.
+		let stops = |why| nspire_basic::Io::interrupted(&worker.box_io(Arc::default(), why));
+		let all = || [Cause::Enter, Cause::Change, Cause::Page].map(stops);
+		assert_eq!(all(), [false; 3]);
 		drop(InUse(worker.clone()));
-		assert!(!nspire_basic::Io::interrupted(&io) && io.until.get().is_some());
+		assert_eq!(all(), [true, true, false]);
 	}
 }

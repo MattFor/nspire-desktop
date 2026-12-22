@@ -28,6 +28,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_box_keys", defines::editor_notes_box_keys),
 	("editor_notes_endless_box", defines::editor_notes_endless_box),
 	("editor_notes_many_followers", defines::editor_notes_many_followers),
+	("editor_notes_late_results", defines::editor_notes_late_results),
 	(
 		"editor_notes_box_with_keyboard_goes",
 		focus::editor_notes_box_with_keyboard_goes,

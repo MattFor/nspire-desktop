@@ -1,6 +1,7 @@
 //! Math boxes that define variables.
 
 use super::*;
+use nspire_cas::{Cas, Definition};
 use nspire_desktop::ui::notes::NotesView;
 use nspire_doc::apps::App;
 use std::cell::Cell;
@@ -525,5 +526,132 @@ pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
 		format!("Undo: {:?} in the line, {:?}", calc.entry.text(), have())
 	})?;
 	drop((m, v, calc, t));
+	focus::close(c)
+}
+
+/// A slow math box and a variable that changes again, or goes back, while the box runs: the document never gets a
+/// result of a value that is gone, and it gets that of the last one.
+pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if !giac("editor_notes_late_results") {
+		return Ok(());
+	}
+	let open = w.document_titles().len();
+	let doc = nspire_doc::Document::new(NewApp::Calculator);
+	w.open_computer_document(with_boxes(c, "Late.tns", doc, &["b:=w(a)".to_owned()])?);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let (notes, calculator) = (PageId { problem: 0, page: 0 }, PageId { problem: 0, page: 1 });
+	let sheet = PaneId {
+		problem: 0,
+		page: 1,
+		pane: 0,
+	};
+	t.go_to(calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(
+		c,
+		"Define w(n)=Func:Local i:For i,1,abs(n):EndFor:Return n:EndFunc",
+		false,
+	)?;
+	// How far the loop counts in about two seconds.
+	let start = std::time::Instant::now();
+	calc_type(c, "w(1)", false)?;
+	let typed = start.elapsed();
+	let start = std::time::Instant::now();
+	calc_type(c, "w(30000)", false)?;
+	let loops = start.elapsed().saturating_sub(typed).as_secs_f64().max(0.01);
+	#[expect(clippy::cast_possible_truncation, reason = "a small count")]
+	let slow = (30_000.0 * 2.0 / loops).min(1e9) as i64;
+	let have = || (value_of(&t, "a"), value_of(&t, "b"));
+	let both = |v: &str| have() == (Some(v.to_owned()), Some(v.to_owned()));
+	let is = |what: &str, v: &str| {
+		c.h.wait(what, 40, || both(v))
+			.map_err(|e| format!("{e}: {:?}, want {v}", have()))
+	};
+	// Also what the page and a saved copy say, once every run had the time to end.
+	let stays = |what: &str, v: &str| -> Result<(), String> {
+		c.h.pump(3500);
+		let bytes = t.bytes()?;
+		let saved = nspire_doc::Document::open(&bytes).map_err(|e| e.to_string())?;
+		let problem = saved.problem(0).map_err(|e| e.to_string())?;
+		let vars = problem.variables();
+		let var = |n: &str| vars.iter().find(|x| x.name == n).map(|x| x.value.clone());
+		let result = problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>());
+		let result = result.filter_map(|p| match p.app() {
+			Ok(App::Notes(n)) => n.boxes().next().and_then(|m| m.result()?.ok()),
+			_ => None,
+		});
+		let result = result.map(|r| nspire_math::to_linear(&r)).next();
+		let all = [var("a"), var("b"), result];
+		check(both(v) && all.iter().all(|x| x.as_deref() == Some(v)), || {
+			format!("{what}: {:?}, saved {all:?}, want {v}", have())
+		})
+	};
+	let set = |value: &str, by_engine: bool| {
+		// A slider tells the engine first.
+		if by_engine {
+			let (cas, node) = (t.cas(0), nspire_math::parse(value).map_err(|e| e.message)?);
+			let settings = t.doc.borrow().display_settings();
+			glib::spawn_future_local(async move {
+				cas.call(move |c| c.define("a", Definition::Value(node), &settings).is_ok())
+					.await
+			});
+		}
+		let variable = nspire_doc::sym::Variable::new("a", nspire_doc::sym::VarKind::Number, value);
+		let edit = nspire_doc::Edit::SetVariable { problem: 0, variable };
+		check(t.transaction("Set", vec![edit], Some(sheet), by_engine), || {
+			"not stored".into()
+		})
+	};
+	calc_type(c, "a:=2", false)?;
+	is("a quick run", "2")?;
+
+	// Undo while the box runs, then Redo.
+	let first = slow.to_string();
+	calc_type(c, &format!("a:={first}"), false)?;
+	c.h.pump(300);
+	check(have() == (Some(first.clone()), Some("2".into())), || {
+		format!("the box is too quick: {:?}", have())
+	})?;
+	t.undo();
+	stays("Undo", "2")?;
+	check(t.can_undo_redo().1, || "no Redo".into())?;
+	t.redo();
+	is("Redo", &first)?;
+
+	// Another value from outside the engine (a spreadsheet), then from beside it (a slider that moves on).
+	for (by_engine, last) in [(false, "3"), (true, "4")] {
+		set(&(slow + 1).to_string(), by_engine)?;
+		c.h.pump(300);
+		for v in [&(slow + 2).to_string(), &(slow + 3).to_string(), last] {
+			set(v, by_engine)?;
+			c.h.pump(50);
+		}
+		is("the last value", last)?;
+		stays("the last value", last)?;
+	}
+	// One Undo takes back the last value; the boxes of the one before it never ran.
+	t.undo();
+	is("Undo to a value whose box did not run", &(slow + 3).to_string())?;
+
+	// Enter in the box itself, and a value from a slider meanwhile.
+	t.go_to(notes);
+	c.wait("Notes page", || t.notes_view().is_some() && t.settled())?;
+	let v = t.notes_view().ok_or("notes")?;
+	text_behind(&v);
+	v.flush();
+	focus_main(c)?;
+	let m = v.math_boxes().remove(0);
+	for last in ["5", "6"] {
+		m.grab_focus();
+		c.h.xdotool(&["key", "Return"])?;
+		c.h.pump(300);
+		set(last, last == "5")?;
+		is("Enter, then another value", last)?;
+		stays("Enter, then another value", last)?;
+		check(v.results() == [last], || format!("on the page: {:?}", v.results()))?;
+	}
+	drop((m, v, t));
 	focus::close(c)
 }

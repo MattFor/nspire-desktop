@@ -108,6 +108,16 @@ impl Steps {
 		self.redo.clear();
 	}
 
+	/// Whether step `id` was done and is not undone.
+	pub fn stands(&self, id: u64) -> bool {
+		self.undo.contains(&id)
+	}
+
+	/// Whether step `id` can stand again.
+	pub fn knows(&self, id: u64) -> bool {
+		self.stands(id) || self.redo.contains(&id)
+	}
+
 	/// Whether the newest step follows step `with`; the two are then one, under the newest id.
 	pub fn join(&mut self, with: Option<u64>) -> bool {
 		let before = self.undo.len().checked_sub(2);

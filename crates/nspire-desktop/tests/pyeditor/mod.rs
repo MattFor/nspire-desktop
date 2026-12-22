@@ -50,7 +50,9 @@ fn editor_python_open_close(c: &Ctx) -> Result<(), String> {
 		format!("kept {:?}", kept.map(|k| String::from_utf8_lossy(&k).into_owned()))
 	})?;
 	w.activate("undo");
-	c.wait("back with Undo", || shown().is_some_and(|s| s.contains("x=5")))?;
+	c.wait("back with Undo", || pages() == 2)?;
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("the program again", || shown().is_some_and(|s| s.contains("x=5")))?;
 	w.activate("redo");
 	c.wait("closed again", closed)?;
 	// From the first program's page: the list has both, and the closed one opens in a new editor.
