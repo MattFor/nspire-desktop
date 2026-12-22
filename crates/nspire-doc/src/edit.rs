@@ -1231,7 +1231,7 @@ impl Document {
 	}
 
 	/// Attachments a subtree names, plus the working copies of named `.py` files.
-	fn files_named_in(&self, e: &Element) -> Vec<String> {
+	pub(crate) fn files_named_in(&self, e: &Element) -> Vec<String> {
 		let xml = e.to_xml();
 		let mut names: Vec<String> = self
 			.files

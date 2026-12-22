@@ -233,6 +233,8 @@ fn window_sorter_rows(c: &Ctx) -> Result<(), String> {
 		})
 		.collect::<Vec<_>>()
 	};
+	// The pictures come after the rows.
+	c.wait("four pictures", || rows().last().is_some_and(|r| r.1.contains("four")))?;
 	let start = rows();
 	check(
 		start.len() == 4 && start[1].1.contains("two") && start[2].1.contains("two") && start[1].0 != start[2].0,

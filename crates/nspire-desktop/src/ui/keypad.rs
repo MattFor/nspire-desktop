@@ -672,10 +672,19 @@ impl Keypad {
 				.propagate_natural_width(true)
 				.build();
 			popover.set_child(Some(&scroll));
-		} else {
+		} else if kind != Popup::Sorter {
 			popover.set_child(Some(&grid));
 		}
 		let over: &gtk::Widget = tab.as_ref().map_or(self.root.upcast_ref(), |t| t.root.upcast_ref());
+		if kind == Popup::Sorter {
+			let scroll = gtk::ScrolledWindow::builder()
+				.child(&grid)
+				.hscrollbar_policy(gtk::PolicyType::Never)
+				.max_content_height((over.height() - 40).max(150))
+				.propagate_natural_height(true)
+				.build();
+			popover.set_child(Some(&scroll));
+		}
 		popover.set_parent(over);
 		// TI's home screen and page sorter cover the page; the others open at the field with the keyboard.
 		let field = GtkWindowExt::focus(&w.win).and_then(|f| f.compute_bounds(over));
@@ -724,20 +733,19 @@ impl Keypad {
 		}
 		let palette = (o.kind == Popup::Templates).then(nspire_math::edit::palette);
 		let tab = self.window().and_then(|w| w.current_tab());
-		let mut pictures = match (o.kind, tab) {
+		let pictures = match (o.kind, &tab) {
 			(Popup::Sorter, Some(t)) => t.page_pictures(),
 			_ => Vec::new(),
-		}
-		.into_iter();
+		};
 		for (i, item) in o.items.iter().enumerate() {
 			let child: gtk::Widget = match (&palette, &item.run) {
 				(Some(p), Run::Template(t)) => super::mathview::MathEdit::display(p[*t].row.clone()).upcast(),
 				(_, Run::Page(_)) => {
 					let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
 					b.append(&gtk::Label::builder().label(&item.label).xalign(0.0).build());
-					if let Some((_, picture)) = pictures.next() {
-						picture.set_margin_start(0);
-						b.append(&picture);
+					if let Some(p) = pictures.get(i) {
+						p.frame.set_margin_start(0);
+						b.append(&p.frame);
 					}
 					b.upcast()
 				}
@@ -777,6 +785,29 @@ impl Keypad {
 			let (col, row) = (i % o.cols, i / o.cols);
 			o.grid.attach(&b, col as i32, row as i32, 1, 1);
 		}
+		if let (Some(t), Some(scroll)) = (tab, scroll_of(&o.grid))
+			&& o.kind == Popup::Sorter
+		{
+			let (weak, pictures) = (t.downgrade(), Rc::new(pictures));
+			let draw = move |s: &gtk::ScrolledWindow| {
+				let (weak, pictures) = (weak.clone(), pictures.clone());
+				s.add_tick_callback(move |s, _| {
+					let more = weak.upgrade().is_some_and(|t| t.draw_pictures(&pictures, s));
+					if more {
+						glib::ControlFlow::Continue
+					} else {
+						glib::ControlFlow::Break
+					}
+				});
+			};
+			draw(&scroll);
+			let weak = scroll.downgrade();
+			scroll.vadjustment().connect_value_changed(move |_| {
+				if let Some(s) = weak.upgrade() {
+					draw(&s);
+				}
+			});
+		}
 		drop(popup);
 		self.mark();
 	}
@@ -798,13 +829,7 @@ impl Keypad {
 			}
 		}
 		// Keep the chosen entry in view in a scrolled list.
-		if let (Some(b), Some(scroll)) = (
-			chosen,
-			o.grid
-				.parent()
-				.and_then(|p| p.parent())
-				.and_downcast::<gtk::ScrolledWindow>(),
-		) {
+		if let (Some(b), Some(scroll)) = (chosen, scroll_of(&o.grid)) {
 			glib::idle_add_local_once(move || {
 				if let Some(r) = b.compute_bounds(&scroll) {
 					let adj = scroll.vadjustment();
@@ -959,6 +984,11 @@ impl Keypad {
 			}
 		}
 	}
+}
+
+/// The scrolled window around a popup's entries, if it has one.
+fn scroll_of(grid: &gtk::Grid) -> Option<gtk::ScrolledWindow> {
+	grid.ancestor(gtk::ScrolledWindow::static_type()).and_downcast()
 }
 
 /// `on`: TI's home screen as a list, with its keys: the Scratchpad, the document commands, then the applications.

@@ -473,28 +473,73 @@ impl Document {
 			return Err(Error::TooLarge);
 		}
 		for f in &self.files {
-			let raw = match f.origin.map(|o| &self.sources[o]) {
-				Some(s) if f.unchanged => RawEntry {
-					name: f.name.clone(),
-					..s.raw.clone()
-				},
-				Some(s) => {
-					let mut raw = RawEntry {
-						name: f.name.clone(),
-						..s.raw.clone()
-					};
-					raw.set_file(&f.data)?;
-					raw
-				}
-				None => RawEntry::new_file(&f.name, &f.data)?,
-			};
-			entries.push(raw);
+			entries.push(self.file_entry(f)?);
 		}
 		Ok(Package {
 			version: self.version,
 			entries,
 		}
 		.write()?)
+	}
+
+	/// Page `id` as a reader of the saved file finds it, without the work of saving the other pages.
+	pub fn saved_page(&self, id: PageId) -> Result<nspire_tns::Page, Error> {
+		let card = self.card_index(id)?;
+		let problem = &self.problems[id.problem];
+		let whole = &problem.dom.root;
+		let mut root = Element::new(&whole.name);
+		root.attrs.clone_from(&whole.attrs);
+		root.children = (0..)
+			.zip(&whole.children)
+			.filter(|(i, c)| *i == card || c.as_element().is_none_or(|e| e.local_name() != "card"))
+			.map(|(_, c)| c.clone())
+			.collect();
+		let names = whole.children[card]
+			.as_element()
+			.map(|c| self.files_named_in(c))
+			.unwrap_or_default();
+		let dom = XmlDoc {
+			prolog: problem.dom.prolog.clone(),
+			root,
+			epilog: problem.dom.epilog.clone(),
+		};
+		let mut size = 0;
+		let mut entries = vec![
+			self.xml_entry("Document.xml", &self.doc_xml, self.doc_origin, &mut size)?,
+			self.xml_entry("Problem1.xml", &dom, problem.origin, &mut size)?,
+		];
+		for f in self.files.iter().filter(|f| names.contains(&f.name)) {
+			entries.push(self.file_entry(f)?);
+		}
+		let saved = Package {
+			version: self.version,
+			entries,
+		}
+		.write()?;
+		nspire_tns::Document::read(&saved)?
+			.problems
+			.into_iter()
+			.flat_map(|p| p.pages)
+			.next()
+			.ok_or_else(|| structure("card"))
+	}
+
+	fn file_entry(&self, f: &File) -> Result<RawEntry, Error> {
+		Ok(match f.origin.map(|o| &self.sources[o]) {
+			Some(s) if f.unchanged => RawEntry {
+				name: f.name.clone(),
+				..s.raw.clone()
+			},
+			Some(s) => {
+				let mut raw = RawEntry {
+					name: f.name.clone(),
+					..s.raw.clone()
+				};
+				raw.set_file(&f.data)?;
+				raw
+			}
+			None => RawEntry::new_file(&f.name, &f.data)?,
+		})
 	}
 
 	/// The entry of an XML part; its length is added to `size`.

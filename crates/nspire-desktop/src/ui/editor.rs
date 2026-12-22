@@ -19,6 +19,9 @@ use crate::cas::{CasWorker, InUse};
 use crate::model::doc::{self as model, Steps};
 use crate::model::{errors, files};
 
+/// The time the Page Sorter takes of one frame for its pictures.
+const SORTER_WORK: std::time::Duration = std::time::Duration::from_millis(8);
+
 /// The Insert items of TI's Page Sorter menus **\[TI\]** (`CardTreeMenu`, `ProblemTreeMenu`).
 const INSERT_ITEMS: &[(&str, &str)] = &[("Page", "win.insert-page"), ("Problem", "win.insert-problem")];
 
@@ -184,6 +187,8 @@ pub struct TabInner {
 	sorter_at: Cell<Option<PageId>>,
 	/// The Page Sorter's pictures are being drawn.
 	drawing: Cell<bool>,
+	/// The rows of the last fill have their places.
+	laid_out: Cell<bool>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, InUse>>,
@@ -332,6 +337,7 @@ impl DocTab {
 			rows: RefCell::default(),
 			sorter_at: Cell::default(),
 			drawing: Cell::default(),
+			laid_out: Cell::default(),
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
@@ -1465,19 +1471,8 @@ impl DocTab {
 	}
 
 	fn read_only_view(&self, id: PaneId) -> gtk::Widget {
-		let bytes = self.doc.borrow().save();
-		let content = bytes
-			.ok()
-			.and_then(|b| nspire_tns::Document::read(&b).ok())
-			.and_then(|d| {
-				d.problems
-					.get(id.problem)?
-					.pages
-					.get(id.page)?
-					.panes
-					.get(id.pane)
-					.map(|p| preview::pane_content(&p.content))
-			});
+		let page = self.doc.borrow().saved_page(id.page_id()).ok();
+		let content = page.and_then(|p| Some(preview::pane_content(&p.panes.get(id.pane)?.content)));
 		let inner = content.unwrap_or_else(|| read_only_label("No preview is available for this application yet."));
 		let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
 		b.set_margin_top(8);
@@ -2281,7 +2276,6 @@ impl DocTab {
 		let mut old: HashMap<RowKey, SorterRow> = self.rows.take().into_iter().map(|r| (r.key.clone(), r)).collect();
 		let doc = self.doc.borrow();
 		let mut seen: HashMap<Stamp, usize> = HashMap::new();
-		let mut saved = None;
 		let mut rows = Vec::new();
 		let mut current = None;
 		for problem in doc.problems() {
@@ -2302,9 +2296,7 @@ impl DocTab {
 					*n += 1;
 					*nth = *n;
 				}
-				let row = old
-					.remove(&key)
-					.unwrap_or_else(|| self.page_row(key, &page, &mut saved));
+				let row = old.remove(&key).unwrap_or_else(|| self.page_row(key));
 				let kinds: Vec<&str> = page.panes().map(|p| app_name(&p.kind())).collect();
 				let text = format!("{}  {}", model::page_label(id), kinds.join(", "));
 				if row.label.label() != text {
@@ -2338,23 +2330,23 @@ impl DocTab {
 		}
 		list.select_row(current.as_ref());
 		*self.rows.borrow_mut() = rows;
+		self.laid_out.set(false);
 		self.draw_sorter(list);
 	}
 
-	/// Once the rows have their places: bring the current page into sight after a page change, and draw the graph
-	/// and data pages in sight, one each frame.
+	/// Once the rows have their places: bring the current page into sight after a page change, and draw the pages in
+	/// sight, as many each frame as it has time for.
 	pub fn draw_sorter(&self, list: &gtk::ListBox) {
 		if self.drawing.replace(true) {
 			return;
 		}
 		let weak = self.downgrade();
-		let laid_out = Cell::new(false);
 		list.add_tick_callback(move |list, _| {
 			let Some(t) = weak.upgrade() else {
 				return glib::ControlFlow::Break;
 			};
 			// The first frame lays new rows out.
-			if !laid_out.replace(true) {
+			if !t.laid_out.replace(true) {
 				return glib::ControlFlow::Continue;
 			}
 			if t.sorter_at.replace(Some(t.page.get())) != Some(t.page.get())
@@ -2363,30 +2355,54 @@ impl DocTab {
 			{
 				a.clamp_page(b.y().into(), (b.y() + b.height()).into());
 			}
-			if t.draw_row(list) {
-				return glib::ControlFlow::Continue;
+			let start = std::time::Instant::now();
+			while t.draw_row(list) {
+				if start.elapsed() > SORTER_WORK {
+					return glib::ControlFlow::Continue;
+				}
 			}
 			t.drawing.set(false);
 			glib::ControlFlow::Break
 		});
 	}
 
-	/// Put the page's own views into the first row in sight that waits for them.
+	/// Put its picture into the first row in sight that waits for one: the page's own views when it draws itself, else
+	/// a read-only rendering of what it stores.
 	fn draw_row(&self, list: &gtk::ListBox) -> bool {
-		let Some(a) = list.adjustment() else { return false };
-		let sight = a.value()..a.value() + a.page_size();
-		let next = self.rows.borrow().iter().find_map(|r| {
-			let b = r.row.compute_bounds(list).filter(|b| r.waits && b.height() > 0.0)?;
-			let (top, end) = (f64::from(b.y()), f64::from(b.y() + b.height()));
-			(top < sight.end && end > sight.start).then(|| r.row.clone())
-		});
+		let Some(scroll) = list.ancestor(gtk::ScrolledWindow::static_type()) else {
+			return false;
+		};
+		let next = {
+			let rows = self.rows.borrow();
+			let next = rows.iter().find(|r| r.waits && in_sight(&r.row, &scroll));
+			next.map(|r| r.row.clone())
+		};
 		let Some((row, page)) = next.and_then(|r| Some((r.clone(), row_page(r.upcast_ref())?))) else {
 			return false;
 		};
+		let (picture, views) = self.page_picture(page);
+		if let Some(r) = self.rows.borrow_mut().iter_mut().find(|r| r.row == row) {
+			r.waits = false;
+			r.zoom.set_child(Some(&picture));
+			r.views = views;
+		}
+		true
+	}
+
+	/// The picture of a page that is not shown, and the views that draw it.
+	fn page_picture(&self, page: PageId) -> (super::panes::Panes, Vec<View>) {
+		let own = {
+			let doc = self.doc.borrow();
+			let problem = doc.problem(page.problem);
+			problem.and_then(|p| p.page(page.page)).is_ok_and(|p| draws_itself(&p))
+		};
+		if !own {
+			return (self.build_preview(page), Vec::new());
+		}
+		let mut views: Vec<View> = Vec::new();
 		let (apps, layout) = self.apps_of(page);
 		let holder = super::panes::Panes::new(layout, false);
 		let total = apps.len();
-		let mut views: Vec<View> = Vec::new();
 		for (i, (id, app, table)) in apps.into_iter().enumerate() {
 			let view = self.view_of(id, app, table);
 			let frame = gtk::Frame::builder()
@@ -2397,12 +2413,7 @@ impl DocTab {
 			holder.attach(&frame, model::layout_cell(layout.code, total, i));
 			views.push(view);
 		}
-		if let Some(r) = self.rows.borrow_mut().iter_mut().find(|r| r.row == row) {
-			r.waits = false;
-			r.zoom.set_child(Some(&holder));
-			r.views = views;
-		}
-		true
+		(holder, views)
 	}
 
 	/// The Page Sorter row of a problem: its name, which Rename turns into an entry.
@@ -2477,11 +2488,11 @@ impl DocTab {
 	}
 
 	/// The Page Sorter row of `page`: its number and applications over its picture.
-	fn page_row(&self, key: RowKey, page: &PageRef, stored: &mut Option<Option<nspire_tns::Document>>) -> SorterRow {
+	fn page_row(&self, key: RowKey) -> SorterRow {
 		let label = gtk::Label::builder().xalign(0.0).margin_start(16).build();
 		let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
 		b.append(&label);
-		let (picture, zoom) = self.thumbnail(&key, page.id(), page.layout(), stored);
+		let (picture, zoom) = self.thumbnail(&key);
 		b.append(&picture);
 		let row = gtk::ListBoxRow::builder().child(&b).build();
 		if !self.is_read_only() {
@@ -2511,7 +2522,7 @@ impl DocTab {
 			],
 		);
 		SorterRow {
-			waits: matches!(key, RowKey::Page { picture: false, .. }) && draws_itself(page),
+			waits: matches!(key, RowKey::Page { picture: false, .. }),
 			key,
 			row,
 			label,
@@ -2520,43 +2531,55 @@ impl DocTab {
 		}
 	}
 
-	/// Every page with its Page Sorter picture, for the keypad's page sorter.
-	pub fn page_pictures(&self) -> Vec<(PageId, gtk::Widget)> {
+	/// The Page Sorter picture of every page, for the keypad's page sorter; [`DocTab::draw_pictures`] makes the rest.
+	pub fn page_pictures(&self) -> Vec<PagePicture> {
 		let doc = self.doc.borrow();
-		let mut saved = None;
 		doc.problems()
-			.flat_map(|p| p.pages().map(|p| (p.id(), p.layout())).collect::<Vec<_>>())
-			.map(|(id, layout)| {
-				let (picture, _) = self.thumbnail(&self.page_key(id, 1), id, layout, &mut saved);
-				(id, picture.upcast())
+			.flat_map(|p| p.pages().map(|p| p.id()).collect::<Vec<_>>())
+			.map(|page| {
+				let key = self.page_key(page, 1);
+				let (frame, zoom) = self.thumbnail(&key);
+				PagePicture {
+					frame,
+					page,
+					zoom,
+					waits: Cell::new(matches!(key, RowKey::Page { picture: false, .. })),
+					views: RefCell::default(),
+				}
 			})
 			.collect()
 	}
 
-	/// The Page Sorter's picture of page `id`: the page itself when it is the one shown, else the page as it was
-	/// when it was left, else a read-only rendering of what it stores (`stored`, read once per fill).
-	fn thumbnail(
-		&self,
-		key: &RowKey,
-		id: PageId,
-		layout: Layout,
-		stored: &mut Option<Option<nspire_tns::Document>>,
-	) -> (gtk::Frame, super::zoom::Zoom) {
-		let left = match key {
-			RowKey::Page { stamp, .. } => self.thumbs.borrow().get(stamp).cloned(),
-			_ => None,
-		};
-		let inner: gtk::Widget = match left {
-			_ if *key == RowKey::Shown => {
-				gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(&self.content))).upcast()
+	/// Make the pictures in sight of `scroll`, as many as one frame has time for; `true` while there is more to do.
+	pub fn draw_pictures(&self, pictures: &[PagePicture], scroll: &gtk::ScrolledWindow) -> bool {
+		let start = std::time::Instant::now();
+		for p in pictures.iter().filter(|p| p.waits.get()) {
+			// The first frame lays them out.
+			if p.frame.height() == 0 || start.elapsed() > SORTER_WORK {
+				return true;
 			}
-			Some(p) => gtk::Picture::for_paintable(&p).upcast(),
-			None => self.build_preview(id, layout, stored),
+			if in_sight(&p.frame, scroll.upcast_ref()) {
+				let (picture, views) = self.page_picture(p.page);
+				p.zoom.set_child(Some(&picture));
+				p.views.replace(views);
+				p.waits.set(false);
+			}
+		}
+		false
+	}
+
+	/// The Page Sorter's picture of a page: the page itself when it is the one shown, else the page as it was when it
+	/// was left, else nothing until [`DocTab::draw_row`].
+	fn thumbnail(&self, key: &RowKey) -> (gtk::Frame, super::zoom::Zoom) {
+		let picture: Option<gtk::gdk::Paintable> = match key {
+			RowKey::Shown => Some(gtk::WidgetPaintable::new(Some(&self.content)).upcast()),
+			RowKey::Page { stamp, .. } => self.thumbs.borrow().get(stamp).cloned(),
+			RowKey::Problem { .. } => None,
 		};
 		// 50 %: 160 × 109 pixels for a handheld page.
 		let zoom = super::zoom::Zoom::default();
 		zoom.set_zoom(Some(50));
-		zoom.set_child(Some(&inner));
+		zoom.set_child(picture.map(|p| gtk::Picture::for_paintable(&p)).as_ref());
 		zoom.set_overflow(gtk::Overflow::Hidden);
 		zoom.set_can_target(false);
 		// A picture: its rendered page must not take the keyboard focus (Tab would walk into it).
@@ -2572,22 +2595,14 @@ impl DocTab {
 		(frame, zoom)
 	}
 
-	/// A read-only rendering of what page `id` stores (`stored`: the document as saved, read once per fill).
-	fn build_preview(
-		&self,
-		id: PageId,
-		layout: Layout,
-		stored: &mut Option<Option<nspire_tns::Document>>,
-	) -> gtk::Widget {
-		let doc = stored.get_or_insert_with(|| {
-			let bytes = self.doc.borrow().save().ok()?;
-			nspire_tns::Document::read(&bytes).ok()
-		});
-		let panes = doc
-			.as_ref()
-			.and_then(|d| d.problems.get(id.problem)?.pages.get(id.page))
-			.map(|p| p.panes.as_slice())
-			.unwrap_or_default();
+	/// A read-only rendering of what page `id` stores.
+	fn build_preview(&self, id: PageId) -> super::panes::Panes {
+		let doc = self.doc.borrow();
+		let layout = doc
+			.problem(id.problem)
+			.and_then(|p| p.page(id.page))
+			.map_or(Layout::SINGLE, |p| p.layout());
+		let panes = doc.saved_page(id).map(|p| p.panes).unwrap_or_default();
 		let page = super::panes::Panes::new(layout, false);
 		for (i, pane) in panes.iter().enumerate() {
 			let content = preview::pane_content(&pane.content);
@@ -2605,7 +2620,7 @@ impl DocTab {
 			frame.set_child(Some(&cut));
 			page.attach(&frame, model::layout_cell(layout.code, panes.len(), i));
 		}
-		page.upcast()
+		page
 	}
 
 	/// A right-click menu on a Page Sorter row, in `sections`: goes to its page first, as TI selects the row.
@@ -2752,6 +2767,22 @@ struct SorterRow {
 	/// The page's own views are still to be put into `zoom`.
 	waits: bool,
 	views: Vec<View>,
+}
+
+/// A page's picture in the keypad's page sorter.
+pub struct PagePicture {
+	pub frame: gtk::Frame,
+	page: PageId,
+	zoom: super::zoom::Zoom,
+	/// The picture is still to be put into `zoom`.
+	waits: Cell<bool>,
+	views: RefCell<Vec<View>>,
+}
+
+/// Whether `w` has its place, and in sight of the scrolled window around it.
+fn in_sight(w: &impl IsA<gtk::Widget>, scroll: &gtk::Widget) -> bool {
+	w.compute_bounds(scroll)
+		.is_some_and(|b| b.height() > 0.0 && b.y() < scroll.height() as f32 && b.y() + b.height() > 0.0)
 }
 
 /// Whether the Page Sorter draws `page` with its own views: what it stores of a graph or a plot has no picture.

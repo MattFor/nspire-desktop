@@ -1163,6 +1163,38 @@ fn library_index_lists_public_definitions() {
 }
 
 #[test]
+fn one_page_reads_as_in_the_whole_file() {
+	let mut doc = Document::new(NewApp::Notes);
+	let at = |page| PageId { problem: 0, page };
+	doc.apply(Edit::AddPage {
+		at: at(1),
+		app: Some(NewApp::PythonEditor {
+			name: "avg".into(),
+			source: "print(1)".into(),
+		}),
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage {
+		at: at(2),
+		app: Some(NewApp::Calculator),
+	})
+	.unwrap();
+	doc.apply(Edit::AddProblem {
+		at: 1,
+		app: Some(NewApp::Lists),
+	})
+	.unwrap();
+	let whole = nspire_tns::Document::read(&doc.save().unwrap()).unwrap();
+	for (problem, p) in whole.problems.iter().enumerate() {
+		for (page, want) in p.pages.iter().enumerate() {
+			let one = doc.saved_page(PageId { problem, page }).unwrap();
+			assert_eq!(format!("{one:?}"), format!("{want:?}"));
+		}
+	}
+	assert!(doc.saved_page(at(3)).is_err());
+}
+
+#[test]
 fn layouts_and_moves() {
 	let mut doc = Document::new(NewApp::Notes);
 	doc.apply(Edit::SetLayout {
