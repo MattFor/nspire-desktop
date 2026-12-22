@@ -869,6 +869,19 @@ impl CalcView {
 			let w = history_item(text);
 			w.set_tooltip_text(Some(text));
 			self.connect_item(cell, slot, &w);
+			let warning = model::warning_text(&e.warnings);
+			let w = if slot == 1 && !warning.is_empty() {
+				// Only the sign, as in TI: the words would cut the entry on a small page.
+				let sign = gtk::Image::from_icon_name("dialog-warning-symbolic");
+				sign.set_tooltip_text(Some(&warning));
+				sign.update_property(&[gtk::accessible::Property::Label(&warning)]);
+				let signed = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+				signed.append(&sign);
+				signed.append(&w);
+				signed.upcast()
+			} else {
+				w
+			};
 			// A program's lines stand above its result, right-aligned like TI's.
 			if slot == 1 && !shown.is_empty() {
 				let lines = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -1009,8 +1022,8 @@ impl CalcView {
 	/// A history item's expression (2n is entry n, 2n + 1 its result), while its row has widgets.
 	pub fn item(&self, slot: usize) -> Option<MathEdit> {
 		let w = self.slot_widget(slot)?;
-		// A program's result stands under its lines.
-		w.last_child().unwrap_or(w).downcast().ok()
+		// A program's result stands under its lines, and a warning sign before it.
+		std::iter::successors(Some(w), |w| w.last_child()).find_map(|w| w.downcast().ok())
 	}
 
 	/// Scroll to the oldest entry.
@@ -1224,7 +1237,9 @@ impl CalcView {
 						return (r, None, before.clone(), before, io.lines);
 					}
 					let limit = c.set_timeout(ENTRY_LIMIT);
+					c.show_warnings(true);
 					let r = nspire_basic::run_entry(c, &n, &settings, &mut io);
+					c.show_warnings(false);
 					c.set_timeout(limit);
 					let at = r.as_ref().err().and_then(|e| e.program.clone().zip(e.line));
 					let r = r.map_err(|e| model::error_text(&e.error));

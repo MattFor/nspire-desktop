@@ -23,6 +23,7 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::cell::Cell;
 use std::f64::consts::PI;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A concrete value.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +115,8 @@ const CAS: EvalError = EvalError::NeedsCas;
 /// User-function calls one evaluation or compilation may make. A document's functions can call each other twice
 /// each, 30 deep: 2^30 calls. Past this the CAS takes over, which has bounds of its own.
 const MAX_CALLS: u32 = 100_000;
+/// TI's warning "Questionable accuracy".
+const QUESTIONABLE: u16 = 10_003;
 /// The longest list that a command makes. TI makes 10,000 elements and not 65,535.
 const MAX_LIST: usize = 10_000;
 
@@ -149,6 +152,12 @@ pub trait Environment {
 	fn random(&self) -> Option<&Random> {
 		None
 	}
+	/// Tells that the answer has a warning, by TI's code. Whether the user gets to see it: if not, a doubtful number
+	/// is no number.
+	fn warn(&self, _code: u16) -> bool {
+		false
+	}
+
 	/// A function of `args` numbers that has no formula (`normpdf`), by its name in lower case, for [`compile`].
 	fn real(&self, _name: &str, _args: usize, _angle: AngleMode) -> Option<RealFunction> {
 		None
@@ -168,16 +177,16 @@ impl Environment for NoEnvironment {}
 pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettings) -> Result<Value, EvalError> {
 	let force = settings.calculation == CalculationMode::Approximate;
 	let calls = Cell::new(0);
-	Evaluator {
+	let mut e = Evaluator {
 		env,
 		s: settings,
-		force_approx: force,
+		force_approx: false,
 		approx: force || (settings.calculation == CalculationMode::Auto && contains_float(node)),
 		locals: Vec::new(),
 		depth: 0,
 		calls: &calls,
-	}
-	.eval(node)
+	};
+	if force { e.decimal(node) } else { e.eval(node) }
 }
 
 /// The decimal value of a stored value: `1/4`, `√(2)` and `{0,π/2}` are exact in the document, and a program or a
@@ -419,6 +428,17 @@ impl Evaluator<'_> {
 			});
 		}
 		approx(x)
+	}
+
+	/// Everything in decimals. `10^400/10^399` is past the range of an `f64` only on its way: its exact value is not.
+	fn decimal(&mut self, n: &MathNode) -> Result<Value, EvalError> {
+		self.force_approx = true;
+		let v = self.eval(n);
+		if v != Err(OVERFLOW) {
+			return v;
+		}
+		self.force_approx = false;
+		self.eval(n).and_then(to_approx).map_err(|_| OVERFLOW)
 	}
 
 	/// `items` from the last to the first, as TI: random numbers show the order.
@@ -750,7 +770,7 @@ impl Evaluator<'_> {
 					depth: self.depth,
 					calls: self.calls,
 				};
-				return inner.eval(args.first().ok_or(ARGUMENT)?);
+				return inner.decimal(args.first().ok_or(ARGUMENT)?);
 			}
 			_ => {}
 		}
@@ -773,8 +793,8 @@ impl Evaluator<'_> {
 		v
 	}
 
-	/// `nInt(f,x,a,b)` of numbers. One that does not settle, as over a pole, is undefined: TI gives some number there,
-	/// with the warning "Questionable accuracy".
+	/// `nInt(f,x,a,b)` of numbers. One that does not settle has the warning "Questionable accuracy"; one over a pole
+	/// is undefined, where TI shows a chance number with that warning.
 	fn integral(&self, args: &[MathNode]) -> Result<Value, EvalError> {
 		let params = self
 			.locals
@@ -785,6 +805,7 @@ impl Evaluator<'_> {
 			})
 			.collect::<Result<_, EvalError>>()?;
 		let calls = Cell::new(0);
+		let doubt = std::sync::Arc::new(AtomicBool::new(false));
 		let c = Compiler {
 			var: String::new(),
 			env: self.env,
@@ -795,6 +816,7 @@ impl Evaluator<'_> {
 			// Below the six digits that TI aims at.
 			limit: 1e-7,
 			pieces: 2_000,
+			doubt: Some(doubt.clone()),
 		};
 		let start = std::time::Instant::now();
 		let v = c.integral(args)?(&[0.0]);
@@ -803,7 +825,10 @@ impl Evaluator<'_> {
 		self.calls
 			.set(self.calls.get().saturating_add(spent.saturating_mul(MAX_CALLS / 5_000)));
 		count_call(self.calls, MAX_CALLS)?;
-		if v.is_nan() { Ok(Value::Undef) } else { approx(v) }
+		if v.is_nan() || doubt.load(Ordering::Relaxed) && !self.env.warn(QUESTIONABLE) {
+			return Ok(Value::Undef);
+		}
+		approx(v)
 	}
 
 	fn seq(&mut self, args: &[MathNode]) -> Result<Value, EvalError> {
@@ -1082,12 +1107,19 @@ impl Evaluator<'_> {
 			}
 		}
 		let v = n.to_f64();
-		if v <= 0.0 {
+		let small = matches!(n, Num::Exact(r) if r.is_positive());
+		if v <= 0.0 && !small {
 			return Err(if self.s.complex == ComplexFormat::Real {
 				NON_REAL
 			} else {
 				CAS
 			});
+		}
+		if let Num::Exact(r) = n
+			&& !v.is_normal()
+		{
+			let ln = ln_of(r.numer().magnitude()) - ln_of(r.denom().magnitude());
+			return self.real(ln / base.map_or(1.0, f64::ln));
 		}
 		self.real(match base {
 			None => v.ln(),
@@ -1142,6 +1174,12 @@ impl Evaluator<'_> {
 			_ => Err(ARGUMENT),
 		}
 	}
+}
+
+/// ln of an integer of any length.
+fn ln_of(n: &BigUint) -> f64 {
+	let rest = n.bits().saturating_sub(64);
+	(n >> rest).to_f64().unwrap_or(f64::NAN).ln() + rest as f64 * std::f64::consts::LN_2
 }
 
 fn to_approx(v: Value) -> Result<Value, EvalError> {
@@ -1833,6 +1871,7 @@ pub fn compile_with(
 		calls: &calls,
 		limit: 1e-5,
 		pieces: Compiler::FEW,
+		doubt: None,
 	};
 	Ok(CompiledFunction(c.compile(node)?))
 }
@@ -1849,6 +1888,8 @@ struct Compiler<'a> {
 	/// The error an integral may have, of its size, and the pieces it may take: a graph needs less than an answer.
 	limit: f64,
 	pieces: usize,
+	/// Where to tell that an integral has a larger error; without it, such an integral has no value.
+	doubt: Option<std::sync::Arc<AtomicBool>>,
 }
 
 fn bool_f(b: bool) -> f64 {
@@ -1954,6 +1995,14 @@ impl Compiler<'_> {
 		}
 		if op == With && !is_domain(rhs) {
 			return self.with(lhs, rhs);
+		}
+		// Both parts of a long fraction can be past the range of an f64, and its value inside.
+		if op == Div
+			&& let (Some(p), Some(q)) = (literal_ratio(lhs), literal_ratio(rhs))
+			&& !q.is_zero()
+		{
+			let v = (p / q).to_f64().ok_or(CAS)?;
+			return Ok(Box::new(move |_| v));
 		}
 		// `0<x<3` is `0<x and x<3`.
 		if is_order(op)
@@ -2068,6 +2117,7 @@ impl Compiler<'_> {
 			calls: self.calls,
 			limit: self.limit,
 			pieces: self.pieces,
+			doubt: self.doubt.clone(),
 		};
 		for name in names {
 			let place = 1 + inner.params.len();
@@ -2108,15 +2158,13 @@ impl Compiler<'_> {
 		count_call(self.calls, MAX_GRAPH_CALLS)?;
 		// The last digits take most of the time: only a single integral of an answer looks for them.
 		let double = inside > 50;
-		let accuracy = Accuracy {
-			goal: match (double, self.pieces == Self::FEW) {
-				(true, _) => 1e-9,
-				(_, true) => 1e-10,
-				_ => 1e-14,
-			},
-			limit: self.limit,
-			pieces: if double { Self::FEW } else { self.pieces },
+		let goal = match (double, self.pieces == Self::FEW) {
+			(true, _) => 1e-9,
+			(_, true) => 1e-10,
+			_ => 1e-14,
 		};
+		let (limit, pieces) = (self.limit, if double { Self::FEW } else { self.pieces });
+		let doubt = self.doubt.clone();
 		let place = 1 + self.params.len();
 		Ok(Box::new(move |x| {
 			let mut frame = x.to_vec();
@@ -2124,6 +2172,12 @@ impl Compiler<'_> {
 			let mut f = |t: f64| {
 				frame[place] = t;
 				body(&frame)
+			};
+			let accuracy = Accuracy {
+				goal,
+				limit,
+				pieces,
+				doubt: doubt.as_deref(),
 			};
 			integrate(&mut f, lo(x), hi(x), accuracy)
 		}))
@@ -2360,10 +2414,12 @@ pub fn split_domain(body: &MathNode) -> Option<(&MathNode, &MathNode)> {
 
 /// When an integral is good enough: at an error of `goal` of its size, or of `limit` after so many pieces.
 #[derive(Clone, Copy)]
-struct Accuracy {
+struct Accuracy<'a> {
 	goal: f64,
 	limit: f64,
 	pieces: usize,
+	/// See [`Compiler::doubt`].
+	doubt: Option<&'a AtomicBool>,
 }
 
 /// The integral of `f` from `a` to `b` by adaptive quadrature: the piece with the largest error is
@@ -2454,7 +2510,14 @@ fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) 
 				p.to > 2.0 * left && p.from < 1.0 - 2.0 * right && d - c <= 1e-15 * c.abs().max(d.abs())
 			};
 			let doubt = hidden + pieces.iter().filter(narrow).fold(0.0, |m, p| p.size.max(m));
-			return if error + doubt > (accuracy.limit * size).max(f64::MIN_POSITIVE) {
+			let doubt = error + doubt;
+			let doubtful = doubt > (accuracy.limit * size).max(f64::MIN_POSITIVE);
+			// An end that hides more is a pole.
+			let told = accuracy.doubt.filter(|_| doubt < 1e-3 * sum.abs());
+			if let Some(told) = told.filter(|_| doubtful) {
+				told.store(true, Ordering::Relaxed);
+			}
+			return if doubtful && told.is_none() {
 				f64::NAN
 			} else if sum.abs() < 1e-14 * size {
 				// The rounding of f leaves 1e-17 for ∫ sin over a whole turn.

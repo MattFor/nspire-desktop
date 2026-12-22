@@ -45,6 +45,8 @@ pub struct Outcome {
 	pub display: MathNode,
 	/// The full-precision form (`sp:full`): [`nspire_math::format::format_full`] of the value.
 	pub full: MathNode,
+	/// TI's codes of the warnings (10003 is "Questionable accuracy"); [`error::message`] has their texts.
+	pub warnings: Vec<u16>,
 }
 
 /// A value in a problem's symbol table.

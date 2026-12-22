@@ -4,10 +4,12 @@
 use crate::commands::distributions as d;
 use nspire_math::eval::RealFunction;
 
+type Numbers = fn(&[f64]) -> f64;
+
 /// The function `name` (in lower case) for `n` arguments; `None` for a name or a number of arguments it does not
 /// know. A value outside the domain is no value (`NaN`).
 pub fn real(name: &str, n: usize) -> Option<RealFunction> {
-	let (least, most, f): (usize, usize, fn(&[f64]) -> f64) = match name {
+	let (least, most, f): (usize, usize, Numbers) = match name {
 		"normpdf" => (1, 3, |v| {
 			ok(or(v, 2, 1.0) > 0.0, || d::norm_pdf(v[0], or(v, 1, 0.0), or(v, 2, 1.0)))
 		}),

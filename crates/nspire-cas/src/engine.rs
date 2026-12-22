@@ -25,7 +25,7 @@ use nspire_math::format::{
 };
 use nspire_math::random::Random;
 use nspire_math::{BinaryOp, Constant, MathNode, PRODUCT, PrefixOp, SUM};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -75,6 +75,9 @@ pub struct GiacCas {
 	/// Engine names under an assumption from `|` (x>0) while that entry runs: not purged.
 	assumed: Vec<String>,
 	random: Random,
+	/// The warnings of the entry that runs, and whether the caller shows them.
+	warnings: RefCell<Vec<u16>>,
+	tells: bool,
 }
 
 /// TI 6.3's message for a change to a locked variable (the guide lists code 980 as "Variable is protected").
@@ -117,6 +120,8 @@ impl GiacCas {
 			texts: 0,
 			assumed: Vec::new(),
 			random: Random::default(),
+			warnings: RefCell::default(),
+			tells: false,
 		}
 	}
 
@@ -125,7 +130,13 @@ impl GiacCas {
 		Env {
 			vars: &self.vars,
 			random: &self.random,
+			warnings: self.tells.then_some(&self.warnings),
 		}
+	}
+
+	/// Whether the caller shows [`Outcome::warnings`]. If not, an answer that needs one is `undef`.
+	pub fn show_warnings(&mut self, on: bool) {
+		self.tells = on;
 	}
 
 	/// Change the per-evaluation time limit (after it the engine is restarted and the entry fails with
@@ -3098,6 +3109,7 @@ impl Cas for GiacCas {
 		self.brk.clear();
 		self.inlined = 0;
 		self.texts = 0;
+		self.warnings.take();
 		let value = self.entry(entry, settings)?;
 		if nested_list(&value) {
 			return Err(CasError::ti(INVALID_LIST));
@@ -3119,6 +3131,7 @@ impl Cas for GiacCas {
 				format_full(&value, settings)
 			},
 			value,
+			warnings: self.warnings.take(),
 		})
 	}
 
@@ -3223,6 +3236,10 @@ impl Host for EngineHost<'_> {
 	fn evaluate(&mut self, n: &MathNode) -> Result<MathNode, CasError> {
 		let s = *self.settings;
 		self.cas.entry(n, &s)
+	}
+
+	fn warnings(&self) -> Vec<u16> {
+		self.cas.warnings.borrow().clone()
 	}
 
 	fn evaluate_text(&mut self, n: &MathNode) -> Result<MathNode, CasError> {
@@ -3362,6 +3379,7 @@ impl EngineHost<'_> {
 struct Env<'a> {
 	vars: &'a [(String, Definition)],
 	random: &'a Random,
+	warnings: Option<&'a RefCell<Vec<u16>>>,
 }
 
 /// A name in a stored expression, with `left` steps and `room` values to go: a document can hold definitions in a
@@ -3393,6 +3411,15 @@ impl Environment for Stored<'_> {
 impl Environment for Env<'_> {
 	fn random(&self) -> Option<&Random> {
 		Some(self.random)
+	}
+
+	fn warn(&self, code: u16) -> bool {
+		let Some(w) = self.warnings else { return false };
+		let mut w = w.borrow_mut();
+		if !w.contains(&code) {
+			w.push(code);
+		}
+		true
 	}
 
 	fn real(&self, name: &str, args: usize, _: AngleMode) -> Option<nspire_math::eval::RealFunction> {

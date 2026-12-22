@@ -194,6 +194,58 @@ fn numeric_integrals_are_one_number() {
 	}
 }
 
+/// The value of an integral that does not settle comes with TI's warning, or not at all. mpmath: 0.504067061906928.
+#[test]
+fn a_doubtful_integral_has_a_warning() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let mut cas = GiacCas::new();
+	let mut answer = |cas: &mut GiacCas, entry: &str| {
+		let o = cas
+			.evaluate(&parse(entry).expect(entry), &DisplaySettings::default())
+			.expect(entry);
+		(to_linear(&o.display), o.warnings)
+	};
+	let doubtful = "nInt(sin(1/x),x,0,1)";
+	assert_eq!(answer(&mut cas, doubtful), ("undef".into(), vec![]));
+	cas.show_warnings(true);
+	for (entry, value, warnings) in [
+		("round(nInt(sin(1/x),x,0,1),5)", "0.50407", vec![10_003]),
+		("warnCodes(round(nInt(sin(1/x),x,0,1),5),w)", "0.50407", vec![10_003]),
+		("w", "{10003}", vec![]),
+		("nInt(x^2,x,0,1)", "0.333333", vec![]),
+		("nInt(1/x,x,−1,1)", "undef", vec![]),
+		("nInt(1/x,x,0,1)", "undef", vec![]),
+		("nInt(1/x,x,1,∞)", "undef", vec![]),
+		("nInt(sin(1000*x),x,0,100)", "undef", vec![]),
+		("nInt(sin(x)/x,x,0,∞)", "undef", vec![]),
+	] {
+		assert_eq!(answer(&mut cas, entry), (value.to_owned(), warnings), "{entry}");
+	}
+}
+
+/// A number may be past the range of an `f64` on the way to the answer. mpmath's values.
+#[test]
+fn long_numbers_inside_a_calculation_count() {
+	for calculation in [CalculationMode::Auto, CalculationMode::Approximate] {
+		session(
+			calculation,
+			&[
+				("round(approx(10^400/10^399),9)", "10."),
+				("round(approx(7^400/3^800)*10^44,9)", "2.19893418"),
+				("round(approx(nCr(2000,1000)/2^2000),9)", "0.017839011"),
+				("round(ln(1000!)*1.,6)", "5912.128178"),
+				("round(approx(log(10^400)),9)", "400."),
+				("Define s=sum(seq(1/k,k,1,1000))", "Done"),
+				("round(nInt(s*x,x,0,1),9)", "3.74273543"),
+				("10^400*1.", "Error: Overflow"),
+			],
+		);
+	}
+}
+
 /// TI makes lists of 10,000 elements.
 #[test]
 fn long_lists_have_ti_s_limit() {

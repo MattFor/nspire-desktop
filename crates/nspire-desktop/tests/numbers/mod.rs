@@ -11,6 +11,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("numbers_exact_lists_plot", numbers_exact_lists_plot),
 	("numbers_graphs_without_formula", numbers_graphs_without_formula),
 	("numbers_blank_graph_tells", numbers_blank_graph_tells),
+	("numbers_doubtful_answer_warns", numbers_doubtful_answer_warns),
 ];
 
 const PANE: PaneId = PaneId {
@@ -170,6 +171,33 @@ fn numbers_blank_graph_tells(c: &Ctx) -> Result<(), String> {
 	.map_err(|e| format!("{e}: {:?}", v.analyze_prompt()))?;
 	c.h.pump(300);
 	c.h.shot("numbers-blank.png")?;
+	close(c)
+}
+
+/// An integral that does not settle has a warning sign beside its value, also after a save.
+fn numbers_doubtful_answer_warns(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator page", || t.calc_view().is_some())?;
+	let row = calc_type(c, "round(nInt(sin(1/x),x,0,1),4)", false)?;
+	check(row.1 == "0.5041", || format!("{row:?}"))?;
+	fn has_sign(w: &gtk::Widget) -> bool {
+		let next = |w: &gtk::Widget| w.next_sibling();
+		w.tooltip_text().is_some_and(|t| t == "Questionable accuracy")
+			|| std::iter::successors(w.first_child(), next).any(|c| has_sign(&c))
+	}
+	let warned = |t: &DocTab| t.calc_view().is_some_and(|v| has_sign(v.root.upcast_ref()));
+	check(warned(&t), || "no warning".into())?;
+	c.h.pump(300);
+	c.h.shot("numbers-doubtful.png")?;
+	let path = c.docs.join("numbers-doubtful.tns");
+	c.w.save_tab_to(&t, &path)?;
+	close(c)?;
+	c.w.open_computer_document(path);
+	c.wait("opened", || c.w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("the warning after a save", || warned(&t))?;
 	close(c)
 }
 

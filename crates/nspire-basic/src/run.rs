@@ -206,6 +206,8 @@ pub struct Interpreter<'a> {
 	window: Option<Window>,
 	/// Whether the drawing screen is shown: no dialogs then, as in TI.
 	graphics: bool,
+	/// The warnings of everything the entry worked out.
+	warnings: Vec<u16>,
 	/// Compiled bodies by lowercase name, kept while the body is unchanged.
 	cache: HashMap<String, (Vec<String>, Rc<Code>)>,
 }
@@ -219,6 +221,7 @@ fn outcome(value: MathNode, settings: &DisplaySettings) -> Outcome {
 		display: format_result(&value, settings),
 		full: format_full(&value, settings),
 		value,
+		warnings: Vec::new(),
 	}
 }
 
@@ -379,6 +382,7 @@ pub fn run_entry(
 			Err(Halt::Error(e)) => return Err(e),
 		}
 	}
+	last.warnings = it.warnings;
 	Ok(last)
 }
 
@@ -393,6 +397,7 @@ impl<'a> Interpreter<'a> {
 			base: stack_here(),
 			window: None,
 			graphics: false,
+			warnings: Vec::new(),
 			cache: HashMap::new(),
 		}
 	}
@@ -1066,6 +1071,11 @@ impl<'a> Interpreter<'a> {
 	/// [`Cas::evaluate`], with TI's `Low Memory` for a value past [`MAX_VALUE`].
 	fn evaluate(&mut self, n: &MathNode) -> Result<Outcome, Halt> {
 		let o = self.cas.evaluate(n, &self.settings)?;
+		for w in &o.warnings {
+			if !self.warnings.contains(w) {
+				self.warnings.push(*w);
+			}
+		}
 		size(&o.value, MAX_VALUE).ok_or(error::LOW_MEMORY)?;
 		Ok(o)
 	}
@@ -1092,6 +1102,7 @@ impl<'a> Interpreter<'a> {
 				display: p.clone(),
 				full: p.clone(),
 				value: p,
+				warnings: Vec::new(),
 			});
 		}
 		let r = self.evaluate(&p);

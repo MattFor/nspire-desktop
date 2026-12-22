@@ -34,6 +34,10 @@ pub(crate) trait Host {
 	fn concrete(&mut self, n: &MathNode) -> Result<Value, CasError>;
 	/// Full evaluation of an expression (symbolic results allowed).
 	fn evaluate(&mut self, n: &MathNode) -> Result<MathNode, CasError>;
+	/// The codes of the entry's warnings until now.
+	fn warnings(&self) -> Vec<u16> {
+		Vec::new()
+	}
 	/// [`Host::evaluate`] for what a text of the document says, with a bound on the nesting: it can name itself.
 	fn evaluate_text(&mut self, n: &MathNode) -> Result<MathNode, CasError>;
 	/// Store a variable (`stat.*` results, `SortA`, `Fill`, …).
@@ -266,7 +270,6 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		"getlanginfo" => Ok(Some(MathNode::Str("en".into()))),
 		// The desktop software's answer ("hh" on a handheld).
 		"getplatform" => Ok(Some(MathNode::Str("dt".into()))),
-		// The layer raises no warnings, so the list it stores is empty.
 		"warncodes" => {
 			let [e, MathNode::Symbol(var)] = args else {
 				return Err(if args.len() == 2 {
@@ -276,7 +279,8 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				});
 			};
 			let v = host.evaluate(e)?;
-			host.store(var, MathNode::List(Vec::new()))?;
+			let codes = host.warnings().into_iter().map(|c| MathNode::int(c.into()));
+			host.store(var, MathNode::List(codes.collect()))?;
 			Ok(Some(v))
 		}
 		"interpolate" => {

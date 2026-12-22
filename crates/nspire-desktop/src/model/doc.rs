@@ -195,10 +195,20 @@ pub fn history_entry(input: &str, parsed: Option<&MathNode>, result: &Result<Out
 			if display != "Done" {
 				e = e.with_full(&to_linear(&out.full));
 			}
+			e.warnings = out.warnings.iter().map(|w| u32::from(*w)).collect();
 			e
 		}
 		Err(msg) => HistoryEntry::new(&text, msg),
 	}
+}
+
+/// The words of an entry's warnings (`Questionable accuracy`), empty without one.
+pub fn warning_text(codes: &[u32]) -> String {
+	let words = codes.iter().filter_map(|c| {
+		let known = nspire_cas::error::CATALOGUE.iter().find(|(k, _)| u32::from(*k) == *c)?;
+		Some(known.1.trim_end_matches('.'))
+	});
+	words.collect::<Vec<_>>().join(". ")
 }
 
 /// A Calculator's `Ans`: the result of its newest entry that did not fail (full precision when stored); `None`
@@ -752,8 +762,14 @@ mod tests {
 			value: parsed.clone(),
 			display: nspire_math::parse("1/3").unwrap(),
 			full: nspire_math::parse("1/3").unwrap(),
+			warnings: vec![10_003, 10_000],
 		};
 		let e = history_entry("1/3", Some(&parsed), &Ok(out));
+		assert_eq!(
+			warning_text(&e.warnings),
+			"Questionable accuracy. Operation might introduce false solutions"
+		);
+		assert_eq!(warning_text(&[2]), "");
 		assert_eq!(
 			(e.input.as_str(), e.display.as_str(), e.full.as_deref()),
 			("1/3", "1/3", Some("1/3"))
