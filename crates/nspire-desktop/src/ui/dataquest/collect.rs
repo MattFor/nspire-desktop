@@ -21,7 +21,7 @@ use crate::ui::editor::WeakTab;
 use crate::ui::wizards::{Input, form};
 
 /// The tooltip of Start Collection without a sensor.
-pub const NEEDS_SENSOR: &str = "Connect a Go!Temp, Go!Link or Go!Motion to a USB port of this computer.";
+pub const NEEDS_SENSOR: &str = "Connect a Go!Temp, Go!Link or Go!Motion to a USB port of this computer (experimental).";
 
 /// What a user of sensors has to know.
 pub const EXPERIMENTAL: &str = "Sensors are experimental: tested with a simulated sensor only, not yet with a real \

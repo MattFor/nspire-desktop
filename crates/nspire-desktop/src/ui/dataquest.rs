@@ -1,4 +1,4 @@
-//! Vernier DataQuest on recorded runs (TI 6.3, ui-reference 12.26). The left column holds Start Collection, the
+//! Vernier DataQuest on recorded and live runs (TI 6.3, ui-reference 12.26). The left column holds Start Collection, the
 //! details of the view (collection settings for Meter, the runs, readings and analyses for Graph and Table) and the
 //! three view buttons; the rest of the page shows the view. A Go! sensor on the computer collects live data; items for
 //! other sensors are shown insensitive with TI's wording.

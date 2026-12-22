@@ -44,7 +44,7 @@ pub const MENU: &[Item] = &[
 				],
 			),
 			Insert("Collection Setup", "collection-setup"),
-			Insert("Set Up Sensors", "sensors"),
+			Insert("Set Up Sensors (experimental)", "sensors"),
 			Sub(
 				"Advanced Setup",
 				&[

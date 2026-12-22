@@ -3318,8 +3318,8 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
 - With readings in the newest run, `Unsaved Data` asks to Store or Discard them **[TI]**. Discard fills that run again.
 - Keep Current Reading puts one reading in a run of its own. Extend Collection goes on with the newest run for the
   duration once more; during a collection it adds that time.
-- Set Up Sensors, or a click on a meter, sets the unit, Zero and Reverse of each sensor. Zero is not offered for
-  temperature, pH and concentrations.
+- Set Up Sensors (experimental), or a click on a meter, sets the unit, Zero and Reverse of each sensor. Zero is not
+  offered for temperature, pH and concentrations.
 - A reading that was lost is an empty cell. When a sensor is unplugged, the run keeps what was read.
 - Two sensors fill two columns and a graph each. A page that is left ends its collection.
 - The readings are stored as TI stores them: columns `Time` and `Temperature` before `x` and `y`, their lists, the
