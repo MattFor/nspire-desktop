@@ -4249,6 +4249,17 @@ const GROUP_STARTS: &[&str] = &[
 	"frame_cancel_inside_file",
 ];
 
+/// Cases that share one document: each uses what the ones before it left there, so that one of them brings those along.
+/// Before any other case every document is closed.
+const DOCUMENT_CHAIN: &[&str] = &[
+	"editor_calculator",
+	"editor_settings",
+	"editor_pages",
+	"editor_notes",
+	"editor_python",
+	"editor_save_reopen",
+];
+
 /// Every case, in groups. A whole run gives each group an app, a display and a home of its own, so what a case finds
 /// depends on its group alone.
 fn groups() -> Vec<Vec<(&'static str, Test)>> {
@@ -4484,7 +4495,9 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	};
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var(common::ONLY).ok();
-	let wanted = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
+	let named = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
+	let link = |n: &str| DOCUMENT_CHAIN.iter().position(|x| *x == n);
+	let wanted = |n: &str| named(n) || link(n).is_some_and(|i| DOCUMENT_CHAIN[i..].iter().any(|x| named(x)));
 	// Every window a test opens must be freed once it closes; a handler holding its own window keeps it.
 	let toplevels = gtk::Window::toplevels();
 	let opened: std::rc::Rc<RefCell<Vec<glib::WeakRef<gtk::Window>>>> = std::rc::Rc::default();
@@ -4522,6 +4535,9 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.map(|(name, f)| {
 			eprintln!("running {name}");
 			common::case_started();
+			if link(name).is_none_or(|i| i == 0) {
+				close_documents(&c, &[]);
+			}
 			let docs: Vec<gtk::Box> = c.w.tabs().iter().map(|t| t.root.clone()).collect();
 			let lib = nspire_desktop::libraries::folder();
 			let libs = files_in(&lib);
