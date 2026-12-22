@@ -10,6 +10,7 @@ use nspire_doc::apps::{
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::format::DisplaySettings;
+use nspire_math::name_key;
 
 use super::calcmenu::Item::{self, Insert, Off, Sub};
 use super::wizards::{DIALOGS, Dialog};
@@ -1263,10 +1264,10 @@ impl<'a> Formulas<'a> {
 		let mut names: HashMap<String, usize> = outside
 			.iter()
 			.enumerate()
-			.map(|(k, n)| (n.to_lowercase(), outside_column(sheet, k)))
+			.map(|(k, n)| (name_key(n), outside_column(sheet, k)))
 			.collect();
 		let columns = sheet.columns.iter().enumerate();
-		names.extend(columns.filter_map(|(c, col)| Some((col.name.as_deref()?.to_lowercase(), c))));
+		names.extend(columns.filter_map(|(c, col)| Some((name_key(col.name.as_deref()?), c))));
 		for (c, col) in sheet.columns.iter().enumerate() {
 			for x in col.cells.iter().filter(|x| x.formula.starts_with('=')) {
 				let refs = substitute(&x.formula, |_| String::new()).1;
@@ -1275,7 +1276,7 @@ impl<'a> Formulas<'a> {
 					.formula
 					.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'));
 				for w in words.filter(|w| !w.is_empty() && !names.is_empty()) {
-					if let Some(&c) = names.get(&w.to_lowercase()) {
+					if let Some(&c) = names.get(&name_key(w)) {
 						nodes.push((c, 1));
 					}
 				}
@@ -1732,7 +1733,7 @@ pub fn compute(
 			// TI's `CopyVar Stat., Stat1.`: every stat. variable copied to stat1.
 			if let (Ok(_), Some(group)) = (&result, group) {
 				for (name, d) in cas.definitions() {
-					if let Some(rest) = name.to_lowercase().strip_prefix("stat.") {
+					if let Some(rest) = name_key(&name).strip_prefix("stat.") {
 						let _ = cas.define(&format!("{group}.{rest}"), d, settings);
 					}
 				}
@@ -2226,6 +2227,11 @@ mod tests {
 		];
 		assert_eq!(l, &ti_labels);
 		assert!(cas.definition("stat1.n").is_some());
+		let sums = ["stat1.Σx", "stat1.σx"].map(|n| match cas.definition(n) {
+			Some(Definition::Value(v)) => nspire_math::to_linear(v),
+			other => panic!("{n}: {other:?}"),
+		});
+		assert_eq!(sums, ["15.", "1.4142135623731"]);
 		assert!(stat_variable("stat1.n") && stat_variable("Stat.RegEqn") && !stat_variable("status.n"));
 		// A copy group that is not a name goes to the engine as written, and fails there.
 		let odd = "=OneVar(xs,1): CopyVar Stat., Stat(1).";

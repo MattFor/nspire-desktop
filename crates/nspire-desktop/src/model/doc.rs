@@ -635,6 +635,40 @@ mod tests {
 		assert!(matches!(&edits[1], Edit::DeleteVariable { name, .. } if name == "A"));
 	}
 
+	/// The document keeps apart what the engine keeps apart, and finds TI's `stat.\u{F021}` under the engine's name.
+	#[test]
+	fn statistics_results_keep_their_places() {
+		let mut doc = Document::new(NewApp::Calculator);
+		let defs = |list: &[(&str, &str)]| -> Vec<(String, Definition)> {
+			let value = |v: &str| Definition::Value(nspire_math::parse(v).unwrap());
+			list.iter().map(|(n, v)| ((*n).to_owned(), value(v))).collect()
+		};
+		let mut run = |before: &[(&str, &str)], after: &[(&str, &str)]| {
+			let existing = doc.problem(0).unwrap().variables();
+			for e in variable_edits(0, &existing, &defs(before), &defs(after)) {
+				doc.apply(e).unwrap();
+			}
+			let vars = doc.problem(0).unwrap().variables();
+			vars.into_iter().map(|v| (v.name, v.value)).collect::<Vec<_>>()
+		};
+		let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+			list.iter().map(|(n, v)| ((*n).to_owned(), (*v).to_owned())).collect()
+		};
+		let one = [("stat.Σx", "19."), ("stat.σx", "2.5"), ("stat.Σx²", "95.")];
+		assert_eq!(run(&[], &one), pairs(&one));
+		let two = [("stat.Σx", "7."), ("stat.σx", "2.5")];
+		assert_eq!(run(&one, &two), pairs(&two));
+		let f = Variable::new("stat.\u{F021}", VarKind::Number, "1.");
+		doc.apply(Edit::SetVariable {
+			problem: 0,
+			variable: f,
+		})
+		.unwrap();
+		let existing = doc.problem(0).unwrap().variables();
+		let edits = variable_edits(0, &existing, &defs(&[("stat.f", "1.")]), &defs(&[("stat.f", "2.")]));
+		assert!(matches!(&edits[..], [Edit::SetVariable { variable, .. }] if variable.name == "stat.\u{F021}"));
+	}
+
 	#[test]
 	fn history_entries() {
 		let parsed = nspire_math::parse("1/3").unwrap();

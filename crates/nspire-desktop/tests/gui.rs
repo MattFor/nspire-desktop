@@ -32,6 +32,7 @@ mod question;
 mod session;
 mod sheet;
 mod slider;
+mod statvars;
 mod utilities;
 mod ux;
 mod window;
@@ -4350,6 +4351,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			print::TESTS,
 			session::TESTS,
 			sheet::TESTS,
+			statvars::TESTS,
 			ux::TESTS,
 			window::TESTS,
 			explorer::TESTS,

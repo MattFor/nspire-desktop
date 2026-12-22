@@ -1047,7 +1047,7 @@ impl NotesView {
 			.map(|p| p.variables())
 			.unwrap_or_default()
 			.iter()
-			.map(|v| v.name.to_lowercase())
+			.map(|v| nspire_math::name_key(&v.name))
 			.collect();
 		for (entry, result, active) in self.boxes() {
 			let stored = self.show_stored(&entry, &result);

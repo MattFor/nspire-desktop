@@ -664,7 +664,7 @@ struct Definitions(Vec<(String, Definition)>);
 
 impl Environment for Definitions {
 	fn variable(&self, name: &str) -> Option<Value> {
-		let key = name.to_lowercase();
+		let key = nspire_math::name_key(name);
 		match self.0.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
 			Some(Definition::Value(v)) => nspire_math::eval::evaluate(
 				v,
@@ -677,7 +677,7 @@ impl Environment for Definitions {
 	}
 
 	fn function(&self, name: &str) -> Option<UserFunction> {
-		let key = name.to_lowercase();
+		let key = nspire_math::name_key(name);
 		match self.0.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
 			Some(Definition::Function { params, body }) => Some(UserFunction {
 				params: params.clone(),

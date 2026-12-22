@@ -165,10 +165,7 @@ pub fn block_value(kind: BlockKind, lines: &[String]) -> String {
 	v
 }
 
-/// TI compares names without case.
-pub fn same_name(a: &str, b: &str) -> bool {
-	a.to_lowercase() == b.to_lowercase()
-}
+pub use nspire_math::same_name;
 
 /// Whether TI accepts `name` as a variable name: a letter first, then letters, digits or `_`, at most 16
 /// characters, optionally a `.` and a second part of at most 15 (`stat.RegEqn`, SS p. 110). TI's own letters
@@ -500,6 +497,20 @@ impl LibraryIndex {
 mod tests {
 	use super::*;
 	use crate::xml::parse;
+
+	#[test]
+	fn sum_and_deviation_are_two_variables() {
+		let mut root = parse("<prob><sym/></prob>").unwrap().root;
+		let names = ["stat.Σx", "stat.σx", "stat.Σx²", "stat.\u{F021}", "Ab"];
+		for (i, n) in names.iter().enumerate() {
+			set(&mut root, &Variable::new(n, VarKind::Number, &i.to_string())).unwrap();
+		}
+		set(&mut root, &Variable::new("stat.f", VarKind::Number, "7")).unwrap();
+		set(&mut root, &Variable::new("aB", VarKind::Number, "8")).unwrap();
+		remove(&mut root, "stat.σx");
+		let values: Vec<String> = read(&root).into_iter().map(|v| v.value).collect();
+		assert_eq!(values, ["0", "2", "7", "8"]);
+	}
 
 	#[test]
 	fn reads_and_writes_entries() {

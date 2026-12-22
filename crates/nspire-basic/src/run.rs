@@ -6,7 +6,9 @@ use crate::parse::{Code, Ins, Op, compile};
 use nspire_cas::{Cas, CasError, Definition, Outcome};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{CalculationMode, DisplaySettings, format_full, format_result};
-use nspire_math::{BinaryOp, BlockKind, Constant, MathNode, Number, PRODUCT, PrefixOp, SUM, parse};
+use nspire_math::{
+	BinaryOp, BlockKind, Constant, MathNode, Number, PRODUCT, PrefixOp, SUM, name_key, parse, same_name,
+};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -178,12 +180,12 @@ impl Frame {
 	}
 
 	fn local(&self, name: &str) -> Option<&Option<MathNode>> {
-		let key = name.to_lowercase();
+		let key = name_key(name);
 		self.locals.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
 	}
 
 	fn set_local(&mut self, name: &str, value: Option<MathNode>) {
-		let key = name.to_lowercase();
+		let key = name_key(name);
 		match self.locals.iter_mut().find(|(k, _)| *k == key) {
 			Some(slot) => slot.1 = value,
 			None => self.locals.push((key, value)),
@@ -430,7 +432,7 @@ impl<'a> Interpreter<'a> {
 	}
 
 	fn compiled(&mut self, name: &str, lines: &[String]) -> Result<Rc<Code>, Halt> {
-		let key = name.to_lowercase();
+		let key = name_key(name);
 		if let Some((l, code)) = self.cache.get(&key)
 			&& l == lines
 		{
@@ -447,7 +449,7 @@ impl<'a> Interpreter<'a> {
 	/// The engine's name for `name`: a local function has one of its own, and inside a library object a name of its
 	/// library needs no `library\` prefix.
 	fn resolve(&self, f: &Frame, name: &str) -> String {
-		if let Some((_, own)) = f.functions.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+		if let Some((_, own)) = f.functions.iter().find(|(n, _)| same_name(n, name)) {
 			return own.clone();
 		}
 		match &f.library {
@@ -474,7 +476,7 @@ impl<'a> Interpreter<'a> {
 		if args.len() < params.len() {
 			return Err(CasError::ti(930).into());
 		}
-		if self.calls.iter().filter(|c| c.eq_ignore_ascii_case(name)).count() >= MAX_CALLS {
+		if self.calls.iter().filter(|c| same_name(c, name)).count() >= MAX_CALLS {
 			return Err(error::RECURSION.into());
 		}
 		self.room()?;
@@ -793,7 +795,7 @@ impl<'a> Interpreter<'a> {
 			let a = named.as_ref().unwrap_or(a);
 			given.push(match a {
 				MathNode::Symbol(s) if f.local(s).is_some() => {
-					let own = format!("{LOCAL}{}", s.to_lowercase());
+					let own = format!("{LOCAL}{}", name_key(s));
 					if !lent.iter().any(|(_, o)| *o == own) {
 						lent.push((s.clone(), own.clone()));
 					}
@@ -993,7 +995,7 @@ impl<'a> Interpreter<'a> {
 		let mut target = target.clone();
 		match &mut target {
 			MathNode::Call { name, .. } if f.local(name).is_some() => {
-				let key = name.to_lowercase();
+				let key = name_key(name);
 				let own = format!("{LOCAL}{}{LOCAL}{key}", self.calls.len());
 				if !f.functions.iter().any(|(n, _)| *n == key) {
 					f.functions.push((key, own.clone()));
@@ -1112,7 +1114,7 @@ impl<'a> Interpreter<'a> {
 	/// The value of an expression that binds the locals `vars`. The engine gets names of their own for them, since a
 	/// variable of the problem may have the same name; what is left of them in the value are the locals again.
 	fn bound(&mut self, f: &Frame, n: MathNode, vars: &[String], skip: &[String]) -> Result<MathNode, Halt> {
-		let own = |v: &str| format!("{LOCAL}{}", v.to_lowercase());
+		let own = |v: &str| format!("{LOCAL}{}", name_key(v));
 		let names = || vars.iter().chain(skip);
 		let n = names().fold(n, |n, v| replaced(&n, v, &MathNode::Symbol(own(v))));
 		let value = self.evaluate(&n)?.value;
@@ -1199,7 +1201,7 @@ impl<'a> Interpreter<'a> {
 	fn prepare(&mut self, f: &Frame, n: &MathNode, skip: &[String], expand: bool) -> Result<MathNode, Halt> {
 		self.room()?;
 		match n {
-			MathNode::Symbol(s) if !skip.iter().any(|k| k.eq_ignore_ascii_case(s)) => Ok(match f.local(s) {
+			MathNode::Symbol(s) if !skip.iter().any(|k| same_name(k, s)) => Ok(match f.local(s) {
 				Some(Some(v)) => v.clone(),
 				Some(None) if expand => return Err(CasError::ti(960).into()),
 				Some(None) => n.clone(),
@@ -1350,7 +1352,7 @@ fn is_store(n: &MathNode) -> bool {
 }
 
 fn mentions(n: &MathNode, name: &str) -> bool {
-	let mut any = matches!(n, MathNode::Symbol(s) if s.eq_ignore_ascii_case(name));
+	let mut any = matches!(n, MathNode::Symbol(s) if same_name(s, name));
 	let _ = map(n, &mut |c| {
 		any = any || mentions(c, name);
 		Ok(MathNode::Void)
@@ -1360,7 +1362,7 @@ fn mentions(n: &MathNode, name: &str) -> bool {
 
 /// `n` with `value` for the name `name`, except where a call in it binds that name.
 fn replaced(n: &MathNode, name: &str, value: &MathNode) -> MathNode {
-	let is = |n: &MathNode| matches!(n, MathNode::Symbol(s) if s.eq_ignore_ascii_case(name));
+	let is = |n: &MathNode| matches!(n, MathNode::Symbol(s) if same_name(s, name));
 	match n {
 		n if is(n) => value.clone(),
 		MathNode::Call { name: f, args }

@@ -589,6 +589,29 @@ fn a_function_follows_the_names_in_its_body() {
 	);
 }
 
+/// Capital and small Greek and accented letters are one name, but `stat.Σx` and `stat.σx` are two (TI 6.3).
+#[test]
+fn greek_names_fold_as_in_ti() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("σa:=1", "1"),
+			("Σa:=2", "2"),
+			("σa", "2"),
+			("é:=1", "1"),
+			("É", "1"),
+			("Define g(δ,z)=δ-Δ", "Done"),
+			("g(5,2)", "0"),
+			("OneVar {1,2,7,4,5}", "Done"),
+			("stat.Σx", "19."),
+			("stat.σx", "2.13542"),
+			("ab.Σy:=3", "3"),
+			("ab.σy:=4", "4"),
+			("ab.ΣY", "3"),
+		],
+	);
+}
+
 #[test]
 fn guide_style_extras() {
 	if !giac() {

@@ -31,6 +31,8 @@ pub fn objects() -> Vec<LibraryObject> {
 pub fn definitions() -> Vec<(String, Definition)> {
 	objects()
 		.iter()
-		.filter_map(|o| crate::model::doc::definition_of(&o.variable).map(|d| (o.qualified_name().to_lowercase(), d)))
+		.filter_map(|o| {
+			crate::model::doc::definition_of(&o.variable).map(|d| (nspire_math::name_key(&o.qualified_name()), d))
+		})
 		.collect()
 }

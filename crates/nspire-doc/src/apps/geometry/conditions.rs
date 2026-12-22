@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use nspire_math::eval::{Environment, Num, Value};
+use nspire_math::name_key;
 
 use super::{Geometry, WORK, approximate, calculate, formula};
 use crate::sym::Variable;
@@ -29,7 +30,7 @@ struct Known(HashMap<String, f64>);
 
 impl Environment for Known {
 	fn variable(&self, name: &str) -> Option<Value> {
-		self.0.get(&name.to_lowercase()).map(|v| Value::Number(Num::Approx(*v)))
+		self.0.get(&name_key(name)).map(|v| Value::Number(Num::Approx(*v)))
 	}
 }
 
@@ -65,7 +66,7 @@ impl Geometry {
 				&& let Some((names, Some(value))) = calculate(&v.value, &[])
 				&& names.is_empty()
 			{
-				known.insert(v.name.to_lowercase(), value);
+				known.insert(name_key(&v.name), value);
 			}
 		}
 		let known = Known(known);

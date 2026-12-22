@@ -977,7 +977,7 @@ impl GiacCas {
 				order.sort();
 				order.dedup();
 				if let Some(MathNode::Symbol(v)) = args.get(1) {
-					let v = v.to_lowercase();
+					let v = name_key(v);
 					order.retain(|o| *o != v);
 					order.insert(0, v);
 				}
@@ -1119,7 +1119,7 @@ impl GiacCas {
 			let mut rows = rows.clone();
 			for v in vars {
 				if let MathNode::Symbol(name) = v
-					&& !free_names(eqs).contains(&name.to_lowercase())
+					&& !free_names(eqs).contains(&name_key(name))
 				{
 					let c = MathNode::Symbol(format!("{}{}0", nspire_math::chars::ARB_REAL, crate::giac::back::FRESH));
 					rows = rows
@@ -3100,7 +3100,7 @@ fn merge_two(op: BinaryOp, a: &MathNode, b: &MathNode) -> Option<MathNode> {
 			..DisplaySettings::default()
 		};
 		match evaluate(rhs, &nspire_math::eval::NoEnvironment, &approx).ok()? {
-			Value::Number(x) => Some((v.to_lowercase(), *op, x.to_f64())),
+			Value::Number(x) => Some((name_key(v), *op, x.to_f64())),
 			_ => None,
 		}
 	};
@@ -3121,7 +3121,7 @@ fn merge_two(op: BinaryOp, a: &MathNode, b: &MathNode) -> Option<MathNode> {
 			};
 			let MathNode::Symbol(v) = lhs.as_ref() else { return None };
 			match evaluate(rhs, &nspire_math::eval::NoEnvironment, &approx).ok()? {
-				Value::Number(x) => Some((v.to_lowercase(), x.to_f64())),
+				Value::Number(x) => Some((name_key(v), x.to_f64())),
 				_ => None,
 			}
 		};
@@ -3377,7 +3377,7 @@ fn working_body(body: &MathNode) -> MathNode {
 /// Replace every occurrence of the variable `var` (case-insensitive) by `value`.
 pub(crate) fn substitute(n: &MathNode, var: &str, value: &MathNode) -> MathNode {
 	match n {
-		MathNode::Symbol(s) if s.eq_ignore_ascii_case(var) => value.clone(),
+		MathNode::Symbol(s) if nspire_math::same_name(s, var) => value.clone(),
 		other => map_children(other, |c| Ok(substitute(c, var, value))).unwrap_or_else(|_| other.clone()),
 	}
 }
@@ -3488,10 +3488,7 @@ fn done() -> MathNode {
 	MathNode::Symbol("Done".into())
 }
 
-/// The symbol-table key of a name: ASCII case folded, and TI's own F (U+F021, in `stat.F`) read as `f`.
-pub(crate) fn name_key(name: &str) -> String {
-	name.to_ascii_lowercase().replace('\u{F021}', "f")
-}
+pub(crate) use nspire_math::name_key;
 
 /// TI's rules for names that can be assigned.
 fn check_name(name: &str) -> Result<(), CasError> {
@@ -3599,7 +3596,7 @@ const FORMED_COMMANDS: &[&str] = &[
 fn whole_denominator(n: &MathNode) -> bool {
 	match n {
 		MathNode::Call { name, args } if name.eq_ignore_ascii_case("comdenom") => {
-			matches!(args.as_slice(), [e, MathNode::Symbol(v)] if !free_names(e).contains(&v.to_lowercase()))
+			matches!(args.as_slice(), [e, MathNode::Symbol(v)] if !free_names(e).contains(&name_key(v)))
 		}
 		_ => false,
 	}
@@ -3859,10 +3856,10 @@ pub(crate) fn free_names(n: &MathNode) -> Vec<String> {
 	let mut names = Vec::new();
 	let mut bound = Vec::new();
 	visit(n, &mut |c| match c {
-		MathNode::Symbol(s) => names.push(s.to_lowercase()),
+		MathNode::Symbol(s) => names.push(name_key(s)),
 		MathNode::Call { name, args } if name == nspire_math::INTEGRAL && args.len() == 4 => {
 			if let MathNode::Symbol(v) = &args[1] {
-				bound.push(v.to_lowercase());
+				bound.push(name_key(v));
 			}
 		}
 		_ => {}

@@ -1649,7 +1649,7 @@ impl DocTab {
 			.unwrap_or_default()
 			.iter()
 			.filter(|v| !v.is_hidden())
-			.filter_map(|v| model::definition_of(v).map(|d| (v.name.to_lowercase(), d)))
+			.filter_map(|v| model::definition_of(v).map(|d| (nspire_math::name_key(&v.name), d)))
 			.collect();
 		let c = CasWorker::spawn(defs);
 		self.cas.borrow_mut().insert(problem, c.clone());

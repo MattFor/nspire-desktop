@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use nspire_doc::apps::{App, AppKind, Program, ProgramEdit};
 use nspire_doc::sym::{self, VarKind, Variable};
 use nspire_doc::{Document, Edit, NewApp, PaneId};
-use nspire_math::{BlockKind, LibraryAccess};
+use nspire_math::{BlockKind, LibraryAccess, name_key};
 
 use super::dialogs;
 use super::editor::DocTab;
@@ -150,7 +150,7 @@ fn here(tab: &DocTab) -> From {
 fn remember(tab: &DocTab, name: &str, from: From) {
 	let own = from.1.as_deref().is_some_and(|n| sym::same_name(n, name));
 	if !own && tab.doc.borrow().pane(from.0).is_ok() {
-		let key = (from.0.problem, name.to_lowercase());
+		let key = (from.0.problem, name_key(name));
 		tab.program_back.borrow_mut().insert(key, from);
 	}
 	tab.refresh_window();
@@ -159,8 +159,8 @@ fn remember(tab: &DocTab, name: &str, from: From) {
 /// Go Back follows a renamed program.
 pub fn renamed(tab: &DocTab, problem: usize, old: &str, new: &str) {
 	let mut all = tab.program_back.borrow_mut();
-	if let Some(from) = all.remove(&(problem, old.to_lowercase())) {
-		all.insert((problem, new.to_lowercase()), from);
+	if let Some(from) = all.remove(&(problem, name_key(old))) {
+		all.insert((problem, name_key(new)), from);
 	}
 }
 
@@ -168,7 +168,7 @@ pub fn renamed(tab: &DocTab, problem: usize, old: &str, new: &str) {
 fn back(tab: &DocTab) -> Option<PaneId> {
 	let pane = tab.active_pane();
 	let doc = tab.doc.borrow();
-	let name = program_at(&doc, pane)?.name.to_lowercase();
+	let name = name_key(&program_at(&doc, pane)?.name);
 	let (from, program) = tab.program_back.borrow().get(&(pane.problem, name)).cloned()?;
 	match program {
 		Some(p) => editor_of(&doc, pane.problem, &p),

@@ -1,12 +1,12 @@
 //! The reactivity graph of a problem (design §8.2): which variables each dependent reads, so that a change to a
 //! variable recalculates exactly what uses it.
 //!
-//! Names are collected syntactically from the linear text and math trees, compared without case, so the graph
+//! Names are collected syntactically from the linear text and math trees, compared by [`name_key`], so the graph
 //! over-approximates (a built-in function name is an edge to nothing). Calculator history is not reactive.
 
 use crate::apps::{App, Inline, Spreadsheet};
 use crate::document::{PaneId, ProblemRef};
-use nspire_math::MathNode;
+use nspire_math::{MathNode, name_key};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Something that has to be recomputed when a variable changes.
@@ -47,7 +47,7 @@ pub struct DependencyGraph {
 	edges: BTreeMap<String, BTreeSet<Dependent>>,
 }
 
-/// The names an expression reads (variables and called functions), lower-cased.
+/// The names an expression reads (variables and called functions), as [`name_key`] gives them.
 pub fn symbols(node: &MathNode) -> BTreeSet<String> {
 	let mut out = BTreeSet::new();
 	collect(node, &mut out);
@@ -57,10 +57,10 @@ pub fn symbols(node: &MathNode) -> BTreeSet<String> {
 fn collect(n: &MathNode, out: &mut BTreeSet<String>) {
 	match n {
 		MathNode::Symbol(s) => {
-			out.insert(s.to_lowercase());
+			out.insert(name_key(s));
 		}
 		MathNode::Call { name, args } => {
-			out.insert(name.to_lowercase());
+			out.insert(name_key(name));
 			args.iter().for_each(|a| collect(a, out));
 		}
 		MathNode::List(items) | MathNode::Statements(items) => items.iter().for_each(|a| collect(a, out)),
@@ -108,9 +108,9 @@ impl DependencyGraph {
 		for v in problem.variables() {
 			let mut names = text_symbols(&v.value);
 			for p in v.params.iter().flat_map(|p| p.split(',')) {
-				names.remove(&p.trim().to_lowercase());
+				names.remove(&name_key(p.trim()));
 			}
-			names.remove(&v.name.to_lowercase());
+			names.remove(&name_key(&v.name));
 			g.add(names, Dependent::Variable(v.name.clone()));
 		}
 		for page in problem.pages() {
@@ -143,7 +143,7 @@ impl DependencyGraph {
 							.into_iter()
 							.flatten()
 							.chain(&d.attributes)
-							.map(|n| n.trim().to_lowercase())
+							.map(|n| name_key(n.trim()))
 							.filter(|n| !n.is_empty())
 							.collect();
 						names.extend(
@@ -165,7 +165,7 @@ impl DependencyGraph {
 		for (column, c) in sheet.columns.iter().enumerate() {
 			let mut names = c.formula.as_deref().map(text_symbols).unwrap_or_default();
 			if let Some(n) = &c.name {
-				names.insert(n.to_lowercase());
+				names.insert(name_key(n));
 			}
 			self.add(names, Dependent::Column { pane, column });
 			for cell in &c.cells {
@@ -192,7 +192,7 @@ impl DependencyGraph {
 	/// What reads `name` directly.
 	pub fn dependents(&self, name: &str) -> Vec<&Dependent> {
 		self.edges
-			.get(&name.to_lowercase())
+			.get(&name_key(name))
 			.map(|s| s.iter().collect())
 			.unwrap_or_default()
 	}
@@ -202,7 +202,7 @@ impl DependencyGraph {
 	pub fn affected(&self, changed: &[&str]) -> Vec<Dependent> {
 		let mut seen = BTreeSet::new();
 		let mut out = Vec::new();
-		let mut queue: VecDeque<String> = changed.iter().map(|n| n.to_lowercase()).collect();
+		let mut queue: VecDeque<String> = changed.iter().map(|n| name_key(n)).collect();
 		let mut visited: BTreeSet<String> = queue.iter().cloned().collect();
 		while let Some(name) = queue.pop_front() {
 			for d in self.edges.get(&name).into_iter().flatten() {
@@ -210,9 +210,9 @@ impl DependencyGraph {
 					out.push(d.clone());
 				}
 				if let Dependent::Variable(v) = d
-					&& visited.insert(v.to_lowercase())
+					&& visited.insert(name_key(v))
 				{
-					queue.push_back(v.to_lowercase());
+					queue.push_back(name_key(v));
 				}
 			}
 		}

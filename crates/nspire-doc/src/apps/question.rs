@@ -857,7 +857,7 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 	let known = crate::sym::read(root);
 	for (i, (suffix, var, _)) in stored.variables.iter().enumerate() {
 		let mut var = var.clone();
-		var.name = name(i).to_lowercase();
+		var.name = nspire_math::name_key(&name(i));
 		// The teacher's start is not the student's to change.
 		if matches!(suffix.as_str(), "ex1" | "eq1") && known.iter().any(|v| v.name == var.name) {
 			continue;
@@ -875,7 +875,7 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 			.map(|(i, (suffix, ..))| format!("\"list{}\",\"{suffix}\"", i + 1))
 			.collect();
 		let mut var = Variable::new(
-			&labels.to_lowercase(),
+			&nspire_math::name_key(&labels),
 			VarKind::List,
 			&format!("{{{}}}", pairs.join(",")),
 		);

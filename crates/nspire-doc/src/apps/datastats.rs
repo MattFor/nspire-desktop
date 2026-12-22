@@ -1718,7 +1718,7 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 		.min_by_key(|n| n.to_lowercase());
 	let is_page = |e: &Element| e.local_name() == "wdgt" && e.attr("type").as_deref() == Some("TI.DataGrapher");
 	// Names compare case-insensitively (`sym::same_name`); sets keep a foreign problem of many pages linear.
-	let name = |a: &Element| ns.child(a, "AttrName").map(|n| n.text().to_lowercase());
+	let name = |a: &Element| ns.child(a, "AttrName").map(|n| nspire_math::name_key(&n.text()));
 	let mut all: Vec<(String, Element)> = Vec::new();
 	let mut seen = std::collections::HashSet::new();
 	for w in root.elements().flat_map(Element::elements).filter(|e| is_page(e)) {

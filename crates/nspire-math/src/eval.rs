@@ -12,6 +12,7 @@
 //! where the function is undefined or not real.
 
 use crate::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
+use crate::name_key;
 use crate::node::{BinaryOp, Constant, DERIVATIVE, Decimal, MathNode, Number, PostfixOp, PrefixOp, SQRT};
 use crate::units::{self, Dimension};
 use num_bigint::{BigInt, BigUint};
@@ -338,7 +339,7 @@ impl Evaluator<'_> {
 				_ => Err(CAS),
 			},
 			MathNode::Symbol(name) => {
-				let lower = name.to_lowercase();
+				let lower = name_key(name);
 				if let Some((_, v)) = self.locals.iter().rev().find(|(k, _)| *k == lower) {
 					return Ok(v.clone());
 				}
@@ -502,7 +503,7 @@ impl Evaluator<'_> {
 					lhs,
 					rhs,
 				} => match lhs.as_ref() {
-					MathNode::Symbol(name) => bindings.push((name.to_lowercase(), self.eval(rhs)?)),
+					MathNode::Symbol(name) => bindings.push((name_key(name), self.eval(rhs)?)),
 					_ => return Err(CAS),
 				},
 				_ => return Err(CAS),
@@ -644,7 +645,7 @@ impl Evaluator<'_> {
 		}
 		count_call(self.calls)?;
 		let mark = self.locals.len();
-		self.locals.extend(f.params.iter().map(|p| p.to_lowercase()).zip(vals));
+		self.locals.extend(f.params.iter().map(|p| name_key(p)).zip(vals));
 		let v = self.eval(&f.body);
 		self.locals.truncate(mark);
 		v
@@ -680,7 +681,7 @@ impl Evaluator<'_> {
 				// TI's list limit.
 				return Err(DIMENSION);
 			}
-			self.locals.push((var.to_lowercase(), i.clone()));
+			self.locals.push((name_key(var), i.clone()));
 			let v = self.eval(body);
 			self.locals.pop();
 			out.push(v?);
@@ -1506,17 +1507,14 @@ pub fn compile_with(
 ) -> Result<CompiledFunction, EvalError> {
 	let calls = Cell::new(0);
 	let c = Compiler {
-		var: variable.to_lowercase(),
+		var: name_key(variable),
 		env,
 		angle,
 		params: slots
 			.iter()
 			.map(|(name, slot)| {
 				let slot = slot.clone();
-				(
-					name.to_lowercase(),
-					Shared::from(Box::new(move |_: &[f64]| slot.get()) as F),
-				)
+				(name_key(name), Shared::from(Box::new(move |_: &[f64]| slot.get()) as F))
 			})
 			.collect(),
 		depth: 0,
@@ -1559,7 +1557,7 @@ impl Compiler<'_> {
 			MathNode::Constant(Constant::False) => Box::new(|_| 0.0),
 			MathNode::Constant(Constant::Undef) => Box::new(|_| f64::NAN),
 			MathNode::Symbol(name) => {
-				let lower = name.to_lowercase();
+				let lower = name_key(name);
 				// A parameter hides the variable of the graph: `f1(x-3)` with `f1(x)=x^2`.
 				if let Some((_, f)) = self.params.iter().rev().find(|(k, _)| *k == lower) {
 					let f = f.clone();
@@ -1843,7 +1841,7 @@ impl Compiler<'_> {
 				for (i, p) in f.params.iter().enumerate() {
 					inner
 						.params
-						.push((p.to_lowercase(), std::sync::Arc::new(move |x: &[f64]| x[first + i])));
+						.push((name_key(p), std::sync::Arc::new(move |x: &[f64]| x[first + i])));
 				}
 				let args: Vec<F> = it.collect();
 				let body = inner.compile(&f.body)?;
