@@ -1884,26 +1884,31 @@ fn stored_equations_that_double_each_other_end_quickly() {
 			("u", list("u")),
 			("v", list("w")),
 			("w", list("v")),
+			("y", "z+z^2".to_owned()),
+			("z", "y+y^2".to_owned()),
 		] {
 			if let Ok(value) = parse(&value) {
 				cas.define(name, Definition::Value(value), &s).unwrap();
 			}
 		}
-		for entry in [
-			"a",
-			"a=a",
-			"{a,a,a,a,a,a,a,a}",
-			"p",
-			"p=p",
-			"a|k=2",
-			"p|t=2",
-			"u",
-			"u=1",
-			"v",
-			"v|u=2",
+		let (long, circle) = ("Error: Resource exhaustion", "Error: Circular definition");
+		for (entry, want) in [
+			("a", long),
+			("a=a", long),
+			("{a,a,a,a,a,a,a,a}", long),
+			("a|k=2", long),
+			("u", circle),
+			("u=1", circle),
+			("v", circle),
+			("v|u=2", circle),
+			("y", circle),
+			("p", ""),
+			("p=p", "true"),
+			("p|t=2", ""),
 		] {
 			let start = std::time::Instant::now();
-			_ = cas.evaluate(&parse(entry).unwrap(), &s);
+			let got = show(&mut cas, &s, entry);
+			assert!(want.is_empty() || got == want, "{entry}: {got}");
 			assert!(start.elapsed().as_secs() < 60, "{entry}");
 		}
 	};

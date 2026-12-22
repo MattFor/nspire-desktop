@@ -52,9 +52,6 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Definition code longer than this goes to the engine only when an evaluation needs it.
 const LONG_VALUE: usize = 64 * 1024;
 
-/// Nodes that [`GiacCas::opened`] puts into one entry at most; an answer of `solve` has some hundred.
-const OPENED_NODES: usize = 1000;
-
 /// TI-Nspire CAS semantics on top of a Giac child process. One instance per problem.
 pub struct GiacCas {
 	program: Option<PathBuf>,
@@ -105,8 +102,9 @@ impl Default for GiacCas {
 	}
 }
 
-/// Tallest answer, about the terms of a sum. What walks an answer recurses: a debug build of the engine takes 32 MiB
-/// of its thread's 64 for 4060 to 5456 terms, and the window's thread (8 MiB) shows 6000.
+/// Tallest answer, about the terms of a sum, and the nodes that [`GiacCas::opened`] puts into an entry. What walks
+/// an answer recurses: a debug build of the engine takes 32 MiB of its thread's 64 for 4060 to 5456 terms, and the
+/// window's thread (8 MiB) shows 6000.
 const MAX_ANSWER: usize = 4000;
 
 impl GiacCas {
@@ -336,7 +334,10 @@ impl GiacCas {
 				return Ok(value.clone());
 			}
 		}
-		let n = &self.opened(n);
+		if self.goes_round(n) {
+			return Err(CasError::ti(190));
+		}
+		let n = &self.opened(n)?;
 		if let Some(v) = self.unsolved_integral(n, s) {
 			return Ok(v);
 		}
@@ -398,10 +399,10 @@ impl GiacCas {
 	/// `n` with the stored values and functions in that the engine would change or leave out: it takes `x=−2 or x=2`
 	/// for false, gives the variable of a stored integral or of `seq` its value, does not look at the value of the x
 	/// in `x=y`, and runs the body of `g(x):=y=x^2` as an assignment.
-	fn opened(&self, n: &MathNode) -> MathNode {
+	fn opened(&self, n: &MathNode) -> Result<MathNode, CasError> {
 		let mut n = n.clone();
-		// A document can hold definitions in a circle, or some that double each other's length.
-		let mut room = OPENED_NODES;
+		// A document can hold definitions that double each other's length.
+		let mut room = Some(MAX_ANSWER);
 		for _ in 0..32 {
 			let own = self.own_variables(&n);
 			let counted = counted_variables(&n);
@@ -411,7 +412,7 @@ impl GiacCas {
 				let (MathNode::Symbol(name) | MathNode::Call { name, .. }) = c else {
 					return None;
 				};
-				if room == 0 || own.contains(&name.to_lowercase()) {
+				if room.is_none() || own.contains(&name.to_lowercase()) {
 					return None;
 				}
 				let put = match (c, self.find(name)?) {
@@ -435,21 +436,44 @@ impl GiacCas {
 				};
 				let mut nodes = 0;
 				visit(&put, &mut |_| nodes += 1);
-				if nodes > room {
-					// This name and all later ones stay names.
-					room = 0;
-					return None;
-				}
-				room -= nodes;
+				room = room.and_then(|left| left.checked_sub(nodes));
 				found = true;
-				Some(put)
+				room.map(|_| put)
 			});
+			if room.is_none() {
+				return Err(CasError::ti(673));
+			}
 			if !found {
 				break;
 			}
 			n = next;
 		}
-		n
+		Ok(n)
+	}
+
+	/// Whether a stored formula that `n` uses has itself in it. Only a document can hold one: a store refuses it.
+	fn goes_round(&self, n: &MathNode) -> bool {
+		fn round(cas: &GiacCas, name: String, open: &mut Vec<String>, done: &mut Vec<String>) -> bool {
+			if open.contains(&name) {
+				return true;
+			}
+			if done.contains(&name) {
+				return false;
+			}
+			let Some(Definition::Value(value)) = cas.find(&name) else {
+				return false;
+			};
+			open.push(name);
+			let found = free_names(value).into_iter().any(|k| round(cas, k, open, done));
+			done.extend(open.pop());
+			found
+		}
+		let own = self.own_variables(n);
+		let mut names = free_names(n);
+		names.retain(|k| !own.contains(k));
+		names
+			.into_iter()
+			.any(|k| round(self, k, &mut Vec::new(), &mut Vec::new()))
 	}
 
 	/// The answer in which an integral stays: TI shows ∫(sin(t^t),t)+t as ∫(sin(t^t),t)+5 when t is 5.
