@@ -2,7 +2,8 @@
 //! and measurements in graph units, written as TI writes them and following the functions and the window.
 
 use nspire_doc::apps::{
-	App, Conditions, Construct, FigObject, Geometry, GeometryEdit, Graphs, GraphsEdit, Measurement, Transform, Window,
+	App, Conditions, Construct, FigObject, Geometry, GeometryEdit, Graphs, GraphsEdit, Measurement, TransferValue,
+	Transform, Window,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Document, Edit, NewApp, PaneId};
@@ -357,6 +358,86 @@ fn measurements_are_in_graph_units() {
 	let to = at(&doc, 1.0, 2.0);
 	edit(&mut doc, GeometryEdit::Move(vec![(b, to)]));
 	assert_eq!(object(&doc, text).text.as_deref(), Some("1 u"));
+}
+
+/// Measurement transfer: a typed value is a coordinate of an axis, a way along a vector and an arc of a circle from a
+/// point on it. TI's numbers.
+#[test]
+fn values_go_to_axes_vectors_and_circles() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let point = |doc: &mut Document, x: f64, y: f64| {
+		let to = at(doc, x, y);
+		edit(doc, GeometryEdit::AddPoint { at: to })
+	};
+	let two = |doc: &mut Document, kind: Construct, a: [f64; 2], b: [f64; 2]| {
+		let parents = vec![point(doc, a[0], a[1]), point(doc, b[0], b[1])];
+		edit(doc, GeometryEdit::Add { kind, parents })
+	};
+	let circle = two(&mut doc, Construct::Circle, [-6.0, -3.0], [-4.0, -3.0]);
+	let vector = two(&mut doc, Construct::Vector, [3.0, -2.0], [8.0, -2.0]);
+	let segment = two(&mut doc, Construct::Segment, [3.0, -4.0], [8.0, -4.0]);
+	let axis = |ctor: &str| {
+		let g = page(&doc);
+		g.objects.iter().find(|o| o.constructor == ctor).expect("an axis").id
+	};
+	let (x, y) = (axis("xaxis"), axis("yaxis"));
+	let typed = |value: f64| TransferValue::Typed {
+		value,
+		at: [60.0, 57.0],
+	};
+	let mut transfer =
+		|value: TransferValue, on: u32, from: Option<u32>| edit(&mut doc, GeometryEdit::Transfer { value, on, from });
+	let on_x = transfer(typed(3.0), x, None);
+	let on_y = transfer(typed(2.0), y, None);
+	let on_vector = transfer(typed(2.0), vector, None);
+	let from = at(&doc, -8.0, -3.2);
+	let from = edit(&mut doc, GeometryEdit::AddPointOn { on: circle, at: from });
+	let start = object(&doc, from).param("t").expect("its place");
+	let on_circle = edit(
+		&mut doc,
+		GeometryEdit::Transfer {
+			value: typed(4.0),
+			on: circle,
+			from: Some(from),
+		},
+	);
+	for (id, ctor, parents, want) in [
+		(on_x, "meastr_a", vec![x, on_x - 2], [3.0, 0.0]),
+		(on_y, "meastr_a", vec![y, on_y - 2], [0.0, 2.0]),
+		(on_vector, "meastr_v", vec![vector, on_vector - 2], [5.0, -2.0]),
+		(
+			on_circle,
+			"meastr_c",
+			vec![circle, from, on_circle - 2],
+			[-6.0 + 2.0 * (start + 2.0).cos(), -3.0 + 2.0 * (start + 2.0).sin()],
+		),
+	] {
+		let o = object(&doc, id);
+		assert_eq!((o.constructor.as_str(), &o.parents), (ctor, &parents));
+		assert!(
+			near(page(&doc).to_graph(o.at.expect("a place")), want),
+			"{ctor} {:?}",
+			o.at
+		);
+		assert!(
+			drawn(&doc, ctor).iter().any(|q| near(*q, want)),
+			"{ctor} is not at {want:?}"
+		);
+	}
+	// A longer unit on the page moves nothing in graph coordinates.
+	window(&mut doc, CLOSE);
+	assert!(near(drawn(&doc, "meastr_v")[0], [5.0, -2.0]));
+	assert!(near(drawn(&doc, "meastr_a")[1], [3.0, 0.0]));
+	for (value, on, from) in [
+		(typed(2.0), segment, None),
+		(typed(2.0), circle, None),
+		(typed(2.0), circle, Some(on_x)),
+		(typed(f64::NAN), vector, None),
+		(typed(2.0), vector, Some(from)),
+	] {
+		let edit = GeometryEdit::Transfer { value, on, from };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+	}
 }
 
 /// TI's numbers for a new document, whose Geometry Angle is degree and whose Angle is radian.

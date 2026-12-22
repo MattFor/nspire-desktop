@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, TransferValue, Transform};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces};
 
@@ -96,7 +96,7 @@ pub enum Tool {
 	DirAngle,
 	/// Shapes ▸ Regular Polygon: the centre, a corner, then the pointer sets the sides; a click or Return ends it.
 	RegularPolygon,
-	/// Construction ▸ Locus: the point whose path it is, then the point on a circle or segment that drives it.
+	/// Construction ▸ Locus: the point or object whose path it is, then the point on an object that drives it.
 	Locus,
 	/// Points & Lines ▸ Point On: the object, then the place.
 	PointOn,
@@ -201,7 +201,8 @@ impl Tool {
 			Tool::Coordinates => &[Takes::Equation],
 			Tool::Polygon => &[Takes::Point],
 			Tool::Tangent => &[Takes::Curved],
-			Tool::Rectangle | Tool::RegularPolygon | Tool::Locus => &[Takes::Point, Takes::Point],
+			Tool::Rectangle | Tool::RegularPolygon => &[Takes::Point, Takes::Point],
+			Tool::Locus => &[Takes::Image, Takes::Point],
 			// TI's Compass takes the radius first; its object lists the centre first.
 			Tool::Compass => &[Takes::Segment, Takes::Point],
 			_ => self
@@ -313,6 +314,11 @@ impl std::ops::Deref for GeometryView {
 	fn deref(&self) -> &Inner {
 		&self.0
 	}
+}
+
+/// The number typed as a tool's value.
+fn typed_value(text: &str) -> Option<f64> {
+	text.replace('\u{2212}', "-").parse().ok()
 }
 
 /// TI's stored colour as drawn: bit 16 is flipped in the file (`0x0100FF` is blue); black is the theme's text colour.
@@ -1679,16 +1685,7 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::Transfer {
-			let value = self.taken.borrow().first().copied();
-			match value {
-				None => self.taken.borrow_mut().extend(self.hit_number(x, y)),
-				Some(value) => {
-					if let Some(on) = self.hit_fitting(x, y, Takes::Ray) {
-						self.taken.borrow_mut().clear();
-						self.apply("Measurement transfer", GeometryEdit::Transfer { value, on });
-					}
-				}
-			}
+			self.transfer_click(x, y);
 			self.area.queue_draw();
 			return;
 		}
@@ -1848,6 +1845,53 @@ impl GeometryView {
 		self.placed.set(Some(point));
 		self.take(point);
 		self.area.queue_draw();
+	}
+
+	/// Measurement transfer's click: the value, unless one is typed, then the object, and on a circle the point where
+	/// the length starts.
+	fn transfer_click(&self, x: f64, y: f64) {
+		let typed = self.typing.borrow().as_ref().and_then(|(at, text)| {
+			let value = typed_value(text)?;
+			Some(TransferValue::Typed {
+				value,
+				at: [at.x, at.y],
+			})
+		});
+		let taken = self.taken.borrow().clone();
+		let (value, circle) = match (typed, taken.as_slice()) {
+			(Some(typed), rest) => (typed, rest.first().copied()),
+			(None, &[number, ref rest @ ..]) => (TransferValue::Number(number), rest.first().copied()),
+			(None, []) => {
+				if let Some(number) = self.hit_number(x, y) {
+					*self.typing.borrow_mut() = None;
+					self.taken.borrow_mut().push(number);
+					self.place_marks();
+				}
+				return;
+			}
+		};
+		let (on, from) = if let Some(circle) = circle {
+			let point = self.hit(x, y, true).or_else(|| {
+				let there = self.hits_fitting(x, y, Takes::Circle).contains(&circle);
+				there.then(|| self.add_point(Some(circle), self.page_at(x, y)))?
+			});
+			if point.is_none() {
+				return;
+			}
+			(circle, point)
+		} else {
+			let Some(on) = self.hit_fitting(x, y, Takes::Transfer) else {
+				return;
+			};
+			if self.class(on).as_deref() == Some("circle") {
+				self.taken.borrow_mut().push(on);
+				return;
+			}
+			(on, None)
+		};
+		self.taken.borrow_mut().clear();
+		*self.typing.borrow_mut() = None;
+		self.apply("Measurement transfer", GeometryEdit::Transfer { value, on, from });
 	}
 
 	/// Selects what lies in the box between two opposite corners.
@@ -2380,6 +2424,19 @@ impl GeometryView {
 			g.menu(command);
 			return glib::Propagation::Stop;
 		}
+		// Measurement transfer's value can be typed: at the pointer.
+		let begins = key
+			.to_unicode()
+			.is_some_and(|c| c.is_ascii_digit() || matches!(c, '.' | '-'));
+		if plain
+			&& begins
+			&& self.tool.get() == Tool::Transfer
+			&& self.taken.borrow().is_empty()
+			&& self.typing.borrow().is_none()
+		{
+			let (x, y) = self.pointer.get().unwrap_or_default();
+			*self.typing.borrow_mut() = Some((self.page_at(x, y), String::new()));
+		}
 		// Ctrl and Alt keys stay the app's shortcuts while a value or text is typed.
 		if plain && self.typing.borrow().is_some() {
 			if self.typed_coordinates().is_some() {
@@ -2457,6 +2514,8 @@ impl GeometryView {
 			let mut typing = self.typing.borrow_mut();
 			let Some((_, text)) = typing.as_mut() else { return };
 			match key {
+				// The value waits for its object.
+				gdk::Key::Return | gdk::Key::KP_Enter if self.tool.get() == Tool::Transfer => None,
 				gdk::Key::Return | gdk::Key::KP_Enter => typing.take(),
 				gdk::Key::Escape => {
 					*typing = None;
@@ -2486,11 +2545,9 @@ impl GeometryView {
 				if !text.trim().is_empty() {
 					self.apply("Text", GeometryEdit::AddText { at: [at.x, at.y], text });
 				}
-			} else if let (Some(kind), &[first, second], Ok(value)) = (
-				tool.transform(),
-				taken.as_slice(),
-				text.replace('\u{2212}', "-").parse::<f64>(),
-			) {
+			} else if let (Some(kind), &[first, second], Some(value)) =
+				(tool.transform(), taken.as_slice(), typed_value(&text))
+			{
 				let point = |id: u32| self.class(id).as_deref() == Some("point");
 				let (of, by) = if point(first) && point(second) {
 					(second, first)

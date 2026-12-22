@@ -148,6 +148,29 @@ impl Shape {
 		}
 	}
 
+	/// The shape as chains of corners; a line and a ray are cut off far outside every page.
+	pub(crate) fn outline(&self) -> Vec<Vec<Pt>> {
+		const FAR: f64 = 1000.0;
+		const ROUND: usize = 60;
+		let arc = |to: f64| {
+			let at = |k: usize| self.at(to * k as f64 / ROUND as f64);
+			(0..=ROUND).filter_map(at).collect()
+		};
+		match self {
+			Shape::Point(_) => Vec::new(),
+			Shape::Line(a, b) | Shape::Ray(a, b) => {
+				let far = (*b - *a).unit().unwrap_or_default() * FAR;
+				let start = if matches!(self, Shape::Line(..)) { *a - far } else { *a };
+				vec![vec![start, *a + far]]
+			}
+			Shape::Segment(a, b) | Shape::Vector(a, b) => vec![vec![*a, *b]],
+			Shape::Circle { .. } => vec![arc(TAU)],
+			Shape::Arc { .. } => vec![arc(1.0)],
+			Shape::Polygon(v) => vec![v.iter().chain(v.first()).copied().collect()],
+			Shape::Curve(pieces) => pieces.clone(),
+		}
+	}
+
 	/// The edges of a polygon, closing edge last; those of a curve, piece by piece.
 	pub fn edges(&self) -> Vec<(Pt, Pt)> {
 		match self {

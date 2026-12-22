@@ -839,6 +839,45 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 		par.as_ref().is_some_and(|p| p.first() == Some(&ray_id) && p.len() == 2),
 		|| format!("{par:?}"),
 	)?;
+	// A typed value goes along a vector and, from a point on it, round a circle.
+	let steps: &[(&str, &[(f64, f64)])] = &[
+		("vector", &[(40.0, 42.0), (48.0, 42.0)]),
+		("circle", &[(58.0, 46.0), (60.0, 46.0)]),
+	];
+	for (tool, clicks) in steps {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in *clicks {
+			click(c, &v, x, y)?;
+		}
+	}
+	for (typed, clicks, ctor, want) in [
+		("3", &[(46.0, 42.0)][..], "meastr_v", Pt::new(43.0, 42.0)),
+		(
+			"2",
+			&[(58.0, 48.0), (58.0, 48.0)][..],
+			"meastr_c",
+			Pt::new(58.0 - 2.0 * 1f64.sin(), 46.0 + 2.0 * 1f64.cos()),
+		),
+	] {
+		w.activate_with("geometry-menu", "measurement-transfer");
+		focus_main(c)?;
+		c.h.xdotool(&["type", typed])?;
+		c.wait("the typed value", || v.mark_texts().contains(&format!("{typed}|")))?;
+		c.h.xdotool(&["key", "Return"])?;
+		for &(x, y) in clicks {
+			click(c, &v, x, y)?;
+		}
+		c.wait("the point of the typed value", || count(ctor) == 1)?;
+		let at = figure(&t.doc.borrow())?
+			.objects
+			.iter()
+			.find(|o| o.constructor == ctor)
+			.and_then(|o| o.at);
+		check(at.is_some_and(|[x, y]| Pt::new(x, y).dist(want) < 0.1), || {
+			format!("{ctor} {at:?}, not {want:?}")
+		})?;
+	}
+	c.h.shot("geometry-transfer.png")?;
 	// The segment longer by 2: the point moves 2 along the ray.
 	w.activate_with("geometry-menu", "pointer");
 	v.drag_page((46.0, 54.0), (48.0, 54.0));

@@ -759,6 +759,80 @@ fn lines_and_rays_with_a_fixed_direction_follow_their_point() {
 	assert_eq!(s[ray], Some(Shape::Ray(Pt::new(2.0, 2.0), Pt::new(2.0, 1.0))));
 }
 
+/// The driving point can be on every object with an end or a way round, and an object leaves its copies.
+#[test]
+fn loci_run_along_arcs_vectors_and_corners_and_copy_objects() {
+	let (mut f, p) = points(&[(0.0, 0.0), (6.0, 0.0), (0.0, 6.0), (10.0, 10.0)]);
+	let vector = f.add(Def::Vector(p[0], p[1])).unwrap();
+	let arc = f.add(Def::Arc(p[0], p[1], p[2])).unwrap();
+	let triangle = f.add(Def::Triangle(p[0], p[1], p[2])).unwrap();
+	let half = |q: Pt| (q + Pt::new(10.0, 10.0)) * 0.5;
+	let n = crate::LOCUS_POINTS;
+	for (on, places, has) in [
+		(vector, 2 * n - 2, vec![Pt::new(0.0, 0.0), Pt::new(6.0, 0.0)]),
+		(arc, 2 * n - 2, vec![Pt::new(0.0, 0.0), Pt::new(0.0, 6.0)]),
+		(
+			triangle,
+			42,
+			vec![Pt::new(0.0, 0.0), Pt::new(6.0, 0.0), Pt::new(0.0, 6.0)],
+		),
+	] {
+		let driver = f.add(Def::PointOn { on, t: 0.3 }).unwrap();
+		let seg = f.add(Def::Segment(driver, p[3])).unwrap();
+		let mid = f.add(Def::Midpoint(seg)).unwrap();
+		let path = f.add(Def::Locus { driver, traced: mid }).unwrap();
+		let copies = f.add(Def::Locus { driver, traced: seg }).unwrap();
+		let s = f.shapes();
+		let (Some(Shape::Polygon(path)), Some(Shape::Curve(copies))) = (&s[path], &s[copies]) else {
+			panic!("{:?}, {:?}", s[path], s[copies])
+		};
+		assert_eq!(path.len(), places);
+		assert!(
+			has.iter().all(|&q| path.iter().any(|w| close(*w, half(q)))),
+			"{on}: {path:?}"
+		);
+		assert!((n..n + 3).contains(&copies.len()), "{}", copies.len());
+		assert!(copies.iter().all(|c| c.len() == 2 && close(c[1], Pt::new(10.0, 10.0))));
+	}
+}
+
+/// On a circle a length runs counter-clockwise from the point where it starts, and follows it.
+#[test]
+fn a_transferred_length_follows_its_circle() {
+	let (mut f, p) = points(&[(1.0, 1.0), (3.0, 1.0)]);
+	let circle = f
+		.add(Def::Circle {
+			centre: p[0],
+			through: p[1],
+		})
+		.unwrap();
+	let from = f
+		.add(Def::PointOn {
+			on: circle,
+			t: TAU / 4.0,
+		})
+		.unwrap();
+	let by = Distance::Fixed(TAU / 2.0);
+	let t = f
+		.add(Def::Transfer {
+			on: circle,
+			from: Some(from),
+			by: by.clone(),
+		})
+		.unwrap();
+	assert!(close(pt(&f, t), Pt::new(-1.0, 1.0)));
+	assert!(f.move_point(from, Pt::new(5.0, 1.0)));
+	assert!(close(pt(&f, t), Pt::new(1.0, 3.0)));
+	assert_eq!(
+		f.add(Def::Transfer {
+			on: circle,
+			from: None,
+			by
+		}),
+		Err(Error::WrongKind(circle))
+	);
+}
+
 #[test]
 fn a_transferred_length_follows_its_segment_along_the_ray() {
 	let (mut f, p) = points(&[(0.0, 0.0), (3.0, 4.0), (10.0, 0.0), (11.0, 0.0)]);
@@ -767,7 +841,8 @@ fn a_transferred_length_follows_its_segment_along_the_ray() {
 	let t = f
 		.add(Def::Transfer {
 			on: ray,
-			by: Distance::Length(vec![seg]),
+			from: None,
+			by: Distance::Length(vec![seg], 1.0),
 		})
 		.expect("transfer");
 	assert!(close(pt(&f, t), Pt::new(15.0, 0.0)));
@@ -776,6 +851,7 @@ fn a_transferred_length_follows_its_segment_along_the_ray() {
 	let fixed = f
 		.add(Def::Transfer {
 			on: ray,
+			from: None,
 			by: Distance::Fixed(-1.0),
 		})
 		.expect("a fixed distance");
@@ -783,6 +859,7 @@ fn a_transferred_length_follows_its_segment_along_the_ray() {
 	assert_eq!(
 		f.add(Def::Transfer {
 			on: seg,
+			from: None,
 			by: Distance::Fixed(f64::NAN)
 		}),
 		Err(Error::Degenerate)
@@ -790,6 +867,7 @@ fn a_transferred_length_follows_its_segment_along_the_ray() {
 	assert_eq!(
 		f.add(Def::Transfer {
 			on: p[0],
+			from: None,
 			by: Distance::Fixed(1.0)
 		}),
 		Err(Error::WrongKind(p[0]))

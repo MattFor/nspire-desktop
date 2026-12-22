@@ -3188,17 +3188,21 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   the place of the result. TI saves an `expression`, a `text_ref`, the result (`number` `calc`) and its text (run
   6, one variable). The result follows its values. This app asks for the variables in the order the expression
   names them (TI's order with two or more was not seen) and takes arithmetic and scalar functions only.
-- Construction ▸ Measurement transfer takes a value's text, then a ray. The new point lies that many units along
-  the ray from its start and follows the value (`point` `meastr_r`, run 6). This app transfers onto rays only.
+- Construction ▸ Measurement transfer takes a value's text or a typed value, then a ray, a vector, an axis or a
+  circle (runs 6 and 23). The new point lies that many units along a ray or vector from its start (`point`
+  `meastr_r`, `meastr_v`) or at that coordinate of the axis (`meastr_a`). A circle takes one more click: the point on
+  it where the length starts, counter-clockwise (`meastr_c`). The point follows the value. A segment and a graph take
+  no value.
 - Settings ▸ Settings... opens `Graphs & Geometry Settings` (12.15). `Display Digits` lists `Auto`, `Float`,
-  `Float 1` to `Float 12`, `Fix 0` to `Fix 12`; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8). OK
-  changes every measurement's digits at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`; an angle in gradians
+  `Float 1` to `Float 12`, `Fix 0` to `Fix 12`; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8).
+  OK changes every measurement's digits at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`; an angle in gradians
   shows `50 grad` (TI stores it in gradians, `apre` the digits; `gg_ddig` 7 and `gg_geomang` 3 in the document).
   Fix 2 shows `2.00 cm`; TI writes a file's numbers with the document's digits as soon as it opens it (run 22). This
   app converts angles already on the page to the new unit (TI changed the unit on an empty page only). A rotation's
   typed angle stays in degrees.
-- Locus takes the point whose path it is, then the point on a circle or segment that drives it (run 3). TI saves
-  40 places (`nmpt`). This app draws loci of points on graphs, circles and segments only.
+- Locus takes the point whose path it is, then the point on an object that drives it (run 3). TI saves 40 places
+  (`nmpt`). The path has the corners of a triangle and the ends of an arc or vector (run 22). An object in place of the
+  first point leaves its copy at each of the 40 places (`locus` `locus_o`).
 - Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the
   radius (a segment), then the centre. Line and Ray whose second click is on a point go through that point.
 - Transformations: Symmetry, Rotation and Dilation take the object, then the centre; Reflection takes the line,

@@ -82,9 +82,15 @@ fn words(tool: Tool) -> Option<[&'static str; 2]> {
 			"click a point on one side, the vertex, then a point on the other side",
 		],
 		Tool::Midpoint => ["Midpoint", "click a segment or two points"],
-		Tool::Locus => ["Locus", "click the point that draws, then the point that moves"],
+		Tool::Locus => [
+			"Locus",
+			"click the point or object that draws, then the point that moves",
+		],
 		Tool::Compass => ["Compass", "click the segment that is the radius, then the centre"],
-		Tool::Transfer => ["Measurement Transfer", "click the value, then the ray"],
+		Tool::Transfer => [
+			"Measurement Transfer",
+			"click the value or type it, then the ray, vector, axis or circle",
+		],
 		Tool::Symmetry => ["Symmetry", "click the object, then the centre"],
 		Tool::Reflection => ["Reflection", "click the mirror line, then the object"],
 		Tool::Translation => ["Translation", "click the object, then the vector"],

@@ -41,7 +41,8 @@ impl GeometryView {
 			}
 			Tool::Pointer | Tool::HideShow | Tool::Conditions | Tool::Trace => return (self.hits(x, y, false), false),
 			Tool::Attributes => Takes::Lined,
-			Tool::Transfer if !taken.is_empty() => Takes::Ray,
+			Tool::Transfer if taken.last().and_then(|&t| self.class(t)).as_deref() == Some("circle") => Takes::Point,
+			Tool::Transfer if !taken.is_empty() || self.typing.borrow().is_some() => Takes::Transfer,
 			Tool::Redefine | Tool::Point | Tool::Circle | Tool::Line | Tool::Ray => Takes::Point,
 			_ => match self.wanted(x, y) {
 				Some(want) => want,

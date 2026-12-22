@@ -391,6 +391,34 @@ impl Geometry {
 		calculate(self.free_text(id)?, &[]).map(|(names, _)| names)
 	}
 
+	/// What Measurement transfer builds: the point `v` along object `on`, or at coordinate `v` of an axis. A length
+	/// moves its point with the objects that `number` measures; another number stays at its value.
+	fn transfer(
+		&self,
+		on: &FigObject,
+		id: Id,
+		from: Option<Id>,
+		v: f64,
+		number: Option<&FigObject>,
+		fig_id: impl Fn(u32) -> Option<Id>,
+	) -> Option<Def> {
+		let origin = self.to_page([0.0, 0.0]);
+		let unit = match on.constructor.as_str() {
+			"xaxis" => self.to_page([1.0, 0.0])[0] - origin[0],
+			"yaxis" => self.to_page([0.0, 1.0])[1] - origin[1],
+			_ => self.scale,
+		};
+		let length = number.filter(|n| Measurement::of_ctor(&n.constructor) == Some(Measurement::Length));
+		let by = match length {
+			Some(n) => Distance::Length(
+				n.parents.iter().map(|&t| fig_id(t)).collect::<Option<_>>()?,
+				unit / self.scale,
+			),
+			None => Distance::Fixed(v * unit),
+		};
+		Some(Def::Transfer { on: id, from, by })
+	}
+
 	/// The figure as `nspire-geo` builds it, and the TI id of each of its objects by figure id. A point whose
 	/// constructor this crate does not know stays where TI stored it; other unknown objects are left out.
 	pub fn figure(&self) -> (Figure, Vec<u32>) {
@@ -494,7 +522,7 @@ impl Geometry {
 						step: r as u32,
 					}),
 				"point_ll" => pp().map(|(a, b)| Def::Intersection { a, b, index: 0 }),
-				"locus_pt" => pp().map(|(driver, traced)| Def::Locus { driver, traced }),
+				"locus_pt" | "locus_o" => pp().map(|(driver, traced)| Def::Locus { driver, traced }),
 				// A crossing hangs on its sequence; the sequence names the two objects.
 				"obj_seq" => on()
 					.filter(|s| {
@@ -553,21 +581,11 @@ impl Geometry {
 					}
 				}),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
-				// A length moves its point with the measured objects; another number stays at its value.
-				"meastr_r" => p(0)
-					.zip(o.parents.get(1).and_then(|n| by_id.get(n)))
-					.and_then(|(on, n)| {
-						let by = match Measurement::of_ctor(&n.constructor) {
-							Some(Measurement::Length) => Distance::Length(
-								n.parents
-									.iter()
-									.map(|t| map.get(t).copied())
-									.collect::<Option<Vec<_>>>()?,
-							),
-							_ => Distance::Fixed(n.value? * self.scale),
-						};
-						Some(Def::Transfer { on, by })
-					}),
+				"meastr_r" | "meastr_v" | "meastr_a" | "meastr_c" => (|| {
+					let n = by_id.get(o.parents.last()?)?;
+					let from = if o.constructor == "meastr_c" { Some(p(1)?) } else { None };
+					self.transfer(on()?, p(0)?, from, n.value?, Some(n), |t| map.get(&t).copied())
+				})(),
 				// An angle's mark hangs on its number; the figure builds it on the number's three points.
 				"arcofa" | "dirangle_ca" => o.parents.first().and_then(|n| by_id.get(n)).and_then(|n| {
 					let q = |i: usize| n.parents.get(i).and_then(|t| map.get(t)).copied();
@@ -1333,8 +1351,8 @@ pub enum Takes {
 	Closed,
 	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus or conic: what has a line weight and style.
 	Lined,
-	/// A ray: what Measurement transfer puts a value on.
-	Ray,
+	/// A ray, vector, axis or circle: what Measurement transfer puts a value on.
+	Transfer,
 	/// A point, line, segment, ray or vector: what has coordinates or an equation of a line.
 	Equation,
 }
@@ -1373,12 +1391,13 @@ impl Takes {
 					| "triangle"
 					| "polygon"
 					| "polyline"
+					| "locus"
 					| "geoellipse"
 					| "geohyperbola"
 					| "geoparabola"
 					| "geogenericconic"
 			),
-			Takes::Ray => class == "ray",
+			Takes::Transfer => transfer_ctor(class).is_some(),
 			Takes::Equation => class == "point" || Takes::Straight.fits(class),
 		}
 	}
@@ -1651,7 +1670,7 @@ pub enum GeometryEdit {
 		/// 1 to below half the sides (`r`).
 		step: u32,
 	},
-	/// Construction ▸ Locus: the path of point `traced` while point `driver`, a point on a circle or segment,
+	/// Construction ▸ Locus: the path of point or object `traced` while point `driver`, a point on an object,
 	/// runs along it.
 	AddLocus {
 		/// The point whose path it is.
@@ -1741,14 +1760,42 @@ pub enum GeometryEdit {
 		/// Page units, y up.
 		at: [f64; 2],
 	},
-	/// Construction ▸ Measurement transfer: the point on ray `on` whose distance from the ray's start is number
-	/// `value` (a measurement or a typed value), in the page's length unit.
+	/// Construction ▸ Measurement transfer: the point `value` away from the start of ray or vector `on`, at that
+	/// coordinate of axis `on`, or that far counter-clockwise along circle `on` from point `from`, in the page's
+	/// length unit.
 	Transfer {
-		/// The number.
-		value: u32,
-		/// The ray.
+		/// The value.
+		value: TransferValue,
+		/// The ray, vector, axis or circle.
 		on: u32,
+		/// The point on the circle.
+		from: Option<u32>,
 	},
+}
+
+/// The value of Measurement transfer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TransferValue {
+	/// A number of the page: a measurement, a result or a typed value.
+	Number(u32),
+	/// A typed value, which becomes a number of the page.
+	Typed {
+		/// The value.
+		value: f64,
+		/// Where it was typed, page units, y up.
+		at: [f64; 2],
+	},
+}
+
+/// The constructor of a point that Measurement transfer puts on an object of TI's class `class`.
+fn transfer_ctor(class: &str) -> Option<&'static str> {
+	Some(match class {
+		"ray" => "meastr_r",
+		"vector" => "meastr_v",
+		"axis" => "meastr_a",
+		"circle" => "meastr_c",
+		_ => return None,
+	})
 }
 
 /// The stored colours of new objects (bit 16 flipped, as TI writes them).
@@ -1809,6 +1856,31 @@ fn text_form(page: &Geometry, p: &str, number: u32, axes: u32, at: [f64; 2]) -> 
 	let [x, y] = page.to_graph(at);
 	let place = format!("<{p}:px>{}</{p}:px><{p}:py>{}</{p}:py>", n(x), n(y));
 	(par_xml(p, &[number, axes]), "an_text_", place)
+}
+
+/// Value `v` typed at `at` as TI keeps it: number `id` and its text.
+fn typed_number(page: &Geometry, p: &str, id: u32, axes: u32, v: f64, at: Pt) -> String {
+	let typed = n(v);
+	// TI puts the typed value half a unit above where it was typed.
+	let corner = [at.x, at.y + 0.5];
+	let (text_par, text_ctor, place) = text_form(page, p, id, axes, corner);
+	format!(
+		"<{p}:number><{p}:id>{id}</{p}:id><{p}:num_><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
+		<{p}:sg>0</{p}:sg></{p}:num_><{p}:num>{typed}</{p}:num><{p}:cpr>1</{p}:cpr><{p}:anst>0</{p}:anst>\
+		<{p}:apre>9</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol><{p}:tge>{typed}</{p}:tge>\
+		<{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
+		<{p}:text><{p}:id>{text}</{p}:id>{text_par}<{p}:{text_ctor}><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
+		<{p}:t>0</{p}:t>{place}</{p}:{text_ctor}><{p}:chrs>1 1 1 0 0 1 {typed}\n</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
+		<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon>\
+		<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
+		<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
+		text = id + 1,
+		x = n(corner[0]),
+		y = n(corner[1]),
+		w = n(text_width(&typed)),
+		h = n(LINE_H),
+		tl = tail(p),
+	)
 }
 
 /// Stores the expressions of a point's coordinates in the point and in the numbers that show them.
@@ -2437,27 +2509,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let mut parents = vec![of];
 			if let Some(v) = value {
 				let at = finite(at).ok_or_else(|| invalid("a value needs a finite place"))?;
-				let typed = n(v);
-				// TI puts the typed value half a unit above where it was typed.
-				let corner = [at.x, at.y + 0.5];
-				let (text_par, text_ctor, place) = text_form(&page, &p, id, axes, corner);
-				body += &format!(
-					"<{p}:number><{p}:id>{id}</{p}:id><{p}:num_><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
-					<{p}:sg>0</{p}:sg></{p}:num_><{p}:num>{typed}</{p}:num><{p}:cpr>1</{p}:cpr><{p}:anst>0</{p}:anst>\
-					<{p}:apre>9</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol><{p}:tge>{typed}</{p}:tge>\
-					<{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
-					<{p}:text><{p}:id>{text}</{p}:id>{text_par}<{p}:{text_ctor}><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
-					<{p}:t>0</{p}:t>{place}</{p}:{text_ctor}><{p}:chrs>1 1 1 0 0 1 {typed}\n</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
-					<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon>\
-					<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
-					<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
-					text = id + 1,
-					x = n(corner[0]),
-					y = n(corner[1]),
-					w = n(text_width(&typed)),
-					h = n(LINE_H),
-					tl = tail(&p),
-				);
+				body += &typed_number(&page, &p, id, axes, v, at);
 				parents.push(id);
 				id += 2;
 			}
@@ -2954,9 +3006,20 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				.zip(fig_id(traced))
 				.and_then(|(d, t)| fig.add(Def::Locus { driver: d, traced: t }).ok())
 				.filter(|&i| fig.shapes()[i].is_some())
-				.ok_or_else(|| {
-					invalid("Locus takes a point built on a point on a circle or segment, then that point")
-				})?;
+				.ok_or_else(|| invalid("Locus takes an object built on a point of another object, then that point"))?;
+			let class = |id: u32| page.objects.iter().find(|o| o.id == id);
+			let path = class(driver).and_then(|o| o.parents.first().copied());
+			if let (Some(path), Some(false)) = (path, class(traced).map(|o| o.class == "point")) {
+				// Run 22: the copies of an object, with the driving point's path as the third parent.
+				let body = format!(
+					"<{p}:locus><{p}:id>{next}</{p}:id>{par}<{p}:locus_o></{p}:locus_o><{p}:alco>65536</{p}:alco>\
+					<{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>1024</{p}:stat>\
+					{t}</{p}:locus>",
+					par = par_xml(&p, &[driver, traced, path]),
+					t = tail(&p),
+				);
+				return append(objs_mut(w, ns)?, ns, &body);
+			}
 			// Run 3: `par` the driving point first, 40 places, `stat` 1024.
 			let body = format!(
 				"<{p}:polyline><{p}:id>{next}</{p}:id>{par}<{p}:locus_pt><{p}:step>0</{p}:step><{p}:nmpt>{n}</{p}:nmpt>\
@@ -3157,36 +3220,48 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			set_text(e, ns, "apst", &style.to_string());
 			Ok(())
 		}
-		GeometryEdit::Transfer { value, on } => {
+		GeometryEdit::Transfer { value, on, from } => {
 			let fig_id = |id: u32| ti.iter().position(|&t| t == id);
-			let number = page
-				.objects
-				.iter()
-				.find(|o| o.id == value && o.class == "number" && o.value.is_some());
-			let ray = page.objects.iter().any(|o| o.id == on && o.class == "ray");
-			// The same definition the figure reads back from the saved form.
-			let by = match number {
-				Some(n) if Measurement::of_ctor(&n.constructor) == Some(Measurement::Length) => n
-					.parents
-					.iter()
-					.map(|&t| fig_id(t))
-					.collect::<Option<Vec<_>>>()
-					.map(Distance::Length),
-				Some(n) => n.value.map(|v| Distance::Fixed(v * page.scale)),
-				None => None,
+			let object = |id: u32| page.objects.iter().find(|o| o.id == id);
+			let (number, v, id, mut body) = match value {
+				TransferValue::Number(id) => {
+					let number = object(id).filter(|o| o.class == "number");
+					(number, number.and_then(|n| n.value), id, String::new())
+				}
+				TransferValue::Typed { value, at } => {
+					let at = finite(at).ok_or_else(|| invalid("a value needs a finite place"))?;
+					let v = Some(value).filter(|v| v.is_finite());
+					(None, v, next, typed_number(&page, &p, next, axes, value, at))
+				}
 			};
-			let mut fig = fig;
-			let at = by
-				.zip(fig_id(on))
-				.filter(|_| ray)
-				.and_then(|(by, on)| fig.add(Def::Transfer { on, by }).ok())
-				.and_then(|i| match fig.shapes()[i] {
-					Some(Shape::Point(q)) => Some(q),
+			let shapes = fig.shapes();
+			let shape = |id: u32| shapes.get(fig_id(id)?)?.as_ref();
+			// A circle needs the point on it where the length starts.
+			let starts = match (shape(on), from.map(shape)) {
+				(Some(circle @ Shape::Circle { .. }), Some(Some(Shape::Point(q)))) => circle.distance(*q) < 1e-6,
+				(Some(Shape::Circle { .. }), _) => false,
+				(_, from) => from.is_none(),
+			};
+			let made = (|| {
+				let on = object(on).filter(|_| starts)?;
+				let ctor = transfer_ctor(&on.class)?;
+				let from = from.and_then(fig_id);
+				let mut fig = fig.clone();
+				let i = fig
+					.add(page.transfer(on, fig_id(on.id)?, from, v?, number, fig_id)?)
+					.ok()?;
+				match fig.shapes()[i] {
+					Some(Shape::Point(q)) => Some((ctor, q)),
 					_ => None,
-				})
-				.ok_or_else(|| invalid("Measurement transfer takes a value, then a ray"))?;
-			let ctor = format!("<{p}:meastr_r></{p}:meastr_r>");
-			append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &[on, value], &ctor, at))
+				}
+			})();
+			let (ctor, at) =
+				made.ok_or_else(|| invalid("Measurement transfer takes a value, then a ray, vector, axis or circle"))?;
+			let parents: Vec<u32> = [Some(on), from, Some(id)].into_iter().flatten().collect();
+			let ctor = format!("<{p}:{ctor}></{p}:{ctor}>");
+			let point = if body.is_empty() { next } else { next + 2 };
+			body += &point_xml(&p, point, &parents, &ctor, at);
+			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::ScaleBar(shown) => show_tool(w, ns, "ToolScale", shown),
 		GeometryEdit::Graphing(on) => {

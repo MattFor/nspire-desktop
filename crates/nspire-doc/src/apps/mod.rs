@@ -36,7 +36,7 @@ pub use datastats::{
 pub use functable::{FunctionTable, MAX_TABLE_COLUMNS, TableColumn, function_table, graph_columns};
 pub use geometry::{
 	ANALYTIC, CONDITION_COLOURS, Conditions, Construct, FigObject, Geometry, GeometryEdit, Measurement, Met, POINTS,
-	Takes, Transform, measurement_settings,
+	Takes, TransferValue, Transform, measurement_settings,
 };
 pub use graphs::{
 	COLOURS, CURVE_RANGE, ConicMark, ConicPart, DiffEq, DiffEqSettings, Equation, Function, GraphObject, Graphs,

@@ -148,12 +148,13 @@ pub enum Def {
 	AngleMark(Id, Id, Id),
 	/// The mark of the directed angle at the second point: [`dir_angle_mark`].
 	DirAngleMark(Id, Id, Id),
-	/// The path of point `traced` while point `driver`, a point on a circle or segment, runs along it: the
-	/// positions at [`LOCUS_POINTS`] places as a closed polygon (on a segment it goes there and back).
+	/// The path of point `traced` while point `driver` runs along the object it is on: the positions at
+	/// [`LOCUS_POINTS`] places as a closed polygon (there and back on an object with two ends). Another object leaves
+	/// its outline at each place, a [`Shape::Curve`] of them all.
 	Locus {
-		/// A point on a circle or segment.
+		/// A point on an object.
 		driver: Id,
-		/// A point built on it.
+		/// A point or another object built on it.
 		traced: Id,
 	},
 	/// A circle by its centre and a segment's length (TI's Compass).
@@ -195,10 +196,13 @@ pub enum Def {
 		/// The transformation.
 		by: Map,
 	},
-	/// The point a distance along a straight object from its first point (TI's Measurement transfer onto a ray).
+	/// The point a distance along a straight object from its first point, or counter-clockwise along a circle from a
+	/// point on it (TI's Measurement transfer).
 	Transfer {
-		/// The ray, line, segment or vector.
+		/// The straight object or circle.
 		on: Id,
+		/// Where the distance starts on a circle.
+		from: Option<Id>,
 		/// The distance.
 		by: Distance,
 	},
@@ -209,8 +213,8 @@ pub enum Def {
 pub enum Distance {
 	/// Page units.
 	Fixed(f64),
-	/// [`length`] of these objects.
-	Length(Vec<Id>),
+	/// [`length`] of these objects, times a factor.
+	Length(Vec<Id>, f64),
 }
 
 /// A transformation of the plane, by the objects that define it.
@@ -332,7 +336,7 @@ impl Def {
 		use Need::{Any, Point as P, Round, Segment as Seg, Straight};
 		match self {
 			Def::Point(_) | Def::Graph(_) => Vec::new(),
-			Def::Locus { driver, traced } => vec![(*driver, P), (*traced, P)],
+			Def::Locus { driver, traced } => vec![(*driver, P), (*traced, Any)],
 			Def::PointOn { on, .. } => vec![(*on, Any)],
 			Def::Intersection { a, b, .. } => vec![(*a, Any), (*b, Any)],
 			Def::Line(a, b) | Def::Segment(a, b) | Def::Ray(a, b) | Def::Vector(a, b) => vec![(*a, P), (*b, P)],
@@ -361,9 +365,10 @@ impl Def {
 			Def::CircleSeg { centre, segment } => vec![(*centre, P), (*segment, Seg)],
 			Def::RectSide { a, b, .. } => vec![(*a, P), (*b, P)],
 			Def::Vertex { of, .. } | Def::Side { of, .. } => vec![(*of, Any)],
-			Def::Transfer { on, by } => {
-				let mut v = vec![(*on, Straight)];
-				if let Distance::Length(ids) = by {
+			Def::Transfer { on, from, by } => {
+				let mut v = vec![(*on, if from.is_some() { Round } else { Straight })];
+				v.extend(from.map(|p| (p, P)));
+				if let Distance::Length(ids, _) = by {
 					v.extend(ids.iter().map(|&i| (i, Any)));
 				}
 				v
@@ -525,7 +530,7 @@ impl Figure {
 			Def::CircleSeg { .. } | Def::Vertex { .. } | Def::Side { .. } => true,
 			Def::Transfer { by, .. } => match by {
 				Distance::Fixed(d) => d.is_finite(),
-				Distance::Length(ids) => (1..=2).contains(&ids.len()) && distinct(parents.len()),
+				Distance::Length(ids, times) => (1..=2).contains(&ids.len()) && times.is_finite(),
 			},
 			Def::Image { by, .. } => match by {
 				Map::Turn { degrees, .. } => degrees.is_finite(),
@@ -646,23 +651,36 @@ impl Figure {
 		crossings(g, s, self.graph(other))
 	}
 
-	/// A locus: point `traced` worked out again with `driver` at each of [`LOCUS_POINTS`] places on its path.
+	/// The places on `path`, object `on`, that a point running along it takes, and whether the path has two ends.
+	fn places(&self, on: Id, path: &Shape) -> Option<(Vec<f64>, bool)> {
+		let n = LOCUS_POINTS;
+		let round = |to: f64| (0..n).map(|k| to * k as f64 / n as f64).collect();
+		let along = |lo: f64, hi: f64| (0..n).map(|k| lo + (hi - lo) * k as f64 / (n - 1) as f64).collect();
+		Some(match path {
+			Shape::Curve(_) => {
+				let (lo, hi) = self.graph(on)?.span()?;
+				(along(lo, hi), true)
+			}
+			Shape::Circle { .. } => (round(TAU), false),
+			Shape::Segment(..) | Shape::Vector(..) | Shape::Arc { .. } => (along(0.0, 1.0), true),
+			// Each corner is a place.
+			Shape::Polygon(v) if (1..n).contains(&v.len()) => {
+				let each = n.div_ceil(v.len());
+				((0..v.len() * each).map(|k| k as f64 / each as f64).collect(), false)
+			}
+			Shape::Polygon(v) => (round(v.len() as f64), false),
+			_ => return None,
+		})
+	}
+
+	/// A locus: object `traced` worked out again with `driver` at each of [`LOCUS_POINTS`] places on its path.
 	fn locus(&self, driver: Id, traced: Id, out: &[Option<Shape>], budget: &mut usize) -> Option<Shape> {
 		let Some(Def::PointOn { on, .. }) = self.get(driver) else {
 			return None;
 		};
 		let path = out.get(*on)?.as_ref()?;
-		let n = LOCUS_POINTS;
 		let graph = self.graph(*on);
-		let ts: Vec<f64> = match path {
-			Shape::Curve(_) => {
-				let (lo, hi) = graph?.span()?;
-				(0..n).map(|k| lo + (hi - lo) * k as f64 / (n - 1) as f64).collect()
-			}
-			Shape::Circle { .. } => (0..n).map(|k| TAU * k as f64 / n as f64).collect(),
-			Shape::Segment(..) => (0..n).map(|k| k as f64 / (n - 1) as f64).collect(),
-			_ => return None,
-		};
+		let (ts, ends) = self.places(*on, path)?;
 		// The copy below costs every corner before `traced`.
 		let copy = out.get(..=traced)?.iter().map(size).fold(0, usize::saturating_add);
 		let Some(left) = budget.checked_sub(copy) else {
@@ -671,7 +689,8 @@ impl Figure {
 		};
 		*budget = left;
 		let mut tmp = out[..=traced].to_vec();
-		let mut pts = Vec::with_capacity(n);
+		let mut pts = Vec::with_capacity(ts.len());
+		let mut copies = Vec::new();
 		for t in ts {
 			tmp[driver] = graph.map_or_else(|| path.at(t), |g| g.at(t)).map(Shape::Point);
 			// The crossings move with the driver.
@@ -692,11 +711,20 @@ impl Figure {
 					}
 				};
 			}
-			if let Some(Shape::Point(p)) = tmp[traced] {
-				pts.push(p);
+			match &tmp[traced] {
+				Some(Shape::Point(p)) => pts.push(*p),
+				Some(s) => {
+					let copy = s.outline();
+					*budget = budget.saturating_sub(copy.iter().map(Vec::len).sum());
+					copies.extend(copy);
+				}
+				None => {}
 			}
 		}
-		if matches!(path, Shape::Segment(..) | Shape::Curve(_)) {
+		if !copies.is_empty() {
+			return Some(Shape::Curve(copies));
+		}
+		if ends {
 			let back: Vec<Pt> = pts
 				.iter()
 				.rev()
@@ -1375,13 +1403,21 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			_ => return None,
 		}),
 		Def::Image { of, by } => Affine::of(by, s)?.shape(s.get(*of)?.as_ref()?)?,
-		Def::Transfer { on, by } => {
-			let (a, b, ..) = s.get(*on)?.as_ref()?.linear()?;
+		Def::Transfer { on, from, by } => {
 			let d = match by {
 				Distance::Fixed(d) => *d,
-				Distance::Length(ids) => length(&ids.iter().map(|&i| s.get(i)?.as_ref()).collect::<Option<Vec<_>>>()?)?,
+				Distance::Length(ids, times) => {
+					length(&ids.iter().map(|&i| s.get(i)?.as_ref()).collect::<Option<Vec<_>>>()?)? * times
+				}
 			};
-			Shape::Point(a + (b - a).unit()? * d)
+			let on = s.get(*on)?.as_ref()?;
+			Shape::Point(match (on, from) {
+				(Shape::Circle { centre, radius }, Some(from)) => on.at((p(*from)? - *centre).angle() + d / radius)?,
+				_ => {
+					let (a, b, ..) = on.linear()?;
+					a + (b - a).unit()? * d
+				}
+			})
 		}
 		Def::Polygon(v) => Shape::Polygon(v.iter().map(|&i| p(i)).collect::<Option<_>>()?),
 		Def::RegularPolygon {

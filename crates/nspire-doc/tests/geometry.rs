@@ -6,7 +6,7 @@
 
 use nspire_doc::apps::{
 	App, CONDITION_COLOURS, Conditions, Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement,
-	Transform,
+	TransferValue, Transform,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
@@ -1320,6 +1320,23 @@ fn loci_are_tis_forms_and_follow() {
 			.iter()
 			.all(|q| (q.dist(Pt::new(44.0, 32.0)) - 1.0).abs() < 1e-9)
 	);
+	// The segment itself leaves its copies: TI's form names the driving point, the object and the point's path.
+	let copies = edit(
+		&mut doc,
+		GeometryEdit::AddLocus {
+			traced: seg,
+			driver: on,
+		},
+	);
+	let g = page(&doc);
+	let o = g.objects.iter().find(|o| o.id == copies).expect("the locus");
+	assert_eq!(
+		(o.class.as_str(), o.constructor.as_str(), o.parents[..2].to_vec()),
+		("locus", "locus_o", vec![on, seg])
+	);
+	let (fig, ti) = g.figure();
+	let drawn = fig.shapes()[ti.iter().position(|&t| t == copies).expect("drawn")].clone();
+	assert!(matches!(&drawn, Some(Shape::Curve(v)) if v.len() == 40), "{drawn:?}");
 	let before = doc.save().expect("saves");
 	for (traced, driver) in [(mid, a), (on, mid), (mid, mid)] {
 		let bad = GeometryEdit::AddLocus { traced, driver };
@@ -2000,7 +2017,12 @@ fn measurement_transfer_and_attributes_as_ti_writes_them() {
 			ray: true,
 		},
 	);
-	let p = edit(&mut doc, GeometryEdit::Transfer { value: number, on: ray });
+	let transfer = |number: u32, on: u32| GeometryEdit::Transfer {
+		value: TransferValue::Number(number),
+		on,
+		from: None,
+	};
+	let p = edit(&mut doc, transfer(number, ray));
 	let g = page(&doc);
 	let o = g.objects.iter().find(|o| o.id == p).expect("the point");
 	assert_eq!(
@@ -2033,8 +2055,8 @@ fn measurement_transfer_and_attributes_as_ti_writes_them() {
 		.expect("the triangle");
 	assert_eq!((tri.weight, tri.style), (1, 2));
 	for bad in [
-		GeometryEdit::Transfer { value: number, on: s },
-		GeometryEdit::Transfer { value: a, on: ray },
+		transfer(number, s),
+		transfer(a, ray),
 		GeometryEdit::Attributes {
 			id: a,
 			weight: 1,
