@@ -9,6 +9,8 @@
 - Graphs: sequences, differential equations with their slope field, the equation templates of lines and conics, Analyze
   Conics, Zoom - User, texts, and pictures behind the page.
 - Graphs: View ▸ Graphing and Plane Geometry switch the page between the two views.
+- Sliders on Graphs, Geometry, Notes and Data & Statistics pages, with TI's settings and animation. A graph with
+  undefined names offers to create them.
 - Geometry: Show Analytic Window graphs functions in the window and has the Graphs page's own tools.
 - Geometry: Actions ▸ Redefine moves a point onto another object, and Set Conditions shows or colours objects by a
   condition.
@@ -21,8 +23,8 @@
 - The function table has a cursor and its own menu: Choose, Edit Expression, Delete Column, column widths, and `Ask` in
   the table settings. It also works beside a graph.
 - Program Editor: TI's whole menu, with Open, Import, View and Create Copy, the Draw commands and the TI-Innovator Hub
-  commands. Programs draw on a screen over the page.
-- Insert ▸ Vernier DataQuest adds a page.
+  commands. Programs draw on a screen over the page. Hub commands run as with no hub connected.
+- Insert ▸ Vernier DataQuest adds a page. The page collects no data yet.
 - Group joins up to four applications on a page.
 - Document Settings ▸ Make Default gives new documents your settings.
 - A right click on a document tab offers Close, Close Others, Close All, Next and Previous.
@@ -33,13 +35,15 @@
 - The toolbar, toolbox, file and format icons are drawn by the app, so none is missing on KDE Plasma or any other
   desktop.
 - The window fits in half of a 1366 px screen.
-- Photos are stored at the size a page takes, as in TI's software, so documents stay small.
+- Photos on Notes and Graphs pages are stored with at most 845 × 573 pixels, as in TI's software, so documents stay
+  small.
 - A calculation can use 2 GB of memory at most, so a runaway one no longer fills the computer's memory.
 - Document Settings ▸ Restore asks before it changes the settings.
 - The points and numbers of Analyze Graph follow their graph when its function changes.
 - Programs call themselves up to 255 deep and nest blocks to any depth. Errors have TI's codes and texts.
 - Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
 - The Page Sorter draws graph and data pages and follows the current page.
+- Help ▸ About names the author and links to the project page and to Ko-fi.
 - The header of a Geometry page shows the Geometry Angle.
 - Results come closer to TI's: `solve` works factor by factor, `deSolve` gives implicit solutions, `rk23` takes TI's
   steps, and terms and factors stand in TI's order.
@@ -50,13 +54,15 @@
 - A file copied onto itself through a linked folder keeps its contents.
 - A copy or save that fails leaves the file that was there as it was.
 - A document with large photos or very full spreadsheets opens again after saving. Such documents from 1.0.1 open too.
+  One that is too large to open again is not saved, and a message says so.
 - Save no longer replaces a write-protected file. It asks before it replaces changes that another program made to the
   file.
-- Renaming a file never replaces another one, and saving asks before it does, also when `.tns` is added to the name.
+- Renaming a file on the computer never replaces another one. Saving asks before it replaces one, also when `.tns` is
+  added to the name.
 - A file opens in one tab only, so two tabs cannot overwrite each other's changes.
 - Save keeps a Calculator entry that is still being computed.
-- Logging out, shutting down and closing the window ask about unsaved documents and about script text that is not set
-  yet.
+- Logging out and shutting down ask about unsaved documents, as closing the window does. The Flatpak cannot ask when
+  you log out of XFCE. Script text that is not set yet counts as unsaved.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
 - `solve` answers equations with decimals, and systems in Approximate mode. Before, it gave `false` or zeros. It also
   finds every root of a cubic or quartic.

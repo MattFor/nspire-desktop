@@ -27,7 +27,7 @@ of TI's artwork, fonts or prose.
 Nspire Desktop covers about 90 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
 weighted by use. The largest gaps:
 
-- Graphs and Geometry: no 3D graphs, sliders or Path Plot.
+- Graphs and Geometry: no 3D graphs or Path Plot.
 - TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.
 - Data & Statistics: no summary lists, text or shading under a function.
 - DataQuest only shows recorded runs. Question and Lua pages are partial.
