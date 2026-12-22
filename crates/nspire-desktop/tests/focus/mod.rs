@@ -14,6 +14,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("focus_leaves_program", focus_leaves_program),
 	("focus_tool_at_once", focus_tool_at_once),
 	("focus_after_menus", focus_after_menus),
+	("focus_elsewhere_at_once", focus_elsewhere_at_once),
 ];
 
 /// The item `label` of Document Tools, with its group open and the others closed.
@@ -33,16 +34,122 @@ fn tool(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
 	found
 }
 
+/// A new document with a page of `kind` shown, after a Notes page.
+fn open_kind(c: &Ctx, kind: &str) -> Result<DocTab, String> {
+	let w = &c.w;
+	if kind == "Question" {
+		let path = c.docs.join("zzfocus.tns");
+		std::fs::write(&path, apps::question_doc()).map_err(|e| e.to_string())?;
+		w.open_computer_document(path);
+		c.wait("the questions", || tab(c).is_ok_and(|t| t.question_view().is_some()))?;
+		let t = tab(c)?;
+		t.go_to(PageId { problem: 0, page: 2 });
+		c.wait("the text box", || t.question_view().is_some_and(|v| v.text.is_some()))?;
+		return Ok(t);
+	}
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	w.activate("insert-page");
+	c.wait("an empty page", || t.page().page == 1 && t.pane_count() == 0)?;
+	let action = match kind {
+		"Program" => "insert-program",
+		"Python" => "insert-python",
+		_ => {
+			t.insert_app(NewApp::Notes);
+			c.wait(kind, || t.pane_count() == 1)?;
+			return Ok(t);
+		}
+	};
+	w.activate(action);
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("once");
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait(kind, || t.program_view().0.is_some() || t.python_view().is_some())?;
+	Ok(t)
+}
+
+/// Give the keyboard to the text of the page.
+fn focus_text(t: &DocTab) {
+	match t.question_view().and_then(|v| v.text.clone()) {
+		Some(text) => {
+			text.grab_focus();
+		}
+		None => t.focus_page(),
+	}
+}
+
+/// Typing, then at once a click on another tab or on a page of the Page Sorter, or the window's close button: the
+/// last word is in the document. The big page takes long to store.
+fn focus_elsewhere_at_once(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	for kind in ["Program", "Python", "Question", "Notes", "Notes with many boxes"] {
+		close_documents(c, &[]);
+		let other = w.new_document();
+		other.insert_app(NewApp::Notes);
+		let t = open_kind(c, kind)?;
+		let page = t.page();
+		let away = PageId { problem: 0, page: 0 };
+		let pane = t.active_pane();
+		if kind == "Notes with many boxes" {
+			let v = t.notes_view().ok_or("notes")?;
+			for i in 0..60 {
+				v.buffer().insert_at_cursor(" and ");
+				v.insert_math_box().ok_or("no math box")?.set_text(&format!("{i}+1"));
+			}
+			t.flush();
+			c.wait("the boxes", || v.math_boxes().len() == 60)?;
+		}
+		w.show_toolbox("sorter");
+		for (target, word) in [("tab", "zebra"), ("sorter", "yacht"), ("close", "quail")] {
+			w.show_tab(&t);
+			t.go_to(page);
+			c.wait("the page", || t.page() == page)?;
+			c.h.pump(900);
+			focus_main(c)?;
+			focus_text(&t);
+			c.h.pump(100);
+			let mut keys: Vec<String> = vec!["key".into()];
+			keys.extend(word.chars().map(String::from));
+			if target != "close" {
+				let to = match target {
+					"tab" => other.tab_label.clone().upcast::<gtk::Widget>(),
+					_ => find_named(w.sorter.upcast_ref(), "page:0:0").ok_or("no row")?,
+				};
+				let b = to.compute_bounds(&w.win).ok_or("not in the window")?;
+				keys.push("mousemove".into());
+				keys.push((b.x() + b.width() / 2.0).round().to_string());
+				keys.push((b.y() + b.height() / 2.0).round().to_string());
+				keys.extend(["click".into(), "1".into()]);
+			}
+			let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+			c.h.xdotool(&keys)?;
+			let xml = || format!("{:?}", t.doc.borrow().pane(pane).and_then(|p| p.app()));
+			match target {
+				"tab" => c.wait("the other tab", || {
+					w.current_tab().is_some_and(|n| n.root == other.root)
+				})?,
+				"sorter" => c.wait("the first page", || t.page() == away)?,
+				_ => {
+					// The keys are in the text, the timer that stores it has not run.
+					c.h.pump(100);
+					w.win.close();
+					c.h.dialog("Save Document", 20)?;
+					check(xml().contains(word), || {
+						format!("{kind}: asked before {word} was stored")
+					})?;
+					c.h.answer("Save Document", "Cancel")?;
+				}
+			}
+			c.wait(&format!("{kind}, {target}: {word}"), || xml().contains(word))?;
+		}
+	}
+	w.show_toolbox("explorer");
+	Ok(())
+}
+
 /// Typing, then at once a click on a tool: the text is stored in one step, and the tool does its work.
 fn focus_tool_at_once(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
-	let new_program = |action: &str, name: &str| -> Result<(), String> {
-		w.activate(action);
-		let (dlg, _) = c.h.dialog("New", 10)?;
-		find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text(name);
-		common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
-		Ok(())
-	};
 	for (kind, label) in [
 		("Notes", "Chem Box"),
 		("Program", "Go to Line"),
@@ -50,23 +157,7 @@ fn focus_tool_at_once(c: &Ctx) -> Result<(), String> {
 		("Question", "Current Question"),
 	] {
 		close_documents(c, &[]);
-		if kind == "Question" {
-			let path = c.docs.join("zzfocus.tns");
-			std::fs::write(&path, apps::question_doc()).map_err(|e| e.to_string())?;
-			w.open_computer_document(path);
-			c.wait("the questions", || tab(c).is_ok_and(|t| t.question_view().is_some()))?;
-			tab(c)?.go_to(PageId { problem: 0, page: 2 });
-		} else {
-			w.new_document();
-		}
-		let t = tab(c)?;
-		match kind {
-			"Notes" => t.insert_app(NewApp::Notes),
-			"Program" => new_program("insert-program", "once")?,
-			"Python" => new_program("insert-python", "once")?,
-			_ => c.wait("the text box", || t.question_view().is_some_and(|v| v.text.is_some()))?,
-		}
-		c.wait(kind, || t.pane_count() >= 1)?;
+		let t = open_kind(c, kind)?;
 		w.show_toolbox("tools");
 		focus_main(c)?;
 		let list = || find_css(w.win.upcast_ref(), "doc-tools");
@@ -75,12 +166,7 @@ fn focus_tool_at_once(c: &Ctx) -> Result<(), String> {
 		let button = list().and_then(|l| tool(&l, label)).ok_or("no tool")?;
 		let b = button.compute_bounds(&w.win).ok_or("not in the window")?;
 		let (x, y) = ((b.x() + 40.0).to_string(), (b.y() + b.height() / 2.0).to_string());
-		match t.question_view().and_then(|v| v.text.clone()) {
-			Some(text) => {
-				text.grab_focus();
-			}
-			None => t.focus_page(),
-		}
+		focus_text(&t);
 		c.h.pump(200);
 		let xml = || format!("{:?}", t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()));
 		let before = xml();

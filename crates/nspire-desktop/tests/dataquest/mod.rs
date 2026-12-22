@@ -8,7 +8,7 @@ use nspire_doc::apps::{App, DataWorld, HelperKind, METER, Vernier, data_world};
 use nspire_doc::{Document, PaneId};
 
 use super::apps::dataquest_doc;
-use super::{Ctx, Test, check, find_entry, find_named, focus_main, tab};
+use super::{Ctx, Test, check, close_documents, find_entry, find_named, focus_main, tab};
 
 pub const TESTS: &[(&str, Test)] = &[
 	("dataquest_strike", dataquest_strike),
@@ -558,6 +558,54 @@ fn dataquest_cell_left(c: &Ctx) -> Result<(), String> {
 		check(cell(1)?.text().is_empty() && mass() == Some(vec![9.0]), || {
 			format!("{:?} {:?}", cell(1).map(|e| e.text()), mass())
 		})?;
+
+		// Another page and another document take the table away in the same click.
+		let here = t.page();
+		w.activate("insert-page");
+		c.wait("a second page", || t.page() != here)?;
+		let away = t.page();
+		let other = w.new_document();
+		w.show_toolbox("sorter");
+		for (key, tab) in [("5", false), ("6", true)] {
+			w.show_tab(t);
+			t.go_to(here);
+			c.wait("the table again", || {
+				t.dataquest_view()
+					.is_some_and(|v| v.table().is_some_and(|t| t.is_mapped()))
+			})?;
+			c.h.pump(500);
+			focus_main(c)?;
+			let row = if tab { 3 } else { 2 };
+			let v = t.dataquest_view().ok_or("no view")?;
+			let cells = v.table().ok_or("no table")?;
+			let from = entries(cells.upcast_ref())
+				.into_iter()
+				.nth(row * 2 + 1)
+				.ok_or("no typed cell")?;
+			from.grab_focus();
+			let to = if tab {
+				other.tab_label.clone().upcast()
+			} else {
+				find_named(w.sorter.upcast_ref(), "page:0:1").ok_or("no second row")?
+			};
+			type_and_click(key, &to)?;
+			c.wait("away", || {
+				if tab {
+					w.current_tab().is_some_and(|n| n.root == other.root)
+				} else {
+					t.page() == away
+				}
+			})?;
+			let want: f64 = key.parse().map_err(|_| "number")?;
+			c.wait(&format!("{want} stored"), || {
+				mass().is_some_and(|m| m.last() == Some(&want))
+			})?;
+		}
+		close_documents(c, std::slice::from_ref(&t.root));
+		w.show_tab(t);
+		t.go_to(here);
+		c.wait("the table once more", || t.dataquest_view().is_some())?;
+		let v = &t.dataquest_view().ok_or("no view")?;
 
 		run("new-experiment");
 		c.h.answer("Unsaved Data", "Yes")?;
