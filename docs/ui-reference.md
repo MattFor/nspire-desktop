@@ -1584,6 +1584,8 @@ hint word: `for i in range(size):` with `size` and `block` in grey is `for i in 
 The hint is the label's word at that place; from the labels **[inferred]**: `{U+E000}` `BooleanExpr`,
 `{U+E004}` `start`, `{U+E005}` `stop`, `{U+E006}` `step`, `{U+E007}` `list`, `{U+E044}`-`{U+E047}` `ymin`,
 `ymax`, `xmin`, `xmax`; the others are written as found. A field for a quoted choice opens a list at the caret.
+50 fields have such a list **[TI, phoenix.dll]**. The text put in is the label, with these exceptions: `gradians` gives `grads`,
+`grid units` gives `units`, and the names of the micro:bit module get their class (`HAPPY` gives `Image.HAPPY`).
 `3:Edit ▸ 1` read `Indent (TAB)` in one empty program and `Indent` in another. Labels keep TI's U+2009 thin
 space after commas.
 

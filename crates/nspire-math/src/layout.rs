@@ -1116,7 +1116,7 @@ impl RowSink<'_> {
 
 	fn end_line(&mut self) {
 		let boxes = std::mem::take(&mut self.boxes);
-		let spans = self.width.map_or_else(|| vec![0..boxes.len()], |w| lines(&boxes, w));
+		let spans = lines(&boxes, self.width.unwrap_or(f64::INFINITY));
 		for s in spans {
 			let mut row: Vec<LBox> = Vec::new();
 			for b in &boxes[s] {
