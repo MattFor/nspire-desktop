@@ -1,7 +1,7 @@
 //! The child process: one Lua 5.1 state with `string`, `table`, `math` and the safe part of the base library, and
 //! TI's API (`prelude.lua`). It reads requests on stdin and answers on stdout (see `protocol`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use mlua::{
 	Table, Value, Variadic, VmState,
 };
 
-use crate::{protocol, value};
+use crate::{protocol, scope, value};
 
 /// Memory for the Lua state.
 pub const MEMORY: usize = 64 << 20;
@@ -46,7 +46,14 @@ struct Deadline(Instant);
 /// The Script Editor's breakpoints, and the step it asked for.
 #[derive(Default)]
 struct Debugger {
+	/// Whether the script starts with its breakpoints enabled.
+	on: bool,
 	lines: HashSet<usize>,
+	/// Of a script that started so: the line and the local variables of each place where it can stop, the place that
+	/// was last asked about, and where the breakpoints of other lines stop.
+	places: Vec<(usize, Vec<String>)>,
+	place: usize,
+	stops: HashMap<usize, usize>,
 	/// Stop at the next line that runs no deeper than this.
 	step: Option<usize>,
 	/// The globals from before the script.
@@ -217,11 +224,76 @@ fn hook(lua: &Lua, lines: bool) -> mlua::Result<()> {
 
 /// `ev debug LINE…` stops the script at these lines; without lines it runs on at full speed.
 fn debug(lua: &Lua, lines: &[String]) -> mlua::Result<()> {
+	let mut hooked = !lines.is_empty();
 	if let Some(mut d) = lua.app_data_mut::<Debugger>() {
-		d.lines = lines.iter().filter_map(|l| l.parse().ok()).collect();
+		d.on = true;
+		d.lines = lines
+			.iter()
+			.filter_map(|l| l.parse().ok())
+			.map(|l| d.stops.get(&l).copied().unwrap_or(l))
+			.collect();
 		d.step = None;
+		hooked &= d.places.is_empty();
 	}
-	hook(lua, !lines.is_empty())
+	hook(lua, hooked)
+}
+
+/// The script with a call to [`at`] wherever it can stop: only so the debugger gets its local variables. `None` when
+/// that takes more than Lua allows, such as 60 outer variables in a function.
+fn debugged(lua: &Lua, source: &str) -> mlua::Result<Option<Function>> {
+	let Some(s) = scope::instrument(source) else {
+		return Ok(None);
+	};
+	let chunk = lua.load(s.source).set_name("=script").set_mode(ChunkMode::Text);
+	let Ok(script) = chunk.into_function() else {
+		return Ok(None);
+	};
+	let name = s.at.clone();
+	let first = lua.create_function(move |lua, ()| {
+		lua.globals().raw_set(name.as_str(), Value::Nil)?;
+		lua.create_function(at)
+	})?;
+	lua.globals().raw_set(s.at, first)?;
+	if let Some(mut d) = lua.app_data_mut::<Debugger>() {
+		d.lines = d.lines.iter().map(|l| s.stops.get(l).copied().unwrap_or(*l)).collect();
+		(d.places, d.stops) = (s.places, s.stops);
+	}
+	hook(lua, false)?;
+	Ok(Some(script))
+}
+
+/// A script that is debugged calls this at each place where it can stop: with the place's number, for whether it
+/// stops there, and then with functions that read the local variables.
+fn at(lua: &Lua, args: Variadic<Value>) -> mlua::Result<bool> {
+	let place = args.first().and_then(Value::as_usize);
+	let (line, names) = {
+		let Some(mut d) = lua.app_data_mut::<Debugger>() else {
+			return Ok(false);
+		};
+		if let Some(n) = place {
+			d.place = n;
+		}
+		let Some((line, names)) = d.places.get(d.place) else {
+			return Ok(false);
+		};
+		if place.is_some() {
+			let (hit, step) = (d.lines.contains(line), d.step);
+			drop(d);
+			return Ok(hit || step.is_some_and(|s| s == usize::MAX || depth(lua) <= s));
+		}
+		(*line, names.clone())
+	};
+	let mut values = Vec::new();
+	for read in args.iter().filter_map(Value::as_function) {
+		values.extend(read.call::<MultiValue>(())?);
+	}
+	// Lua gives a function with `...` a variable `arg`, which is nil when the function uses `...` itself.
+	let locals = (names.iter().zip(&values))
+		.filter(|(n, v)| *n != "arg" || !v.is_nil())
+		.map(|(n, v)| shown(n, v))
+		.collect();
+	pause(lua, line, Some(locals))?;
+	Ok(true)
 }
 
 /// How many calls run.
@@ -251,7 +323,23 @@ fn at_line(lua: &Lua, d: &Debug) -> mlua::Result<()> {
 	if !hit && step.is_none_or(|s| s != usize::MAX && depth(lua) > s) {
 		return Ok(());
 	}
-	let mut parts = vec!["pause".to_owned(), line.to_string(), callers(lua).join("\n")];
+	pause(lua, line, None)
+}
+
+/// The script stands at `line` until the editor answers `run`, `into` or `over`, with the breakpoints. `locals` are
+/// unknown when the script started without breakpoints.
+fn pause(lua: &Lua, line: usize, locals: Option<Vec<[String; 3]>>) -> mlua::Result<()> {
+	let mut callers = callers(lua);
+	if let Some(c) = callers.first_mut() {
+		c.1 = line;
+	}
+	let callers: Vec<_> = callers
+		.iter()
+		.map(|(name, line)| format!("{name}, line {line}"))
+		.collect();
+	let mut parts = vec!["pause".to_owned(), line.to_string(), callers.join("\n")];
+	parts.push(locals.as_ref().map(|l| l.len().to_string()).unwrap_or_default());
+	parts.extend(locals.into_iter().flatten().flatten());
 	parts.extend(globals(lua));
 	let answer = question(lua, parts)?;
 	let (how, lines) = answer.split_first().map_or(("run", &[][..]), |(h, l)| (h.as_str(), l));
@@ -261,14 +349,16 @@ fn at_line(lua: &Lua, d: &Debug) -> mlua::Result<()> {
 		"over" => Some(depth(lua)),
 		_ => return Ok(()),
 	};
-	if let Some(mut b) = lua.app_data_mut::<Debugger>() {
-		b.step = step;
+	let mut hooked = false;
+	if let Some(mut d) = lua.app_data_mut::<Debugger>() {
+		d.step = step;
+		hooked = d.places.is_empty();
 	}
-	hook(lua, true)
+	if hooked { hook(lua, true) } else { Ok(()) }
 }
 
-/// The script's functions that run, the innermost first: `NAME, line N`.
-fn callers(lua: &Lua) -> Vec<String> {
+/// The script's functions that run and the line of each, the innermost first.
+fn callers(lua: &Lua) -> Vec<(String, usize)> {
 	let on: Option<Table> = lua.globals().raw_get("on").ok();
 	let handler = |f: &Function| {
 		on.as_ref()?
@@ -288,7 +378,7 @@ fn callers(lua: &Lua) -> Vec<String> {
 							.or_else(|| d.names().name.map(|n| n.to_string()))
 							.unwrap_or_else(|| "function".to_owned()),
 					};
-					format!("{name}, line {}", d.current_line().unwrap_or(0))
+					(name, d.current_line().unwrap_or(0))
 				})
 			})
 		})
@@ -296,23 +386,28 @@ fn callers(lua: &Lua) -> Vec<String> {
 		.collect()
 }
 
-/// The script's own globals by name, with their type and value; no metamethod runs.
+/// A variable's name, type and value for the debugger; no metamethod runs.
+fn shown(name: &str, v: &Value) -> [String; 3] {
+	let text = match v {
+		Value::String(s) => format!("\"{}\"", s.to_string_lossy()),
+		Value::Nil | Value::Boolean(_) | Value::Integer(_) | Value::Number(_) => field(v),
+		_ => String::new(),
+	};
+	[
+		cut(name.to_owned(), MAX_SHOWN_TEXT),
+		if v.is_integer() { "number" } else { v.type_name() }.to_owned(),
+		cut(text, MAX_SHOWN_TEXT),
+	]
+}
+
+/// The script's own globals by name.
 fn globals(lua: &Lua) -> Vec<String> {
 	let mut all = Vec::new();
 	let _ = lua.globals().for_each(|k: Value, v: Value| {
 		let Value::String(k) = k else { return Ok(()) };
 		let k = k.to_string_lossy();
 		if lua.app_data_ref::<Debugger>().is_some_and(|d| !d.own.contains(&k)) {
-			let text = match &v {
-				Value::String(s) => format!("\"{}\"", s.to_string_lossy()),
-				Value::Nil | Value::Boolean(_) | Value::Integer(_) | Value::Number(_) => field(&v),
-				_ => String::new(),
-			};
-			all.push([
-				cut(k, MAX_SHOWN_TEXT),
-				if v.is_integer() { "number" } else { v.type_name() }.to_owned(),
-				cut(text, MAX_SHOWN_TEXT),
-			]);
+			all.push(shown(&k, &v));
 		}
 		Ok(())
 	});
@@ -462,6 +557,8 @@ pub fn handle(lua: &Lua, f: &[String]) -> mlua::Result<()> {
 				.set_name("=script")
 				.set_mode(ChunkMode::Text)
 				.into_function()?;
+			let on = lua.app_data_ref::<Debugger>().is_some_and(|d| d.on);
+			let script = if on { debugged(lua, source)? } else { None }.unwrap_or(script);
 			let level = api_level(source).unwrap_or(if f[3].is_empty() { "2.7" } else { &f[3] });
 			let mut args = strings(7)?;
 			args.push_front(Value::Function(script));

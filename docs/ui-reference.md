@@ -3742,8 +3742,11 @@ shows one line more than the editor counts. The error page does the same.
 - At a breakpoint the script stands still and the window stays free. The line is marked, Callstack lists the callers
   and Globals the global variables. Step Into, Step Over and Resume Script go on from there.
 - Console shows what the script prints, and its error. Suspend Script stops events, timer and painting.
-- TI's Globals panel shows the variables that the user names; this one lists all globals. Locals stays empty: the safe
-  interface to Lua cannot read local variables.
+- TI's Globals panel shows the variables that the user names; this one lists all globals. Locals shows the local
+  variables of the function that stands, then the outer ones that it uses. The safe interface to Lua cannot read local
+  variables. So a script that starts with breakpoints enabled runs with a call before each statement, which hands them
+  over. The line numbers stay the same. A script that started before that shows none until the next Set Script.
+- A breakpoint inside a long statement stops before the statement. One on an empty line or a comment never stops.
 - Resources lists the page's images, which the script gets as `_R.IMG.NAME`, and shows the selected one small. Search
   shows only the names with its text. Insert Image takes a PNG, JPEG or BMP file of up to 3 145 728 pixels and asks for
   a name: at most 32 letters, digits and underscores **[TI]**. A right click has Rename, Copy Name, Preview and Remove

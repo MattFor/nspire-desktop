@@ -86,6 +86,9 @@ const PANELS: [(&str, &str); 5] = [
 	("Resources", "resources"),
 ];
 
+/// Locals at a stop of a script that started with breakpoints disabled.
+const NO_LOCALS: &str = "Choose Set Script with breakpoints enabled to see local variables.";
+
 /// TI's toolbar: icon, label, action **[TI]** (`LuaActions`).
 const TOOLBAR: &[(&str, &str, &str)] = &[
 	("media-playback-pause-symbolic", "Suspend\nScript", "suspend"),
@@ -553,20 +556,27 @@ impl ScriptEditor {
 				self.panels[0].scroll_mark_onscreen(&end);
 				b.delete_mark(&end);
 			}
-			Note::Stopped(line, callers, globals) => {
+			Note::Stopped {
+				line,
+				callers,
+				locals,
+				globals,
+			} => {
 				let line = i32::try_from(*line).unwrap_or(1) - 1;
 				self.set_stop(Some(line));
-				let globals: Vec<String> = globals
-					.as_chunks::<3>()
-					.0
-					.iter()
-					.map(|[name, kind, value]| {
+				let text = |variables: &[String]| {
+					let line = |[name, kind, value]: &[String; 3]| {
 						let value = if value.is_empty() { kind } else { value };
 						format!("{name}\t{}", value.replace(['\n', '\0'], " "))
-					})
-					.collect();
-				self.panels[1].buffer().set_text(&globals.join("\n"));
+					};
+					let all: Vec<String> = variables.as_chunks().0.iter().map(line).collect();
+					all.join("\n")
+				};
+				self.panels[1].buffer().set_text(&text(globals));
 				self.panels[2].buffer().set_text(callers);
+				self.panels[3]
+					.buffer()
+					.set_text(&locals.map_or_else(|| NO_LOCALS.into(), text));
 			}
 			Note::Status => self.refresh(),
 		}
@@ -587,7 +597,7 @@ impl ScriptEditor {
 				textsearch::show_line(&self.view, at.line());
 			}
 			None => {
-				for p in &self.panels[1..3] {
+				for p in &self.panels[1..4] {
 					p.buffer().set_text("");
 				}
 			}
@@ -783,9 +793,10 @@ fn editor_of(tab: &WeakTab, pane: PaneId) -> Option<ScriptEditor> {
 	editors(&tab).into_iter().find(|e| e.locate(&tab) == Some(pane))
 }
 
-/// The breakpoints of the script on `pane`, for its start.
-pub(super) fn breakpoints(tab: &WeakTab, pane: PaneId) -> Vec<String> {
-	editor_of(tab, pane).map(|e| e.breakpoints()).unwrap_or_default()
+/// The breakpoints of the script on `pane` for its start, when they are enabled.
+pub(super) fn breakpoints(tab: &WeakTab, pane: PaneId) -> Option<Vec<String>> {
+	let editor = editor_of(tab, pane).filter(|e| e.debug.get())?;
+	Some(editor.breakpoints())
 }
 
 /// Tells the editor of the script on `pane` what it does; whether one is open.
@@ -947,7 +958,7 @@ fn show(tab: &DocTab, pane: PaneId, script: &LuaScript, author: bool) -> Option<
 	let mut tabs = pango::TabArray::new(1, true);
 	tabs.set_tab(0, pango::TabAlign::Left, 200);
 	panels[1].set_tabs(&tabs);
-	panels[3].buffer().set_text("Local variables cannot be read.");
+	panels[3].set_tabs(&tabs);
 	let (bar, labels) = toolbar();
 	let split = gtk::Paned::builder()
 		.orientation(gtk::Orientation::Vertical)

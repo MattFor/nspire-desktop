@@ -52,8 +52,8 @@ pub struct Script {
 	pub state: String,
 	/// The images of `_R.IMG` by name.
 	pub images: Vec<(String, Image)>,
-	/// Lines to stop at.
-	pub breakpoints: Vec<String>,
+	/// Lines to stop at, when breakpoints are enabled.
+	pub breakpoints: Option<Vec<String>>,
 }
 
 /// What the script gives the page.
@@ -230,8 +230,8 @@ impl<'a> Run<'a> {
 			}
 			names.push((name.clone(), image.width, image.height));
 		}
-		if !script.breakpoints.is_empty() {
-			self.handler("debug", &script.breakpoints);
+		if let Some(lines) = &script.breakpoints {
+			self.handler("debug", lines);
 		}
 		self.send(Request::Start(Start {
 			source: &script.source,

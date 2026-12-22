@@ -13,7 +13,9 @@ compile_error!("nspire-lua confines the host with Linux facilities (Landlock, pr
 pub mod host;
 pub mod protocol;
 mod sandbox;
+mod scope;
 mod session;
+pub mod syntax;
 mod value;
 
 use std::path::PathBuf;

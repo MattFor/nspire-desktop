@@ -13,6 +13,8 @@ struct Script {
 	errors: Vec<String>,
 	/// The document's variables, for `var`.
 	variables: Vec<(String, String)>,
+	/// What the editor says at the next stops: `run`, `into` or `over`, and the breakpoints.
+	answers: Vec<&'static str>,
 }
 
 impl Script {
@@ -24,13 +26,22 @@ impl Script {
 	}
 
 	fn with(start: Start) -> Script {
+		Script::debug(start, None, &[])
+	}
+
+	/// A script that starts with these breakpoints enabled.
+	fn debug(start: Start, lines: Option<&[&str]>, answers: &[&'static str]) -> Script {
 		let mut s = Script {
 			session: Session::start(Path::new(env!("CARGO_BIN_EXE_nspire-lua-host"))).expect("host starts"),
 			printed: Vec::new(),
 			calls: Vec::new(),
 			errors: Vec::new(),
 			variables: vec![("a".into(), "{1,2,3}".into()), ("f".into(), "x+1".into())],
+			answers: answers.iter().rev().copied().collect(),
 		};
+		if let Some(lines) = lines {
+			s.on("debug", lines);
+		}
 		s.send(Request::Start(Start {
 			width: 318,
 			height: 212,
@@ -41,7 +52,7 @@ impl Script {
 
 	fn send(&mut self, req: Request) -> Vec<DrawOp> {
 		let (printed, calls, errors) = (&mut self.printed, &mut self.calls, &mut self.errors);
-		let variables = &mut self.variables;
+		let (variables, answers) = (&mut self.variables, &mut self.answers);
 		self.session
 			.request_with(req, Duration::from_secs(8), &mut |step| {
 				let q = match step {
@@ -70,19 +81,10 @@ impl Script {
 						size.to_owned(),
 					],
 					["recall" | "recallstr", n] => find(n).map(|i| variables[i].1.clone()).into_iter().collect(),
-					["pause", line, callers, ref globals @ ..] => {
-						calls.push(
-							(["pause", line, callers].iter())
-								.chain(globals)
-								.map(|s| (*s).to_owned())
-								.collect(),
-						);
-						match line {
-							"8" => vec!["over".into()],
-							"9" => vec!["into".into()],
-							"3" => vec!["run".into(), "10".into()],
-							_ => vec!["run".into()],
-						}
+					["pause", ..] => {
+						calls.push(q.iter().map(|s| (*s).to_owned()).collect());
+						let answer = answers.pop().unwrap_or("run");
+						answer.split(' ').map(String::from).collect()
 					}
 					["store", n, v] => {
 						match find(n) {
@@ -515,26 +517,151 @@ function on.charIn(c)
   print(total)
 end",
 	);
-	let key = ["x".to_owned()];
-	let press = Request::Handler {
-		name: "charIn",
-		args: &key,
-	};
-	let at = ["8".to_owned()];
-	s.send(Request::Handler {
-		name: "debug",
-		args: &at,
-	});
-	s.send(press);
+	s.on("debug", &["8"]);
+	s.answers = vec!["run 10", "into", "over"];
+	s.on("charIn", &["x"]);
 	let stops = std::mem::take(&mut s.calls);
 	let lines: Vec<&str> = stops.iter().map(|c| c[1].as_str()).collect();
 	// Over the first call, into the second, on to a new breakpoint.
 	assert_eq!(lines, ["8", "9", "3", "10"]);
 	assert_eq!(stops[2][2], "add, line 3\non.charIn, line 9");
-	assert_eq!(stops[2][3..], ["name", "string", "\"x\"", "total", "number", "2"]);
+	// It started without breakpoints: nothing is known about its local variables.
+	assert_eq!(stops[2][3..], ["", "name", "string", "\"x\"", "total", "number", "2"]);
 	assert_eq!(s.printed, ["5"]);
 	// The last answer had no breakpoints: off.
-	s.send(press);
+	s.on("charIn", &["x"]);
 	assert!(s.calls.is_empty());
 	assert_eq!(s.printed.len(), 2);
+}
+
+/// The stops of a script: `LINE in CALLER: NAME=VALUE …` with the local variables.
+fn stops(s: &mut Script) -> Vec<String> {
+	let text = |c: Vec<String>| {
+		let n: usize = c[3].parse().expect("the number of local variables");
+		let value = |v: &[String]| format!(" {}={}", v[0], if v[2].is_empty() { &v[1] } else { &v[2] });
+		let locals: String = c[4..4 + 3 * n].chunks(3).map(value).collect();
+		format!("{} in {}:{locals}", c[1], c[2].split(',').next().unwrap_or(""))
+	};
+	std::mem::take(&mut s.calls).into_iter().map(text).collect()
+}
+
+#[test]
+fn a_stop_shows_the_local_variables() {
+	let source = "local base, unused = 10
+local function add(n, ...)
+  local sum = base + n
+  for i = 1, 2 do
+    sum = sum + i
+  end
+  return sum
+end
+function on.charIn(c)
+  local t = {
+    1,
+    2}
+  while c do
+    c = add(#t)
+  -- a comment
+    c = nil
+  end
+end
+function on.enterKey(...) print(select('#', ...))
+  error('here')
+end";
+	let start = Start {
+		source,
+		..Start::default()
+	};
+	let mut s = Script::debug(start, Some(&["2"]), &["run 5"]);
+	assert_eq!(stops(&mut s), ["2 in main chunk: base=10 unused=nil"]);
+	s.answers = vec!["run 7", "run 5"];
+	s.on("charIn", &["x"]);
+	assert_eq!(
+		stops(&mut s),
+		[
+			"5 in add: n=2 arg=table sum=12 i=1 base=10",
+			"5 in add: n=2 arg=table sum=13 i=2 base=10",
+			"7 in add: n=2 arg=table sum=15 base=10"
+		]
+	);
+	// A breakpoint inside a long statement stops before it, one on a comment never. Over a call, and the turns of a
+	// loop.
+	s.on("debug", &["12", "15"]);
+	s.answers = vec!["run", "over", "over", "over", "over"];
+	s.on("charIn", &["x"]);
+	assert_eq!(
+		stops(&mut s),
+		[
+			"10 in on.charIn: c=\"x\" add=function",
+			"13 in on.charIn: c=\"x\" t=table add=function",
+			"14 in on.charIn: c=\"x\" t=table add=function",
+			"16 in on.charIn: c=15 t=table add=function",
+			"13 in on.charIn: c=nil t=table add=function"
+		]
+	);
+	s.on("enterKey", &[]);
+	assert_eq!(
+		(s.printed.as_slice(), s.errors.as_slice()),
+		(["0".into()].as_slice(), ["script:20: here".into()].as_slice())
+	);
+}
+
+#[test]
+fn a_debugged_script_does_the_same() {
+	let deep = format!(
+		"local {} = 1 local function f() return {} end print(pcall(f))",
+		names(150),
+		names(60).replace(',', "+")
+	);
+	for source in [
+		"local t = {f = function(self, x) return x and x * 2 or 'none' end, [1] = 5; 6} print(t:f(4), t:f(), #t, t[1])
+local i = 0 repeat local done = i > 2 i = i + 1 until done print(i)
+while i < 9 and not (i == 7) do i = i + 1 if i == 6 then break end end print(i)
+if i == 1 then print 'a' elseif i == 6 then print [[b]] else print 'c' end
+for k, v in pairs {a = 1} do print(k, v) end for n = 3, 1, -1 do print(n); end;
+local function fact(n) if n < 2 then return 1 end return n * fact(n - 1) end print(fact(10))
+function t.a(...) local a, b = ... return select('#', ...), b, a end print(t.a(1, nil, 3))
+do local x = 1; do local x = 2 print(x) end print(x) end
+print(pcall(function() local z = nil; z.y = 1 end))
+print((function(...) return arg.n end)(1, 2), -2 ^ 2, 'a' .. 1 .. 'b', not nil == true)
+print(select(2, pcall(function()
+  local s = 'x'
+  return s + 1
+end)))",
+		"print(1)\nlocal t = setmetatable({}, {__index = function(_, k) return k .. '!' end})\nprint(t.x)\nerror('x', 0)",
+		"local a = 1\nprint(a)\nlocal b = a.b.c",
+		"while true do end",
+		"x = = 1",
+		// More outer variables than Lua allows with one call more: it runs without its local variables.
+		&deep,
+		"",
+	] {
+		let start = Start {
+			source,
+			..Start::default()
+		};
+		let (plain, debugged) = (Script::with(start), Script::debug(start, Some(&[]), &[]));
+		assert!(
+			plain.printed.len() + plain.errors.len() > 0 || source.is_empty(),
+			"{source}"
+		);
+		assert_eq!(
+			(plain.printed, plain.errors),
+			(debugged.printed, debugged.errors),
+			"{source}"
+		);
+	}
+	let s = Script::debug(
+		Start {
+			source: &deep,
+			..Start::default()
+		},
+		Some(&["1"]),
+		&[],
+	);
+	assert_eq!(s.calls[0][3], "");
+}
+
+fn names(n: usize) -> String {
+	(0..n).map(|n| format!("v{n}")).collect::<Vec<_>>().join(",")
 }

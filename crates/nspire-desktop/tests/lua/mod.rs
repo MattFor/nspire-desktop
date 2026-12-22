@@ -490,6 +490,7 @@ function on.charIn(c)
   print('done', total)
   var.store('total', total)
 end
+print('started')
 ";
 	open(c, "zzluadebug.tns", &[source])?;
 	let e = editor(c)?;
@@ -507,12 +508,15 @@ end
 	e.toggle_breakpoint(7);
 	key("a")?;
 	wait_value(c, "total", "1")?;
-	c.wait("the print", || text(&e.panels[0]) == "done\t1\n")?;
+	c.wait("the print", || text(&e.panels[0]).ends_with("done\t1\n"))?;
 	script_action(&e, "enable-breakpoints")?;
 	status("Debugging")?;
 	key("a")?;
 	status("Stepping")?;
 	check(text(&e.panels[2]) == "on.charIn, line 7", || text(&e.panels[2]))?;
+	check(text(&e.panels[3]).starts_with("Choose Set Script"), || {
+		text(&e.panels[3])
+	})?;
 	let globals = text(&e.panels[1]);
 	check(globals.contains("name\t\"x\"") && globals.contains("total\t1"), || {
 		globals.clone()
@@ -544,11 +548,31 @@ end
 	e.toggle_breakpoint(7);
 	key("a")?;
 	wait_value(c, "total", "3")?;
+	// A script that starts with breakpoints enabled shows its local variables.
+	script_action(&e, "set-script")?;
+	c.wait("the new start", || text(&e.panels[0]).ends_with("started\n"))?;
+	e.toggle_breakpoint(2);
+	key("b")?;
+	status("Stepping")?;
+	check(text(&e.panels[3]) == "a\t1", || text(&e.panels[3]))?;
+	e.book.set_current_page(Some(3));
+	c.h.shot("lua-locals.png")?;
+	c.h.focus(&e.win)?;
+	c.h.xdotool(&["key", "ctrl+o"])?;
+	c.wait("the next line", || text(&e.panels[2]).starts_with("add, line 3"))?;
+	c.h.xdotool(&["key", "ctrl+o"])?;
+	c.wait("the caller", || {
+		text(&e.panels[2]) == "on.charIn, line 8" && text(&e.panels[3]) == "c\t\"b\"\nadd\tfunction"
+	})
+	.map_err(|m| format!("{m}: {} {}", text(&e.panels[2]), text(&e.panels[3])))?;
+	e.toggle_breakpoint(2);
+	script_action(&e, "resume")?;
+	wait_value(c, "total", "1")?;
 	e.toggle_breakpoint(9);
 	key("a")?;
 	status("Stepping")?;
 	script_action(&e, "close")?;
-	wait_value(c, "total", "4")?;
+	wait_value(c, "total", "2")?;
 	drop(e);
 	discard(c)
 }

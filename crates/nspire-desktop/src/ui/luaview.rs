@@ -137,8 +137,15 @@ pub enum Status {
 pub enum Note<'a> {
 	/// `print`, line by line, or an error's text.
 	Print(&'a str),
-	/// It stands at a line: the line, the callers, and name, type and value of each global.
-	Stopped(usize, &'a str, &'a [String]),
+	/// It stands at a line.
+	Stopped {
+		line: usize,
+		callers: &'a str,
+		/// Name, type and value of each; `None` for a script that started with breakpoints disabled.
+		locals: Option<&'a [String]>,
+		/// Name, type and value of each.
+		globals: &'a [String],
+	},
 	/// Its [`Status`] changed.
 	Status,
 }
@@ -257,10 +264,22 @@ impl State {
 
 	/// The script stands at a line.
 	fn stand(&self, q: &[String], reply: async_channel::Sender<Vec<String>>) {
-		let [_, line, callers, globals @ ..] = q else { return };
+		let [_, line, callers, count, rest @ ..] = q else {
+			return;
+		};
+		let locals = count
+			.parse::<usize>()
+			.ok()
+			.and_then(|n| rest.split_at_checked(n.saturating_mul(3)));
+		let (locals, globals) = locals.map_or((None, rest), |(l, g)| (Some(l), g));
 		*self.stopped.borrow_mut() = Some(reply);
 		self.rest();
-		self.tell(&Note::Stopped(line.parse().unwrap_or(0), callers, globals));
+		self.tell(&Note::Stopped {
+			line: line.parse().unwrap_or(0),
+			callers,
+			locals,
+			globals,
+		});
 		self.tell(&Note::Status);
 	}
 
