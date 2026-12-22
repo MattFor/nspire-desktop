@@ -8,13 +8,14 @@ use nspire_doc::apps::{App, DataWorld, HelperKind, METER, Vernier, data_world};
 use nspire_doc::{Document, PaneId};
 
 use super::apps::dataquest_doc;
-use super::{Ctx, Test, check, find_entry, focus_main, tab};
+use super::{Ctx, Test, check, find_entry, find_named, focus_main, tab};
 
 pub const TESTS: &[(&str, Test)] = &[
 	("dataquest_strike", dataquest_strike),
 	("dataquest_graph", dataquest_graph),
 	("dataquest_analyze", dataquest_analyze),
 	("dataquest_columns", dataquest_columns),
+	("dataquest_cell_left", dataquest_cell_left),
 	("dataquest_replay", dataquest_replay),
 	("dataquest_send", dataquest_send),
 	("dataquest_print", dataquest_print),
@@ -498,6 +499,87 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 			w.activate("undo");
 		}
 		c.wait("the data back", typed)
+	})
+}
+
+/// A typed cell is stored once when a click takes the keyboard to the Page Sorter or to another cell, which keeps it.
+/// Text that is no number brings TI's message and the old value back. The first value of an experiment changes the menu:
+/// the group of Document Tools that the keyboard goes to is made anew just then.
+fn dataquest_cell_left(c: &Ctx) -> Result<(), String> {
+	on_graph(c, "zzdataquest-left.tns", 2, |t, v| {
+		let w = &c.w;
+		let run = |command: &str| w.activate_with("dataquest-menu", command);
+		let mass = || -> Option<Vec<f64>> {
+			let w = world(&t.doc.borrow());
+			let c = w.runs[1].columns.iter().find(|c| c.name == "Mass")?;
+			Some(c.values.iter().copied().flatten().collect())
+		};
+		run("table");
+		c.wait("Table", || v.table().is_some_and(|t| t.is_mapped()))?;
+		run("new-manual");
+		set_fields(c, "Column Options", &[("Name:", "Mass")])?;
+		c.wait("manual column", || mass().is_some_and(|m| m.is_empty()))?;
+		w.show_toolbox("sorter");
+		c.h.pump(500);
+		// Each row holds a typed cell for either run.
+		let cell = |row: usize| -> Result<gtk::Entry, String> {
+			let cells = v.table().ok_or("no table")?;
+			entries(cells.upcast_ref())
+				.into_iter()
+				.nth(row * 2 + 1)
+				.ok_or("no typed cell".into())
+		};
+		let type_and_click = |key: &str, to: &gtk::Widget| -> Result<(), String> {
+			let b = to.compute_bounds(&w.win).ok_or("not in the window")?;
+			let x = (b.x() + b.width() / 2.0).round().to_string();
+			let y = (b.y() + b.height() / 2.0).round().to_string();
+			c.h.xdotool(&["key", key, "mousemove", &x, &y, "click", "1"]).map(drop)
+		};
+		let focused = |e: &gtk::Entry| e.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+
+		cell(0)?.grab_focus();
+		let row = find_named(w.sorter.upcast_ref(), "page:0:0").ok_or("no row")?;
+		type_and_click("8", &row)?;
+		c.wait("stored from the Page Sorter", || mass() == Some(vec![8.0]))?;
+		c.h.pump(300);
+		w.activate("undo");
+		c.wait("one step back", || mass().is_some_and(|m| m.is_empty()))?;
+
+		cell(0)?.grab_focus();
+		type_and_click("9", cell(1)?.upcast_ref())?;
+		c.wait("stored from another cell", || mass() == Some(vec![9.0]))?;
+		c.h.pump(300);
+		check(focused(&cell(1)?), || "the other cell keeps the keyboard".into())?;
+
+		type_and_click("x", cell(2)?.upcast_ref())?;
+		let (_, text) = c.h.dialog("Table", 20)?;
+		check(text.contains("must be a number"), || text.clone())?;
+		c.h.answer("Table", "OK")?;
+		check(cell(1)?.text().is_empty() && mass() == Some(vec![9.0]), || {
+			format!("{:?} {:?}", cell(1).map(|e| e.text()), mass())
+		})?;
+
+		run("new-experiment");
+		c.h.answer("Unsaved Data", "Yes")?;
+		let first = || -> Vec<f64> {
+			let w = world(&t.doc.borrow());
+			w.runs[0].columns[0].values.iter().copied().flatten().collect()
+		};
+		c.wait("an empty experiment", || first().is_empty() && !v.allows("statistics"))?;
+		run("table");
+		w.show_toolbox("tools");
+		c.h.pump(500);
+		let cells = v.table().ok_or("no table")?;
+		entries(cells.upcast_ref()).first().ok_or("no typed cell")?.grab_focus();
+		let group = || super::focus::tools_group(w.win.upcast_ref()).and_downcast::<gtk::Expander>();
+		let old = group().ok_or("no group")?;
+		c.h.xdotool(&["key", "7"])?;
+		c.h.pump(100);
+		check(old.grab_focus(), || "the group takes no focus".into())?;
+		c.wait("stored from Document Tools", || first() == [7.0])?;
+		check(!old.is_ancestor(&w.win) && group().is_some(), || {
+			"the menu did not change".into()
+		})
 	})
 }
 

@@ -173,11 +173,22 @@ impl Table {
 				}
 			});
 			let leave = gtk::EventControllerFocus::new();
-			let weak = e.downgrade();
+			let (weak, at, t) = (e.downgrade(), item.downgrade(), table.clone());
 			leave.connect_leave(move |_| {
-				if let Some(e) = weak.upgrade() {
-					commit(&e);
+				let (Some(e), Some(item), Some(t)) = (weak.upgrade(), at.upgrade(), t.upgrade()) else {
+					return;
+				};
+				let row = item.position();
+				if !t.is_typed(column, row as usize, &e) {
+					return;
 				}
+				// Not inside the signal, see `on_leave`. A cell that shows another row by then has nothing typed.
+				let commit = commit.clone();
+				glib::MainContext::default().spawn_local_with_priority(glib::Priority::HIGH, async move {
+					if item.position() == row {
+						commit(&e);
+					}
+				});
 			});
 			e.add_controller(leave);
 			let keys = gtk::EventControllerKey::new();
@@ -262,6 +273,16 @@ impl Table {
 		if !id.is_some_and(|id| owner.type_cell(id, row, &text)) {
 			e.set_text(&shown);
 		}
+	}
+
+	/// Whether the cell's text is not what the document has.
+	fn is_typed(&self, column: usize, row: usize, e: &gtk::Entry) -> bool {
+		!self.filling.get()
+			&& self
+				.columns
+				.borrow()
+				.get(column)
+				.is_some_and(|c| c.cell(row) != e.text())
 	}
 
 	/// Stores a cell still being typed.

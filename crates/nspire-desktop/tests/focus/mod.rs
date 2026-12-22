@@ -126,7 +126,7 @@ fn find_css(w: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
 }
 
 /// The first group of Document Tools.
-fn tools_group(w: &gtk::Widget) -> Option<gtk::Widget> {
+pub(super) fn tools_group(w: &gtk::Widget) -> Option<gtk::Widget> {
 	find_css(w, "doc-tools").and_then(|l| find_type(&l, "GtkExpander"))
 }
 
