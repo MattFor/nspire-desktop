@@ -36,7 +36,8 @@ use crate::model::mathbox;
 
 mod slider;
 
-/// Typing is stored after this pause.
+/// Typing is stored after this pause, and by each command before it runs. Not when the focus leaves: the store draws the
+/// Document Tools anew, and GTK hangs when the widget that gets the keyboard goes meanwhile.
 const FLUSH_DELAY: Duration = Duration::from_millis(600);
 
 /// What a child anchor in the text holds.
@@ -1429,14 +1430,6 @@ impl NotesView {
 			}
 		});
 		self.view.add_controller(drag);
-		let focus = gtk::EventControllerFocus::new();
-		let weak = Rc::downgrade(&self.0);
-		focus.connect_leave(move |_| {
-			if let Some(v) = weak.upgrade() {
-				NotesView(v).flush();
-			}
-		});
-		self.view.add_controller(focus);
 		// `has-focus`, not a focus controller's `enter`: the boxes are children of the text view.
 		let weak = Rc::downgrade(&self.0);
 		self.view.connect_has_focus_notify(move |t| {
@@ -2086,10 +2079,18 @@ impl NotesView {
 			// Hide Input: the input shows while the box has the keyboard; a click on the box gives it the keyboard.
 			entry.set_visible(false);
 			let e = entry.clone();
-			focus.connect_leave(move |_| e.set_visible(false));
+			focus.connect_leave(move |_| {
+				let e = e.clone();
+				glib::idle_add_local_once(move || {
+					if !e.has_focus() {
+						e.set_visible(false);
+					}
+				});
+			});
 			let click = gtk::GestureClick::new();
 			let e = entry.clone();
-			click.connect_pressed(move |_, _, _, _| {
+			click.connect_pressed(move |g, _, _, _| {
+				g.set_state(gtk::EventSequenceState::Claimed);
 				e.set_visible(true);
 				e.grab_focus();
 			});
@@ -3516,7 +3517,8 @@ pub async fn insert_image_dialog(tab: DocTab) {
 		return;
 	};
 	let Some(path) = file.path() else { return };
-	match load_image(&path) {
+	let image = gio::spawn_blocking(move || load_image(&path)).await;
+	match image.unwrap_or_else(|_| Err("The image could not be read.".to_owned())) {
 		Ok(image) => {
 			if let Some(v) = tab.notes_view() {
 				v.insert_image(image);

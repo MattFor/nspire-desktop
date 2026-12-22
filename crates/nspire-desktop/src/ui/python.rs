@@ -31,7 +31,7 @@ use crate::model::doc::{self as model, Token};
 use crate::model::errors::{self, Op};
 use crate::model::transfer::{Item, Place};
 
-/// Typing is stored after this pause.
+/// Typing is stored after this pause, and by each command before it runs; not when the focus leaves (see `notes.rs`).
 const FLUSH_DELAY: Duration = Duration::from_millis(600);
 
 /// The New dialog's program types and the text a program of each type starts with (ui-reference 12.11).
@@ -1382,14 +1382,6 @@ impl EditorView {
 				v.schedule_flush();
 			}
 		});
-		let focus = gtk::EventControllerFocus::new();
-		let weak = Rc::downgrade(&v.0);
-		focus.connect_leave(move |_| {
-			if let Some(v) = weak.upgrade() {
-				EditorView(v).flush();
-			}
-		});
-		v.view.add_controller(focus);
 		// Before the text view, which would put a tab character in.
 		let keys = gtk::EventControllerKey::new();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);

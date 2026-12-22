@@ -562,7 +562,9 @@ impl MathEdit {
 		self.add_controller(keys);
 		let click = gtk::GestureClick::new();
 		let weak = self.downgrade();
-		click.connect_pressed(move |_, n, x, y| {
+		click.connect_pressed(move |g, n, x, y| {
+			// The text view behind a math box would take the keyboard back.
+			g.set_state(gtk::EventSequenceState::Claimed);
 			if let Some(e) = weak.upgrade() {
 				e.grab_focus();
 				if n == 3 {
@@ -572,7 +574,7 @@ impl MathEdit {
 				}
 			}
 		});
-		self.add_controller(click);
+		self.add_controller(click.clone());
 		// A drag selects.
 		let drag = gtk::GestureDrag::new();
 		let from: Rc<RefCell<Option<Caret>>> = Rc::default();
@@ -590,7 +592,9 @@ impl MathEdit {
 				e.edit(|ed| ed.select(a, &b));
 			}
 		});
-		self.add_controller(drag);
+		self.add_controller(drag.clone());
+		// Else the claim of the click cancels the drag.
+		drag.group_with(&click);
 		let focus = gtk::EventControllerFocus::new();
 		let weak = self.downgrade();
 		focus.connect_enter(move |_| {

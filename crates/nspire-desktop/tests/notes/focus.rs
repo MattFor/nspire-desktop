@@ -1,0 +1,195 @@
+//! The keyboard leaves a Notes page while the page or the Document Tools change.
+
+use super::*;
+use nspire_desktop::ui::notes::NotesView;
+
+/// The centre of `w` in the window, for xdotool.
+fn centre(c: &Ctx, w: &impl IsA<gtk::Widget>) -> Result<[String; 2], String> {
+	let b = w.compute_bounds(&c.w.win).ok_or("no place in the window")?;
+	let at = b.center();
+	Ok([at.x().round().to_string(), at.y().round().to_string()])
+}
+
+/// The item of the Document Tools that says `label`.
+fn tool(c: &Ctx, label: &str) -> Result<gtk::Widget, String> {
+	fn find(w: &gtk::Widget, label: &str) -> Option<gtk::Widget> {
+		if w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == label) {
+			return Some(w.clone());
+		}
+		let mut child = w.first_child();
+		while let Some(ch) = child {
+			if let Some(f) = find(&ch, label) {
+				return Some(f);
+			}
+			child = ch.next_sibling();
+		}
+		None
+	}
+	c.w.show_toolbox("tools");
+	c.h.pump(300);
+	find(c.w.win.upcast_ref(), label).ok_or_else(|| format!("no item {label}"))
+}
+
+/// A new document with an empty Notes page that has the keyboard.
+fn new_page(c: &Ctx) -> Result<(DocTab, NotesView), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || {
+		t.notes_view().is_some_and(|v| v.view.is_mapped() && v.view.width() > 0)
+	})?;
+	let v = t.notes_view().ok_or("notes")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	c.h.pump(100);
+	Ok((t, v))
+}
+
+/// Closes the document in front without a save.
+pub(super) fn close(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.wait("closed or asked", || {
+		c.h.window("Save Document").is_some() || c.w.document_titles().len() < open
+	})?;
+	if c.h.window("Save Document").is_some() {
+		c.h.answer("Save Document", "No")?;
+	}
+	c.wait("closed", || c.w.document_titles().len() < open)
+}
+
+/// The keyboard is on a widget of the window or on none, and Tab moves it on.
+fn keyboard_moves(c: &Ctx, after: &str) -> Result<(), String> {
+	let win: &gtk::Window = c.w.win.upcast_ref();
+	let focus = || gtk::prelude::GtkWindowExt::focus(win);
+	check(focus().is_none_or(|f| f.is_ancestor(win) && f.is_mapped()), || {
+		format!("after {after} the keyboard is on {:?}, which is gone", focus())
+	})?;
+	win.child_focus(gtk::DirectionType::TabForward);
+	c.h.pump(50);
+	Ok(())
+}
+
+/// Text typed just before a click on a Document Tools item is stored, and the item runs; the window goes on.
+pub(super) fn editor_notes_tool_after_typing(c: &Ctx) -> Result<(), String> {
+	let (t, v) = new_page(c)?;
+	let [x, y] = centre(c, &tool(c, "1:Q&A")?)?;
+	v.view.grab_focus();
+	c.h.pump(100);
+	c.h.xdotool(&["type", "abc"])?;
+	c.wait("typed", || v.text() == "abc")?;
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	// It asks before it erases the text, so the item ran.
+	c.h.answer("Warning", "Cancel")?;
+	check(v.text() == "abc", || format!("the page says {:?}", v.text()))?;
+	keyboard_moves(c, "a tool")?;
+	let stored = || {
+		stored_notes(&t).map(|n| {
+			n.paragraphs
+				.iter()
+				.map(nspire_doc::apps::Paragraph::plain_text)
+				.collect::<String>()
+		})
+	};
+	check(stored()? == "abc", || format!("stored: {:?}", stored()))?;
+	drop(v);
+	close(c)?;
+
+	// A box whose text is not as it is stored makes one step, not one each time the page is stored.
+	let (t, v) = new_page(c)?;
+	let m = v.insert_math_box().ok_or("no math box")?;
+	m.grab_focus();
+	c.h.xdotool(&["type", "1+1. "])?;
+	c.wait("typed in the box", || m.text() == "1+1. ")?;
+	v.flush();
+	let steps = || {
+		let mut n = 0;
+		while t.can_undo_redo().0 {
+			t.undo();
+			n += 1;
+		}
+		n
+	};
+	v.flush();
+	v.flush();
+	check(m.text() == "1+1. ", || format!("the box says {:?}", m.text()))?;
+	let n = steps();
+	check(n <= 2, || format!("{n} steps for a page and a box"))?;
+	close(c)
+}
+
+/// A click in a math box puts the caret there, also after the keyboard was in the text.
+pub(super) fn editor_notes_click_in_box(c: &Ctx) -> Result<(), String> {
+	let (_, v) = new_page(c)?;
+	let m = v.insert_math_box().ok_or("no math box")?;
+	m.grab_focus();
+	c.h.xdotool(&["type", "1+1"])?;
+	c.wait("typed", || m.text() == "1+1")?;
+	v.view.grab_focus();
+	c.h.pump(200);
+	check(!m.has_focus(), || "the box kept the keyboard".into())?;
+	let b = m.compute_bounds(&c.w.win).ok_or("no place in the window")?;
+	let (x, y) = ((b.x() + b.width() - 2.0).round(), b.center().y().round());
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+	c.wait("the box has the keyboard", || m.has_focus())?;
+	c.h.xdotool(&["type", "5"])?;
+	c.wait("typed in the box", || m.text() == "1+15")
+		.map_err(|e| format!("{e}: box {:?}, page {:?}", m.text(), v.text()))?;
+	drop((m, v));
+	close(c)
+}
+
+/// Undo, a deletion, another page, a deleted page and a closed document take a math box away that has the keyboard.
+pub(super) fn editor_notes_box_with_keyboard_goes(c: &Ctx) -> Result<(), String> {
+	let boxed = |t: &DocTab| -> Result<(), String> {
+		c.wait("Notes page", || t.notes_view().is_some_and(|v| v.view.is_mapped()))?;
+		let v = t.notes_view().ok_or("notes")?;
+		v.view.grab_focus();
+		let m = v.insert_math_box().ok_or("no math box")?;
+		m.grab_focus();
+		c.h.xdotool(&["type", "1+1"])?;
+		c.wait("typed", || m.text() == "1+1")?;
+		check(m.has_focus(), || "the box has no keyboard".into())
+	};
+	let (t, v) = new_page(c)?;
+	boxed(&t)?;
+	let b = v.buffer();
+	let (mut start, mut end) = b.bounds();
+	b.delete(&mut start, &mut end);
+	c.h.pump(100);
+	keyboard_moves(c, "a deletion")?;
+
+	boxed(&t)?;
+	c.h.xdotool(&["key", "ctrl+z"])?;
+	c.h.pump(300);
+	keyboard_moves(c, "Undo in the box")?;
+	while t.can_undo_redo().0 {
+		t.undo();
+	}
+	c.h.pump(100);
+	keyboard_moves(c, "Undo to the start")?;
+	drop((t, v));
+	close(c)?;
+
+	let (t, _) = new_page(c)?;
+	t.insert_page();
+	t.insert_app(NewApp::Notes);
+	c.wait("two pages", || t.page().page == 1)?;
+	boxed(&t)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.h.pump(100);
+	keyboard_moves(c, "a page change")?;
+	t.go_to(PageId { problem: 0, page: 1 });
+	boxed(&t)?;
+	c.h.xdotool(&["key", "F12"])?;
+	c.h.pump(200);
+	keyboard_moves(c, "F12")?;
+	boxed(&t)?;
+	c.w.activate("delete-page");
+	c.h.pump(300);
+	keyboard_moves(c, "Delete Page")?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	boxed(&t)?;
+	close(c)?;
+	c.h.pump(100);
+	keyboard_moves(c, "a closed document")
+}

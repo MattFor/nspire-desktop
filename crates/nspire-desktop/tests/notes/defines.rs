@@ -383,6 +383,8 @@ pub(super) fn editor_notes_endless_box(c: &Ctx) -> Result<(), String> {
 	c.wait("Calculator", || t.calc_view().is_some())?;
 	calc_type(c, "Define w()=Func:While true:EndWhile:Return 1:EndFunc", false)?;
 	let doc = nspire_doc::Document::open(&t.bytes()?).map_err(|e| e.to_string())?;
+	// A tab held here would keep its engine.
+	drop(t);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
@@ -397,6 +399,7 @@ pub(super) fn editor_notes_endless_box(c: &Ctx) -> Result<(), String> {
 	v.view.grab_focus();
 	c.h.pump(500);
 	c.h.xdotool(&["key", "F12"])?;
+	c.h.pump(200);
 	let start = std::time::Instant::now();
 	t.go_to(PageId { problem: 0, page: 1 });
 	c.wait("Calculator page", || t.calc_view().is_some())?;
@@ -466,28 +469,58 @@ pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
 	let have = || ["c100", "c1", "b100", "b1"].map(|n| value_of(&t, n));
 	c.wait("the boxes run as it opens", || ends(["a+100", "a+1", "a+100", "a+1"]))
 		.map_err(|e| format!("{e}: {:?}", have()))?;
+	let timed = |what: &str, change: &dyn Fn() -> Result<(), String>, values: [&str; 4]| {
+		let last = Rc::new(Cell::new((CpuInstant::now(), Duration::ZERO)));
+		let l = last.clone();
+		let ticks = glib::timeout_add_local(Duration::from_millis(5), move || {
+			let (at, longest) = l.get();
+			l.set((CpuInstant::now(), longest.max(at.elapsed())));
+			glib::ControlFlow::Continue
+		});
+		let start = std::time::Instant::now();
+		let done = change().and_then(|()| c.wait("the boxes follow", || ends(values) && t.settled()));
+		let (took, (_, longest)) = (start.elapsed(), last.get());
+		ticks.remove();
+		eprintln!("many followers, {what}: {took:?}, longest stop {longest:?}");
+		done.map_err(|e| format!("{what}: {e}: {:?}", have()))?;
+		check(longest.as_secs() < 3, || {
+			format!("{what}: the window stood for {longest:?}")
+		})?;
+		t.undo();
+		check(ends(["a+100", "a+1", "a+100", "a+1"]), || {
+			format!("{what}, undone: {:?}", have())
+		})
+	};
 	t.go_to(PageId { problem: 0, page: 1 });
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	let last = Rc::new(Cell::new((CpuInstant::now(), Duration::ZERO)));
-	let l = last.clone();
-	let ticks = glib::timeout_add_local(Duration::from_millis(5), move || {
-		let (at, longest) = l.get();
-		l.set((CpuInstant::now(), longest.max(at.elapsed())));
-		glib::ControlFlow::Continue
-	});
-	let start = std::time::Instant::now();
-	calc_type(c, "a:=5", false)?;
-	let done = c.wait("the boxes follow", || ends(["105", "6", "105", "6"]));
-	let (took, (_, longest)) = (start.elapsed(), last.get());
-	ticks.remove();
-	eprintln!("many followers: {took:?}, longest stop {longest:?}");
-	done.map_err(|e| format!("{e}: {:?}", have()))?;
-	check(longest.as_secs() < 3, || format!("the window stood for {longest:?}"))?;
+	let calc = || calc_type(c, "a:=5", false).map(|_| ());
+	timed("on another page", &calc, ["105", "6", "105", "6"])?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("Notes page", || t.notes_view().is_some() && t.settled())?;
+	let v = t.notes_view().ok_or("notes")?;
+	let b = v.buffer();
+	b.place_cursor(&b.end_iter());
+	let m = v.insert_math_box().ok_or("no math box")?;
+	m.set_text("a:=7");
+	v.flush();
+	focus_main(c)?;
+	m.grab_focus();
+	let enter = || c.h.xdotool(&["key", "Return"]).map(|_| ());
+	timed("on the page in sight", &enter, ["107", "8", "107", "8"])?;
+	// Undo takes back an entry that still runs before the change whose boxes it waited for.
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("Calculator again", || t.calc_view().is_some())?;
+	calc_type(c, "Define w()=Func:While true:EndWhile:EndFunc", false)?;
+	calc_type(c, "a:=9", false)?;
+	let calc = t.calc_view().ok_or("Calculator")?;
+	calc.entry.set_text("w()");
+	calc.entry.emit_activate();
+	c.wait("the boxes follow before the entry", || ends(["109", "10", "109", "10"]))?;
+	c.h.pump(200);
 	t.undo();
-	check(ends(["a+100", "a+1", "a+100", "a+1"]), || {
-		format!("undone: {:?}", have())
+	check(calc.entry.text() == "w()" && ends(["109", "10", "109", "10"]), || {
+		format!("Undo: {:?} in the line, {:?}", calc.entry.text(), have())
 	})?;
-	w.activate("close-document");
-	c.h.answer("Save Document", "No")?;
-	c.wait("closed", || w.document_titles().len() == open)
+	drop((m, v, calc, t));
+	focus::close(c)
 }

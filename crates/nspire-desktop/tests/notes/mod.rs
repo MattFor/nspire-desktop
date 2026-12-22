@@ -3,6 +3,7 @@
 mod bar;
 mod clipboard;
 mod defines;
+mod focus;
 mod long;
 
 use super::*;
@@ -27,6 +28,12 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_box_keys", defines::editor_notes_box_keys),
 	("editor_notes_endless_box", defines::editor_notes_endless_box),
 	("editor_notes_many_followers", defines::editor_notes_many_followers),
+	(
+		"editor_notes_box_with_keyboard_goes",
+		focus::editor_notes_box_with_keyboard_goes,
+	),
+	("editor_notes_tool_after_typing", focus::editor_notes_tool_after_typing),
+	("editor_notes_click_in_box", focus::editor_notes_click_in_box),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through
