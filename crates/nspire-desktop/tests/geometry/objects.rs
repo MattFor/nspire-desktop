@@ -823,7 +823,7 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.shot("geometry-line-label.png")?;
 	// Beside the label, which has a menu of its own.
-	right(35.0, 54.95)?;
+	right(46.5, 46.9)?;
 	c.wait("the bisector's menu", || !items().is_empty())?;
 	c.h.xdotool(&["key", "Down", "Down", "Down", "Return"])?;
 	c.wait("the bisector hidden", || {
