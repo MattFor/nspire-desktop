@@ -1101,7 +1101,7 @@ impl GiacCas {
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let mut n = not_too_tall(rewrite_constraint(self.resolve(n)?))?;
 		if self.has_steps(&n)
-			&& !matches!(&n, MathNode::Call { args, .. } if matches!(&args[1], MathNode::Symbol(x) if self.find(x).is_some()))
+			&& !matches!(&n, MathNode::Call { args, .. } if matches!(args.get(1), Some(MathNode::Symbol(x)) if self.find(x).is_some()))
 		{
 			return Ok(n);
 		}
@@ -4595,7 +4595,7 @@ fn by_elements(n: &MathNode) -> Option<MathNode> {
 		} => {
 			let join = |a: &MathNode, b: &MathNode| MathNode::binary(*op, a.clone(), b.clone());
 			let items = match (by_elements(lhs), by_elements(rhs)) {
-				(Some(MathNode::List(a)), Some(MathNode::List(b))) => {
+				(Some(MathNode::List(a)), Some(MathNode::List(b))) if a.len() == b.len() => {
 					a.iter().zip(&b).map(|(a, b)| join(a, b)).collect()
 				}
 				(Some(MathNode::List(a)), None) => a.iter().map(|a| join(a, rhs)).collect(),
