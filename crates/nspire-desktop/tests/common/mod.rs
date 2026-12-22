@@ -644,3 +644,18 @@ pub fn giac(case: &str) -> bool {
 pub fn check(ok: bool, msg: impl FnOnce() -> String) -> Result<(), String> {
 	if ok { Ok(()) } else { Err(msg()) }
 }
+
+/// The first widget with the CSS class `class` in `w`.
+pub fn find_class(w: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
+	if w.has_css_class(class) {
+		return Some(w.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(found) = find_class(&ch, class) {
+			return Some(found);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}

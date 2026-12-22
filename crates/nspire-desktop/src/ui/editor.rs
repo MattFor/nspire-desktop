@@ -3090,12 +3090,13 @@ fn in_sight(w: &impl IsA<gtk::Widget>, content: &impl IsA<gtk::Widget>, a: &gtk:
 	})
 }
 
-/// Whether the Page Sorter draws `page` with its own views: what it stores of a graph or a plot has no picture.
+/// Whether the Page Sorter draws `page` with its own views: what it stores of a graph or a plot has no picture, and
+/// that of a spreadsheet no grid.
 /// Pages that also run a program or a script keep the plain rendering.
 fn draws_itself(page: &PageRef) -> bool {
 	let mut kinds = page.panes().map(|p| p.kind());
 	page.panes()
-		.any(|p| matches!(p.kind(), AppKind::Graphs | AppKind::DataStats))
+		.any(|p| matches!(p.kind(), AppKind::Graphs | AppKind::DataStats | AppKind::Lists))
 		&& kinds.all(|k| {
 			matches!(
 				k,

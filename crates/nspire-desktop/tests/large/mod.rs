@@ -6,7 +6,8 @@ use nspire_doc::apps::{Cell, ListsEdit};
 /// The cases of this file.
 pub(super) const TESTS: &[(&str, Test)] = &[("editor_sorter_full_sheet", editor_sorter_full_sheet)];
 
-/// The Page Sorter's picture of a spreadsheet with 2500 rows builds the first rows only, in the right place.
+/// The Page Sorter's plain picture of a spreadsheet with 2500 rows, beside a program, builds the first rows only, in
+/// the right place.
 fn editor_sorter_full_sheet(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let mut doc = Document::new(NewApp::Notes);
@@ -28,6 +29,15 @@ fn editor_sorter_full_sheet(c: &Ctx) -> Result<(), String> {
 	};
 	let edit = ListsEdit::Batch((1..=2500).map(cell).collect());
 	doc.apply(Edit::Lists { pane, edit }).map_err(|e| e.to_string())?;
+	let layout = nspire_doc::Layout::LEFT_RIGHT;
+	doc.apply(Edit::SetLayout { page, layout }).map_err(|e| e.to_string())?;
+	let beside = PaneId { pane: 1, ..pane };
+	let app = NewApp::PythonEditor {
+		name: "p".into(),
+		source: String::new(),
+	};
+	doc.apply(Edit::InsertApp { pane: beside, app })
+		.map_err(|e| e.to_string())?;
 	let path = c.docs.join("full-sheet.tns");
 	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
 	let open = w.document_titles().len();

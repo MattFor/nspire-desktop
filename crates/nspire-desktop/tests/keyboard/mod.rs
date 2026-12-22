@@ -8,6 +8,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("sorter_many_pages", sorter_many_pages),
 	("keypad_many_pages", keypad_many_pages),
 	("sorter_long_names", sorter_long_names),
+	("sorter_lists_page", sorter_lists_page),
 	("keyboard_graph_tools", keyboard_graph_tools),
 	("keyboard_geometry_tools", keyboard_geometry_tools),
 ];
@@ -341,4 +342,25 @@ fn keyboard_geometry_tools(c: &Ctx) -> Result<(), String> {
 	press(c, "Delete", 1)?;
 	check(segments() == 0, || "the segment stays".into())?;
 	close(c, open)
+}
+
+/// A spreadsheet page that was not open yet has its grid in the Page Sorter.
+fn sorter_lists_page(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let mut doc = nspire_doc::Document::new(NewApp::Notes);
+	let at = PageId { problem: 0, page: 1 };
+	let app = Some(NewApp::Lists);
+	doc.apply(Edit::AddPage { at, app }).map_err(|e| e.to_string())?;
+	let path = c.docs.join("sheet-behind.tns");
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	w.show_toolbox("sorter");
+	let grid = || super::common::find_class(&sorter_row(c, "page:0:1").ok()?.upcast(), "lists-page");
+	c.wait("the page's own grid", || grid().is_some())?;
+	c.h.shot("sorter-sheet.png")?;
+	w.show_toolbox("explorer");
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
 }
