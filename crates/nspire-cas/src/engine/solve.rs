@@ -76,7 +76,8 @@ impl GiacCas {
 		whole: Result<MathNode, CasError>,
 		s: &DisplaySettings,
 	) -> Result<MathNode, CasError> {
-		if matches!(&whole, Err(e) if e.code() == 180) {
+		// An equation that holds for every value has no list of roots.
+		if matches!(&whole, Err(e) if e.code() == 180) || matches!(&whole, Ok(MathNode::Constant(Constant::True))) {
 			return whole;
 		}
 		let complex = cmd.starts_with('c');
@@ -230,7 +231,7 @@ fn plain_powers(n: &MathNode) -> MathNode {
 }
 
 /// The number `n` is, when it is real.
-fn value_of(n: &MathNode, s: &DisplaySettings) -> Option<f64> {
+pub(super) fn value_of(n: &MathNode, s: &DisplaySettings) -> Option<f64> {
 	let mut approx = *s;
 	approx.calculation = CalculationMode::Approximate;
 	match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {

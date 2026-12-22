@@ -286,6 +286,20 @@ fn everyday_equations_and_the_numeric_commands_after_them() {
 		(CalculationMode::Auto, "solve(x^3+x+1=0 or x=2,x)", "x=-0.682328 or x=2"),
 		(CalculationMode::Auto, "right(solve(x^3+x+1=0,x))", "-0.682328"),
 		(CalculationMode::Auto, "solve(x^3+a*x+1=0,x)", "x^3+a*x+1=0"),
+		// Roots that stand more than once, and equations that hold for every x.
+		(CalculationMode::Auto, "polyRoots(0.5*x^2-0.1*x+0.005,x)", "{0.1,0.1}"),
+		(
+			CalculationMode::Auto,
+			"polyRoots(x^4-5.0*x^2+6.25,x)",
+			"{-1.58114,-1.58114,1.58114,1.58114}",
+		),
+		(
+			CalculationMode::Auto,
+			"polyRoots(x^3+3.3*x^2+3.63*x+1.331,x)",
+			"{-1.1,-1.1,-1.1}",
+		),
+		(CalculationMode::Auto, "solve(x^3-x^3=0,x)", "true"),
+		(CalculationMode::Auto, "solve(0*x^3=1,x)", "false"),
 		(
 			CalculationMode::Auto,
 			"cSolve(x^4=5,x)",
