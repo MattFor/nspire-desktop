@@ -4497,6 +4497,23 @@ fn critical_messages_are_seen(_: &Ctx) -> Result<(), String> {
 	)
 }
 
+/// Cases of nothing but Giac's answers, or of a window without the note that Giac is missing: left out without it.
+const NEEDS_GIAC: &[&str] = &[
+	"calculator_finance_values",
+	"calculator_left_entry",
+	"calculator_long_entry",
+	"calculator_undo_entry",
+	"editor_graphs_view",
+	"editor_lists_linked_cells",
+	"editor_program_keys",
+	"limits_equations_with_decimals",
+	"limits_function_follows_a_new_value",
+	"limits_graph_of_integrals_and_programs",
+	"numbers_graphs_without_formula",
+	"question_boxes",
+	"utilities_accordion",
+];
+
 fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	let docs = h.home.join("documents");
 	setup_files(&docs);
@@ -4551,7 +4568,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	groups()
 		.iter()
 		.flatten()
-		.filter(|(name, _)| wanted(name))
+		.filter(|(name, _)| wanted(name) && (!NEEDS_GIAC.contains(name) || common::giac(name)))
 		.map(|(name, f)| {
 			eprintln!("running {name}");
 			common::case_started();

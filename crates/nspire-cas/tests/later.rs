@@ -1,6 +1,6 @@
 //! What a function gives after something its body names has changed, and derivatives inside a function's body.
 
-use nspire_cas::{Cas, GiacCas};
+use nspire_cas::{Cas, GiacCas, locate_giac};
 use nspire_math::{format::DisplaySettings, parse, to_linear};
 
 /// Runs `entries` in one session; returns the answers of those that have a wanted one and differ.
@@ -23,6 +23,9 @@ fn wrong(entries: &[(&str, &str)]) -> Vec<String> {
 /// `a:=5` after `q(x):=a*x^2-6*x`: each answer about q is one with a = 5.
 #[test]
 fn a_function_follows_a_variable_that_changes_later() {
+	if locate_giac().is_none() {
+		return;
+	}
 	let bad = wrong(&[
 		("a:=3", ""),
 		("q(x):=a*x^2-6*x", ""),
@@ -43,6 +46,9 @@ fn a_function_follows_a_variable_that_changes_later() {
 /// The same for a function that calls another one.
 #[test]
 fn a_function_follows_a_function_that_changes_later() {
+	if locate_giac().is_none() {
+		return;
+	}
 	let bad = wrong(&[
 		("f(x):=x^2", ""),
 		("g(x):=f(x)+1", ""),
@@ -58,6 +64,9 @@ fn a_function_follows_a_function_that_changes_later() {
 /// `g(x):=d(f(x),x)`, the usual way to name a derivative, takes a number and a list.
 #[test]
 fn a_named_derivative_takes_a_number() {
+	if locate_giac().is_none() {
+		return;
+	}
 	let bad = wrong(&[
 		("f(x):=x^3-2*x", ""),
 		("g(x):=\u{F008}(f(x),x)", ""),

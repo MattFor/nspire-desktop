@@ -1,11 +1,14 @@
 //! Approximate mode gives the decimal value of the exact answer, not the answer to another question.
 
-use nspire_cas::{Cas, GiacCas};
+use nspire_cas::{Cas, GiacCas, locate_giac};
 use nspire_math::format::{CalculationMode, DisplaySettings};
 use nspire_math::{parse, to_linear};
 
 #[test]
 fn approximate_mode_keeps_the_answer() {
+	if locate_giac().is_none() {
+		return;
+	}
 	let s = DisplaySettings {
 		calculation: CalculationMode::Approximate,
 		..DisplaySettings::default()

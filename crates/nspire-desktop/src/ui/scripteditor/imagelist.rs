@@ -135,6 +135,7 @@ fn rows(text: &str) -> Result<Vec<(usize, String, String)>, String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use gtk::prelude::TextureExt;
 
 	#[test]
 	fn rows_of_a_list() {
@@ -168,20 +169,18 @@ mod tests {
 	fn one_wrong_row_keeps_all_out() {
 		let dir = std::env::temp_dir().join(format!("nspire-imagelist-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
-		let image = Image {
-			width: 2,
-			height: 1,
-			rgba: vec![255; 8],
-		};
-		std::fs::write(dir.join("a.bmp"), image.to_bmp().unwrap()).unwrap();
+		// PNG: not every system has a reader for BMP.
+		let pixels = gtk::glib::Bytes::from_static(&[255; 8]);
+		let texture = gtk::gdk::MemoryTexture::new(2, 1, gtk::gdk::MemoryFormat::R8g8b8a8, &pixels, 8);
+		texture.save_to_png(dir.join("a.png")).unwrap();
 		let list = dir.join("list.csv");
 		let held = [("cat".to_owned(), String::new())];
 		let read = |text: &str| {
 			std::fs::write(&list, text).unwrap();
 			read(&list, &held).map(|(i, s)| (i.into_iter().map(|i| i.name).collect::<Vec<_>>().join(" "), s.len()))
 		};
-		assert_eq!(read("cat,none.png\ndog,a.bmp\nbird,a.bmp"), Ok(("dog bird".into(), 1)));
-		let wrong = read("dog,a.bmp\ndog,a.bmp\na b,a.bmp\nfox,none.png\nowl,list.csv").unwrap_err();
+		assert_eq!(read("cat,none.png\ndog,a.png\nbird,a.png"), Ok(("dog bird".into(), 1)));
+		let wrong = read("dog,a.png\ndog,a.png\na b,a.png\nfox,none.png\nowl,list.csv").unwrap_err();
 		for part in [
 			"Line 2, \"dog\"",
 			"Line 3, \"a b\"",
