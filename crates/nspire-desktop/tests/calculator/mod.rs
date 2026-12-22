@@ -20,6 +20,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_typed_meanwhile", calculator_typed_meanwhile),
 	("calculator_dialog_cancelled", calculator_dialog_cancelled),
 	("calculator_finance_errors", calculator_finance_errors),
+	("calculator_finance_values", calculator_finance_values),
 	("keypad_screens", keypad_screens),
 ];
 
@@ -625,6 +626,69 @@ fn calculator_dialog_cancelled(c: &Ctx) -> Result<(), String> {
 	close(c)
 }
 
+/// The Finance Solver puts the value of what is typed in its place, and the lists beside its fields hold the numbers.
+fn calculator_finance_values(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	for entry in ["a:=12", "b:=x+1", "c:={1,2}"] {
+		calc_type(c, entry, false)?;
+	}
+	c.w.activate("finance-solver");
+	let (dlg, _) = c.h.dialog("Finance Solver", 10)?;
+	let entry = |name: &str| {
+		find_named(dlg.upcast_ref(), name)
+			.and_then(|e| e.downcast::<gtk::Entry>().ok())
+			.ok_or_else(|| format!("no {name}"))
+	};
+	c.h.focus(&dlg)?;
+	// The list holds the one number, over a field with a wrong text too, and says nothing about it.
+	let n = entry("tvm.n")?;
+	n.set_text("abc");
+	c.h.xdotool(&["key", "alt+Down"])?;
+	c.h.pump(400);
+	c.h.shot("calculator-finance-list.png")?;
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("the name", || n.text() == "a" && n.focus_child().is_some())?;
+	c.h.xdotool(&["key", "Tab"])?;
+	c.wait("the value of a", || n.text() == "12")?;
+	let rate = entry("tvm.i")?;
+	c.h.xdotool(&["type", "a/2"])?;
+	c.h.xdotool(&["key", "Tab"])?;
+	c.wait("a quotient", || rate.text() == "6")?;
+	// Enter in the next field waits for the values of the others.
+	n.set_text("a*30");
+	let (value, payment) = (entry("tvm.pv")?, entry("tvm.pmt")?);
+	value.set_text("√(2)");
+	payment.grab_focus();
+	payment.emit_activate();
+	c.wait("the payment", || payment.text() == "\u{2212}0.084852813808236")?;
+	c.h.shot("calculator-finance-solved.png")?;
+	check(n.text() == "360" && value.text() == "√(2)", || {
+		format!("{} {}", n.text(), value.text())
+	})?;
+	let stored = |name: &str| {
+		let doc = t.doc.borrow();
+		doc.problem(0).ok()?.variable(name).map(|v| v.value)
+	};
+	check(
+		stored("tvm.n").as_deref() == Some("360") && stored("tvm.pv").as_deref() == Some("√(2)"),
+		|| format!("{:?} {:?}", stored("tvm.n"), stored("tvm.pv")),
+	)?;
+	// Nothing typed here can store a variable.
+	value.grab_focus();
+	value.set_text("a:=5");
+	payment.grab_focus();
+	let said = c.h.answer("Error", "OK")?;
+	check(said.starts_with("Input argument must be numeric"), || said.clone())?;
+	c.wait("the field at fault", || value.focus_child().is_some())?;
+	dlg.close();
+	c.wait("closed", || !dlg.is_visible())?;
+	let (_, r) = calc_type(c, "a", false)?;
+	check(r == "12", || r.clone())?;
+	close(c)
+}
+
 /// The Finance Solver names what is wrong and goes back to that field, and it keeps its size while its status changes.
 fn calculator_finance_errors(c: &Ctx) -> Result<(), String> {
 	let t = c.w.new_document();
@@ -677,7 +741,7 @@ fn calculator_finance_errors(c: &Ctx) -> Result<(), String> {
 	let payment = entry("tvm.pmt")?;
 	payment.grab_focus();
 	payment.emit_activate();
-	check(payment.text().starts_with('\u{2212}'), || payment.text().to_string())?;
+	c.wait("the payment", || payment.text().starts_with('\u{2212}'))?;
 	same("solved")?;
 	entry("tvm.fv")?.grab_focus();
 	same("left")?;

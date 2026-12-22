@@ -1874,7 +1874,7 @@ fn editor_finance_solver(c: &Ctx) -> Result<(), String> {
 	let pmt = field(&dlg, "tvm.pmt")?;
 	pmt.grab_focus();
 	pmt.emit_activate();
-	check(pmt.text() == "\u{2212}1056.5636905448", || pmt.text().to_string())?;
+	c.wait("the payment", || pmt.text() == "\u{2212}1056.5636905448")?;
 	check(status().starts_with("Finance Solver info stored into"), status)?;
 	c.h.shot("33-finance-solver.png")?;
 	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();

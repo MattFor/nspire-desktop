@@ -234,10 +234,9 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	field("tvm.n")?.set_text("60");
 	field("tvm.i")?.set_text("5");
 	field("tvm.pv")?.set_text("20000");
-	field("tvm.pmt")?.emit_activate();
-	check(field("tvm.pmt")?.text() == "\u{2212}1056.5636905448", || {
-		field("tvm.pmt").map(|e| e.text().to_string()).unwrap_or_default()
-	})?;
+	let payment = field("tvm.pmt")?;
+	payment.emit_activate();
+	c.wait("the payment", || payment.text() == "\u{2212}1056.5636905448")?;
 	dlg.close();
 	check(m.text() == "normCdf(\u{2212}∞,1.96,0,1)", || m.text())?;
 	w.activate("close-document");

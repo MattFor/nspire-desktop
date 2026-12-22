@@ -215,7 +215,7 @@ pub(super) fn choice(labels: Vec<String>, selected: usize) -> gtk::DropDown {
 }
 
 /// An entry with a `▸` button listing `names`; choosing one fills the entry.
-fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
+pub(super) fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
 	// Linked, so the button sits at the field's right edge as TI's does.
 	let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 	row.add_css_class("linked");

@@ -4,6 +4,7 @@
 use nspire_cas::commands::finance::Tvm;
 use nspire_doc::Edit;
 use nspire_doc::sym::{self, VarKind, Variable};
+use nspire_math::format::AngleMode;
 
 /// One field of the dialog.
 pub struct Field {
@@ -79,8 +80,18 @@ pub fn from_variables(vars: &[Variable]) -> [String; 8] {
 	})
 }
 
-/// A field's text as a number: TI's `−`, `ᴇ` (U+F000) and a trailing `.` are read.
+/// A field's text as a number: a typed one or an exact value (`1/3`, `√(2)`), but no variable.
 pub fn number(text: &str) -> Option<f64> {
+	use nspire_math::eval::{NoEnvironment, compile};
+	decimal(text).or_else(|| {
+		let value = nspire_math::parse(text).ok()?;
+		let value = compile(&value, "", &NoEnvironment, AngleMode::Radian).ok()?;
+		Some(value.eval(0.0)).filter(|x| x.is_finite())
+	})
+}
+
+/// A typed number: TI's `−`, `ᴇ` (U+F000) and a trailing `.` are read.
+pub fn decimal(text: &str) -> Option<f64> {
 	text.trim()
 		.replace(['\u{2212}', '-'], "-")
 		.replace(['\u{F000}', 'E'], "e")
@@ -144,8 +155,11 @@ pub fn edits(problem: usize, values: &[String; 8]) -> Vec<Edit> {
 		.iter()
 		.zip(values)
 		.map(|(f, v)| {
-			// `number` also reads `-` and `e`, which TI's linear form spells `−` and `ᴇ`.
-			let v = v.trim().replace('-', "\u{2212}").replace(['e', 'E'], "\u{F000}");
+			let mut v = v.trim().to_owned();
+			// `decimal` also reads `-` and `e`, which TI's linear form spells `−` and `ᴇ`.
+			if decimal(&v).is_some() {
+				v = v.replace('-', "\u{2212}").replace(['e', 'E'], "\u{F000}");
+			}
 			Variable::new(f.variable, VarKind::Number, &v)
 		})
 		.collect();
@@ -205,6 +219,22 @@ mod tests {
 		assert_eq!(get("tvm.n"), Some("6\u{F000}1"));
 		assert_eq!(get("tvm.pv"), Some("\u{2212}2\u{F000}4"));
 		assert_eq!(get("tvm.i"), Some("5"));
+	}
+
+	#[test]
+	fn exact_values_count_as_numbers() {
+		assert_eq!(number("\u{2212}1/4"), Some(-0.25));
+		assert_eq!(number("√(2)"), Some(2f64.sqrt()));
+		for no in ["", "abc", "3+\u{F02F}", "{1,2}", "1/0"] {
+			assert_eq!(number(no), None, "{no}");
+		}
+		let mut v = example();
+		v[2] = "\u{1D41E}^(2)".into();
+		let stored = edits(0, &v);
+		assert!(stored.iter().any(|e| matches!(
+			e,
+			Edit::SetVariable { variable, .. } if variable.name == "tvm.pv" && variable.value == v[2]
+		)));
 	}
 
 	#[test]

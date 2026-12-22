@@ -1509,6 +1509,10 @@ the page, with a vertical scrollbar; it scrolls to keep the focused field in vie
 | `CpY:`   | spin field                                 | `1`     | `Edit Compound Periods / Yr, CpY`                    |
 | `PmtAt:` | choice with a `▸` button (`END`, `BEGIN`)  | `END`   | `Set Annuity, PmtAt`                                 |
 
+- The `▸` button opens a list under the field with the problem's variables that hold an integer, a decimal or a
+  fraction, but not `tvm.n` and the like. The chosen name goes into the field.
+- The value of what is typed or chosen takes its place when the field is left: `30*12` becomes `360`, `a` its value,
+  while `1/3` and `√(2)` stay exact.
 - Labels are right-aligned and grey; the status area under a rule at the bottom shows one or two centred lines.
   While a value is typed it reads `Edit <name>` (`Edit Number of Payments, N`). There is no `OK` button.
 - Focus starts in `N:` with its text selected; Tab moves to the next field and selects its text; typing replaces
