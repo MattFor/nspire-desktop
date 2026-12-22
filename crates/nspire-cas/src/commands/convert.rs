@@ -139,7 +139,7 @@ pub(crate) fn unit_arithmetic(n: &MathNode) -> Option<MathNode> {
 			offset |= units::unit(u).is_some_and(|u| u.offset != 0.0);
 		}
 	});
-	// ponytail: literal numbers and units only; units in a variable, a list or times a symbol still go to Giac.
+	// shortcut: literal numbers and units only; units in a variable, a list or times a symbol still go to Giac.
 	if !has_unit || offset {
 		return None;
 	}

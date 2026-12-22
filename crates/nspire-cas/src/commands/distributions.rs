@@ -108,7 +108,8 @@ fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
 	}
 	d = 1.0 / d;
 	let mut h = d;
-	for m in 1..3000 {
+	// The fraction needs about √a steps near the mean.
+	for m in 1..3000 + (10.0 * a.max(b).sqrt()) as u64 {
 		let m = m as f64;
 		let m2 = 2.0 * m;
 		let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
@@ -178,7 +179,16 @@ pub fn norm_pdf(x: f64, mu: f64, sigma: f64) -> f64 {
 
 /// `normCdf(lower, upper, μ, σ)`.
 pub fn norm_cdf(lo: f64, hi: f64, mu: f64, sigma: f64) -> f64 {
-	phi((hi - mu) / sigma) - phi((lo - mu) / sigma)
+	between(phi, (lo - mu) / sigma, (hi - mu) / sigma)
+}
+
+/// `P(lo < X < hi)` of a distribution symmetric around 0: above 0 from the lower tail, which keeps its digits.
+fn between(cdf: impl Fn(f64) -> f64, lo: f64, hi: f64) -> f64 {
+	if lo > 0.0 {
+		cdf(-lo) - cdf(-hi)
+	} else {
+		cdf(hi) - cdf(lo)
+	}
 }
 
 /// The standard normal quantile `Φ⁻¹(p)` (Acklam, refined by two Halley steps).
@@ -264,7 +274,7 @@ pub fn t_pdf(x: f64, df: f64) -> f64 {
 
 /// `tCdf(lower, upper, df)`.
 pub fn t_cdf(lo: f64, hi: f64, df: f64) -> f64 {
-	t_cdf_at(hi, df) - t_cdf_at(lo, df)
+	between(|t| t_cdf_at(t, df), lo, hi)
 }
 
 /// `invt(area, df)`.
@@ -280,6 +290,17 @@ pub fn chi2_cdf_at(x: f64, df: f64) -> f64 {
 		1.0
 	} else {
 		gamma_p(df / 2.0, x / 2.0)
+	}
+}
+
+/// `P(X > x)` for the χ² distribution, with all its digits.
+pub fn chi2_upper(x: f64, df: f64) -> f64 {
+	if x <= 0.0 {
+		1.0
+	} else if x.is_infinite() {
+		0.0
+	} else {
+		gamma_q(df / 2.0, x / 2.0)
 	}
 }
 
@@ -302,7 +323,11 @@ pub fn chi2_pdf(x: f64, df: f64) -> f64 {
 
 /// `χ²Cdf(lower, upper, df)`.
 pub fn chi2_cdf(lo: f64, hi: f64, df: f64) -> f64 {
-	chi2_cdf_at(hi, df) - chi2_cdf_at(lo, df)
+	if lo > df {
+		chi2_upper(lo, df) - chi2_upper(hi, df)
+	} else {
+		chi2_cdf_at(hi, df) - chi2_cdf_at(lo, df)
+	}
 }
 
 /// `invχ²(area, df)`.
@@ -321,6 +346,15 @@ pub fn f_cdf_at(x: f64, d1: f64, d2: f64) -> f64 {
 	}
 }
 
+/// `P(X > x)` for the F distribution, with all its digits.
+pub fn f_upper(x: f64, d1: f64, d2: f64) -> f64 {
+	if x <= 0.0 {
+		1.0
+	} else {
+		beta_i(d2 / 2.0, d1 / 2.0, d2 / (d2 + d1 * x))
+	}
+}
+
 /// `FPdf(x, dfNumer, dfDenom)`.
 pub fn f_pdf(x: f64, d1: f64, d2: f64) -> f64 {
 	if x <= 0.0 {
@@ -334,7 +368,11 @@ pub fn f_pdf(x: f64, d1: f64, d2: f64) -> f64 {
 
 /// `FCdf(lower, upper, dfNumer, dfDenom)`.
 pub fn f_cdf(lo: f64, hi: f64, d1: f64, d2: f64) -> f64 {
-	f_cdf_at(hi, d1, d2) - f_cdf_at(lo, d1, d2)
+	if lo > 1.0 {
+		f_upper(lo, d1, d2) - f_upper(hi, d1, d2)
+	} else {
+		f_cdf_at(hi, d1, d2) - f_cdf_at(lo, d1, d2)
+	}
 }
 
 /// `invF(area, dfNumer, dfDenom)`.
@@ -388,6 +426,20 @@ pub fn binom_cdf(n: u64, p: f64, lo: f64, hi: f64) -> f64 {
 	let hi = hi.floor().min(n as f64);
 	if hi < lo {
 		return 0.0;
+	}
+	if hi - lo > 1e4 {
+		// shortcut: ln_gamma loses digits over 1ᴇ8 trials, use a saddle-point form when somebody needs them.
+		let n = n as f64;
+		let upto = |k: f64| {
+			if k < 0.0 {
+				0.0
+			} else if k >= n {
+				1.0
+			} else {
+				beta_i(n - k, k + 1.0, 1.0 - p)
+			}
+		};
+		return upto(hi) - upto(lo - 1.0);
 	}
 	(lo as u64..=hi as u64)
 		.map(|k| binom_pdf(n, p, k))
@@ -446,19 +498,27 @@ pub fn geom_cdf(p: f64, lo: f64, hi: f64) -> f64 {
 
 /// `invBinom(area, n, p)`: the smallest `k` with `binomCdf(n, p, 0, k) ≥ area`.
 pub fn inv_binom(area: f64, n: u64, p: f64) -> u64 {
-	let mut acc = 0.0;
-	for k in 0..=n {
-		acc += binom_pdf(n, p, k);
-		if acc >= area * (1.0 - 1e-14) {
-			return k;
+	first(0, n, |k| binom_cdf(n, p, 0.0, k as f64) >= area * (1.0 - 1e-14))
+}
+
+/// The first number of `lo..=hi` that `test` holds for (it holds for all after it); `hi` when for none.
+fn first(mut lo: u64, mut hi: u64, test: impl Fn(u64) -> bool) -> u64 {
+	while lo < hi {
+		let mid = lo + (hi - lo) / 2;
+		if test(mid) {
+			hi = mid;
+		} else {
+			lo = mid + 1;
 		}
 	}
-	n
+	lo
 }
 
 /// `invBinomN(area, p, x)`: the smallest number of trials `n` with `binomCdf(n, p, 0, x) ≤ area`.
 pub fn inv_binom_n(area: f64, p: f64, x: u64) -> Option<u64> {
-	(x..=x.saturating_mul(1000).max(100_000)).find(|&n| binom_cdf(n, p, 0.0, x as f64) <= area)
+	let small = |n: u64| binom_cdf(n, p, 0.0, x as f64) <= area;
+	let n = first(x, x.saturating_mul(1000).max(100_000), small);
+	small(n).then_some(n)
 }
 
 #[cfg(test)]

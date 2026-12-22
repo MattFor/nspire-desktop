@@ -530,6 +530,58 @@ fn iterative_fits_recover_exact_data() {
 	);
 }
 
+/// Tails against exact values: the lower tail on the other side, and ℯ^(−40)·41 for χ².
+#[test]
+fn small_tails_keep_their_digits() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("normCdf(8,∞)", "6.22096ᴇ−16"),
+			("normCdf(−∞,−8)", "6.22096ᴇ−16"),
+			("χ²Cdf(80,∞,4)/(41*ℯ^(−40.))", "1."),
+			("zTest 0,1,9,1,1", "Done"),
+			("stat.PVal", "1.12859ᴇ−19"),
+			("χ²GOF {100,20,30},{50,50,50},2", "Done"),
+			("stat.PVal/ℯ^(−38.)", "1."),
+			("dbd(6.1500,7.1500)", "30"),
+			("dbd(12.3199,1.0100)", "1"),
+			("dbd(1506.00,1507.00)", "30"),
+			("countIf({1,2,3.},3)", "1"),
+			("countIf({0.5,1/2,1,x},0.5)", "2"),
+			("countIf({x,y,x},x)", "2"),
+			("sumIf({1,2.,2},2,{10,20,30})", "50"),
+			("eigVc([[1,1][0,1]])", "[[1.,−1.][0.,2.22045ᴇ−16]]"),
+			("eigVc([[2,0][0,2]])", "[[1.,0.][0.,1.]]"),
+		],
+	);
+}
+
+/// Counts from the entry line do not run for minutes or fill the memory.
+#[test]
+fn large_counts_answer_at_once() {
+	let Some(mut cas) = with_giac() else { return };
+	let start = std::time::Instant::now();
+	session(
+		&mut cas,
+		&[
+			("binomCdf(20000,0.5,10000,20000)", "0.502821"),
+			("binomCdf(20000,0.5,0,20000)", "1."),
+			("binomCdf(10^12,0.5,0,10^12)", "1."),
+			("invBinom(0.3,20,0.4)", "7"),
+			("binomCdf(20,0.4,0,6)", "0.250011"),
+			("binomCdf(20,0.4,0,7)", "0.415893"),
+			("invBinomN(0.01,0.1,3)", "93"),
+			("binomPdf(2*10^6,0.5)", "Error: Resource exhaustion"),
+			("amortTbl(10^9,60,10,5000,,,12,12)", "Error: Resource exhaustion"),
+		],
+	);
+	for text in ["invBinom(0.5,10^12,0.5)", "invBinomN(0.01,0.000001,10^6)"] {
+		let _ = cas.evaluate(&parse(text).unwrap(), &DisplaySettings::default());
+	}
+	assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
 #[test]
 fn categories_include_and_voids() {
 	let Some(mut cas) = with_giac() else { return };

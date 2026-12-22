@@ -738,7 +738,7 @@ pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 type Residual = Box<dyn Fn(&Point) -> f64>;
 
 fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Report, CasError> {
-	// ponytail: Iterations (LogisticD, SinReg) is ignored; the fits run until they settle.
+	// shortcut: Iterations (LogisticD, SinReg) is ignored; the fits run until they settle.
 	let mut period = None;
 	let args: Vec<MathNode> = match lower {
 		"logisticd" => args.iter().take(2).chain(args.iter().skip(3)).cloned().collect(),
@@ -979,12 +979,13 @@ fn is_list(host: &mut dyn Host, n: &MathNode) -> bool {
 
 /// P-value of a z or t statistic for the alternative `hyp` (<0, 0 two-sided, >0).
 fn p_value(stat: f64, hyp: f64, cdf: &dyn Fn(f64) -> f64) -> f64 {
+	// The upper tail is the lower one of −stat: 1−cdf would lose its digits.
 	if hyp > 0.0 {
-		1.0 - cdf(stat)
+		cdf(-stat)
 	} else if hyp < 0.0 {
 		cdf(stat)
 	} else {
-		2.0 * (1.0 - cdf(stat.abs()))
+		2.0 * cdf(-stat.abs())
 	}
 }
 
@@ -1254,7 +1255,7 @@ fn chi2_gof(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> 
 	let chi: f64 = comp.iter().sum();
 	let mut r = Report::new("\u{3C7}\u{B2} GOF");
 	r.num("\u{3C7}\u{B2}", "\u{3C7}\u{B2}", chi);
-	r.num("PVal", "PVal", 1.0 - d::chi2_cdf_at(chi, df));
+	r.num("PVal", "PVal", d::chi2_upper(chi, df));
 	r.num("df", "df", df);
 	r.node("CompList", "CompList", floats(comp));
 	Ok(r)
@@ -1288,20 +1289,11 @@ fn chi2_two_way(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasErr
 		|m: Vec<Vec<f64>>| MathNode::Matrix(m.into_iter().map(|r| r.into_iter().map(float).collect()).collect());
 	let mut r = Report::new("\u{3C7}\u{B2} 2-way Test");
 	r.num("\u{3C7}\u{B2}", "\u{3C7}\u{B2}", chi);
-	r.num("PVal", "PVal", 1.0 - d::chi2_cdf_at(chi, df));
+	r.num("PVal", "PVal", d::chi2_upper(chi, df));
 	r.num("df", "df", df);
 	r.node("ExpMatrix", "ExpMatrix", matrix(exp));
 	r.node("CompMatrix", "CompMatrix", matrix(comp));
 	Ok(r)
-}
-
-/// `P(F > f)` for the F distribution.
-fn f_upper(f: f64, d1: f64, d2: f64) -> f64 {
-	if f <= 0.0 {
-		1.0
-	} else {
-		d::beta_i(d2 / 2.0, d1 / 2.0, d2 / (d2 + d1 * f))
-	}
 }
 
 /// `LinRegtTest` (t test on the slope of `a+b·x`) and `LinRegtIntervals` (interval for the slope, or for the mean
@@ -1480,7 +1472,7 @@ fn multiple(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Repor
 			r = Report::new("Multiple Reg Test");
 			r.equation(fitted, template);
 			r.num(F, F, f);
-			r.num("PVal", "PVal", f_upper(f, df_reg, df_error));
+			r.num("PVal", "PVal", d::f_upper(f, df_reg, df_error));
 			r.num("R\u{B2}", "R\u{B2}", r2);
 			r.num("adjR\u{B2}", "adjR\u{B2}", 1.0 - (1.0 - r2) * (n - 1.0) / df_error);
 			r.num("s", "s", s);
@@ -1587,7 +1579,7 @@ fn anova(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
 	let crit = d::inv_t(0.975, df_error);
 	let mut r = Report::new("ANOVA");
 	r.num(F, F, f);
-	r.num("PVal", "PVal", f_upper(f, df, df_error));
+	r.num("PVal", "PVal", d::f_upper(f, df, df_error));
 	r.num("df", "df", df);
 	r.num("SS", "SS", ss);
 	r.num("MS", "MS", ss / df);
@@ -1643,7 +1635,7 @@ fn anova_two_way(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasEr
 		r.num(
 			&format!("PVal{suffix}"),
 			&format!("PVal{suffix}"),
-			f_upper(f, df, df_error),
+			d::f_upper(f, df, df_error),
 		);
 		r.num(&format!("df{suffix}"), &format!("df{suffix}"), df);
 		r.num(&format!("SS{suffix}"), &format!("SS{suffix}"), ss);
@@ -1723,13 +1715,13 @@ fn f_test(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
 	};
 	let (d1, d2) = (n1 - 1.0, n2 - 1.0);
 	let f = (sx1 * sx1) / (sx2 * sx2);
-	let upper = f_upper(f, d1, d2);
+	let (below, above) = (d::f_cdf_at(f, d1, d2), d::f_upper(f, d1, d2));
 	let pval = if hyp > 0.0 {
-		upper
+		above
 	} else if hyp < 0.0 {
-		1.0 - upper
+		below
 	} else {
-		2.0 * upper.min(1.0 - upper)
+		2.0 * below.min(above)
 	};
 	let mut r = Report::new("2-Sample \u{F021} Test");
 	alternative(&mut r, "\u{3C3}1", "\u{3C3}2", hyp);

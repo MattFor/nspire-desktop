@@ -55,8 +55,12 @@ pub(crate) trait Host {
 }
 
 /// The most elements a command builds from a number in the document (a frequency, a step count); past it TI's
-/// `Low Memory`. ponytail: a fixed count stands in for TI's memory limit; raise it if a real use needs more.
+/// `Low Memory`. shortcut: a fixed count stands in for TI's memory limit, raise it if a real use needs more.
 pub(crate) const MAX_ITEMS: f64 = 1e6;
+
+/// The longest list a command builds from a number: TI's software gives 10,000 elements, and `Resource exhaustion`
+/// for 65,535.
+pub(crate) const MAX_LIST: f64 = 1e4;
 
 /// Whether a function name (lowercase) is one of our own commands.
 pub(crate) fn is_own(lower: &str) -> bool {
@@ -823,7 +827,10 @@ fn eigvc2(m: &[f64]) -> Option<[[f64; 2]; 2]> {
 		b -= c;
 	}
 	// Second vector: back-substitution in the triangular form, rotated back and scaled to length 1.
-	let x = if a == d { 0.0 } else { -b / (a - d) };
+	// With one eigenvalue only, LAPACK divides by its smallest number: the first vector comes again.
+	let least = (f64::EPSILON * d.abs()).max(1e-291);
+	let gap = if (a - d).abs() < least { least } else { a - d };
+	let x = if b == 0.0 { 0.0 } else { -b / gap };
 	let (v0, v1) = (cs * x - sn, sn * x + cs);
 	let n = v0.hypot(v1);
 	Some([[cs, v0 / n], [sn, v1 / n]])
@@ -1018,11 +1025,19 @@ fn check_probability(p: f64) -> Result<f64, CasError> {
 }
 
 fn count_arg(x: f64) -> Result<u64, CasError> {
-	if x >= 0.0 && x.fract() == 0.0 && x < 1e15 {
+	if x >= 0.0 && x.fract() == 0.0 && x <= 1e12 {
 		Ok(x as u64)
 	} else {
 		Err(CasError::ti(260))
 	}
+}
+
+/// The count of the list elements or table rows to build.
+fn length_arg(x: f64) -> Result<u64, CasError> {
+	if x > MAX_LIST {
+		return Err(CasError::ti(672));
+	}
+	count_arg(x)
 }
 
 fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
@@ -1113,7 +1128,7 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 		"binompdf" => {
 			need(2, 3)?;
 			if n == 2 {
-				let trials = count_arg(num_arg(host, &args[0])?)?;
+				let trials = length_arg(num_arg(host, &args[0])?)?;
 				let p = check_probability(num_arg(host, &args[1])?)?;
 				MathNode::List((0..=trials).map(|k| float(d::binom_pdf(trials, p, k))).collect())
 			} else {
@@ -1132,7 +1147,7 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 		"binomcdf" => {
 			need(2, 4)?;
 			if n == 2 {
-				let trials = count_arg(num_arg(host, &args[0])?)?;
+				let trials = length_arg(num_arg(host, &args[0])?)?;
 				let p = check_probability(num_arg(host, &args[1])?)?;
 				MathNode::List(
 					(0..=trials)
@@ -1343,12 +1358,12 @@ fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Resu
 		"tvmn" => float(tvm_args(host, args, 0)?.periods()),
 		"tvmi" => float(tvm_args(host, args, 1)?.interest().ok_or_else(|| CasError::ti(780))?),
 		"amorttbl" => {
-			let npmt = count_arg(num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?)?;
+			let npmt = length_arg(num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?)?;
 			let (tvm, round) = amort_args(host, &args[1..])?;
 			amort_matrix(&finance::amortization(npmt, &tvm, round))
 		}
 		"bal" => {
-			let npmt = count_arg(num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?)?;
+			let npmt = length_arg(num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?)?;
 			let rows = amort_rows(host, npmt, &args[1..])?;
 			float(rows.get(npmt as usize).ok_or_else(|| CasError::ti(230))?.2)
 		}
@@ -1357,7 +1372,7 @@ fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Resu
 				return Err(CasError::ti(930));
 			}
 			let a = count_arg(num_arg(host, &args[0])?)?;
-			let b = count_arg(num_arg(host, &args[1])?)?;
+			let b = length_arg(num_arg(host, &args[1])?)?;
 			if a < 1 || b < a {
 				return Err(CasError::ti(260));
 			}

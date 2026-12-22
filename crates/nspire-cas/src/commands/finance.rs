@@ -239,7 +239,8 @@ pub fn parse_date(x: f64) -> Option<(i64, i64, i64)> {
 	let (int, frac) = text.split_once('.')?;
 	let frac = frac.trim_end_matches('0');
 	let int: i64 = int.parse().ok()?;
-	let (day, month, yy) = if frac.len() <= 2 {
+	// A whole part up to 12 is a month: 6.1500 has the decimals .15 only.
+	let (day, month, yy) = if int > 12 {
 		let yy: i64 = format!("{frac:0<2}").parse().ok()?;
 		(int / 100, int % 100, yy)
 	} else {

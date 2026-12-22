@@ -5,8 +5,17 @@ use super::convert::{rotate_bits, shift_bits, wrap64};
 use super::{Host, done, exact_integer, int_arg, integer};
 use crate::engine::substitute;
 use crate::error::CasError;
-use nspire_math::eval::Value;
+use nspire_math::eval::{NoEnvironment, Value, evaluate};
+use nspire_math::format::DisplaySettings;
 use nspire_math::{BinaryOp, Constant, MathNode, Number, PrefixOp};
+
+/// The value of a number, a fraction or a constant such as π.
+fn number(n: &MathNode) -> Option<f64> {
+	match evaluate(n, &NoEnvironment, &DisplaySettings::default()) {
+		Ok(Value::Number(x)) => Some(x.to_f64()),
+		_ => None,
+	}
+}
 
 pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
 	Ok(Some(match lower {
@@ -51,10 +60,12 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			} else {
 				Some(host.evaluate(criterion)?)
 			};
+			let value = target.as_ref().and_then(number);
 			let mut hits = Vec::new();
 			for (item, s) in items.iter().zip(&sums) {
 				let ok = match &target {
-					Some(t) => item == t,
+					// 3 and 3. are the same number.
+					Some(t) => item == t || value.is_some() && number(item) == value,
 					None => {
 						let test = substitute(criterion, "?", item);
 						matches!(host.evaluate(&test), Ok(MathNode::Constant(Constant::True)))
@@ -104,8 +115,8 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			if freq.iter().any(|f| *f < 0.0 || f.fract() != 0.0) {
 				return Err(CasError::ti(260));
 			}
-			if freq.iter().sum::<f64>() > super::MAX_ITEMS {
-				return Err(CasError::ti(670));
+			if freq.iter().sum::<f64>() > super::MAX_LIST {
+				return Err(CasError::ti(672));
 			}
 			let mut out = Vec::new();
 			for (it, f) in items.into_iter().zip(freq) {
