@@ -2,7 +2,7 @@
 //! elements, `nSolve`, `nDerivative`, Exact mode, statistics of lists, and the errors of tests and regressions.
 
 use nspire_cas::{Cas, GiacCas, locate_giac};
-use nspire_math::format::{CalculationMode, DisplaySettings};
+use nspire_math::format::{CalculationMode, ComplexFormat, DisplaySettings};
 use nspire_math::{MathNode, Notation, PrintOptions, parse, to_linear_with};
 
 fn plain(n: &MathNode) -> String {
@@ -639,6 +639,37 @@ fn slopes_at_breaks_and_steps() {
 		("d(sign(x),x)|x=2", "0"),
 		("d(sign(x),x)|x=0", "undef"),
 	]);
+}
+
+#[test]
+fn dominant_terms_are_whole() {
+	auto(&[
+		("dominantTerm(ln(2*x),x)", "ln(2*x)"),
+		("dominantTerm(ln(x^x-1),x)", "ln(x*ln(x))"),
+		("dominantTerm(ln(x+x^2),x)", "ln(x)"),
+		("dominantTerm(ln(x+2),x)", "ln(2)"),
+		("dominantTerm(ln(x),x,1)", "x-1"),
+		("dominantTerm(x^2-1,x,1)", "2*(x-1)"),
+		("dominantTerm(a+b+x,x)", "a+b"),
+		("dominantTerm(x^3+x^2,x,∞)", "x^3"),
+	]);
+}
+
+#[test]
+fn inverse_hyperbolic_functions_have_the_main_value() {
+	let rectangular = DisplaySettings {
+		complex: ComplexFormat::Rectangular,
+		..DisplaySettings::default()
+	};
+	session(
+		&rectangular,
+		&[
+			("sech⁻¹(−2.)", "2.0944*𝒊"),
+			("cosh⁻¹(−2.)", "1.31696+3.14159*𝒊"),
+			("cosh⁻¹(0.5)", "1.0472*𝒊"),
+			("sech⁻¹(0.5)", "1.31696"),
+		],
+	);
 }
 
 #[test]

@@ -2956,8 +2956,43 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> Result<MathNode, CasError> {
 		let a = point.cloned().unwrap_or(MathNode::int(0));
+		let names = free_names(x);
+		// TI keeps the logarithm of the term whole: ln(2*x), not ln(x)+ln(2).
+		if let MathNode::Call { name, args } = f
+			&& name.eq_ignore_ascii_case("ln")
+			&& let [u] = args.as_slice()
+			&& free_names(u).iter().any(|v| names.contains(v))
+		{
+			let term = self.dominant_term(u, x, point, dir, s)?;
+			let open = matches!(&term, MathNode::Call { name, .. } if name == "dominantTerm");
+			if free_names(&term).iter().any(|v| names.contains(v)) && !open {
+				return Ok(MathNode::call("ln", vec![term]));
+			}
+			if !open && term != MathNode::int(1) && term != MathNode::Constant(Constant::Undef) {
+				return self.symbolic(&MathNode::call("ln", vec![term]), s);
+			}
+		}
+		// The series is taken at 0, where each of its terms is one term of the sum.
+		let far = match &a {
+			MathNode::Constant(Constant::Infinity) => 1,
+			MathNode::Prefix { op: PrefixOp::Neg, arg } if **arg == MathNode::Constant(Constant::Infinity) => -1,
+			_ => 0,
+		};
 		let mut t = Translator::new(s);
 		let (fx, xv, av) = (t.expr(f)?, t.expr(x)?, t.expr(&a)?);
+		let (fx, dir) = match far {
+			0 if a == MathNode::int(0) => (fx, dir),
+			0 => (format!("subst({fx},{xv}={xv}+({av}))"), dir),
+			far => (format!("subst({fx},{xv}=1/{xv})"), far),
+		};
+		let from_zero = |term: &MathNode| {
+			let there = match far {
+				0 if a == MathNode::int(0) => return term.clone(),
+				0 => MathNode::binary(BinaryOp::Sub, x.clone(), a.clone()),
+				_ => MathNode::binary(BinaryOp::Div, MathNode::int(1), x.clone()),
+			};
+			names.iter().fold(term.clone(), |t, v| substitute(&t, v, &there))
+		};
 		let back = Back {
 			settings: s,
 			flat_is_vector: false,
@@ -2967,7 +3002,7 @@ impl GiacCas {
 		let leading = |me: &mut Self, dir: i32| -> Result<Option<MathNode>, CasError> {
 			let side = if dir == 0 { String::new() } else { format!(",{dir}") };
 			for k in [2, 4, 8, 12] {
-				let Ok(tree) = me.giac(&format!("series({fx},{xv}={av},{k}{side})"), s) else {
+				let Ok(tree) = me.giac(&format!("series({fx},{xv}=0,{k}{side})"), s) else {
 					break;
 				};
 				let mut terms = Vec::new();
@@ -2975,14 +3010,30 @@ impl GiacCas {
 					Tree::Op(op, args) if op == "+" => terms.extend(args.iter()),
 					other => terms.push(other),
 				}
-				if let Some(first) = terms.into_iter().find(|t| !tree_mentions(t, "order_size")) {
-					return back.node(&Tree::Op("+".into(), vec![first.clone()])).map(Some);
+				terms.retain(|t| !tree_mentions(t, "order_size"));
+				if let Some(first) = terms.first() {
+					let node = |t: &Tree| back.node(&Tree::Op("+".into(), vec![t.clone()]));
+					let first = node(first)?;
+					// ln(x)+ln(2) and a+b are one term.
+					let mut all = vec![first.clone()];
+					for t in &terms[1..] {
+						all.extend(Some(node(t)?).filter(|t| same_power(&first, t, x)));
+					}
+					let sum = all.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Add, a, b));
+					return Ok(sum);
 				}
 			}
 			Ok(None)
 		};
 		if let Some(term) = leading(self, dir)? {
-			return Ok(term);
+			let term = from_zero(&term);
+			// 1/(1/x)^3 is x^3.
+			let plain = !calculus::holds(&term, &|c| matches!(c, MathNode::Call { .. }));
+			return match far {
+				0 => Ok(term),
+				_ if plain => self.symbolic(&MathNode::call("comDenom", vec![term]), s),
+				_ => self.symbolic(&term, s),
+			};
 		}
 		// Two sides with opposite constants: TI writes c*sign(x-a).
 		if dir == 0
@@ -5075,6 +5126,29 @@ fn working_body(body: &MathNode) -> MathNode {
 	} else {
 		body.clone()
 	}
+}
+
+/// Whether two terms of a series at 0 have the same power of `x`; a logarithm counts as a coefficient.
+fn same_power(a: &MathNode, b: &MathNode, x: &MathNode) -> bool {
+	fn without_ln(n: &MathNode) -> MathNode {
+		match n {
+			MathNode::Call { name, .. } if name.eq_ignore_ascii_case("ln") => MathNode::int(1),
+			n => map_children(n, |c| Ok(without_ln(c))).unwrap_or_else(|_| n.clone()),
+		}
+	}
+	let ratio = |at: f64| {
+		let value = |n: &MathNode| {
+			let n = without_ln(n);
+			let names = free_names(&n);
+			let n = names.iter().zip(3_u8..).fold(n.clone(), |n, (v, k)| {
+				let own = free_names(x).contains(v);
+				substitute(&n, v, &commands::float(if own { at } else { f64::from(k).sqrt() }))
+			});
+			value_of(&n, &DisplaySettings::default())
+		};
+		Some(value(a)? / value(b)?)
+	};
+	matches!((ratio(0.25), ratio(0.5)), (Some(p), Some(q)) if (p - q).abs() <= 1e-9 * p.abs())
 }
 
 /// `n` with the number `value` for each `i`.
