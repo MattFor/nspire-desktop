@@ -30,6 +30,7 @@ use super::editor::{DocTab, WeakTab};
 use super::functable;
 use super::geometry::{self, GeometryView};
 use super::mathview::{MathEdit, MathView};
+use super::pictures::Pictures;
 use crate::model::func::TooSlow;
 
 mod conic;
@@ -50,7 +51,7 @@ use template::TemplateRow;
 
 /// The page is laid out at 150 % of the handheld's pixels (`zoom::BASE`); ticks and marks are sized in handheld
 /// pixels.
-const HANDHELD: f64 = 1.5;
+pub(super) const HANDHELD: f64 = 1.5;
 
 /// Analyze Graph's points and measured numbers the page shows, each kind: a foreign document can hold any number,
 /// and each gets a label. The rest stay in the document.
@@ -507,7 +508,7 @@ pub struct Inner {
 	relations: RefCell<Vec<Relation>>,
 	sequences: RefCell<Vec<Sequence>>,
 	conics: RefCell<Vec<conic::Mark>>,
-	pictures: image::Pictures,
+	pictures: Rc<Pictures>,
 	/// Trace ▸ Path Plot on the page, and what Path Setup sets.
 	path: RefCell<Option<pathplot::PathPlot>>,
 	path_setup: Cell<pathplot::PathSetup>,
@@ -972,7 +973,7 @@ impl GraphsView {
 			relations: RefCell::new(Vec::new()),
 			sequences: RefCell::default(),
 			conics: RefCell::default(),
-			pictures: image::Pictures::default(),
+			pictures: Rc::default(),
 			path: RefCell::default(),
 			path_setup: Cell::default(),
 			conic_pick: RefCell::default(),
@@ -1349,7 +1350,7 @@ impl GraphsView {
 		*self.relations.borrow_mut() = relations;
 		self.reload_sequences(&graphs, dark);
 		self.reload_conics(&graphs);
-		self.reload_pictures(&tab, &graphs);
+		self.pictures.load(&graphs.images, &tab, &self.area);
 		self.reload_diffeq(&tab, dark);
 		self.trace_step.set(graphs.trace_step);
 		let old = self.points.take();
@@ -1721,7 +1722,7 @@ impl GraphsView {
 				f64::from(c.alpha()),
 			)
 		};
-		self.draw_pictures(cr, width, height);
+		self.pictures.draw(cr, width, height);
 		let limit = 4.0 * (width + height);
 		// Hide/Show and Set Conditions draw hidden graphs light grey, as TI does.
 		let hide_show = self.tool.get().shows_hidden();
@@ -3370,7 +3371,7 @@ impl GraphsView {
 	}
 
 	fn set_tool(&self, tool: Tool) {
-		self.drop_picture();
+		self.pictures.unpick();
 		self.set_picked(None);
 		self.end_path();
 		// The figure's objects are hidden, shown and styled by the same tools.

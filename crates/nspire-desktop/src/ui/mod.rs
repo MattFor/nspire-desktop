@@ -40,6 +40,7 @@ mod ops;
 mod osinstall;
 mod pane;
 mod panes;
+mod pictures;
 mod prefs;
 mod preview;
 pub mod print;
