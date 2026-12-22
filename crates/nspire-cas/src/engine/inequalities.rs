@@ -75,6 +75,13 @@ impl GiacCas {
 		}
 		let letters: Vec<String> = free_names(&whole).into_iter().filter(|f| *f != name_key(v)).collect();
 		if !letters.is_empty() {
+			let opened = self.with_definitions(what, DEPTH);
+			let given = conds.map(|c| self.with_definitions(c, DEPTH));
+			if let Some(given) = &given
+				&& let Some(r) = self.by_cases_of_letters(&opened, Some(given), x, &letters, s)?
+			{
+				return Ok(Some(r));
+			}
 			let answer = match self.engine_answer_unchecked(n, s) {
 				Err(e) if e.code() == 180 => return Err(e),
 				answer => answer,
@@ -82,6 +89,12 @@ impl GiacCas {
 			let right = answer
 				.ok()
 				.filter(|r| self.holds_for_letters(&whole, r, v, &letters, s));
+			if right.is_none()
+				&& given.is_none()
+				&& let Some(r) = self.by_cases_of_letters(&opened, None, x, &letters, s)?
+			{
+				return Ok(Some(r));
+			}
 			return Ok(Some(right.unwrap_or_else(|| unsolved(n))));
 		}
 		let Some(shape) = shape else { return Ok(None) };
@@ -130,6 +143,113 @@ impl GiacCas {
 		Ok(Some(written(&parts, &roots, x, unequal)))
 	}
 
+	/// `a*x>1` with a condition on `a`: the sides of the roots that hold for each `a` in it, as `x>1/a and a>0`. Without a
+	/// condition, the cases of a letter that multiplies `x`.
+	fn by_cases_of_letters(
+		&mut self,
+		what: &MathNode,
+		conds: Option<&MathNode>,
+		x: &MathNode,
+		letters: &[String],
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let (MathNode::Binary { op, lhs, rhs }, MathNode::Symbol(v)) = (what, x) else {
+			return Ok(None);
+		};
+		let chain = matches!(lhs.as_ref(), MathNode::Binary { op, .. } if is_relation(*op));
+		if !is_relation(*op) || chain {
+			return Ok(None);
+		}
+		let and = |a: MathNode, b: &MathNode| {
+			let mut parts = Vec::new();
+			split_and(b, &mut parts);
+			(parts.into_iter()).fold(a, |a, b| MathNode::binary(BinaryOp::And, a, b.clone()))
+		};
+		let or = |a, b| MathNode::binary(BinaryOp::Or, a, b);
+		let Some(conds) = conds else {
+			let mut factor = None;
+			visit(lhs, &mut |c| {
+				if let MathNode::Binary {
+					op: BinaryOp::Mul,
+					lhs: a,
+					rhs: b,
+				} = c
+					&& let (MathNode::Symbol(a), true) = (a.as_ref(), **b == *x)
+				{
+					factor = Some(a.clone());
+				}
+			});
+			let Some(a) = factor else { return Ok(None) };
+			let mut all = None;
+			for sign in [BinaryOp::Gt, BinaryOp::Lt] {
+				let case = MathNode::binary(sign, MathNode::Symbol(a.clone()), MathNode::int(0));
+				let Some(r) = self.by_cases_of_letters(what, Some(&case), x, letters, s)? else {
+					return Ok(None);
+				};
+				all = Some(all.map_or(r.clone(), |all| or(all, r)));
+			}
+			// 0 belongs to neither case.
+			let zero = substitute(what, &a, &MathNode::int(0));
+			let none = matches!(self.symbolic(&zero, s), Ok(MathNode::Constant(Constant::False)));
+			return Ok(all.filter(|_| none));
+		};
+		let mut given = Vec::new();
+		split_and(conds, &mut given);
+		let ordered = |c: &&MathNode| matches!(c, MathNode::Binary { op, .. } if is_relation(*op));
+		if free_names(conds).contains(&name_key(v)) || !given.iter().all(ordered) {
+			return Ok(None);
+		}
+		let equation = MathNode::binary(BinaryOp::Eq, lhs.as_ref().clone(), rhs.as_ref().clone());
+		let roots = match self.symbolic(&MathNode::call("solve", vec![equation, x.clone()]), s) {
+			Err(e) if e.code() == 180 => return Err(e),
+			Err(_) => return Ok(None),
+			Ok(roots) => roots,
+		};
+		let mut ends = Vec::new();
+		let mut alternatives = Vec::new();
+		split_or(&roots, &mut alternatives);
+		for a in alternatives {
+			let mut parts = Vec::new();
+			split_and(&a, &mut parts);
+			ends.extend(parts.into_iter().find_map(|p| equal_to(p.clone(), x)));
+		}
+		let closed = matches!(op, BinaryOp::Le | BinaryOp::Ge);
+		let (above, below) = match closed {
+			true => (BinaryOp::Ge, BinaryOp::Le),
+			false => (BinaryOp::Gt, BinaryOp::Lt),
+		};
+		let side = |op, end: &MathNode| MathNode::binary(op, x.clone(), end.clone());
+		let mut candidates: Vec<Vec<MathNode>> = Vec::new();
+		match ends.as_slice() {
+			[] if roots == MathNode::Constant(Constant::False) => {}
+			[a] => candidates.extend([vec![side(above, a)], vec![side(below, a)]]),
+			[a, b] => {
+				for (a, b) in [(a, b), (b, a)] {
+					candidates.push(vec![side(below, a), side(above, b)]);
+					let from = MathNode::binary(below, a.clone(), x.clone());
+					candidates.push(vec![MathNode::binary(below, from, b.clone())]);
+				}
+			}
+			_ => return Ok(None),
+		}
+		let whole = and(what.clone(), conds);
+		// Nowhere, as with a root that is not real, or everywhere.
+		for r in [MathNode::Constant(Constant::False), conds.clone()] {
+			if self.holds_for_letters(&whole, &r, v, letters, s) {
+				return Ok(Some(r));
+			}
+		}
+		for parts in candidates {
+			let Some(r) = parts.into_iter().map(|p| and(p, conds)).reduce(or) else {
+				continue;
+			};
+			if self.holds_for_letters(&whole, &r, v, letters, s) {
+				return Ok(Some(r));
+			}
+		}
+		Ok(None)
+	}
+
 	/// Whether the answer `r` holds where the entry does, with numbers for the other names: a*x>1 is not x>1/a.
 	fn holds_for_letters(
 		&self,
@@ -148,23 +268,36 @@ impl GiacCas {
 		split_and(entry, &mut conditions);
 		conditions.retain(|c| !free_names(c).contains(&name_key(x)));
 		let env = self.env();
-		[[2.3, 1.7, 0.6], [-1.3, 0.7, 2.9], [0.45, -2.1, -3.4], [-2.6, -0.8, 1.2]]
-			.iter()
-			.all(|numbers| {
-				let with = |n: &MathNode| {
-					letters.iter().enumerate().fold(n.clone(), |n, (k, name)| {
-						// A unit is positive: 1 is enough to compare.
-						let value = if units::is_base(name) {
-							1.0
-						} else {
-							numbers[k % 3] + (k / 3) as f64
-						};
-						substitute(&n, name, &commands::float(value))
-					})
-				};
-				let outside = |c: &&MathNode| truth(&with(c), x, &env, s.angle).is_some_and(|t| !t(0.0));
-				conditions.iter().any(outside) || self.same_truth(&with(entry), &with(r), x, (-60.0, 60.0), s)
-			})
+		let first = [[2.3, 1.7, 0.6], [-1.3, 0.7, 2.9], [0.45, -2.1, -3.4], [-2.6, -0.8, 1.2]];
+		// Others for a condition like a>5.
+		const MORE: [f64; 12] = [0.3, -0.4, 1.1, -1.6, 3.7, -4.2, 7.3, -8.1, 13.0, -14.5, 31.0, -37.0];
+		let more = (0..24).map(|i| [MORE[i % 12], MORE[(5 * i + 3) % 12], MORE[(7 * i + 5 + i / 12) % 12]]);
+		let mut inside = 0;
+		for numbers in first.into_iter().chain(more) {
+			let with = |n: &MathNode| {
+				letters.iter().enumerate().fold(n.clone(), |n, (k, name)| {
+					// A unit is positive: 1 is enough to compare.
+					let value = if units::is_base(name) {
+						1.0
+					} else {
+						numbers[k % 3] + (k / 3) as f64
+					};
+					substitute(&n, name, &commands::float(value))
+				})
+			};
+			let outside = |c: &&MathNode| truth(&with(c), x, &env, s.angle).is_some_and(|t| !t(0.0));
+			if conditions.iter().any(outside) {
+				continue;
+			}
+			if !self.same_truth(&with(entry), &with(r), x, (-60.0, 60.0), s) {
+				return false;
+			}
+			inside += 1;
+			if inside == 6 {
+				break;
+			}
+		}
+		inside > 0
 	}
 
 	/// The zeros and poles of all relations in ascending order; `None` when the engine does not find them.

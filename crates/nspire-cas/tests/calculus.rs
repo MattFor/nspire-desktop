@@ -1097,7 +1097,7 @@ fn an_inequality_with_a_letter_is_right_for_each_number() {
 		}
 	}
 	let text = session.text("solve(a*x>1,x)|a>0").replace(' ', "");
-	assert!(["x>1/a", "a*x>1", "a*x>1anda>0"].contains(&text.as_str()), "{text}");
+	assert_eq!(text, "x>1/aanda>0");
 	session.settings.calculation = CalculationMode::Exact;
 	let text = session.text("solve(x^3-3*x+1>0,x)|x>0");
 	assert!(text.contains("x>0") || !text.contains("x^3"), "{text}");

@@ -700,6 +700,21 @@ fn minus_infinity_keeps_its_sign_as_a_decimal() {
 }
 
 #[test]
+fn inequalities_with_a_condition_on_a_letter() {
+	auto(&[
+		("solve(a*x>1,x)", "x>1/a and a>0 or x<1/a and a<0"),
+		("solve(a*x>1,x)|a>0", "x>1/a and a>0"),
+		("solve(a*x>1,x)|a<−3", "x<1/a and a<−3"),
+		("solve(x^2>a,x)|a>5", "x<−√(a) and a>5 or x>√(a) and a>5"),
+		("solve(x^2>a,x)|a<−5", "a<−5"),
+		("solve(a*x^2>1,x)|a<−10", "false"),
+		("solve(ℯ^(x)>a,x)|a>5", "x>ln(a) and a>5"),
+		("solve(a*x≤b,x)|a>0 and b>0", "x≤b/a and a>0 and b>0"),
+		("solve(a*x≤b,x)", "a*x≤b"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
