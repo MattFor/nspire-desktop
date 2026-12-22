@@ -6,6 +6,7 @@
 
 - Graphs: the Geometry menu draws points, lines, shapes, constructions, transformations and measurements on a Graphs
   page, in graph units. A point can sit on a graph, crossings show their coordinates, and Tangent works on a graph.
+  Intersection Point(s), Point On, Tangent and Length also take conics.
 - Graphs: sequences, differential equations with their slope field, the equation templates of lines and conics, Analyze
   Conics, Zoom - User, texts, and pictures behind the page.
 - Graphs: View ▸ 3D Graphing draws functions `z1(x,y)` and parametric surfaces. They turn, and have ranges, colours,
@@ -14,8 +15,8 @@
 - Graphs and Geometry: the arrow keys and Enter work the tools without a mouse.
 - Sliders on Graphs, Geometry, Notes and Data & Statistics pages, with TI's settings and animation. A graph with
   undefined names offers to create them.
-- Graphs: a click picks one graph to hide, delete or colour. Domains such as `x^2|x>0` and relations such as
-  `x>1 and y<2` work.
+- Graphs: a click picks one graph to hide, delete or colour. Domains such as `x^2|x>0` and relations such as `x>1 and
+  y<2` work.
 - Graphs and Geometry: MathDraw turns shapes that you draw by hand into objects, and Select ▸ Region takes what lies in
   a box.
 - Graphs: Path Plot draws a function, parametric or polar graph step by step.
@@ -23,17 +24,20 @@
   the pointer. A right click on an object opens its menu.
 - Geometry: Show Analytic Window graphs functions in the window and has the Graphs page's own tools.
 - Geometry: Actions ▸ Redefine moves a point onto another object.
+- Geometry: Insert ▸ Image puts a picture behind the page. Select ▸ Image moves, resizes and deletes it.
 - Graphs and Geometry: Set Conditions shows or colours graphs and objects by a condition.
+- Graphs: Window Settings takes a scale of your own, and Select ▸ Grid gives the grid a colour.
 - Data & Statistics: Window/Zoom has Window Settings, Zoom - Data, Zoom - In and Zoom - Out, and Analyze ▸ Residuals has
   Show Residual Plot.
 - Data & Statistics: histogram scales, bins of variable width, Show Normal PDF, Extend Box Plot Whiskers, Sort, Split
   Categories by Variable, and Force Categorical for a list of numbers.
 - Data & Statistics: Shade Under Function, texts, vertical movable lines, Select All Points, right-click menus, and
-  Graph Trace on every plot. Lists of exact values such as √2 plot too.
+  Graph Trace on every plot. Add X and Add Y Summary List draw the sums of a list. Lists of exact values such as √2 plot
+  too.
 - Lists & Spreadsheet: Summary Plot, and Draw in the Stat Tests, which shows the curve with the P value shaded. Data
   Capture records each value while a slider moves.
-- Lists & Spreadsheet: right-click menus, and cut, copy and paste of cells, also from and to other programs. Resize Row Height and Select Formula
-  Range work.
+- Lists & Spreadsheet: right-click menus, and cut, copy and paste of cells, also from and to other programs. Resize Row
+  Height and Select Formula Range work.
 - The function table has a cursor and its own menu: Choose, Edit Expression, Delete Column, column widths, and `Ask` in
   the table settings. It also works beside a graph.
 - Program Editor: TI's whole menu, with Open, Import, View and Create Copy, the Draw commands and the TI-Innovator Hub
@@ -48,16 +52,21 @@
 - The keypad's `scratch` key opens the Scratchpad: a Calculator page and a Graphs page outside your documents. Save
   copies them to a document. `on` shows a home list, and `ctrl ▲` shows the pages of the document.
 - The Calculator's statistics dialogs and the Finance Solver also work in a Notes math box.
+- `▶` converts to compound units, such as `36*_km/_hr▶_m/_s`. Units work in variables, functions and lists, and you can
+  define your own.
 - `CopyVar`, `Lock`, `UnLock` and `DelVar` take a whole group of variables, such as `stat.`
 - Insert ▸ Vernier DataQuest adds a page. You can type data, compute columns, strike readings, play a recorded run back
   and send the lists to a new page.
 - DataQuest pages collect live data from Vernier's Go!Temp, Go!Link and Go!Motion on Linux (experimental). This is
-  tested with simulated sensors only. The sensors need the udev rule of the newest nspire-driver.
-- Question pages take expressions, numbers, equations, points, lists and chemistry, and Check Answer marks them.
+  tested with simulated sensors only. The sensors need the udev rule of the newest nspire-driver. A collection can use
+  events or wait for a trigger, and you can calibrate and configure a sensor.
+- Question pages take expressions, numbers, equations, points, lists and chemistry, and Check Answer marks them. Image
+  questions take typed labels or chosen points, and Drop Points questions take a point on a graph.
 - Group joins up to four applications on a page.
 - Document Settings ▸ Make Default gives new documents your settings.
 - A right click on a document tab offers Close, Close Others, Close All, Next and Previous.
 - Screen captures can be saved as GIF and TIFF.
+- Preferences ▸ Advanced has a TI compatibility mode, off by default. It repeats known errors of TI's software.
 
 ### Changed
 
@@ -65,7 +74,7 @@
   desktop.
 - The window fits in half of a 1366 px screen.
 - Photos on Notes and Graphs pages are stored with at most 845 × 573 pixels, as in TI's software, so documents stay
-  small.
+  small. Saving is quick after you add pictures.
 - A calculation can use 2 GB of memory at most, so a runaway one no longer fills the computer's memory.
 - Document Settings ▸ Restore asks before it changes the settings.
 - A page or an application that you copy or move to another problem brings the variables it uses. When the problem has
@@ -77,7 +86,7 @@
 - The Utilities sections open one at a time.
 - The Notes format bar stands above the page and shows all its buttons.
 - Notes: the arrow keys enter and leave a math box, and Enter in the last box opens the next one. Math boxes run again
-  when a document opens, so they never show an old result.
+  when a document opens, so they never show an old result. A long math box goes on in the next line.
 - The Python editor keeps the indent on a new line and adds to it after a colon.
 - Python drawings have the pen widths and dashes of the handheld.
 - The points and numbers of Analyze Graph follow their graph when its function changes.
@@ -88,15 +97,42 @@
 - Help ▸ About names the author and links to the project page and to Ko-fi.
 - The header of a Geometry page shows the Geometry Angle.
 - Results come closer to TI's: `solve` works factor by factor and keeps the conditions of a parameter, `deSolve` gives
-  implicit solutions, `rk23` and `euler` take TI's steps, and terms and factors stand in TI's order.
+  implicit solutions, `rk23` and `euler` take TI's steps, and terms and factors stand in TI's order. Conditions,
+  piecewise functions, lists, strings and error messages follow TI too, and roots of numbers add up, as in
+  `3*√(3)-2*√(3)`.
 - `impDif` takes a higher order, `dbd` takes lists of dates, and `avgRC` and `centralDiff` take a point (`x=3`).
+- Regressions, tests and intervals refuse data that have no answer. The finance functions keep their digits for a small
+  rate, and distributions give Domain error past TI's largest parameters.
+- The Finance Solver says why it finds no solution.
+- Geometry and Graphs measurements keep their decimals at Fix n.
+- Cancel while a file goes to the handheld finishes that file, and the dialog says so.
+- The app starts faster.
 
 ### Fixed
 
-- The app no longer stops for good when you type on a Notes, Question, Python or Program Editor page and click a tool at
-  once.
+- A document with an empty page no longer ends TI's software.
+- A function follows later changes of the variables that its body names, also in `solve` and `factor`. Before, it kept
+  the old value.
 - A spreadsheet with a drawn F Pdf or F Cdf opens in TI's software. Before, that software closed. Open and save an older
   document once to repair it.
+- `stat.Σx` and `stat.σx` keep their own values. Before, the saved document kept only one of the two.
+- Python: `store_value` and `store_list` keep very small and very large numbers, such as `1e-7`. Before, the document
+  got a wrong value. `recall_value` also reads exact values, such as 1/4 and √2.
+- A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
+- `solve` answers equations with decimals, and systems in Approximate mode. Before, it gave `false` or zeros. It also
+  finds every root of a cubic or quartic.
+- A condition such as `x^2|x=5` counts when `x` has a stored value. Before, the stored value won.
+- Trigonometric equations, inequalities and systems have every solution. Before, `solve(sin(2*x)=cos(x),x)` and
+  `solve(sin(x)>1/2,x)` missed some.
+- An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined. Before, it gave 0. An inequality with a letter, such
+  as `solve(a*x>1,x)`, no longer gives `false`.
+- Regressions over years and other large x values give the right coefficients. Logistic regressions over years have
+  their curve. Very small probabilities and P values keep their digits.
+- Calculator: `20!*1.-2432902008176640000` is 0, and the sine of a very large angle is undef. Before, both gave a wrong
+  number. `nInt`, `nDerivative`, `nfMin` and `nfMax` are right at narrow peaks, breaks and bounds, and derivatives at
+  the end of a domain have their value.
+- The app no longer stops for good when you type on a Notes, Question, Python or Program Editor page and click a tool at
+  once.
 - A file copied onto itself through a linked folder keeps its contents. A copy to the handheld stops when the handheld
   cannot say whether the file exists.
 - A copy or save that fails leaves the file that was there as it was.
@@ -110,42 +146,36 @@
 - Save keeps a Calculator entry or a spreadsheet cell that is still being computed. Undo during a calculation takes back
   that entry, not the one before it. Undo with a spreadsheet cell open takes back what is typed there only.
 - Save RegEqn to stores the function in the document, and formulas such as `=f1(a[])` follow it.
+- Spreadsheet cells follow variables that a program, a script or a math box stores, and statistics results such as
+  `stat.x̄`.
 - Dragging a selection in Notes keeps its math boxes and images. Before, it deleted them.
 - A variable that a Notes math box defines is saved with the document, and other pages can use it.
+- `Lock` and `UnLock` are saved with the document. Variables that hold a root, π, a name or a unit are saved as TI saves
+  them.
 - A second Graphs page starts with the next free name. Before, it offered `f1` and replaced the function of the first
   page.
-- Logging out and shutting down ask about unsaved documents, as closing the window does. The Flatpak cannot ask when
-  you log out of XFCE. Script text that is not set yet counts as unsaved.
-- `stat.Σx` and `stat.σx` keep their own values. Before, the saved document kept only one of the two.
-- A condition such as `x^2|x=5` counts when `x` has a stored value. Before, the stored value won.
-- A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
-- `solve` answers equations with decimals, and systems in Approximate mode. Before, it gave `false` or zeros. It also
-  finds every root of a cubic or quartic.
-- `▶` converts to compound units, such as `36*_km/_hr▶_m/_s`. Units work in variables, functions and lists, and you can
-  define your own.
-- Trigonometric equations, inequalities and systems have every solution. Before, `solve(sin(2*x)=cos(x),x)` and
-  `solve(sin(x)>1/2,x)` missed some.
-- An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined. Before, it gave 0. An inequality with a letter, such as
-  `solve(a*x>1,x)`, no longer gives `false`.
-- Regressions over years and other large x values give the right coefficients. Very small probabilities and P values
-  keep their digits.
-- A function follows later changes of the names in its body, also in `solve` and `factor`. It can be defined again after
-  `DelVar`.
+- Logging out and shutting down ask about unsaved documents, as closing the window does. The Flatpak cannot ask when you
+  log out of XFCE. Script text that is not set yet counts as unsaved.
+- A function can be defined again after `DelVar`.
 - `dbd` reads US dates in the year 2000, and `countIf` counts 3 and 3. as the same number.
 - Strings in a program keep their quotes when TI's software stores the program again. For a program from an older
   version, use Check Syntax & Store once.
-- Python: `store_value` and `store_list` keep very small and very large numbers, such as `1e-7`. Before, the document got
-  a wrong value. `recall_value` also reads exact values, such as 1/4 and √2.
 - Print and PDF hold the graphs, regression lines and Lua drawings of every page. Before, a page that you had not looked
   at could be empty.
 - A text that evaluates itself, such as `s:="expr(s)"`, ends with an error. Before, it closed the app.
-- A slow Lua script, a page of slow graphs or a very long function table no longer blocks the window. Neither do dashed lines far outside the screen
-  in a Python drawing.
+- A slow Lua script, a page of slow graphs or a very long function table no longer blocks the window. Neither do dashed
+  lines far outside the screen in a Python drawing.
 - A long Notes page shows every box and image, and opens in seconds.
 - An edit in a long document is quick while the Page Sorter shows.
 - A name typed into the Content Explorer is no longer lost when the list refreshes.
 - On Ubuntu 24.04 and other systems with GTK older than 4.18, the edge of the sidebar stays at the pointer when you drag
   it. Before, each drag left it 6 pixels short.
+- TI's software shows saved graph relations such as `y=2` and `x=3`.
+- Clear Answers leaves a choice or text question so that TI's software reads it as unanswered. A list question keeps the
+  list names of the teacher.
+- A conversion such as `5▶sin(_m)`, stored formulas in a circle and an answer with thousands of terms give an error.
+  Before, they could close the app or stop it for a long time.
+- Dead keys, Compose and input methods work in math fields, spreadsheet cells, point names and Lua pages.
 
 ## [1.0.1] - 23:24 CET 19-12-2026
 
