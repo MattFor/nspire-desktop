@@ -22,7 +22,7 @@ use crate::giac::radicals::{logarithms, signs_out, simplified, split_roots};
 use crate::giac::translate::{Translator, mangle};
 use crate::giac::tree::{Tree, parse_tree};
 use crate::{Cas, Definition, Outcome};
-use nspire_math::eval::{Environment, EvalError, UserFunction, Value, evaluate};
+use nspire_math::eval::{Environment, EvalError, NoEnvironment, Num, UserFunction, Value, evaluate};
 use nspire_math::format::{
 	AngleMode, CalculationMode, CasMode, ComplexFormat, DisplaySettings, format_full, format_result,
 };
@@ -1808,6 +1808,10 @@ impl GiacCas {
 	}
 
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		// The engine would read these as 0.
+		if let Some(kept) = with_tiny_numbers(n, s)? {
+			return Ok(kept);
+		}
 		match self.prepared(n, s)? {
 			ControlFlow::Break(answer) => Ok(answer),
 			ControlFlow::Continue(n) => match self.engine_answer_unchecked(&n, s) {
@@ -2356,7 +2360,7 @@ impl GiacCas {
 				let below = |n: &MathNode| {
 					let part = |i: u64| match evaluate(&imaginary_as(n, i), &nspire_math::eval::NoEnvironment, &approx)
 					{
-						Ok(Value::Number(v)) => Some(v.to_f64()),
+						Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 						_ => None,
 					};
 					Some((part(0)?, part(1)? - part(0)?))
@@ -2398,7 +2402,7 @@ impl GiacCas {
 				// By the first column, ties by the next (oracle W: [[1,2][1,−2][−1,2][−1,−2]]).
 				let key = |r: &Vec<MathNode>| {
 					let value = |e: &MathNode| match evaluate(e, &nspire_math::eval::NoEnvironment, &approx) {
-						Ok(Value::Number(v)) => Some(v.to_f64()),
+						Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 						_ => None,
 					};
 					let first = value(r.first()?)?;
@@ -3125,7 +3129,7 @@ impl GiacCas {
 			let mut approx = *s;
 			approx.calculation = CalculationMode::Approximate;
 			let value = |n: &MathNode| match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
-				Ok(Value::Number(v)) => Some(v.to_f64()),
+				Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 				_ => None,
 			};
 			if let (Some(r), Some(l)) = (value(&right), value(&left))
@@ -3223,7 +3227,7 @@ impl GiacCas {
 		let mut approx = *s;
 		approx.calculation = CalculationMode::Approximate;
 		let value = |a: &MathNode| match evaluate(a, &nspire_math::eval::NoEnvironment, &approx) {
-			Ok(Value::Number(v)) => Some(v.to_f64()),
+			Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 			_ => None,
 		};
 		// TI writes π/2+n1*π (tan) as (2*n1-1)*π/2.
@@ -3447,7 +3451,7 @@ impl GiacCas {
 		let mut approx = *s;
 		approx.calculation = CalculationMode::Approximate;
 		let number = |n: &MathNode| match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
-			Ok(Value::Number(v)) => Some(v.to_f64()),
+			Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 			_ => None,
 		};
 		let (lo_v, hi_v) = (lo.as_ref().and_then(number), hi.as_ref().and_then(number));
@@ -6030,6 +6034,30 @@ fn not_too_tall(n: MathNode) -> Result<MathNode, CasError> {
 		return Err(CasError::ti(673));
 	}
 	Ok(n)
+}
+
+/// `n` with its powers and products of numbers worked out, when it has a decimal below 10^−308.
+fn with_tiny_numbers(n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+	fn fold(n: &MathNode, s: &DisplaySettings, tiny: &mut bool) -> Result<MathNode, CasError> {
+		if let MathNode::Number(nspire_math::Number::Float(d)) = n {
+			*tiny |= !d.is_zero() && d.to_f64() == 0.0;
+			return Ok(n.clone());
+		}
+		if matches!(n, MathNode::Binary { op, .. } if matches!(op, BinaryOp::Pow | BinaryOp::Mul | BinaryOp::Div))
+			&& let Ok(v) = evaluate(n, &NoEnvironment, s)
+			&& matches!(&v, Value::Number(x @ Num::Far(_)) if x.to_f64() == 0.0)
+		{
+			*tiny = true;
+			return Ok(v.to_node());
+		}
+		map_children(n, |c| fold(c, s, tiny))
+	}
+	if !contains_float(n) {
+		return Ok(None);
+	}
+	let mut tiny = false;
+	let folded = fold(n, s, &mut tiny)?;
+	Ok(tiny.then_some(folded))
 }
 
 /// Rebuild a node with each direct child mapped.

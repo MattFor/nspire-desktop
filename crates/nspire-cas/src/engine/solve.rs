@@ -628,7 +628,7 @@ pub(super) fn value_of(n: &MathNode, s: &DisplaySettings) -> Option<f64> {
 	let mut approx = *s;
 	approx.calculation = CalculationMode::Approximate;
 	match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
-		Ok(Value::Number(v)) => Some(v.to_f64()),
+		Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 		_ => None,
 	}
 }

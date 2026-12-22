@@ -637,7 +637,7 @@ fn regressions_over_years_keep_their_digits() {
 			("{stat.b,stat.c,stat.RegEqn(2005)}", "{0.4,100.,50.}"),
 			("stat.results[3]", "[\"a\",\"2.01453\u{F000}348\"]"),
 			("sum(abs(stat.resid))<10^(−9)", "true"),
-			("stat.a", "Error: Overflow"),
+			("stat.a", "2.01453\u{F000}348"),
 			("Logistic xs-4000,approx(100/(1+@e^(−0.4*(xs-2005))))", "Done"),
 			("stat.RegEqn(−1995)", "50."),
 			("ExpReg xs,approx(@e^(0.4*(xs-2005)))", "Error: Overflow"),

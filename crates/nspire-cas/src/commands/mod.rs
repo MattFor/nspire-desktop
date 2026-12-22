@@ -356,18 +356,15 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				Value::Number(Num::Exact(r)) if r.is_zero() => {
 					Some(MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1)))
 				}
-				Value::Number(n) => {
-					let f = n.to_f64();
-					Some(if f == 0.0 {
-						MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1))
-					} else if decimal {
-						float(f.signum())
-					} else if f > 0.0 {
-						MathNode::int(1)
-					} else {
-						MathNode::negate(MathNode::int(1))
-					})
-				}
+				Value::Number(n) => Some(if matches!(n, Num::Approx(0.0)) {
+					MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1))
+				} else if decimal {
+					float(if n.is_negative() { -1.0 } else { 1.0 })
+				} else if !n.is_negative() {
+					MathNode::int(1)
+				} else {
+					MathNode::negate(MathNode::int(1))
+				}),
 				_ => None,
 			}))
 		}
@@ -1175,6 +1172,14 @@ pub(crate) fn int_arg(host: &mut dyn Host, n: &MathNode) -> Result<i64, CasError
 	}
 }
 
+/// `x` as an `f64`, which commands count with.
+fn in_range(x: &Num) -> Result<f64, CasError> {
+	match (x, x.to_f64()) {
+		(Num::Far(_), v) if v.is_infinite() => Err(CasError::ti(830)),
+		(_, v) => Ok(v),
+	}
+}
+
 /// The numbers of a list argument (a single number counts as a one-element list).
 pub(crate) fn num_list(host: &mut dyn Host, n: &MathNode) -> Result<Vec<f64>, CasError> {
 	values_to_f64(&host.concrete(n)?)
@@ -1185,12 +1190,12 @@ pub(crate) fn values_to_f64(v: &Value) -> Result<Vec<f64>, CasError> {
 		Value::List(items) => items
 			.iter()
 			.map(|i| match i {
-				Value::Number(x) => Ok(x.to_f64()),
+				Value::Number(x) => in_range(x),
 				Value::Void => Ok(f64::NAN),
 				_ => Err(CasError::ti(210)),
 			})
 			.collect(),
-		Value::Number(x) => Ok(vec![x.to_f64()]),
+		Value::Number(x) => Ok(vec![in_range(x)?]),
 		_ => Err(CasError::ti(90)),
 	}
 }
@@ -1857,7 +1862,7 @@ fn numeric_derivative(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<M
 		let point = MathNode::binary(BinaryOp::Eq, MathNode::Symbol(var.clone()), float(x));
 		let at = MathNode::binary(BinaryOp::With, f.clone(), point);
 		match host.concrete(&MathNode::call("approx", vec![at])) {
-			Ok(Value::Number(n)) => Ok(n.to_f64()),
+			Ok(Value::Number(n)) => in_range(&n),
 			Ok(_) => Ok(f64::NAN),
 			Err(CasError::Ti(e)) if e.code == 800 || e.code == 250 => Ok(f64::NAN),
 			Err(e) => Err(e),

@@ -826,6 +826,24 @@ fn conditions_that_fail_at_points_keep_them_in_a_derivative() {
 }
 
 #[test]
+fn numbers_below_the_range_of_the_engine_are_not_0() {
+	auto(&[
+		("approx(ℯ^(−1000)=0)", "false"),
+		("approx(sign(−10^(−400)))", "−1."),
+		("sign({−1.ᴇ−400,0,2.})", "{−1.,±1,1.}"),
+		("v:=10.^(−400)", "1.ᴇ−400"),
+		("v>0", "true"),
+		("ln(v)", "−921.034"),
+		("v*x+1", "1.ᴇ−400*x+1"),
+		("2.^(−1100)*x", "7.36215ᴇ−332*x"),
+		("x=v", "x=1.ᴇ−400"),
+		("normCdf(−9ᴇ999,1)", "0.841345"),
+		("nDerivative(ℯ^(x),x=800)", "ℯ^800"),
+		("mean({10.^400,1.})", "Error 830"),
+	]);
+}
+
+#[test]
 fn undef_in_a_list_leaves_the_other_elements() {
 	auto(&[
 		("{undef,x}", "{undef,x}"),

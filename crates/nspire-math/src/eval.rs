@@ -52,6 +52,8 @@ pub enum Num {
 	Exact(BigRational),
 	/// Approximate.
 	Approx(f64),
+	/// Approximate and past the range of an `f64`, with 14 digits: TI's numbers go from 10^−999 to 10^1000.
+	Far(BigRational),
 }
 
 /// Why the fast path gave no value.
@@ -268,8 +270,33 @@ impl Num {
 	/// The value as an `f64`.
 	pub fn to_f64(&self) -> f64 {
 		match self {
-			Num::Exact(r) => r.to_f64().unwrap_or(f64::NAN),
+			Num::Exact(r) | Num::Far(r) => r.to_f64().unwrap_or(f64::NAN),
 			Num::Approx(x) => *x,
+		}
+	}
+
+	/// Whether it is below 0, also where an `f64` is −0.
+	pub fn is_negative(&self) -> bool {
+		match self {
+			Num::Exact(r) | Num::Far(r) => r.is_negative(),
+			Num::Approx(x) => *x < 0.0,
+		}
+	}
+
+	/// Whether an `f64` cannot hold it.
+	fn is_far(&self) -> bool {
+		match self {
+			Num::Exact(r) => !r.is_zero() && !self.to_f64().is_normal(),
+			Num::Approx(_) => false,
+			Num::Far(_) => true,
+		}
+	}
+
+	/// `None` for ∞ and `undef`.
+	fn rational(&self) -> Option<BigRational> {
+		match self {
+			Num::Exact(r) | Num::Far(r) => Some(r.clone()),
+			Num::Approx(x) => BigRational::from_float(*x),
 		}
 	}
 
@@ -295,6 +322,12 @@ impl Num {
 				};
 				if *x < 0.0 { MathNode::negate(node) } else { node }
 			}
+			Num::Far(r) => {
+				let (m, tens) = scaled(r);
+				let d = decimal14(m.abs());
+				let node = MathNode::Number(Number::Float(Decimal::new(d.digits, d.exponent + tens)));
+				if m < 0.0 { MathNode::negate(node) } else { node }
+			}
 		}
 	}
 
@@ -302,6 +335,7 @@ impl Num {
 		match self {
 			Num::Exact(r) => r.is_zero(),
 			Num::Approx(x) => *x == 0.0,
+			Num::Far(_) => false,
 		}
 	}
 
@@ -342,6 +376,38 @@ fn approx(x: f64) -> Result<Value, EvalError> {
 		return Ok(Value::Undef);
 	}
 	Ok(Value::Number(Num::Approx(round14(x))))
+}
+
+fn ten_to(n: i64) -> BigRational {
+	let p = BigRational::from_integer(BigInt::from(10).pow(n.unsigned_abs() as u32));
+	if n < 0 { p.recip() } else { p }
+}
+
+/// `(m, n)` with `r` = m·10^n and m from 0.1 to 100.
+fn scaled(r: &BigRational) -> (f64, i64) {
+	let bits = r.numer().bits() as f64 - r.denom().bits() as f64;
+	let n = (bits * std::f64::consts::LOG10_2) as i64;
+	((r * ten_to(-n)).to_f64().unwrap_or(f64::NAN), n)
+}
+
+/// [`approx`] of a number of any size.
+///
+/// # Errors
+/// TI's Overflow from 10^1000 on.
+fn approx_ratio(r: &BigRational) -> Result<Value, EvalError> {
+	let x = r.to_f64().unwrap_or(f64::NAN);
+	if r.is_zero() || x.is_normal() {
+		return approx(x);
+	}
+	let (m, tens) = scaled(r);
+	let digits = round14(m);
+	match tens + i64::from(digit_of(digits)) {
+		1000.. => Err(OVERFLOW),
+		..-999 => approx(0.0),
+		_ => Ok(Value::Number(Num::Far(
+			BigRational::from_float(digits).ok_or(CAS)? * ten_to(tens),
+		))),
+	}
 }
 
 /// `x + y` for two numbers of 14 digits: their sum ends where the smaller one ends, so `0.3-0.2-0.1` is 0 and
@@ -428,15 +494,18 @@ impl Evaluator<'_> {
 			// 9ᴇ999 is how one types an infinite bound: `normCdf(1,9ᴇ999)`.
 			Number::Float(d) => {
 				let x = d.to_f64();
-				return if x.is_infinite() {
+				let size = d.digits.to_string().len() as i64 + d.exponent;
+				return if d.is_zero() || x.is_normal() || size < -999 {
+					approx(x)
+				} else if size > 1000 {
 					Ok(Value::Number(Num::Approx(x)))
 				} else {
-					approx(x)
+					approx_ratio(&(BigRational::from_integer(d.digits.clone().into()) * ten_to(d.exponent)))
 				};
 			}
 		};
 		if self.force_approx {
-			approx(r.to_f64().unwrap_or(f64::NAN))
+			approx_ratio(&r)
 		} else {
 			Ok(exact(r))
 		}
@@ -482,12 +551,47 @@ impl Evaluator<'_> {
 		}
 	}
 
-	/// The power `x` of a number that is not 0.
-	fn power(&self, x: f64) -> Result<Value, EvalError> {
-		if x == 0.0 {
+	/// `part(1)`·10^`tens`, where `part(k)` is the power k of a number above 0. An `f64` ends at 10^±308, and the
+	/// fourth root of TI's numbers does not come near.
+	fn power(&self, part: &dyn Fn(f64) -> f64, tens: f64) -> Result<Value, EvalError> {
+		let x = part(1.0);
+		if tens == 0.0 && (x.is_normal() || x.is_nan()) {
+			return self.real(x);
+		}
+		let root = part(0.25);
+		let size = 4.0 * root.log10() + tens;
+		if size > 1001.0 {
+			return Err(OVERFLOW);
+		}
+		let v = if size < -1001.0 {
+			approx(0.0)?
+		} else {
+			let of = |x: f64| BigRational::from_float(x).ok_or(CAS);
+			let whole = tens.floor();
+			approx_ratio(&(of(root)?.pow(4) * ten_to(whole as i64) * of(10f64.powf(tens - whole))?))?
+		};
+		if v.as_num()?.is_zero() {
 			self.small.set(true);
 		}
-		self.real(x)
+		Ok(v)
+	}
+
+	/// `b^e` in decimals.
+	fn decimal_power(&self, b: &Num, e: f64) -> Result<Value, EvalError> {
+		let (m, tens) = match b {
+			Num::Exact(r) | Num::Far(r) if b.is_far() => scaled(r),
+			b => (b.to_f64(), 0),
+		};
+		// e has more digits than an `f64` of it.
+		let raise = |k: f64| {
+			if m == std::f64::consts::E {
+				(e * k).exp()
+			} else {
+				m.abs().powf(e * k)
+			}
+		};
+		let v = self.power(&raise, tens as f64 * e)?;
+		if m < 0.0 && e % 2.0 != 0.0 { neg(v) } else { Ok(v) }
 	}
 
 	/// `items` from the last to the first, as TI: random numbers show the order.
@@ -580,9 +684,8 @@ impl Evaluator<'_> {
 						let k = r.numer().to_u32().filter(|k| *k <= 2000).ok_or(CAS)?;
 						Ok(exact(product(k)))
 					}
-					Num::Approx(x) if x.fract() == 0.0 && (171.0..=450.0).contains(x) => Err(OVERFLOW),
-					Num::Approx(x) if x.fract() == 0.0 && (0.0..171.0).contains(x) => {
-						approx(product(*x as u32).to_f64().unwrap_or(f64::INFINITY))
+					Num::Approx(x) if x.fract() == 0.0 && (0.0..=450.0).contains(x) => {
+						approx_ratio(&product(*x as u32))
 					}
 					_ => Err(CAS),
 				}
@@ -771,7 +874,7 @@ impl Evaluator<'_> {
 						return Err(NON_REAL);
 					}
 					if self.approx && !base.is_negative() {
-						return self.power(bx.to_f64().powf(by.to_f64()));
+						return self.decimal_power(&bx, by.to_f64());
 					}
 					return Err(CAS);
 				};
@@ -779,18 +882,17 @@ impl Evaluator<'_> {
 				Ok(exact(pow_rational(&BigRational::new(n, d), p)))
 			}
 			_ => {
-				let (b, e) = (bx.to_f64(), by.to_f64());
-				if b < 0.0 && e.fract() != 0.0 {
+				let e = by.to_f64();
+				if bx.is_negative() && e.fract() != 0.0 {
 					// TI's real mode takes odd roots of negatives; leave the choice to the CAS.
 					return Err(CAS);
 				}
-				if b == 0.0 && e <= 0.0 {
-					return Ok(Value::Undef);
-				}
-				if b == 0.0 {
-					self.real(0.0)
+				if !bx.is_zero() {
+					self.decimal_power(&bx, e)
+				} else if e <= 0.0 {
+					Ok(Value::Undef)
 				} else {
-					self.power(b.powf(e))
+					self.real(0.0)
 				}
 			}
 		}
@@ -987,6 +1089,7 @@ impl Evaluator<'_> {
 			"abs" => map1(one()?, &|x| match x.as_num()? {
 				Num::Exact(r) => Ok(exact(r.abs())),
 				Num::Approx(f) => approx(f.abs()),
+				Num::Far(r) => Ok(Value::Number(Num::Far(r.abs()))),
 			}),
 			"floor" | "ceiling" | "int" | "ipart" | "fpart" | "round" => self.rounding(lower, v),
 			"rand" | "randint" | "randnorm" | "randbin" | "randmat" | "randsamp" => {
@@ -1006,6 +1109,7 @@ impl Evaluator<'_> {
 				n if n.is_zero() => Err(CAS),
 				Num::Exact(r) => Ok(Value::int(if r.is_negative() { -1 } else { 1 })),
 				Num::Approx(f) => approx(f.signum()),
+				n => approx(if n.is_negative() { -1.0 } else { 1.0 }),
 			}),
 			SQRT => map1(one()?, &|x| self.pow(x, exact(BigRational::new(1.into(), 2.into())))),
 			"root" => {
@@ -1019,7 +1123,7 @@ impl Evaluator<'_> {
 			"exp" => map1(one()?, &|x| match x.as_num()? {
 				n if n.is_zero() => Ok(Value::int(1)),
 				Num::Exact(_) if !self.approx => Err(CAS),
-				n => self.power(n.to_f64().exp()),
+				n => self.power(&|k| (n.to_f64() * k).exp(), 0.0),
 			}),
 			"ln" => map1(one()?, &|x| self.log(x, None)),
 			"log" => match v {
@@ -1198,7 +1302,7 @@ impl Evaluator<'_> {
 			}
 		}
 		let v = n.to_f64();
-		let small = matches!(n, Num::Exact(r) if r.is_positive());
+		let small = matches!(n, Num::Exact(r) | Num::Far(r) if r.is_positive());
 		if v <= 0.0 && !small {
 			return Err(if self.s.complex == ComplexFormat::Real {
 				NON_REAL
@@ -1206,7 +1310,7 @@ impl Evaluator<'_> {
 				CAS
 			});
 		}
-		if let Num::Exact(r) = n
+		if let Num::Exact(r) | Num::Far(r) = n
 			&& !v.is_normal()
 		{
 			let ln = ln_of(r.numer().magnitude()) - ln_of(r.denom().magnitude());
@@ -1238,6 +1342,13 @@ impl Evaluator<'_> {
 				// TI: round(2/3,2) is 0.67, a decimal.
 				_ => return approx(round_decimal(n.to_f64(), digits.map(i64::from))),
 			})),
+			Num::Far(r) => approx_ratio(&match lower {
+				"floor" | "int" => r.floor(),
+				"ceiling" => r.ceil(),
+				"fpart" => r.fract(),
+				// A large one has no digits after the point.
+				_ => r.trunc(),
+			}),
 			Num::Approx(f) => approx(match lower {
 				"floor" | "int" => f.floor(),
 				"ceiling" => f.ceil(),
@@ -1288,7 +1399,7 @@ fn ln_of(n: &BigUint) -> f64 {
 
 fn to_approx(v: Value) -> Result<Value, EvalError> {
 	map1(v, &|x| match x {
-		Value::Number(n) => approx(n.to_f64()),
+		Value::Number(Num::Exact(r)) => approx_ratio(&r),
 		other => Ok(other),
 	})
 }
@@ -1365,19 +1476,28 @@ fn num_op(
 	b: &Value,
 	exact_op: fn(&BigRational, &BigRational) -> BigRational,
 	float_op: fn(f64, f64) -> f64,
+	// A product is only 0 with a factor of 0. A sum can be: 0.3-0.2-0.1 has no digits left.
+	product: bool,
 ) -> Result<Value, EvalError> {
 	match (a.as_num()?, b.as_num()?) {
 		(Num::Exact(x), Num::Exact(y)) => Ok(exact(exact_op(x, y))),
-		(x, y) => approx(float_op(x.to_f64(), y.to_f64())),
+		(x, y) => {
+			let v = float_op(x.to_f64(), y.to_f64());
+			let far = x.is_far() || y.is_far() || v.is_infinite() || product && !v.is_normal();
+			match (x.rational(), y.rational()) {
+				(Some(x), Some(y)) if far => approx_ratio(&exact_op(&x, &y)),
+				_ => approx(v),
+			}
+		}
 	}
 }
 
 fn add(a: Value, b: Value) -> Result<Value, EvalError> {
-	num_op(&a, &b, |x, y| x + y, sum14)
+	num_op(&a, &b, |x, y| x + y, sum14, false)
 }
 
 fn mul(a: Value, b: Value) -> Result<Value, EvalError> {
-	num_op(&a, &b, |x, y| x * y, |x, y| x * y)
+	num_op(&a, &b, |x, y| x * y, |x, y| x * y, true)
 }
 
 fn neg(a: Value) -> Result<Value, EvalError> {
@@ -1385,6 +1505,7 @@ fn neg(a: Value) -> Result<Value, EvalError> {
 		Num::Exact(x) => Ok(exact(-x)),
 		// Also of a typed −9ᴇ999, the lower bound of `normCdf`.
 		Num::Approx(x) => Ok(Value::Number(Num::Approx(-x))),
+		Num::Far(r) => Ok(Value::Number(Num::Far(-r))),
 	}
 }
 
@@ -1393,7 +1514,7 @@ fn div(a: Value, b: Value) -> Result<Value, EvalError> {
 		a.as_num()?;
 		return Ok(Value::Undef);
 	}
-	num_op(&a, &b, |x, y| x / y, |x, y| x / y)
+	num_op(&a, &b, |x, y| x / y, |x, y| x / y, true)
 }
 
 /// `+`: element-wise, except that a scalar added to a square matrix goes onto the diagonal, as on TI.
@@ -1549,6 +1670,10 @@ fn compare(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
 		(Value::Bool(x), Value::Bool(y)) if matches!(op, BinaryOp::Eq | BinaryOp::Ne) => Some(x.cmp(y)),
 		(Value::Number(x), Value::Number(y)) => match (x, y) {
 			(Num::Exact(p), Num::Exact(q)) => Some(p.cmp(q)),
+			_ if x.is_far() || y.is_far() => match (x.rational(), y.rational()) {
+				(Some(p), Some(q)) => Some(p.cmp(&q)),
+				_ => x.to_f64().partial_cmp(&y.to_f64()),
+			},
 			_ => round14(x.to_f64()).partial_cmp(&round14(y.to_f64())),
 		},
 		_ => return Err(DATA_TYPE),
@@ -3066,7 +3191,51 @@ mod tests {
 		}
 	}
 
-	/// `f64` ends at 10^−308, TI's numbers at 10^−999.
+	/// `f64` ends at 10^±308, TI's numbers at 10^−999 and 10^1000.
+	#[test]
+	fn numbers_past_an_f64_keep_their_value() {
+		let e = "\u{F000}";
+		for (t, want) in [
+			("exp(-1000.)>0", "true"),
+			("exp(-1000.)=0", "false"),
+			("2.^(-1100)=3.^(-1100)", "false"),
+			("5.^(-500)<5.^(-499)", "true"),
+			("0<2.^(-1100)<1", "true"),
+			("approx(when(exp(-800)>0,1,2))", "1."),
+			("approx(int(-exp(-1000)))", "\u{2212}1."),
+			("approx(ceiling(exp(-1000)))", "1."),
+			("approx(sign(-10^(-400)))", "\u{2212}1."),
+			("max(2.^(-1100),0)", "7.36215{e}\u{2212}332"),
+			("exp(-1000.)", "5.07596{e}\u{2212}435"),
+			("exp(1000.)", "1.97007{e}434"),
+			("(-2.)^1101", "\u{2212}2.7166{e}331"),
+			("ln(exp(-1000.))", "\u{2212}1000."),
+			("ln(10.^(-400))", "\u{2212}921.034"),
+			("0.5^2000/0.5^1999", "0.5"),
+			("approx(exp(1000)/exp(999))", "2.71828"),
+			("1.{e}\u{2212}200*1.{e}\u{2212}200", "1.{e}\u{2212}400"),
+			("1.{e}\u{2212}400*1.{e}400+1", "2."),
+			("1.{e}400-1.{e}400", "0."),
+			("1.{e}400>1.{e}399", "true"),
+			("\u{221A}(10.^(-401))", "3.16228{e}\u{2212}201"),
+			("(10.^(-400))^3", "0."),
+			("abs(-1.{e}\u{2212}400)", "1.{e}\u{2212}400"),
+			("200.!", "7.88658{e}374"),
+			("449.!/448.!", "449."),
+			("10^400*1.", "1.{e}400"),
+			("9.99{e}999", "9.99{e}999"),
+			("min(5,\u{2212}9{e}999)", "\u{2212}9.{e}999"),
+			("1.{e}\u{2212}999>0", "true"),
+			("2.^(-1100)+1", "1."),
+			// An `f64` holds these, with all digits.
+			("0.3-0.2-0.1", "0."),
+			("exp(700.)", "1.01423{e}304"),
+		] {
+			let (t, want) = (t.replace("{e}", e), want.replace("{e}", e));
+			assert_eq!(run(&t).as_deref(), Ok(&*want), "{t}");
+		}
+	}
+
 	#[test]
 	fn a_number_too_small_on_the_way_is_not_zero() {
 		let approximate = DisplaySettings {
@@ -3088,27 +3257,24 @@ mod tests {
 			assert_eq!(v.as_deref(), Ok(want), "{t}");
 			assert_eq!(run(&format!("approx({t})")).as_deref(), Ok(want), "approx({t})");
 		}
-		assert_eq!(run("approx(1/10^(-400))"), Err(OVERFLOW));
+		assert_eq!(run("approx(1/10^(-1400))"), Err(OVERFLOW));
 		// The engine works these out: they have no exact value here.
-		assert_eq!(run("approx(ln(exp(-1000)))"), Err(EvalError::NeedsCas));
+		assert_eq!(run("approx(ln(exp(-5000)))"), Err(EvalError::NeedsCas));
 	}
 
 	#[test]
 	fn numbers_past_the_range_are_errors() {
 		for t in [
-			"200.!",
-			"2*1\u{F000}400",
-			"10.^400",
-			"approx(10^400)",
-			"10^400*1.",
-			"exp(1000.)",
-			"log(2.)+2*1\u{F000}308",
+			"450.!",
+			"20*9\u{F000}998",
+			"10.^1000",
+			"approx(10^1000)",
+			"10^1000*1.",
+			"exp(2303.)",
+			"log(2.)+2*5\u{F000}999",
 		] {
 			assert_eq!(run(t), Err(OVERFLOW), "{t}");
 		}
-		assert_eq!(run("9\u{F000}999").as_deref(), Ok("∞"));
-		assert_eq!(run("\u{2212}9\u{F000}999").as_deref(), Ok("\u{2212}∞"));
-		assert_eq!(run("min(5,\u{2212}9\u{F000}999)").as_deref(), Ok("\u{2212}∞"));
 		assert_eq!(run("1\u{F000}300+0.00001").as_deref(), Ok("1.\u{F000}300"));
 		assert_eq!(run("5.!").as_deref(), Ok("120."));
 		assert_eq!(run("170.!").as_deref(), Ok("7.25742\u{F000}306"));

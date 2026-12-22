@@ -248,7 +248,9 @@ fn long_numbers_inside_a_calculation_count() {
 				("round(approx(log(10^400)),9)", "400."),
 				("Define s=sum(seq(1/k,k,1,1000))", "Done"),
 				("round(nInt(s*x,x,0,1),9)", "3.74273543"),
-				("10^400*1.", "Error: Overflow"),
+				// 1.ᴇ400, less its ᴇ.
+				("10^400*1.", "1.400"),
+				("10^1000*1.", "Error: Overflow"),
 			],
 		);
 	}

@@ -71,7 +71,7 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 					// π and √(2) too.
 					n if !free_names(n).is_empty() => None,
 					n => match host.concrete(n) {
-						Ok(Value::Number(v)) => Some(v.to_f64()),
+						Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 						_ => None,
 					},
 				});
@@ -358,11 +358,15 @@ fn one_summary(host: &mut dyn Host, lower: &str, mut data: Vec<(Num, Num)>) -> R
 		let first = sum(&|v| v) / total;
 		// Less the rounding error of the first mean.
 		let mean = first + sum(&|v| v - first) / total;
-		Num::Approx(if lower == "mean" {
+		let result = if lower == "mean" {
 			mean
 		} else {
 			sum(&|v| (v - mean).powi(2)) / if sample { total - 1.0 } else { total }
-		})
+		};
+		if data.iter().any(|(v, _)| matches!(v, Num::Far(_))) && !result.is_finite() {
+			return Err(CasError::ti(830));
+		}
+		Num::Approx(result)
 	};
 	let result = Value::Number(result).to_node();
 	if lower.starts_with("st") {
