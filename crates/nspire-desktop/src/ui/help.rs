@@ -43,6 +43,7 @@ const UNLISTED: &[(&str, &str)] = &[
 	("win.data-capture", "Lists & Spreadsheet: Capture Data"),
 	("win.select-all", "Select All"),
 	("win.refresh", "Refresh"),
+	("win.go-to-tools", "Go to Document Tools, or back to the page"),
 ];
 
 /// One block of the guide, as Pango markup.
@@ -275,6 +276,10 @@ pub fn shortcut_rows(app: &gtk::Application, menubar: &gio::MenuModel) -> Vec<(&
 	let keyboard = vec![
 		("Go to the menu bar".to_owned(), key_label("F10")),
 		("Next or previous control".to_owned(), "Tab, Shift+Tab".to_owned()),
+		(
+			"Document Tools: take an item".to_owned(),
+			"The digit or letter before it".to_owned(),
+		),
 		("Close a dialog or this window".to_owned(), key_label("Escape")),
 	];
 	vec![

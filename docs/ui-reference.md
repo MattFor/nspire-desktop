@@ -3800,10 +3800,11 @@ shows one line more than the editor counts. The error page does the same.
 - **Handheld names**: show the handheld's own name from `DeviceInfo.name` plus a short ID suffix when several are
   connected (TI's format: `TI-Nspire™ CAS (...0189)`).
 - **Help**: `Nspire Desktop Help` (F1) in place of TI's `Online Help` shows the guide built into the program
-  (`docs/guide.md`, offline); `Keyboard Shortcuts` (Ctrl+?) lists the bindings read from the app's accelerators;
+  (`docs/guide.md`, offline); `Keyboard Shortcuts` (Ctrl+?) lists the bindings read from the app's accelerators,
+  with F6, the app's own key to Document Tools and back;
   `Visit education.ti.com` opens TI's English page, as TI's
-  item does (vault decision of 2026-12-12); About via `GtkAboutDialog` (or `AdwAboutWindow` if libadwaita is
-  used) with name, version, MIT licence, credits and a "not affiliated with Texas Instruments" line.
+  item does (vault decision of 2026-12-12); About is a window of the app with name, version, author, the links to
+  the project page and Ko-fi, the MIT licence and a "not affiliated with Texas Instruments" line.
 
 ### 13.3 Leave out
 

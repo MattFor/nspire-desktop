@@ -10,6 +10,7 @@ use super::*;
 
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
+	("focus_every_page", focus_every_page),
 	("focus_guard", focus_guard),
 	("focus_leaves_program", focus_leaves_program),
 	("focus_tool_at_once", focus_tool_at_once),
@@ -212,9 +213,100 @@ fn find_css(w: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
 	std::iter::successors(w.first_child(), WidgetExt::next_sibling).find_map(|c| find_css(&c, class))
 }
 
+/// Whether a row of Document Tools that the window still has got the keyboard.
+pub(super) fn in_tools(c: &Ctx) -> bool {
+	let focus = GtkWindowExt::focus(&c.w.win).filter(|f| f.root().is_some());
+	std::iter::successors(focus, WidgetExt::parent).any(|p| p.has_css_class("doc-tools"))
+}
+
 /// The first group of Document Tools.
 pub(super) fn tools_group(w: &gtk::Widget) -> Option<gtk::Widget> {
 	find_css(w, "doc-tools").and_then(|l| find_type(&l, "GtkExpander"))
+}
+
+/// Click the title of a group, or the middle of another widget, with the mouse.
+fn click(c: &Ctx, v: &gtk::Widget) -> Result<(), String> {
+	let b = v.compute_bounds(&c.w.win).ok_or("not in the window")?;
+	let title = v.downcast_ref::<gtk::Expander>().and_then(gtk::Expander::label_widget);
+	let down = title.map_or(b.height() / 2.0, |t| t.height() as f32 / 2.0);
+	let (x, y) = (b.x() + b.width() / 2.0, b.y() + down);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+	c.h.pump(200);
+	Ok(())
+}
+
+/// On a page of every application: a click elsewhere while something is typed, and the page with the keyboard goes.
+fn focus_every_page(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	let (first, second) = (PageId { problem: 0, page: 0 }, PageId { problem: 0, page: 1 });
+	let in_tools = || in_tools(c);
+	for app in [
+		NewApp::Notes,
+		NewApp::Calculator,
+		NewApp::Lists,
+		NewApp::Graphs,
+		NewApp::DataStats,
+		NewApp::Geometry,
+		NewApp::DataQuest,
+	] {
+		let name = format!("{app:?}");
+		t.go_to(first);
+		w.activate("insert-page");
+		c.wait("an empty page", || t.page() == second && t.pane_count() == 0)?;
+		t.insert_app(app);
+		c.wait(&name, || t.pane_count() == 1)?;
+		w.show_toolbox("sorter");
+		c.h.pump(200);
+		focus_main(c)?;
+		t.focus_page();
+		c.h.xdotool(&["key", "1"])?;
+		c.h.pump(100);
+		let row = find_named(w.sorter.upcast_ref(), "page:0:0").ok_or("no row")?;
+		click(c, &row)?;
+		c.wait("the first page", || t.page() == first)?;
+		// Its group of tools, by the mouse, right after typing.
+		t.go_to(second);
+		w.show_toolbox("tools");
+		c.h.pump(200);
+		t.focus_page();
+		c.h.xdotool(&["key", "2"])?;
+		if let Some(e) = tools_group(w.win.upcast_ref()) {
+			click(c, &e)?;
+		}
+		// The page goes while it has the keyboard, then the tools take it.
+		t.focus_page();
+		c.h.xdotool(&["key", "3"])?;
+		w.activate("delete-page");
+		c.wait("the page is gone", || t.page() == first)?;
+		c.h.xdotool(&["key", "F6"])?;
+		c.wait("the keyboard in the tools", in_tools)?;
+		c.h.xdotool(&["key", "Escape"])?;
+		c.wait("the keyboard on the page", || {
+			GtkWindowExt::focus(&w.win).is_some_and(|f| f.is_ancestor(&t.root))
+		})
+		.map_err(|e| format!("{name}: {e}"))?;
+		w.activate("undo");
+		c.wait("the page is back", || w.sorter.row_at_index(2).is_some())?;
+		t.go_to(second);
+		t.focus_page();
+		w.activate("delete-page");
+		c.wait("the page is gone again", || t.page() == first)?;
+	}
+	// The tab with the keyboard goes, then another one is clicked.
+	t.focus_page();
+	let other = w.new_document();
+	other.insert_app(NewApp::Lists);
+	other.focus_page();
+	c.h.xdotool(&["key", "4"])?;
+	close_documents(c, std::slice::from_ref(&t.root));
+	t.focus_page();
+	c.h.xdotool(&["key", "F6"])?;
+	c.wait("the keyboard in the tools", in_tools)?;
+	w.show_toolbox("explorer");
+	Ok(())
 }
 
 /// A handler of `on_leave` may take the old and the new focus widget out of the window.

@@ -378,6 +378,7 @@ pub fn set_accels(app: &gtk::Application) {
 		("win.python-run", &["<Control>r"]),
 		// Handheld capture has no key, as in TI: Ctrl+G belongs to Graphs' entry line and Python's Go to Line.
 		("win.capture-page", &["<Control>j"]),
+		("win.go-to-tools", &["F6"]),
 		("win.print", &["<Control>p"]),
 		("win.help", &["F1"]),
 		("win.shortcuts", &["<Control>question"]),

@@ -46,6 +46,7 @@ If the handheld does not show:
 - The Keypad tab is the handheld's keypad. Its keys act on the page that has the focus.
 - The keypad's scratch key opens the Scratchpad: a Calculator page and a Graphs page outside your documents. The
   Scratchpad keeps its contents until you close the app. Save copies them to a document.
+- F6 goes to the Document Tools of the page and back. There, the digit or letter before an item takes it.
 - Ctrl+S saves. Parts of a document that you did not change are saved byte for byte as they were.
 - Save to Handheld sends the open document to a connected handheld.
 

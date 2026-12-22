@@ -1808,6 +1808,19 @@ impl Window {
 		self.win.add_action(&edit);
 		self.actions.borrow_mut().insert("python-edit", edit);
 		self.add_action("show-tools", |w| w.show_toolbox("tools"));
+		self.add_action("go-to-tools", Self::go_to_tools);
+		let keys = gtk::EventControllerKey::new();
+		let weak = self.downgrade();
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let plain = !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+			let taken = plain && weak.upgrade().is_some_and(|w| w.tools_key(key));
+			if taken {
+				glib::Propagation::Stop
+			} else {
+				glib::Propagation::Proceed
+			}
+		});
+		self.tools.add_controller(keys);
 		self.add_action("show-sorter", |w| w.show_toolbox("sorter"));
 		self.add_action("show-keypad", |w| w.show_toolbox("keypad"));
 		python::show_text_sizes(&self.config.borrow());
@@ -3889,7 +3902,7 @@ impl Window {
 	}
 
 	/// Fill Document Tools with the menu of the active application. The same menu stays as it is, and one that
-	/// changed keeps the groups that the user opened and closed.
+	/// changed keeps the groups that the user opened and closed, and the keyboard on its item.
 	fn fill_tools(&self, tab: Option<&DocTab>) {
 		let menu = tab.and_then(|t| Some((t.active_kind()?, t.tools_menu()?)));
 		let shown = menu.as_ref().map(|(kind, m)| (kind.clone(), menu_text(m.upcast_ref())));
@@ -3897,6 +3910,9 @@ impl Window {
 		if before == shown && self.tools.first_child().is_some() {
 			return;
 		}
+		// GTK would leave the keyboard with the removed row, where no key arrives.
+		let focus = GtkWindowExt::focus(&self.win).filter(|f| f.is_ancestor(&self.tools));
+		self.release_focus(self.tools.upcast_ref());
 		let mut groups = HashMap::new();
 		while let Some(c) = self.tools.first_child() {
 			if before.as_ref().map(|b| &b.0) == shown.as_ref().map(|s| &s.0) {
@@ -3913,6 +3929,84 @@ impl Window {
 			}
 			None => self.tools.append(&empty_tools()),
 		}
+		if let Some(old) = focus
+			&& !named(self.tools.upcast_ref(), &old.widget_name()).is_some_and(|w| w.grab_focus())
+		{
+			self.tools.child_focus(gtk::DirectionType::TabForward);
+		}
+	}
+
+	/// Move the keyboard to Document Tools, and from there back to the page.
+	fn go_to_tools(&self) {
+		let focus = GtkWindowExt::focus(&self.win);
+		if focus.is_some_and(|f| f.is_ancestor(&self.tools)) {
+			if let Some(t) = self.current_tab() {
+				t.focus_page();
+			}
+			return;
+		}
+		self.show_toolbox("tools");
+		self.tools.child_focus(gtk::DirectionType::TabForward);
+	}
+
+	/// Take an item of Document Tools by key. As after TI's menu, the page has the keyboard then.
+	fn take_tool(&self, item: &gtk::Button) {
+		if !item.is_sensitive() {
+			return;
+		}
+		let (action, target) = (item.action_name(), item.action_target_value());
+		if let Some(t) = self.current_tab() {
+			t.focus_page();
+		}
+		if let Some(action) = action {
+			let _ = gtk::prelude::WidgetExt::activate_action(&self.win, &action, target.as_ref());
+		}
+	}
+
+	/// A key on Document Tools: the digit or letter before an item takes it in the group that has the keyboard, as in
+	/// TI's menu, Enter takes the item with the keyboard, and Escape goes back to the page.
+	fn tools_key(&self, key: gdk::Key) -> bool {
+		if key == gdk::Key::Escape {
+			self.go_to_tools();
+			return true;
+		}
+		if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space) {
+			let item = GtkWindowExt::focus(&self.win).and_downcast::<gtk::Button>();
+			if let Some(b) = &item {
+				self.take_tool(b);
+			}
+			return item.is_some();
+		}
+		let Some(c) = key.to_unicode().filter(char::is_ascii_alphanumeric) else {
+			return false;
+		};
+		let Some(group) = GtkWindowExt::focus(&self.win).and_then(|f| f.parent()) else {
+			return false;
+		};
+		let lead = format!("{}:", c.to_ascii_uppercase());
+		let mut child = group.first_child();
+		while let Some(w) = child {
+			child = w.next_sibling();
+			if let Some(e) = w.downcast_ref::<gtk::Expander>()
+				&& e.label().is_some_and(|l| l.starts_with(&lead))
+			{
+				e.set_expanded(true);
+				if let Some(items) = e.child() {
+					items.child_focus(gtk::DirectionType::TabForward);
+				}
+				show_group(e);
+				return true;
+			}
+			if let Some(b) = w.downcast_ref::<gtk::Button>()
+				&& b.child()
+					.and_downcast::<gtk::Label>()
+					.is_some_and(|l| l.label().starts_with(&lead))
+			{
+				self.take_tool(b);
+				return true;
+			}
+		}
+		false
 	}
 
 	/// The status bar's Zoom: the current document's magnification, insensitive outside the Handheld preview.
@@ -3999,6 +4093,26 @@ impl Window {
 	}
 }
 
+/// Scroll a group of Document Tools into sight once its items have their places: all of it, or from its name down.
+fn show_group(group: &gtk::Expander) {
+	let laid_out = Cell::new(false);
+	group.add_tick_callback(move |e, _| {
+		if !laid_out.replace(true) {
+			return glib::ControlFlow::Continue;
+		}
+		let page = e.ancestor(gtk::ScrolledWindow::static_type());
+		let page = page.and_downcast::<gtk::ScrolledWindow>();
+		if let Some(s) = page
+			&& let Some(b) = e.compute_bounds(&s)
+		{
+			let a = s.vadjustment();
+			let top = a.value() + f64::from(b.y());
+			a.clamp_page(top, top + f64::from(b.height()));
+		}
+		glib::ControlFlow::Break
+	});
+}
+
 /// All that a menu says, for telling two menus apart.
 fn menu_text(menu: &gio::MenuModel) -> String {
 	let mut out = String::new();
@@ -4024,6 +4138,14 @@ fn menu_text(menu: &gio::MenuModel) -> String {
 		out.push(')');
 	}
 	out
+}
+
+/// The widget `name` in `w`.
+fn named(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+	if w.widget_name() == name {
+		return Some(w.clone());
+	}
+	std::iter::successors(w.first_child(), WidgetExt::next_sibling).find_map(|c| named(&c, name))
 }
 
 /// Which groups of Document Tools below `w` are open, by their labels from the top one down.
@@ -4073,6 +4195,7 @@ fn add_tools(b: &gtk::Box, menu: &gio::MenuModel, path: &str, groups: &HashMap<S
 				.label(&label)
 				.child(&items)
 				.expanded(groups.get(&path).copied().unwrap_or(top))
+				.name(&path)
 				.build();
 			b.append(&e);
 			continue;
@@ -4082,6 +4205,7 @@ fn add_tools(b: &gtk::Box, menu: &gio::MenuModel, path: &str, groups: &HashMap<S
 			.child(&l)
 			.action_name(attr(gio::MENU_ATTRIBUTE_ACTION).unwrap_or_default().as_str())
 			.css_classes(["flat"])
+			.name(format!("{path}/{label}"))
 			// A click leaves the keyboard on the page.
 			.focus_on_click(false)
 			.build();

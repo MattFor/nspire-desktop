@@ -1,6 +1,6 @@
 //! The window on any desktop: its icons, its size on small screens, and the menus of the frame.
 
-use nspire_doc::apps::{GraphsEdit, NotesEdit};
+use nspire_doc::apps::{App, GraphsEdit, NotesEdit, PlotKind};
 
 use super::frame::find_type;
 use super::*;
@@ -18,6 +18,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_group_four", window_group_four),
 	("window_insert_dataquest", window_insert_dataquest),
 	("window_chosen_pane", window_chosen_pane),
+	("window_tools_stay", window_tools_stay),
 ];
 
 /// An application goes into the empty pane it was chosen in, and empty panes leave the page its shape.
@@ -120,6 +121,153 @@ fn window_chosen_pane(c: &Ctx) -> Result<(), String> {
 	c.wait("Notes on page 1.2", || t.pane_count() == 2)?;
 	t.go_to(PageId { problem: 0, page: 0 });
 	notes_stay("work on another page")
+}
+
+/// The groups of Document Tools stay as the user has them, after an edit and when an item of the menu changes.
+fn window_tools_stay(c: &Ctx) -> Result<(), String> {
+	fn group(w: &gtk::Widget, label: &str) -> Option<gtk::Expander> {
+		if let Some(e) = w.downcast_ref::<gtk::Expander>()
+			&& e.label().is_some_and(|l| l == label)
+		{
+			return Some(e.clone());
+		}
+		let inner = w.downcast_ref::<gtk::Expander>().and_then(gtk::Expander::child);
+		inner
+			.into_iter()
+			.chain(std::iter::successors(w.first_child(), WidgetExt::next_sibling))
+			.find_map(|c| group(&c, label))
+	}
+	let w = &c.w;
+	super::close_documents(c, &[]);
+	let t = w.new_document();
+	t.insert_app(NewApp::Graphs);
+	w.show_toolbox("tools");
+	let find = |label: &str| group(w.win.upcast_ref(), label).ok_or_else(|| format!("no group {label}"));
+	c.wait("Document Tools", || find("8:Geometry").is_ok())?;
+	let (closed, open) = (find("4:Window / Zoom")?, find("1:Points & Lines")?);
+	closed.set_expanded(false);
+	open.set_expanded(true);
+	let expr = nspire_math::parse("x^2").map_err(|e| format!("{e:?}"))?;
+	t.apply(Edit::Graphs {
+		pane: PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		},
+		edit: GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr,
+		},
+	});
+	c.h.pump(300);
+	c.h.shot("window-tools-stay.png")?;
+	check(
+		find("4:Window / Zoom")? == closed && !closed.is_expanded() && find("1:Points & Lines")?.is_expanded(),
+		|| "an edit filled Document Tools again".into(),
+	)?;
+	// F6, then a digit for the group and one for its item: the tool runs and the page has the keyboard. Enter does too.
+	let in_tools = || super::focus::in_tools(c);
+	let on_page = || GtkWindowExt::focus(&w.win).is_some_and(|f| f.is_ancestor(&t.root));
+	t.apply(Edit::Graphs {
+		pane: PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		},
+		edit: GraphsEdit::SetFunction {
+			name: "f2".into(),
+			expr: nspire_math::parse("x+1").map_err(|e| format!("{e:?}"))?,
+		},
+	});
+	let g = t.graphs_view().ok_or("no Graphs view")?;
+	focus_main(c)?;
+	t.focus_page();
+	for enter in [false, true] {
+		c.h.xdotool(&["key", "F6"])?;
+		c.wait("the keyboard in the tools", in_tools)?;
+		c.h.xdotool(&["key", "6"])?;
+		c.wait("Analyze Graph open", || {
+			find("6:Analyze Graph").is_ok_and(|e| e.is_expanded())
+		})?;
+		if enter {
+			c.h.xdotool(&["key", "Down", "Down", "Down", "Return"])?;
+		} else {
+			c.h.xdotool(&["key", "4"])?;
+		}
+		c.wait("Intersection asks for a graph", || {
+			g.analyze_prompt().as_deref() == Some("graph?")
+		})?;
+		check(on_page(), || format!("the keyboard is not on the page, Enter: {enter}"))?;
+		c.h.xdotool(&["key", "Escape"])?;
+		c.wait("the tool has ended", || g.analyze_prompt().is_none())?;
+	}
+	// A box plot has other items than a dot plot.
+	t.apply(Edit::SetVariable {
+		problem: 0,
+		variable: nspire_doc::sym::Variable::new("nums", nspire_doc::sym::VarKind::List, "{1,2,3,4,9}"),
+	});
+	t.insert_app(NewApp::DataStats);
+	c.wait("Data & Statistics", || t.datastats_view().is_some())?;
+	// The page after the full one took it.
+	let kind = || {
+		let doc = t.doc.borrow();
+		let id = PaneId {
+			problem: 0,
+			page: 1,
+			pane: 0,
+		};
+		match doc.pane(id).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => d.kind(),
+			_ => None,
+		}
+	};
+	let v = t.datastats_view().ok_or("no view")?;
+	v.x_caption.emit_clicked();
+	c.wait("the variables", || v.picking())?;
+	v.choose("nums");
+	c.wait("a dot plot", || kind() == Some(PlotKind::Dot))?;
+	let first = find("1:Plot Type")?;
+	first.set_expanded(false);
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.datastats-menu", Some(&"box-plot".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.wait("the other menu", || find("1:Plot Type").is_ok_and(|e| e != first))?;
+	check(!find("1:Plot Type")?.is_expanded(), || {
+		"a closed group is open again".into()
+	})?;
+	// The keyboard goes back to the page after an item, and with Escape.
+	focus_main(c)?;
+	t.focus_page();
+	c.h.xdotool(&["key", "F6"])?;
+	c.wait("the keyboard in the tools", in_tools)?;
+	c.h.xdotool(&["key", "1"])?;
+	c.wait("Plot Type open", || find("1:Plot Type").is_ok_and(|e| e.is_expanded()))?;
+	c.h.shot("window-tools-keys.png")?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("a histogram", || kind() == Some(PlotKind::Histogram))?;
+	c.wait("the page has the keyboard", on_page)?;
+	c.h.xdotool(&["key", "F6"])?;
+	c.wait("the tools again", in_tools)?;
+	// Other items come while the keyboard is on a group: it stays on that group.
+	c.h.xdotool(&["key", "Down"])?;
+	let on = || GtkWindowExt::focus(&w.win).map(|f| (f.widget_name(), f));
+	c.h.pump(200);
+	let (name, old) = on().ok_or("no focus")?;
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.datastats-menu", Some(&"box-plot".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.wait("the items of a box plot", || on().is_some_and(|(_, f)| f != old))?;
+	check(in_tools() && on().is_some_and(|(n, _)| n == name), || {
+		format!("the keyboard went from {name} to {:?}", on())
+	})?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the page again", on_page)?;
+	// The Page Sorter names a Geometry page.
+	t.insert_app(NewApp::Geometry);
+	w.show_toolbox("sorter");
+	c.wait("Geometry in the sorter", || {
+		texts(w.sorter.upcast_ref()).iter().any(|l| l.contains("Geometry"))
+	})?;
+	w.show_toolbox("explorer");
+	Ok(())
 }
 
 /// The words in quotes in `text` that name a symbolic icon.
