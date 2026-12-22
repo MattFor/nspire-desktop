@@ -17,6 +17,12 @@ indent_size = 2
 [*.md]
 trim_trailing_whitespace = false
 
+# A line of one space is an empty context line.
+[*.patch]
+trim_trailing_whitespace = false
+insert_final_newline = false
+indent_style = unset
+
 # shfmt reads these; CI passes the same as -i 4 -ci -bn
 [{bump-version,*.sh,install}]
 switch_case_indent = true
