@@ -2329,6 +2329,7 @@ coordinates, and show under the pointer before the click. Asymptotes are blue li
 (`y=−1/2*x`). For `Radius` the click sets where the radius ends. The value follows the pointer in grey until a second
 click or Enter places it.
 
+Of two parts the right one comes first, of two latus recta the left one.
 A latus rectum has its length beside it (`8/3 u`). A parabola has no centre, and one vertex, focus, axis, directrix and
 latus rectum. The texts are exact in the Auto setting (`√(13)+1`, `x=1-9*√(13)/13`, `y=−2/3*x+8/3`). TI draws the
 coordinates of a point as math; this app writes them in one line.
@@ -2343,6 +2344,7 @@ Edit ▸ Color ▸ Line Color colours it with its label. A right-click, the Menu
 
 **Domains.** `f1(x)=x^2|x>0` and `f1(x)=x|0<x<3` draw only where the condition holds, and Trace shows `undef` outside.
 A relation may be limited in the same way: `x>1 and y<2` fills the common region and draws the line x = 1 only **[TI]**.
+Relations with `or` and chains (`-2<x<3`) are refused **[TI]**.
 
 **Slow graphs.** Graphs that take more than a few milliseconds are worked out beside the window. While the page moves,
 their last picture moves with it. A costly relation shows a coarse picture first, and stays coarse when the page's

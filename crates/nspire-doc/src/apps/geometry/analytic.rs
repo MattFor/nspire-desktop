@@ -421,9 +421,17 @@ pub(super) fn coordinates_xml(
 		format!("({}, {})", float(x, 4), float(y, 4))
 	});
 	let corner = shown.map_or(Pt::new(0.0, 0.0), |q| page.inside(q + d, &text));
+	// A page in graph units keeps the text's place in them too.
+	let (ctor, on, place) = if page.graphing && shown.is_some() {
+		let [x, y] = page.to_graph([corner.x, corner.y]);
+		let place = format!("<{p}:px>{}</{p}:px><{p}:py>{}</{p}:py>", n(x), n(y));
+		("an_text_", format!("{axes} "), place)
+	} else {
+		("text_", String::new(), String::new())
+	};
 	body += &format!(
-		"<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{first} {second} </{p}:par><{p}:text_><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
-		<{p}:t>0</{p}:t></{p}:text_>{attrs}</{p}:text>",
+		"<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{first} {second} {on}</{p}:par><{p}:{ctor}><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
+		<{p}:t>0</{p}:t>{place}</{p}:{ctor}>{attrs}</{p}:text>",
 		dx = n(d.x),
 		dy = n(d.y),
 		id = first + 2,

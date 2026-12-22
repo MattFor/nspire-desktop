@@ -258,6 +258,19 @@ fn lines_circles_and_tangents_meet_a_graph() {
 }
 
 #[test]
+fn a_points_coordinates_keep_their_place_in_graph_units() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let (to, place) = (at(&doc, 2.0, -4.0), at(&doc, 0.0, -2.0));
+	let of = edit(&mut doc, GeometryEdit::AddPoint { at: to });
+	let text = edit(&mut doc, GeometryEdit::AddCoordinates { of, at: place });
+	let o = object(&doc, text);
+	assert_eq!((o.constructor.as_str(), &o.parents[2..]), ("an_text_", &[1][..]));
+	assert!(near([o.param("px").unwrap(), o.param("py").unwrap()], [0.0, -2.0]));
+	assert!(near([o.param("dx").unwrap(), o.param("dy").unwrap()], [-3.2, 3.2]));
+	assert_eq!(o.text.as_deref(), Some("(2,\u{2212}4)"));
+}
+
+#[test]
 fn measurements_are_in_graph_units() {
 	let mut doc = Document::new(NewApp::Graphs);
 	let point = |doc: &mut Document, x: f64, y: f64| {

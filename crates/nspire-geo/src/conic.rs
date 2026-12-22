@@ -7,16 +7,19 @@ use crate::{Conic, Pt};
 pub type Line = (Pt, Pt);
 
 impl Conic {
-	/// Centre, the half axis through the foci (rightwards, or up) and the other one; `None` for a parabola.
+	/// Centre, the half axis through the foci and the other one, each rightwards or up; `None` for a parabola.
 	fn axes(self) -> Option<(Pt, Pt, Pt)> {
 		let (c, u, v) = match self {
 			Conic::Ellipse { centre, u, v } if v.len() > u.len() => (centre, v, u),
 			Conic::Ellipse { centre, u, v } | Conic::Hyperbola { centre, u, v } => (centre, u, v),
 			Conic::Parabola { .. } => return None,
 		};
-		let upright = u.x.abs() <= 1e-9 * u.len();
-		let forward = if upright { u.y > 0.0 } else { u.x > 0.0 };
-		Some((c, if forward { u } else { u * -1.0 }, v))
+		let forward = |u: Pt| {
+			let upright = u.x.abs() <= 1e-9 * u.len();
+			let back = if upright { u.y < 0.0 } else { u.x < 0.0 };
+			if back { u * -1.0 } else { u }
+		};
+		Some((c, forward(u), forward(v)))
 	}
 
 	/// Whether it is a circle, within a billionth of its radius.
@@ -33,7 +36,7 @@ impl Conic {
 	pub fn vertices(self) -> Vec<Pt> {
 		match (self, self.axes()) {
 			(Conic::Parabola { vertex, .. }, _) => vec![vertex],
-			(_, Some((c, u, _))) if !self.is_circle() => vec![c - u, c + u],
+			(_, Some((c, u, _))) if !self.is_circle() => vec![c + u, c - u],
 			_ => Vec::new(),
 		}
 	}
@@ -44,7 +47,7 @@ impl Conic {
 			(Conic::Parabola { focus, .. }, _) => vec![focus],
 			(_, Some((c, u, _))) if !self.is_circle() => {
 				let f = u * self.eccentricity();
-				vec![c - f, c + f]
+				vec![c + f, c - f]
 			}
 			_ => Vec::new(),
 		}
@@ -81,7 +84,7 @@ impl Conic {
 			}
 			(_, Some((c, u, v))) if !self.is_circle() => {
 				let d = u * (1.0 / self.eccentricity());
-				vec![(c - d, v), (c + d, v)]
+				vec![(c + d, v), (c - d, v)]
 			}
 			_ => Vec::new(),
 		}
@@ -90,7 +93,10 @@ impl Conic {
 	/// The asymptotes of a hyperbola.
 	pub fn asymptotes(self) -> Vec<Line> {
 		match self {
-			Conic::Hyperbola { centre, u, v } => vec![(centre, u + v), (centre, u - v)],
+			Conic::Hyperbola { .. } => {
+				let (c, u, v) = self.axes().expect("a hyperbola has axes");
+				vec![(c, u - v), (c, u + v)]
+			}
 			_ => Vec::new(),
 		}
 	}
@@ -103,14 +109,15 @@ impl Conic {
 		}
 	}
 
-	/// The ends of each latus rectum, the chord through a focus along the directrix; none for a circle.
+	/// The ends of each latus rectum, the chord through a focus along the directrix, the left or lower one first; none
+	/// for a circle.
 	pub fn latus_recta(self) -> Vec<[Pt; 2]> {
 		let half = match (self, self.axes()) {
-			(Conic::Parabola { focus, vertex }, _) => (focus - vertex).perp() * 2.0,
+			(Conic::Parabola { focus, vertex }, _) => (focus - vertex).perp() * -2.0,
 			(_, Some((_, u, v))) => v * (v.len() / u.len()),
 			_ => return Vec::new(),
 		};
-		self.foci().into_iter().map(|f| [f - half, f + half]).collect()
+		self.foci().into_iter().rev().map(|f| [f + half, f - half]).collect()
 	}
 }
 
@@ -146,26 +153,32 @@ mod tests {
 		// (x−1)²/16 + y²/4 = 1.
 		let e = conic_of([4.0, 0.0, 16.0, -8.0, 0.0, -60.0]).expect("an ellipse");
 		let c = 12f64.sqrt();
-		near(&e.vertices(), &[(-3.0, 0.0), (5.0, 0.0)]);
-		near(&e.foci(), &[(1.0 - c, 0.0), (1.0 + c, 0.0)]);
+		near(&e.vertices(), &[(5.0, 0.0), (-3.0, 0.0)]);
+		near(&e.foci(), &[(1.0 + c, 0.0), (1.0 - c, 0.0)]);
 		assert!((e.eccentricity() - c / 4.0).abs() < 1e-12 && e.radius().is_none());
 		lines(&e.symmetry(), &[(1.0, 0.0, 0.0), (1.0, 0.0, f64::INFINITY)]);
 		lines(
 			&e.directrices(),
 			&[
-				(1.0 - 16.0 / c, 0.0, f64::INFINITY),
 				(1.0 + 16.0 / c, 0.0, f64::INFINITY),
+				(1.0 - 16.0 / c, 0.0, f64::INFINITY),
 			],
 		);
-		assert!(e.latus_recta().iter().all(|[a, b]| (a.dist(*b) - 2.0).abs() < 1e-9));
+		near(
+			&e.latus_recta().concat(),
+			&[(1.0 - c, 1.0), (1.0 - c, -1.0), (1.0 + c, 1.0), (1.0 + c, -1.0)],
+		);
 		// Taller than wide: the focal axis is upright.
 		let tall = conic_of([4.0, 0.0, 1.0, 0.0, 0.0, -4.0]).expect("an ellipse");
-		near(&tall.vertices(), &[(0.0, -2.0), (0.0, 2.0)]);
+		near(&tall.vertices(), &[(0.0, 2.0), (0.0, -2.0)]);
 		// y²/1 − x²/4 = 1.
 		let h = conic_of([-0.25, 0.0, 1.0, 0.0, 0.0, -1.0]).expect("a hyperbola");
 		assert!((h.eccentricity() - 5f64.sqrt()).abs() < 1e-12);
 		let mut slopes: Vec<f64> = h.asymptotes().iter().map(|(_, d)| d.y / d.x).collect();
 		slopes.sort_by(f64::total_cmp);
+		let wide = conic_of([0.25, 0.0, -1.0, 0.0, 0.0, -1.0]).expect("a hyperbola");
+		let falling = wide.asymptotes()[0].1;
+		assert!((falling.y / falling.x + 0.5).abs() < 1e-12, "{falling:?}");
 		assert!(
 			(slopes[0] + 0.5).abs() < 1e-12 && (slopes[1] - 0.5).abs() < 1e-12,
 			"{slopes:?}"
@@ -176,7 +189,7 @@ mod tests {
 		near(&p.foci(), &[(0.0, 1.0)]);
 		lines(&p.directrices(), &[(0.0, -1.0, 0.0)]);
 		lines(&p.symmetry(), &[(0.0, 0.0, f64::INFINITY)]);
-		assert!((p.latus_recta()[0][0].dist(p.latus_recta()[0][1]) - 4.0).abs() < 1e-9);
+		near(&p.latus_recta().concat(), &[(2.0, 1.0), (-2.0, 1.0)]);
 		assert!(p.centre().is_none() && p.eccentricity() == 1.0 && p.asymptotes().is_empty());
 	}
 

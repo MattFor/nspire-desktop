@@ -3,14 +3,6 @@
 use nspire_math::BinaryOp::{self, And, Eq, Ge, Gt, Le, Lt, Sub};
 use nspire_math::MathNode;
 
-fn binary(op: BinaryOp, lhs: &MathNode, rhs: &MathNode) -> MathNode {
-	MathNode::Binary {
-		op,
-		lhs: Box::new(lhs.clone()),
-		rhs: Box::new(rhs.clone()),
-	}
-}
-
 /// The operator of `relation`'s first comparison and its `lhs − rhs`, which has no value where the comparisons joined
 /// to it by `and` do not hold: TI draws the line of the first one only. `None` for anything but comparisons.
 pub fn relation_body(relation: &MathNode) -> Option<(BinaryOp, MathNode)> {
@@ -22,16 +14,17 @@ pub fn relation_body(relation: &MathNode) -> Option<(BinaryOp, MathNode)> {
 			relation_body(rhs)?;
 			(&**lhs, (**rhs).clone())
 		}
-		// `0<x<3` is `0<x and x<3`.
+		// TI graphs no chain (`0<x<3`).
 		(
 			Lt | Le | Gt | Ge,
 			MathNode::Binary {
-				op: Lt | Le | Gt | Ge,
-				rhs: middle,
-				..
+				op: Lt | Le | Gt | Ge, ..
 			},
-		) => (&**lhs, binary(*op, middle, rhs)),
-		(Eq | Lt | Le | Gt | Ge, _) => return Some((*op, binary(Sub, lhs, rhs))),
+		) => return None,
+		(Eq | Lt | Le | Gt | Ge, _) => {
+			let (lhs, rhs) = (lhs.clone(), rhs.clone());
+			return Some((*op, MathNode::Binary { op: Sub, lhs, rhs }));
+		}
 		_ => return None,
 	};
 	let (op, body) = relation_body(first)?;
@@ -48,12 +41,11 @@ mod tests {
 		let linear = |text: &str| body(text).map(|(op, b)| (op, nspire_math::to_linear(&b)));
 		assert_eq!(linear("y>x^2"), Some((Gt, "y-x^2".into())));
 		assert_eq!(linear("x>1 and y<2"), Some((Gt, "piecewise(x-1,y<2)".into())));
-		assert_eq!(linear("0<x<3"), Some((Lt, "piecewise(0-x,x<3)".into())));
 		assert_eq!(
 			linear("y=x and x>0 and x<=5"),
 			Some((Eq, "piecewise(piecewise(y-x,x>0),x\u{2264}5)".into()))
 		);
-		for text in ["x+1", "x>1 and y", "x>1 or y<2", "y+x and x>1"] {
+		for text in ["x+1", "0<x<3", "x>1 and y", "x>1 or y<2", "y+x and x>1"] {
 			assert_eq!(body(text), None, "{text}");
 		}
 	}

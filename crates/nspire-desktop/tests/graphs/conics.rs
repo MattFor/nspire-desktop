@@ -47,17 +47,17 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 		("conic-center", "Center (1, 0) label (1, 0)"),
 		(
 			"conic-vertices",
-			"Vertices (\u{2212}3, 0) (5, 0) label (\u{2212}3, 0) label (5, 0)",
+			"Vertices (5, 0) (\u{2212}3, 0) label (5, 0) label (\u{2212}3, 0)",
 		),
 		(
 			"conic-foci",
-			"Foci (\u{2212}2.4641, 0) (4.4641, 0) label (1-2*√(3), 0) label (2*√(3)+1, 0)",
+			"Foci (4.4641, 0) (\u{2212}2.4641, 0) label (2*√(3)+1, 0) label (1-2*√(3), 0)",
 		),
 		("conic-axes", "Axes y=0 x=1"),
-		("conic-directrix", "Directrix x=1-8*√(3)/3 x=8*√(3)/3+1"),
+		("conic-directrix", "Directrix x=8*√(3)/3+1 x=1-8*√(3)/3"),
 		(
 			"conic-latus-rectum",
-			"LatusRectum (\u{2212}2.4641, \u{2212}1)-(\u{2212}2.4641, 1) (4.4641, \u{2212}1)-(4.4641, 1) label 2 u label 2 u",
+			"LatusRectum (\u{2212}2.4641, 1)-(\u{2212}2.4641, \u{2212}1) (4.4641, 1)-(4.4641, \u{2212}1) label 2 u label 2 u",
 		),
 	]
 	.into_iter()
