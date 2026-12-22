@@ -11,7 +11,7 @@ use super::{
 	substitute, visit, working_body,
 };
 use crate::error::CasError;
-use crate::giac::translate::mangle;
+use crate::giac::translate::{ELEMENTWISE, mangle};
 use crate::{Cas, Definition, commands};
 use nspire_math::eval::{NoEnvironment, Num, Value, evaluate};
 use nspire_math::format::{CalculationMode, DisplaySettings, UnitSystem};
@@ -691,8 +691,12 @@ impl GiacCas {
 				rhs,
 			} => {
 				// 5▶sin(_m) would come back here without an end.
-				if matches!(rhs.as_ref(), MathNode::Call { .. }) && has_unit(rhs) {
-					return Err(CasError::ti(605).into());
+				if let MathNode::Call { name, .. } = rhs.as_ref()
+					&& has_unit(rhs)
+				{
+					let lower = name.to_lowercase();
+					let syntax = lower != "abs" && ELEMENTWISE.contains(&lower.as_str());
+					return Err(CasError::ti(if syntax { 910 } else { 345 }).into());
 				}
 				let q = self.count(lhs, s)?;
 				if let MathNode::Symbol(_) | MathNode::Call { .. } = rhs.as_ref() {

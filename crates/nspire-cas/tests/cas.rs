@@ -1018,8 +1018,11 @@ fn units_as_in_ti() {
 			("√(9*_m^2)", "3.*_m"),
 			("sin(30*_°C)", "Error: Invalid use of units"),
 			// A unit inside the function after ▶ ended the stack.
-			("5▶sin(_m)", "Error: Invalid use of units"),
-			("1+335▶expand(_m,_)", "Error: Invalid use of units"),
+			("5▶sin(_m)", "Error: Syntax error"),
+			("5*_m▶sin(_m)", "Error: Syntax error"),
+			("5▶abs(_m)", "Error: Inconsistent units"),
+			("5*_m▶f(_m)", "Error: Inconsistent units"),
+			("1+335▶expand(_m,_)", "Error: Inconsistent units"),
 			("string(36*_km/_hr)", "\"10.*(_m/_s)\""),
 			// Variables and functions that hold units.
 			("v:=20*_m/_s", "20.*(_m/_s)"),
