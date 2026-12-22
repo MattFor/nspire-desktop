@@ -40,6 +40,33 @@ fn keep(doc: &Document, name: &str) {
 	}
 }
 
+#[test]
+fn a_changed_function_changes_on_every_page() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "x^2");
+	let at = PageId { problem: 0, page: 1 };
+	let app = Some(NewApp::Graphs);
+	doc.apply(Edit::AddPage { at, app }).expect("page added");
+	let second = PaneId { page: 1, ..PANE };
+	let expr = nspire_math::parse("x+1").expect("parses");
+	let edit = GraphsEdit::SetFunction {
+		name: "F1".into(),
+		expr,
+	};
+	doc.apply(Edit::Graphs { pane: second, edit }).expect("defined");
+	let first = |doc: &Document| graphs(doc).functions[0].expr.clone();
+	assert_eq!(first(&doc), "x+1");
+	let mut f1 = nspire_doc::sym::Variable::new("f1", nspire_doc::sym::VarKind::Function, "sin(x)/2");
+	let store = |doc: &mut Document, variable| doc.apply(Edit::SetVariable { problem: 0, variable });
+	store(&mut doc, f1.clone()).expect("stored");
+	assert_eq!(first(&doc), "x+1", "a function of nothing has no graph");
+	f1.params = Some("x".into());
+	store(&mut doc, f1).expect("stored");
+	assert_eq!(first(&doc), "sin(x)/2");
+	doc.undo().expect("undone");
+	assert_eq!(first(&doc), "x+1");
+}
+
 /// The problem XML as saved and reopened.
 fn problem_xml(doc: &Document) -> String {
 	let back = Document::open(&doc.save().expect("saves")).expect("reopens");

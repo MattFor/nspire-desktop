@@ -11,6 +11,7 @@ use std::collections::HashMap;
 mod colour;
 mod conic;
 mod diffeq;
+mod elsewhere;
 mod equation;
 mod image;
 mod label;
@@ -20,6 +21,7 @@ mod sequence;
 pub use colour::{palette_colour, shown_colour};
 pub use conic::{ConicMark, ConicPart};
 pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
+pub(crate) use elsewhere::redefine;
 pub use image::PageImage;
 pub use relation::relation_body;
 pub use sequence::{SEQUENCE_RANGE, Sequence};
@@ -1625,7 +1627,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			var.params = Some("x".into());
 			sym::set(root, &var)?;
 			set_sym_colour(root, &name, colour);
-			Ok(())
+			redefine(root, &var)
 		}
 		GraphsEdit::SetVisible { name, visible } => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;

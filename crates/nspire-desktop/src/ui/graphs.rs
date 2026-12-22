@@ -561,13 +561,6 @@ fn add_css() {
 /// The entry line's slots: `f1` to `f99`, as TI cycles through them.
 const SLOTS: u32 = 99;
 
-/// The slot of a new function: the first `fN` no function of the page uses.
-fn free_slot(curves: &[Curve]) -> u32 {
-	(1..=SLOTS)
-		.find(|n| !curves.iter().any(|c| c.name.eq_ignore_ascii_case(&format!("f{n}"))))
-		.unwrap_or(SLOTS)
-}
-
 /// One turn in `angle`: 2π, 360 or 400.
 fn turn(angle: AngleMode) -> f64 {
 	match angle {
@@ -3103,11 +3096,18 @@ impl GraphsView {
 		}
 		self.row2.set_visible(false);
 		self.range_row.set_visible(false);
-		let name = format!("f{}", self.slot.get());
+		let mut name = format!("f{}", self.slot.get());
 		let curves = self.curves.borrow();
+		let on_page = |n: &str| curves.iter().any(|c| c.name.eq_ignore_ascii_case(n));
+		// The Calculator beside the page took the name of the empty line.
+		if keep && self.entry.text().is_empty() && !on_page(&name) && self.problem_function(&name).is_some() {
+			self.slot.set(self.free_slot(&["f"]));
+			name = format!("f{}", self.slot.get());
+		}
 		let (text, visible, defined) = match curves.iter().find(|c| c.name.eq_ignore_ascii_case(&name)) {
 			Some(c) => (nspire_math::to_linear(&c.body), c.visible, true),
-			None => (String::new(), false, false),
+			// One of another page or of the Calculator: Enter draws it here too.
+			None => (self.problem_function(&name).unwrap_or_default(), false, false),
 		};
 		drop(curves);
 		let prompt = format!("{name}(x)=");
@@ -3234,6 +3234,15 @@ impl GraphsView {
 			name: Some(name),
 			relation,
 		});
+	}
+
+	/// The problem's function `name` of x.
+	fn problem_function(&self, name: &str) -> Option<String> {
+		let tab = self.tab.upgrade()?;
+		let doc = tab.doc.borrow();
+		let v = doc.problem(self.pane.problem).ok()?.variable(name)?;
+		let of_x = v.kind == nspire_doc::sym::VarKind::Function && v.params.as_deref() == Some("x");
+		of_x.then_some(v.value)
 	}
 
 	/// The problem's variables.
@@ -3367,8 +3376,9 @@ impl GraphsView {
 		Some(out)
 	}
 
-	/// The first free slot of a parametric or polar graph among the problem's variables and the page's graphs.
-	fn free_curve_slot(&self, polar: bool) -> u32 {
+	/// The first slot that is free for `prefixes` (`f`, `x` and `y`, `r`) among the problem's variables and the
+	/// page's graphs.
+	fn free_slot(&self, prefixes: &[&str]) -> u32 {
 		let names = self.tab.upgrade().and_then(|tab| {
 			let doc = tab.doc.borrow();
 			let variables: Vec<String> = doc
@@ -3377,7 +3387,7 @@ impl GraphsView {
 				.map(|p| p.variables().into_iter().map(|v| v.name).collect())
 				.unwrap_or_default();
 			match doc.pane(self.pane).and_then(|p| p.app()) {
-				Ok(App::Graphs(g)) => curve_names(&variables, &g, if polar { &["r"] } else { &["x", "y"] }, None),
+				Ok(App::Graphs(g)) => curve_names(&variables, &g, prefixes, None),
 				_ => None,
 			}
 		});
@@ -3416,7 +3426,8 @@ impl GraphsView {
 			EntryKind::Custom => self.free_sequence_slot(true),
 			EntryKind::Template => self.free_template_slot(),
 			EntryKind::DiffEq => self.free_equation_slot(),
-			_ => self.free_curve_slot(kind == EntryKind::Polar),
+			EntryKind::Polar => self.free_slot(&["r"]),
+			_ => self.free_slot(&["x", "y"]),
 		};
 		self.slot.set(slot);
 		self.show_current(false);
@@ -3551,7 +3562,7 @@ impl GraphsView {
 	pub fn show_entry(&self, shown: bool, focus: bool) {
 		if shown {
 			self.kind.set(EntryKind::Function);
-			self.slot.set(free_slot(&self.curves.borrow()));
+			self.slot.set(self.free_slot(&["f"]));
 			self.show_current(false);
 		}
 		self.entry_box.set_visible(shown);

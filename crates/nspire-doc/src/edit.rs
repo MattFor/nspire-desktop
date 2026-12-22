@@ -646,7 +646,10 @@ impl Document {
 				{
 					return Err(invalid(format!("{} is locked", old.name)));
 				}
-				self.mutate_problem(problem, |root| sym::set(root, &variable))?;
+				self.mutate_problem(problem, |root| {
+					sym::set(root, &variable)?;
+					apps::redefine_function(root, &variable)
+				})?;
 				self.follow_list(problem, &variable)
 			}
 			Edit::DeleteVariable { problem, name } => {

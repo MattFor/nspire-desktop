@@ -2220,6 +2220,9 @@ prompt `f1(x)=` and a list button at the right. Enter draws the graph, hides the
 (drawn thick). Ctrl+G shows the entry line again with the next free name (`f13(x)=` after f12) and an empty
 box. Up steps back through the graphs (`f12(x)=x²/4-5`, its box ticked and filled with its colour, the name
 bold); Down steps forward to the new one.
+In this app a name is free when neither the page nor the problem uses it. So the second Graphs page of a problem
+starts with `f2(x)=`; Up shows the `f1` of the first page, and Enter draws it on the second page too. A new expression
+for `f1` changes every page that draws it, also when the Calculator stores it.
 Graphs take seven colours in turn: blue, red, black, magenta, green, orange, brown. Each graph
 gets a label `f1(x)=x²` in its colour, as 2D math, next to the curve. The axes show the four end values (`10`,
 `−10`, `6.67`, `−6.67`) and the tick step next to the origin (`1`). Ctrl+A in the entry line also selects the
