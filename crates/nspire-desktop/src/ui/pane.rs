@@ -543,7 +543,14 @@ impl Pane {
 		});
 		entry.add_controller(keys);
 		let focus = gtk::EventControllerFocus::new();
-		focus.connect_leave(move |_| finish(true));
+		focus.connect_leave(move |c| {
+			let Some(e) = c.widget() else { return };
+			// Only the window may have lost the keys: GTK 4.14 does that for a moment after a menu item such as Rename.
+			let kept = e.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(&e));
+			if !kept {
+				finish(true);
+			}
+		});
 		entry.add_controller(focus);
 	}
 
