@@ -91,7 +91,7 @@ impl GiacCas {
 			},
 			MathNode::Call { name, args } => match self.find(name) {
 				Some(Definition::Function { params, body }) if params.len() == args.len() => {
-					with_free_arguments(body, params, args)
+					with_free_arguments(&working_body(body), params, args)
 				}
 				_ => None,
 			},

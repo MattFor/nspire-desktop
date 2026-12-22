@@ -103,18 +103,18 @@ impl GiacCas {
 		// solve(d(sin(x),x)=0,x): the derivative itself. solve(sin(x)=0 and x>1,x): the bound beside the equation.
 		let whole = &self.with_calculus_done(&what, v, s)?;
 		let mut bounds = Vec::new();
-		let mut waves = Vec::new();
+		let mut angled = Vec::new();
 		let mut all = Vec::new();
 		split_and(whole, &mut all);
 		for p in all {
 			if !lone_bounds(p, v, &mut bounds) {
-				waves.push(p);
+				angled.push(p);
 			}
 		}
 		let bare = conds.is_empty();
 		let mut conds = conds;
 		conds.extend(bounds.iter());
-		let parts = waves;
+		let parts = angled;
 		let Some(what) = parts
 			.iter()
 			.map(|p| (*p).clone())
@@ -124,7 +124,7 @@ impl GiacCas {
 		};
 		let what = &what;
 		if conds.is_empty() && matches!(name.to_lowercase().as_str(), "fmin" | "fmax") {
-			return self.wave_extremum(what, x, name.eq_ignore_ascii_case("fmax"), s);
+			return self.periodic_extremum(what, x, name.eq_ignore_ascii_case("fmax"), s);
 		}
 		let unequal = |c: &MathNode| {
 			matches!(
@@ -135,7 +135,7 @@ impl GiacCas {
 				}
 			)
 		};
-		let waves = || parts.iter().filter(|p| holds(p, &trig));
+		let angled = || parts.iter().filter(|p| holds(p, &trig));
 		let lower_name = name.to_lowercase();
 		let zeros = matches!(lower_name.as_str(), "zeros" | "czeros");
 		let command = match lower_name.as_str() {
@@ -145,7 +145,7 @@ impl GiacCas {
 		};
 		if s.angle != AngleMode::Radian
 			&& !matches!(what, MathNode::List(_))
-			&& (zeros || waves().all(|p| !holds(p, &unequal)))
+			&& (zeros || angled().all(|p| !holds(p, &unequal)))
 		{
 			let entry = if zeros {
 				MathNode::binary(BinaryOp::Eq, what.clone(), MathNode::int(0))
@@ -183,7 +183,7 @@ impl GiacCas {
 				r => Ok(r),
 			};
 		}
-		if !waves().any(|p| holds(p, &unequal)) {
+		if !angled().any(|p| holds(p, &unequal)) {
 			if lower.is_some() == upper.is_some() {
 				return Ok(None);
 			}
@@ -361,7 +361,10 @@ impl GiacCas {
 					return Some(MathNode::binary(*op, b, rhs.as_ref().clone()));
 				}
 				// (0≤x)≤360
-				if let MathNode::Binary { rhs: middle, .. } = lhs.as_ref()
+				if let MathNode::Binary {
+					op: first, rhs: middle, ..
+				} = lhs.as_ref()
+					&& is_relation(*first)
 					&& is_x(middle)
 					&& !of_x(rhs)
 				{
@@ -402,7 +405,7 @@ impl GiacCas {
 
 	/// Where a periodic `f` is least or greatest, for every period; `None` when `f` is not periodic, or its slope is
 	/// not zero there.
-	fn wave_extremum(
+	fn periodic_extremum(
 		&mut self,
 		f: &MathNode,
 		x: &MathNode,

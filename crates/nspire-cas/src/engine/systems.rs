@@ -77,11 +77,11 @@ impl GiacCas {
 			}
 			_ => return Ok(None),
 		};
-		let wave = |c: &MathNode| {
+		let angled = |c: &MathNode| {
 			matches!(c, MathNode::Call { name, args } if matches!(angle_use(name), Some(AngleUse::Argument))
 				&& args.iter().any(|a| holds(a, &|c| unknowns.contains(c))))
 		};
-		if !equations.iter().all(is_equation) || !equations.iter().any(|e| holds(e, &wave)) {
+		if !equations.iter().all(is_equation) || !equations.iter().any(|e| holds(e, &angled)) {
 			return Ok(None);
 		}
 		if let [x] = unknowns {
@@ -241,11 +241,11 @@ impl GiacCas {
 				_ => return Ok(None),
 			};
 			// sin(y)=@n1*π has solutions for some of the integers only.
-			let wave = |c: &MathNode| {
+			let angled = |c: &MathNode| {
 				matches!(c, MathNode::Call { name, args } if matches!(angle_use(name), Some(AngleUse::Argument))
 					&& args.iter().any(|a| others.iter().any(|o| of(a, o))))
 			};
-			if periodic::counted(&at) && rest.iter().any(|e| of(e, x) && holds(e, &wave)) {
+			if periodic::counted(&at) && rest.iter().any(|e| of(e, x) && holds(e, &angled)) {
 				return Ok(None);
 			}
 			let Some(more) = self.one_by_one(&next, &others, s)? else {

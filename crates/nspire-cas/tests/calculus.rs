@@ -253,7 +253,7 @@ fn integrals_over_a_pole_have_no_value() {
 }
 
 #[test]
-fn extrema_of_a_wave_come_back_in_every_period() {
+fn extrema_of_a_periodic_function_come_back_in_every_period() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {
 		return;
 	};
@@ -276,11 +276,13 @@ fn extrema_of_a_wave_come_back_in_every_period() {
 		for n in -2..=2 {
 			let x = parse(&text.replace(&format!("{COUNT}{name}"), &format!("({n})"))).expect("a place");
 			let x = session.function(&x, "x").expect("a number").eval(0.0);
-			let wave = session.function(&parse(f).expect("a wave"), "x").expect("a function");
+			let angled = session
+				.function(&parse(f).expect("a function"), "x")
+				.expect("a function");
 			assert!(
-				close(wave.eval(x), value, 1e-9),
+				close(angled.eval(x), value, 1e-9),
 				"{entry} is {text}: {} at {x}",
-				wave.eval(x)
+				angled.eval(x)
 			);
 		}
 	};
@@ -504,6 +506,44 @@ fn trigonometric_equations_lose_no_solution() {
 }
 
 #[test]
+fn the_unknown_may_stand_last_in_an_equation_with_angles() {
+	for angle in [AngleMode::Degree, AngleMode::Gradian] {
+		let Some(mut session) = Session::new(angle) else { return };
+		for (f, value, solved) in [
+			("sin(x)+x", "5.", true),
+			("sin(x)-x", "-0.5", true),
+			("sin(x)*x", "0.5", true),
+			("sin(x)/x", "0.012", true),
+			("cos(x)/x", "0.2", true),
+			("tan(x)/x", "0.02", true),
+			("sin(x)^2/x", "0.005", true),
+			("cos(0)*2^x", "8", true),
+			("sin(x)/x", "0.5", false),
+		] {
+			let left = parse(f).expect("a side");
+			let f_of = session.function(&left, "x").expect("a function");
+			for entry in [
+				format!("solve({f}={value},x)|0<x<99"),
+				format!("solve({value}={f},x)|0<x<99"),
+			] {
+				let answer = session.ask(&entry).expect("an answer");
+				let mut found = Vec::new();
+				solutions(&answer, &session, &mut found);
+				assert_eq!(!found.is_empty(), solved, "{entry} {angle:?} is {}", to_linear(&answer));
+				let value: f64 = value.parse().expect("a number");
+				for x in found {
+					assert!(
+						close(f_of.eval(x), value, 1e-5),
+						"{entry} {angle:?} is {}",
+						to_linear(&answer)
+					);
+				}
+			}
+		}
+	}
+}
+
+#[test]
 fn bounds_and_second_equations_choose_solutions() {
 	let Some(mut session) = Session::new(AngleMode::Degree) else {
 		return;
@@ -546,7 +586,7 @@ fn bounds_and_second_equations_choose_solutions() {
 }
 
 #[test]
-fn systems_of_waves_have_every_period() {
+fn systems_with_angles_have_every_period() {
 	for (angle, turn) in [(AngleMode::Radian, "2*π"), (AngleMode::Degree, "360")] {
 		let Some(mut session) = Session::new(angle) else { return };
 		for (equations, places) in [

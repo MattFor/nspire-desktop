@@ -530,6 +530,10 @@ fn every_entry_leaves_the_engine_as_it_was() {
 		"deSolve(y'=x*y,x,y)",
 		"solve(x=1,\"a\")",
 		"1/0+x",
+		"arcLen(x^2,x,0,1)",
+		"Σ(k^2,k,1,n)",
+		"∏(x,x,1,n)",
+		"solve(cos(x)>0,x)",
 	];
 	let mut examples = vec![Example {
 		id: "always".into(),
