@@ -161,9 +161,15 @@ impl GiacCas {
 		let mut solved = Vec::new();
 		for row in rows {
 			let mut values = Vec::new();
-			for (((u, at), share), period) in unknowns.iter().zip(row.at).zip(row.share).zip(&periods) {
+			// An arbitrary number has no period: x=0 and y=c.
+			let any = |at: &MathNode| {
+				matches!(at, MathNode::Symbol(v) if v.starts_with(nspire_math::chars::ARB_REAL))
+					&& row.at.iter().filter(|o| holds(o, &|c| c == at)).count() == 1
+			};
+			let any: Vec<bool> = row.at.iter().map(any).collect();
+			for ((((u, at), any), share), period) in unknowns.iter().zip(row.at).zip(any).zip(row.share).zip(&periods) {
 				let mut at = at;
-				if let Some(((period, _), count)) = period {
+				if let (Some(((period, _), count)), false) = (period, any) {
 					let step = MathNode::binary(BinaryOp::Div, period.clone(), MathNode::int(share));
 					let turns = MathNode::binary(BinaryOp::Mul, step, count.clone());
 					at = self.engine_answer_unchecked(&MathNode::binary(BinaryOp::Add, turns, at), &radian)?;
@@ -217,6 +223,180 @@ impl GiacCas {
 			true => MathNode::Matrix(rows),
 			false => alternatives(rows, unknowns),
 		}))
+	}
+
+	/// The answer `r` to a system of polynomials with the real points of its complex solutions: the engine drops
+	/// x=−c*𝑖 and y=c of x^2+y^2=0 whole, and c=0 is real. `n` as typed where those points stay open.
+	pub(super) fn with_real_points(
+		&mut self,
+		n: &MathNode,
+		r: MathNode,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let MathNode::Call { name, args } = n else { return Ok(r) };
+		let zeros = name.eq_ignore_ascii_case("zeros");
+		let [what, MathNode::List(unknowns)] = args.as_slice() else {
+			return Ok(r);
+		};
+		if unknowns.len() < 2 || !zeros && !name.eq_ignore_ascii_case("solve") {
+			return Ok(r);
+		}
+		let Some(equations) = equations_of(zeros, what).filter(|e| e.iter().all(is_equation)) else {
+			return Ok(r);
+		};
+		let side = |e: &MathNode| match e {
+			MathNode::Binary { lhs, rhs, .. } => {
+				MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone())
+			}
+			e => e.clone(),
+		};
+		let sides: Vec<MathNode> = equations.iter().map(|e| self.recall(&side(e))).collect();
+		let curved = |c: &MathNode| {
+			matches!(c, MathNode::Binary { op: BinaryOp::Pow | BinaryOp::Mul, lhs, rhs }
+				if !free_names(lhs).is_empty() && **rhs != MathNode::int(1))
+		};
+		if !sides.iter().all(|d| rational_in(d, unknowns)) || !sides.iter().any(|d| holds(d, &curved)) {
+			return Ok(r);
+		}
+		let numbered = self.constants;
+		// The answer is there: a search for more must not end it.
+		let limit = self.set_timeout(self.timeout.min(std::time::Duration::from_secs(5)));
+		let points = match sides.as_slice() {
+			[side] => self.singular_points(side, unknowns, s),
+			_ => self.real_points(&equations, unknowns, s),
+		};
+		self.set_timeout(limit);
+		self.constants = numbered;
+		let nothing = r == MathNode::Constant(Constant::False) || r == MathNode::List(Vec::new());
+		let Some(mut points) = points? else {
+			return Ok(if nothing { n.clone() } else { r });
+		};
+		points.retain(|p| !self.has_solution(&r, unknowns, p, s));
+		let mut seen = Vec::new();
+		points.retain(|p| {
+			!seen.contains(p) && {
+				seen.push(p.clone());
+				true
+			}
+		});
+		if points.is_empty() {
+			return Ok(r);
+		}
+		Ok(match r {
+			MathNode::Matrix(mut rows) => {
+				rows.extend(points);
+				MathNode::Matrix(rows)
+			}
+			_ if zeros => MathNode::Matrix(points),
+			_ if nothing => alternatives(points, unknowns),
+			r => (points.into_iter()).fold(r, |r, p| {
+				MathNode::binary(BinaryOp::Or, r, alternatives(vec![p], unknowns))
+			}),
+		})
+	}
+
+	/// The points where a polynomial and all its slopes are 0. A real point beside complex ones alone is one of them.
+	fn singular_points(
+		&mut self,
+		side: &MathNode,
+		unknowns: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<Vec<Vec<MathNode>>>, CasError> {
+		let mut all = vec![side.clone()];
+		for u in unknowns {
+			all.push(self.symbolic(
+				&MathNode::call(nspire_math::DERIVATIVE, vec![side.clone(), u.clone()]),
+				s,
+			)?);
+		}
+		let zero = |d: MathNode| MathNode::binary(BinaryOp::Eq, d, MathNode::int(0));
+		let entry = vec![
+			MathNode::List(all.into_iter().map(zero).collect()),
+			MathNode::List(unknowns.to_vec()),
+		];
+		let found = self.symbolic(&MathNode::call("solve", entry), s);
+		Ok(found.ok().and_then(|found| rows_of(&found, unknowns)))
+	}
+
+	/// The points of the complex solutions of polynomials where all unknowns are real.
+	fn real_points(
+		&mut self,
+		equations: &[MathNode],
+		unknowns: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<Vec<Vec<MathNode>>>, CasError> {
+		let entry = vec![MathNode::List(equations.to_vec()), MathNode::List(unknowns.to_vec())];
+		let Some(rows) = (self.engine_answer(&MathNode::call("cSolve", entry), s).ok())
+			.and_then(|complex| rows_of(&complex, unknowns))
+		else {
+			return Ok(None);
+		};
+		let imaginary = crate::giac::back::has_imaginary;
+		let mut points: Vec<Vec<MathNode>> = Vec::new();
+		for values in rows {
+			let mut free: Vec<String> = values.iter().flat_map(free_names).collect();
+			free.sort();
+			free.dedup();
+			if !values.iter().any(imaginary) {
+				// The real solutions have it, or it is a root of a negative number.
+				if !free.is_empty() {
+					points.push(values);
+				}
+				continue;
+			}
+			if free.is_empty() {
+				continue;
+			}
+			// The mark stands in front: an answer keeps it there.
+			let letters: Vec<MathNode> = (1..=free.len())
+				.map(|k| MathNode::Symbol(format!("{HELD}r{k}")))
+				.collect();
+			let put =
+				|n: &MathNode, to: &[MathNode]| free.iter().zip(to).fold(n.clone(), |n, (v, to)| substitute(&n, v, to));
+			let mut real = Vec::new();
+			for v in values.iter().filter(|v| imaginary(v)) {
+				let part = self.expression(&MathNode::call("imag", vec![put(v, &letters)]), s)?;
+				real.push(MathNode::binary(BinaryOp::Eq, part, MathNode::int(0)));
+			}
+			let entry = vec![MathNode::List(real), MathNode::List(letters.clone())];
+			let found = self.symbolic(&MathNode::call("solve", entry), s);
+			let Some(places) = found.ok().and_then(|found| rows_of(&found, &letters)) else {
+				return Ok(None);
+			};
+			for at in places {
+				let point = values.iter().map(|v| self.expression(&put(v, &at), s));
+				points.push(point.collect::<Result<_, _>>()?);
+			}
+		}
+		Ok(Some(points))
+	}
+
+	/// Whether the answer `r` of a system has the point, also as a value of its free constants.
+	fn has_solution(&self, r: &MathNode, unknowns: &[MathNode], point: &[MathNode], s: &DisplaySettings) -> bool {
+		// A line of points is there when one place on it is.
+		let place = |n: &MathNode| {
+			let mut names = free_names(n);
+			names.sort();
+			names
+				.iter()
+				.fold(n.clone(), |n, v| substitute(&n, v, &commands::float(0.531_807)))
+		};
+		let point: Vec<Option<f64>> = point.iter().map(|at| solve::value_of(&place(at), s)).collect();
+		// The root of a negative number.
+		if point.contains(&None) {
+			return true;
+		}
+		rows_of(r, unknowns).unwrap_or_default().into_iter().any(|row| {
+			let free = |(v, at): (&MathNode, &Option<f64>)| match v {
+				MathNode::Symbol(c) => at.map(|at| (c.clone(), commands::float(at))),
+				_ => None,
+			};
+			let free: Vec<_> = row.iter().zip(&point).filter_map(free).collect();
+			row.iter().zip(&point).all(|(v, at)| {
+				let v = free.iter().fold(v.clone(), |v, (c, at)| substitute(&v, c, at));
+				(solve::value_of(&v, s).zip(*at)).is_some_and(|(a, b)| (a - b).abs() <= 1e-9 * (1.0 + b.abs()))
+			})
+		})
 	}
 
 	/// The real solutions of a system of polynomials or fractions of them with numbers only, where each equation has
@@ -475,6 +655,29 @@ fn equations_of(zeros: bool, what: &MathNode) -> Option<Vec<MathNode>> {
 		}
 		_ => None,
 	}
+}
+
+/// The rows of the answer to a system; `None` when it is something else.
+fn rows_of(r: &MathNode, unknowns: &[MathNode]) -> Option<Vec<Vec<MathNode>>> {
+	match r {
+		MathNode::Constant(Constant::False) => Some(Vec::new()),
+		MathNode::List(l) if l.is_empty() => Some(Vec::new()),
+		MathNode::Matrix(rows) => Some(rows.clone()),
+		r => {
+			let mut alts = Vec::new();
+			split_or(r, &mut alts);
+			alts.iter().map(|a| row_of(a, unknowns)).collect()
+		}
+	}
+}
+
+/// The values of the unknowns in `x=… and y=…`.
+fn row_of(n: &MathNode, unknowns: &[MathNode]) -> Option<Vec<MathNode>> {
+	let mut parts = Vec::new();
+	split_and(n, &mut parts);
+	(unknowns.iter())
+		.map(|u| parts.iter().find_map(|p| equal_to((*p).clone(), u)))
+		.collect()
 }
 
 /// The rows as `x=… and y=… or …`.

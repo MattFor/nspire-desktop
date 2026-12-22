@@ -1826,6 +1826,7 @@ impl GiacCas {
 			}
 			r => r,
 		};
+		let answer = answer.and_then(|r| self.with_real_points(n, r, s));
 		answer.map(|r| self.unless_lost(n, r))
 	}
 

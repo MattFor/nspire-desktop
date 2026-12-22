@@ -937,6 +937,28 @@ fn rows_of_the_zeros_of_a_system() {
 }
 
 #[test]
+fn systems_with_real_points_among_complex_solutions() {
+	auto(&[
+		("solve(x^2+y^2=0 and x*(x^2+y^2)=0,{x,y})", "x=0 and y=0"),
+		("solve(x^2+y^2=0,{x,y})", "x=0 and y=0"),
+		("solve((x-1)^2+(y-2)^2=0,{x,y})", "x=1 and y=2"),
+		("solve(x^2+y^2+z^2=1 and x=1,{x,y,z})", "x=1 and y=0 and z=0"),
+		(
+			"solve((x^2+y^2)*(x-1)=0 and (x^2+y^2)*(y-1)=0,{x,y})",
+			"x=1 and y=1 or x=0 and y=0",
+		),
+		("solve((x^2+y^2)*(x+y-2)=0,{x,y})", "x=2-@c1 and y=@c1 or x=0 and y=0"),
+		("zeros({x^2+y^2},{x,y})", "[[0,0]]"),
+		("solve(x^2+y^2=−1,{x,y})", "false"),
+		("solve(x*y=0 and x*(x-1)*(y+x)=0,{x,y})", "x=0 and y=@c2 or x=1 and y=0"),
+		(
+			"solve(x*sin(y)=0 and x*(x-1)=0,{x,y})",
+			"x=0 and y=@c3 or x=1 and y=@n1*π",
+		),
+	]);
+}
+
+#[test]
 fn elements_of_a_matrix_of_one_row() {
 	auto(&[
 		("[[a,b]][1]", "[[a,b]]"),
