@@ -37,11 +37,12 @@ fn window_chosen_pane(c: &Ctx) -> Result<(), String> {
 	c.h.shot("window-empty-panes.png")?;
 	check(shape() == whole, || format!("{whole:?} became {:?}", shape()))?;
 	// Which quarter of the page a widget stands in: (right, bottom).
-	let quarter = |v: &gtk::Widget| {
-		let b = v.compute_bounds(&t.content)?;
+	let quarter_of = |v: &gtk::Widget, page: &gtk::Box| {
+		let b = v.compute_bounds(page)?;
 		let (x, y) = (b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
 		Some((x > whole.0 as f32 / 2.0, y > whole.1 as f32 / 2.0))
 	};
+	let quarter = |v: &gtk::Widget| quarter_of(v, &t.content);
 	fn lists(v: &gtk::Widget, out: &mut Vec<gtk::Widget>) {
 		if v.has_css_class("add-app") {
 			out.push(v.clone());
@@ -121,7 +122,28 @@ fn window_chosen_pane(c: &Ctx) -> Result<(), String> {
 	choose((true, true), "6")?;
 	c.wait("Notes on page 1.2", || t.pane_count() == 2)?;
 	t.go_to(PageId { problem: 0, page: 0 });
-	notes_stay("work on another page")
+	notes_stay("work on another page")?;
+	// The file has the free pane too.
+	t.apply(Edit::RemoveApp {
+		pane: PaneId {
+			problem: 0,
+			page: 0,
+			pane: 1,
+		},
+	});
+	let path = c.h.home.join("window-places.tns");
+	t.save_to(&path)?;
+	super::close_documents(c, &[]);
+	w.open_computer_document(path);
+	c.wait("opened again", || super::tab(c).is_ok_and(|t| t.pane_count() == 2))?;
+	c.h.pump(300);
+	let t = super::tab(c)?;
+	t.set_active(1);
+	let at = notes(&t).and_then(|v| quarter_of(&v, &t.content));
+	c.h.shot("window-places-opened.png")?;
+	check(at == Some((false, true)), || {
+		format!("Notes stands at {at:?} in the file")
+	})
 }
 
 /// The groups of Document Tools stay as the user has them, after an edit and when an item of the menu changes.

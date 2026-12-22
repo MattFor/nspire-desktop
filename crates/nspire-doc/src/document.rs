@@ -253,7 +253,18 @@ impl Layout {
 		w2: 5000,
 	};
 
-	fn of(card: &Element) -> Layout {
+	/// How many applications the layout shows; `None` for a number that TI does not write.
+	pub fn slots(self) -> Option<usize> {
+		match self.code {
+			0 => Some(1),
+			1 | 2 => Some(2),
+			3..=6 => Some(3),
+			7 => Some(4),
+			_ => None,
+		}
+	}
+
+	pub(crate) fn of(card: &Element) -> Layout {
 		let n = |k: &str, d: u32| card.attr(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d);
 		Layout {
 			code: n("clay", 0),
@@ -1428,6 +1439,17 @@ impl<'a> PageRef<'a> {
 		self.card
 	}
 
+	/// The place of `layout` that each pane stands in: a free one in front of a pane holds TI's placeholder. The first
+	/// ones when `layout` does not have all of them.
+	pub fn places(&self, layout: Layout) -> Vec<usize> {
+		let own = places(self.card);
+		if fit(&own, layout) {
+			own
+		} else {
+			(0..own.len()).collect()
+		}
+	}
+
 	/// Number of application panes.
 	pub fn pane_count(&self) -> usize {
 		self.card.elements().filter(|e| is_widget(e)).count()
@@ -1528,9 +1550,49 @@ fn is_placeholder(e: &Element) -> bool {
 	e.local_name() == "wdgt" && e.attr("type").as_deref() == Some(PLACEHOLDER)
 }
 
-/// Take TI's placeholders off a page: before its applications change, or they would take up places of the layout.
 pub(crate) fn drop_placeholders(card: &mut Element) {
 	card.children.retain(|n| !n.as_element().is_some_and(is_placeholder));
+}
+
+fn placeholder() -> Node {
+	Node::Element(
+		Element::new("wdgt")
+			.attr_with("xmlns:ph", "urn:TI.Placeholder")
+			.attr_with("type", PLACEHOLDER)
+			.child_with(Element::with_text("ph:mFlags", "16")),
+	)
+}
+
+/// The place of each application of a page, counted with TI's placeholders.
+pub(crate) fn places(card: &Element) -> Vec<usize> {
+	let all = card.elements().filter(|e| e.local_name() == "wdgt").enumerate();
+	all.filter(|(_, e)| !is_placeholder(e)).map(|(i, _)| i).collect()
+}
+
+/// Puts the applications of a page into `places`, which rise, with placeholders in the free ones between them.
+pub(crate) fn set_places(card: &mut Element, places: &[usize]) {
+	drop_placeholders(card);
+	let mut free = 0;
+	for (n, &place) in places.iter().enumerate() {
+		let Some(at) = nth_widget(card, n) else { return };
+		let gap = place.saturating_sub(n + free);
+		card.children.splice(at..at, (0..gap).map(|_| placeholder()));
+		free += gap;
+	}
+}
+
+/// Whether `layout` has `places`, which rise.
+fn fit(places: &[usize], layout: Layout) -> bool {
+	places
+		.last()
+		.is_none_or(|&p| layout.slots().is_some_and(|slots| p < slots))
+}
+
+/// Puts the applications of a page into the first places when `layout` does not have all of theirs.
+pub(crate) fn fit_places(card: &mut Element, layout: Layout) {
+	if !fit(&places(card), layout) {
+		drop_placeholders(card);
+	}
 }
 
 /// `problem` as it is saved. TI's software ends with an access violation when it shows a page without any `wdgt`.
@@ -1543,12 +1605,7 @@ fn with_placeholders(problem: &XmlDoc) -> Cow<'_, XmlDoc> {
 	let cards = problem.root.children.iter_mut().filter_map(Node::as_element_mut);
 	for card in cards.filter(|e| bare(e)) {
 		card.self_closing = false;
-		card.children.push(Node::Element(
-			Element::new("wdgt")
-				.attr_with("xmlns:ph", "urn:TI.Placeholder")
-				.attr_with("type", PLACEHOLDER)
-				.child_with(Element::with_text("ph:mFlags", "16")),
-		));
+		card.children.push(placeholder());
 	}
 	Cow::Owned(problem)
 }

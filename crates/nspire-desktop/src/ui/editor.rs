@@ -185,10 +185,6 @@ pub struct TabInner {
 	preview: Cell<PageSize>,
 	/// A layout chosen with more slots than the page has applications; stored once the slots are filled.
 	pending: Cell<Option<Layout>>,
-	/// The panes that the applications of a page with free panes stand in, by page, layout code and number of
-	/// applications (Undo goes back to the list of fewer applications), when they are not the first ones. A
-	/// document has no place for this: opened again, its applications stand in the first panes.
-	places: RefCell<HashMap<(PageId, u32, usize), Vec<usize>>>,
 	/// The free pane that had the keyboard last.
 	free_pane: Cell<Option<usize>>,
 	/// A divider drag is being stored: the page keeps its views.
@@ -379,7 +375,6 @@ impl DocTab {
 			zoom: Cell::new(zoom),
 			preview: Cell::new(preview),
 			pending: Cell::new(None),
-			places: RefCell::default(),
 			free_pane: Cell::new(None),
 			resizing: Cell::new(false),
 			app_selected: Cell::new(false),
@@ -793,7 +788,7 @@ impl DocTab {
 		let pane = PaneId {
 			problem: p.problem,
 			page: p.page,
-			pane: free.map_or(0, |(layout, _)| self.next_place(layout, n).1),
+			pane: free.map_or(0, |(layout, _)| self.next_place(layout).1),
 		};
 		let ok = match free {
 			Some((layout, slots)) => {
@@ -813,34 +808,32 @@ impl DocTab {
 		self.pending
 			.get()
 			.or((n > 0).then_some(stored))
-			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)))
+			.and_then(|l| l.slots().filter(|&s| s > n).map(|s| (l, s)))
 	}
 
-	/// The panes that the `n` applications of the current page stand in, in `layout` with free panes.
-	fn places(&self, layout: Layout, n: usize) -> Vec<usize> {
-		let kept = self.places.borrow().get(&(self.page.get(), layout.code, n)).cloned();
-		kept.unwrap_or_else(|| (0..n).collect())
+	/// The panes of `layout` that the applications of page `id` stand in.
+	fn places(&self, id: PageId, layout: Layout) -> Vec<usize> {
+		let doc = self.doc.borrow();
+		let page = doc.problem(id.problem).and_then(|p| p.page(id.page));
+		page.map(|p| p.places(layout)).unwrap_or_default()
 	}
 
-	/// The pane for the next application of the current page with `n` of them, and its place among them.
-	fn next_place(&self, layout: Layout, n: usize) -> (usize, usize) {
-		model::free_place(&self.places(layout, n), self.free_pane.get())
+	/// The pane for the next application of the current page, and its place among them.
+	fn next_place(&self, layout: Layout) -> (usize, usize) {
+		model::free_place(&self.places(self.page.get(), layout), self.free_pane.get())
 	}
 
 	/// Put an application into the pane of [`DocTab::next_place`] with `edits`, which also set `layout` of `slots`
 	/// panes: TI drops the applications a card's layout has no slot for, and keeps empty slots.
-	fn fill_slot(&self, edits: Vec<Edit>, layout: Layout, slots: usize, label: &str) -> bool {
-		let n = self.pane_count();
-		if n + 1 == slots {
+	fn fill_slot(&self, mut edits: Vec<Edit>, layout: Layout, slots: usize, label: &str) -> bool {
+		if self.pane_count() + 1 == slots {
 			self.pending.set(None);
 		}
-		let (slot, at) = self.next_place(layout, n);
-		let mut places = self.places(layout, n);
+		let page = self.page.get();
+		let (slot, at) = self.next_place(layout);
+		let mut places = self.places(page, layout);
 		places.insert(at, slot);
-		// The list for `n` applications stays for Undo.
-		self.places
-			.borrow_mut()
-			.insert((self.page.get(), layout.code, n + 1), places);
+		edits.push(Edit::SetPlaces { page, places });
 		let before = self.active.replace(at);
 		let ok = self.transaction(label, edits, None, false);
 		if !ok {
@@ -1545,7 +1538,7 @@ impl DocTab {
 		let n = apps.len();
 		// A stored layout with free panes (reopened, undone, after a delete) shows them as a pending one does.
 		let free = self.pending.get().or((n > 0).then_some(layout));
-		let (layout, empty_slots) = match free.and_then(|l| model::layout_slots(l.code).map(|s| (l, s))) {
+		let (layout, empty_slots) = match free.and_then(|l| l.slots().map(|s| (l, s))) {
 			Some((l, s)) if s > n => (l, s - n),
 			_ => (layout, 0),
 		};
@@ -1554,7 +1547,7 @@ impl DocTab {
 		}
 		let total = n + empty_slots;
 		let places = if empty_slots > 0 {
-			self.places(layout, n)
+			self.places(page, layout)
 		} else {
 			(0..n).collect()
 		};
@@ -1831,7 +1824,7 @@ impl DocTab {
 			let pane = PaneId {
 				problem: p.problem,
 				page: p.page,
-				pane: self.next_place(layout, n).1,
+				pane: self.next_place(layout).1,
 			};
 			let edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page: p, layout }];
 			self.fill_slot(edits, layout, slots, "Add Application");
@@ -1891,7 +1884,7 @@ impl DocTab {
 		let pane = PaneId {
 			problem: page.problem,
 			page: page.page,
-			pane: self.next_place(layout, n).1,
+			pane: self.next_place(layout).1,
 		};
 		let mut edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page, layout }];
 		edits.extend(more(pane));
@@ -2065,14 +2058,13 @@ impl DocTab {
 	/// until applications fill them; a layout with fewer slots is refused (delete applications first).
 	pub fn select_layout(&self, layout: Layout) {
 		let (current, n, _) = self.layout_info();
-		let Some(slots) = model::layout_slots(layout.code) else {
+		let Some(slots) = layout.slots() else {
 			return;
 		};
 		if self.is_read_only() || slots < n {
 			return;
 		}
 		self.flush();
-		self.places.borrow_mut().remove(&(self.page.get(), layout.code, n));
 		self.pending.set((slots > n).then_some(layout));
 		if slots == n && layout != current {
 			self.apply(Edit::SetLayout {
@@ -2131,7 +2123,6 @@ impl DocTab {
 			edits.extend(layout.map(|layout| Edit::SetLayout { page, layout }));
 		}
 		edits.extend(keep);
-		self.places.borrow_mut().remove(&(page, layout.code, n - 1));
 		self.active.set(0);
 		self.pending.set(None);
 		self.transaction(label, edits, None, false);
@@ -2755,6 +2746,7 @@ impl DocTab {
 		}
 		let mut views: Vec<View> = Vec::new();
 		let (apps, layout) = self.apps_of(page);
+		let places = self.places(page, layout);
 		let holder = super::panes::Panes::new(layout, false);
 		let total = apps.len();
 		for (i, (id, app, table)) in apps.into_iter().enumerate() {
@@ -2764,7 +2756,7 @@ impl DocTab {
 				.hexpand(true)
 				.vexpand(true)
 				.build();
-			holder.attach(&frame, model::layout_cell(layout.code, total, i));
+			holder.attach(&frame, model::layout_cell(layout.code, total, places[i]));
 			views.push(view);
 		}
 		(holder, views)
@@ -2959,6 +2951,7 @@ impl DocTab {
 			.problem(id.problem)
 			.and_then(|p| p.page(id.page))
 			.map_or(Layout::SINGLE, |p| p.layout());
+		let places = self.places(id, layout);
 		let panes = doc.saved_page(id).map(|p| p.panes).unwrap_or_default();
 		let page = super::panes::Panes::new(layout, false);
 		for (i, pane) in panes.iter().enumerate() {
@@ -2975,7 +2968,8 @@ impl DocTab {
 				.build();
 			let frame = gtk::Frame::new(None);
 			frame.set_child(Some(&cut));
-			page.attach(&frame, model::layout_cell(layout.code, panes.len(), i));
+			let place = places.get(i).copied().unwrap_or(i);
+			page.attach(&frame, model::layout_cell(layout.code, panes.len(), place));
 		}
 		page
 	}
@@ -3198,6 +3192,7 @@ fn moves_panes(edit: &Edit) -> bool {
 			| Edit::MovePage { .. }
 			| Edit::PastePage { .. }
 			| Edit::SetLayout { .. }
+			| Edit::SetPlaces { .. }
 			| Edit::SwapApps { .. }
 			| Edit::GroupPages { .. }
 			| Edit::UngroupPage { .. }

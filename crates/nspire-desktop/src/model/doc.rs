@@ -48,17 +48,6 @@ pub fn clamp(doc: &Document, p: PageId) -> PageId {
 	}
 }
 
-/// How many applications a layout code shows; `None` for codes TI does not write.
-pub fn layout_slots(code: u32) -> Option<usize> {
-	match code {
-		0 => Some(1),
-		1 | 2 => Some(2),
-		3..=6 => Some(3),
-		7 => Some(4),
-		_ => None,
-	}
-}
-
 /// Where application `i` of a page with `total` slots sits on a 2 × 2 grid: (column, row, width, height). TI
 /// places a three- or four-pane page's applications clockwise from the top left pane, and leaves the slots of
 /// missing ones empty (TI 6.3, codes 3 to 7). A page with more applications than its code has slots gets rows
@@ -93,7 +82,7 @@ pub fn free_place(places: &[usize], wanted: Option<usize>) -> (usize, usize) {
 pub fn layout_after_delete(layout: Layout, panes: usize) -> Option<Layout> {
 	match panes.saturating_sub(1) {
 		0 | 1 if layout != Layout::SINGLE => Some(Layout::SINGLE),
-		2 if layout_slots(layout.code) != Some(2) => Some(Layout::LEFT_RIGHT),
+		2 if layout.slots() != Some(2) => Some(Layout::LEFT_RIGHT),
 		_ => None,
 	}
 }
@@ -638,10 +627,6 @@ mod tests {
 
 	#[test]
 	fn layouts() {
-		assert_eq!(
-			[0, 1, 2, 3, 6, 7, 8].map(layout_slots),
-			[Some(1), Some(2), Some(2), Some(3), Some(3), Some(4), None]
-		);
 		// Each three- and four-pane code covers the 2 × 2 grid once.
 		for code in 3..=7 {
 			let n = if code == 7 { 4 } else { 3 };

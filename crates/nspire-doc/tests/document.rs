@@ -2604,6 +2604,88 @@ fn an_empty_page_is_saved_as_ti_writes_it() {
 	assert!(!xml(&doc).contains("Placeholder"));
 }
 
+/// A page whose first place is free has TI's placeholder there: its application stays in the second one until the
+/// layout has none, and a new application goes into the free place.
+#[test]
+fn applications_keep_their_places() {
+	let page = PageId { problem: 0, page: 0 };
+	let at = |pane| PaneId {
+		problem: 0,
+		page: 0,
+		pane,
+	};
+	let xml = |doc: &Document| {
+		let saved = nspire_tns::Package::read(&doc.save().unwrap()).unwrap();
+		let problem = saved.entries.iter().find(|e| e.name == "Problem1.xml");
+		problem.unwrap().xml().unwrap()
+	};
+	let state = |doc: &Document| {
+		let doc = Document::open(&doc.save().unwrap()).unwrap();
+		let g = doc.problem(0).unwrap().page(0).unwrap();
+		(g.panes().map(|p| p.kind()).collect::<Vec<_>>(), g.places(g.layout()))
+	};
+	let insert = |pane, app| Edit::InsertApp { pane: at(pane), app };
+	let layout = |layout| Edit::SetLayout { page, layout };
+	let places = |places: &[usize]| Edit::SetPlaces {
+		page,
+		places: places.to_vec(),
+	};
+	assert_eq!(
+		[0, 1, 2, 3, 6, 7, 8].map(|code| Layout { code, ..Layout::SINGLE }.slots()),
+		[Some(1), Some(2), Some(2), Some(3), Some(3), Some(4), None]
+	);
+
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(layout(Layout::LEFT_RIGHT)).unwrap();
+	doc.apply(places(&[1])).unwrap();
+	let (free, notes) = (xml(&doc).find("\"TI.Placeholder\""), xml(&doc).find("\"TI.Notepad\""));
+	assert!(free.is_some() && free < notes, "{}", xml(&doc));
+	let right = Document::open(&doc.save().unwrap()).unwrap();
+	assert_eq!(state(&right), (vec![AppKind::Notes], vec![1]));
+
+	let mut doc = right.clone();
+	doc.apply(insert(0, NewApp::Calculator)).unwrap();
+	assert_eq!(state(&doc), (vec![AppKind::Calculator, AppKind::Notes], vec![0, 1]));
+	assert!(!xml(&doc).contains("Placeholder"));
+
+	// There is no third place.
+	let mut doc = right.clone();
+	doc.apply(insert(1, NewApp::Calculator)).unwrap();
+	assert_eq!(state(&doc), (vec![AppKind::Notes, AppKind::Calculator], vec![0, 1]));
+
+	let mut doc = right.clone();
+	doc.apply(layout(Layout::TOP_BOTTOM)).unwrap();
+	assert_eq!(state(&doc).1, [1]);
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: None,
+	})
+	.unwrap();
+	doc.apply(Edit::GroupPages { page }).unwrap();
+	assert_eq!(state(&doc).1, [1], "grouped with an empty page");
+	doc.apply(layout(Layout::FOUR)).unwrap();
+	doc.apply(insert(1, NewApp::Calculator)).unwrap();
+	doc.apply(places(&[1, 3])).unwrap();
+	assert_eq!(state(&doc), (vec![AppKind::Notes, AppKind::Calculator], vec![1, 3]));
+	doc.apply(insert(1, NewApp::Graphs)).unwrap();
+	let three = vec![AppKind::Notes, AppKind::Graphs, AppKind::Calculator];
+	assert_eq!(state(&doc), (three, vec![1, 2, 3]));
+	doc.apply(Edit::SwapApps { page, a: 0, b: 1 }).unwrap();
+	doc.apply(Edit::RemoveApp { pane: at(1) }).unwrap();
+	assert_eq!(state(&doc), (vec![AppKind::Graphs, AppKind::Calculator], vec![1, 3]));
+	doc.undo().unwrap();
+	doc.apply(Edit::RemoveApp { pane: at(2) }).unwrap();
+	assert_eq!(state(&doc), (vec![AppKind::Graphs, AppKind::Notes], vec![1, 2]));
+	for bad in [&[0][..], &[2, 1], &[1, 1], &[1, 4]] {
+		assert!(doc.apply(places(bad)).is_err(), "{bad:?}");
+	}
+	doc.apply(layout(Layout::LEFT_RIGHT)).unwrap();
+	assert_eq!(state(&doc).1, [0, 1]);
+	assert!(!xml(&doc).contains("Placeholder"));
+	doc.undo().unwrap();
+	assert_eq!(state(&doc).1, [1, 2]);
+}
+
 #[test]
 fn a_saved_file_never_comes_back_with_older_contents() {
 	const NAME: &str = "A.BMP";

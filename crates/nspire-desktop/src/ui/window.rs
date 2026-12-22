@@ -3491,7 +3491,7 @@ impl Window {
 		];
 		// A layout needs room for the page's applications; the current one is disabled, as in TI's pictures.
 		let layouts = LAYOUTS.iter().map(|&(name, _, l)| {
-			let slots = crate::model::doc::layout_slots(l.code).unwrap_or(0);
+			let slots = l.slots().unwrap_or(0);
 			(name, paged && panes <= slots && (slots == 1 || layout != l))
 		});
 		let template = tab.as_ref().and_then(|t| t.notes_view()).map(|v| v.template());

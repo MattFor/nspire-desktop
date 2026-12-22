@@ -7,7 +7,8 @@ use crate::apps::{
 use crate::deps::Dependent;
 use crate::document::{
 	AppClip, Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId,
-	ProblemClip, drop_placeholders, is_widget, new_card, new_problem, nth_named, nth_widget,
+	ProblemClip, drop_placeholders, fit_places, is_widget, new_card, new_problem, nth_named, nth_widget, places,
+	set_places,
 };
 use crate::image::Image;
 use crate::journal::Target;
@@ -90,12 +91,21 @@ pub enum Edit {
 		/// The problem, from [`Document::copy_problem`].
 		problem: ProblemClip,
 	},
-	/// Changes a page's layout.
+	/// Changes a page's layout. The applications keep their places, or take the first ones when the layout does not
+	/// have all of them.
 	SetLayout {
 		/// The page.
 		page: PageId,
 		/// The layout.
 		layout: Layout,
+	},
+	/// Puts the applications of a page into places of its layout. TI's placeholder stands in a free place in front of
+	/// an application.
+	SetPlaces {
+		/// The page.
+		page: PageId,
+		/// The place of each application, which rise: the applications keep their order.
+		places: Vec<usize>,
 	},
 	/// Swaps two applications on a page.
 	SwapApps {
@@ -122,7 +132,7 @@ pub enum Edit {
 		/// The size.
 		size: PageSize,
 	},
-	/// Puts an application on a page at pane position `pane.pane`.
+	/// Puts an application on a page at pane position `pane.pane`, into the free place there if the page has one.
 	InsertApp {
 		/// Page and position.
 		pane: PaneId,
@@ -137,7 +147,7 @@ pub enum Edit {
 		/// The application, from [`Document::copy_app`].
 		app: AppClip,
 	},
-	/// Removes an application from its page, with attachments only it referenced.
+	/// Removes an application from its page, with attachments only it referenced. The others keep their places.
 	RemoveApp {
 		/// The pane.
 		pane: PaneId,
@@ -284,7 +294,7 @@ impl Edit {
 			Edit::DeletePage { .. } => "Delete Page",
 			Edit::MovePage { .. } => "Move Page",
 			Edit::PastePage { .. } | Edit::PasteProblem { .. } | Edit::PasteApp { .. } => "Paste",
-			Edit::SetLayout { .. } => "Page Layout",
+			Edit::SetLayout { .. } | Edit::SetPlaces { .. } => "Page Layout",
 			Edit::SwapApps { .. } => "Swap Application",
 			Edit::GroupPages { .. } => "Group",
 			Edit::UngroupPage { .. } => "Ungroup",
@@ -499,8 +509,21 @@ impl Document {
 				let ci = self.card_index(page)?;
 				self.mutate_problem(page.problem, |root| {
 					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
-					drop_placeholders(card);
+					fit_places(card, layout);
 					layout.write(card);
+					Ok(())
+				})
+			}
+			Edit::SetPlaces { page, places } => {
+				let ci = self.card_index(page)?;
+				let panes = self.problem(page.problem)?.page(page.page)?.pane_count();
+				let rise = places.is_sorted_by(|a, b| a < b) && places.last().is_none_or(|&p| p < MAX_PANES);
+				if places.len() != panes || !rise {
+					return Err(invalid(format!("no places {places:?} for {panes} applications")));
+				}
+				self.mutate_problem(page.problem, |root| {
+					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					set_places(card, &places);
 					Ok(())
 				})
 			}
@@ -543,10 +566,14 @@ impl Document {
 							.collect(),
 						_ => return Err(structure("card")),
 					};
+					// An empty next page leaves the page as it is.
+					if moved.is_empty() {
+						return Ok(());
+					}
 					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
 					drop_placeholders(card);
 					let layout = match card.elements().filter(|e| is_widget(e)).count() + moved.len() {
-						0 | 1 => Layout::SINGLE,
+						1 => Layout::SINGLE,
 						2 => Layout::LEFT_RIGHT,
 						3 => Layout::TALL_LEFT,
 						4 => Layout::FOUR,
@@ -561,12 +588,9 @@ impl Document {
 						.filter(|(_, e)| is_widget(e))
 						.last()
 						.map_or(card.children.len(), |(i, _)| i + 1);
-					// An empty next page leaves the layout as it is.
-					if !moved.is_empty() {
-						card.children.splice(pos..pos, moved);
-						card.self_closing = false;
-						layout.write(card);
-					}
+					card.children.splice(pos..pos, moved);
+					card.self_closing = false;
+					layout.write(card);
 					Ok(())
 				})
 			}
@@ -643,7 +667,10 @@ impl Document {
 					.cloned();
 				self.mutate_problem(pane.problem, |root| {
 					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					let mut kept = places(card);
+					kept.remove(pane.pane);
 					card.children.remove(wi);
+					set_places(card, &kept);
 					Ok(())
 				})?;
 				let names = widget.map(|w| self.files_named_in(&w)).unwrap_or_default();
@@ -997,6 +1024,7 @@ impl Document {
 	fn put_widget(&mut self, pane: PaneId, ci: usize, widget: Element) -> Result<(), Error> {
 		self.mutate_problem(pane.problem, |root| {
 			let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+			let mut taken = places(card);
 			drop_placeholders(card);
 			let pos = match nth_widget(card, pane.pane) {
 				Some(i) => i,
@@ -1008,6 +1036,14 @@ impl Document {
 			};
 			card.self_closing = false;
 			card.children.insert(pos, Node::Element(widget));
+			// The place behind the application before it; the ones that follow move on when it is not free.
+			let place = pane.pane.checked_sub(1).map_or(0, |i| taken[i] + 1);
+			taken.insert(pane.pane, place);
+			for i in pane.pane + 1..taken.len() {
+				taken[i] = taken[i].max(taken[i - 1] + 1);
+			}
+			set_places(card, &taken);
+			fit_places(card, Layout::of(card));
 			Ok(())
 		})
 	}
