@@ -6,7 +6,7 @@ use nspire_doc::Edit;
 use nspire_doc::apps::{GraphsEdit, palette_colour};
 use std::rc::Rc;
 
-use super::{GraphsView, HANDHELD, Tool};
+use super::{EntryKind, GraphsView, HANDHELD, Tool};
 use crate::model::graphsmenu;
 
 /// What a click with the pointer picked.
@@ -192,6 +192,27 @@ impl GraphsView {
 		}
 	}
 
+	/// Edit Relation: the entry line with the picked graph.
+	pub(super) fn picked_edit(&self) {
+		let Some(name) = self.picked_graph() else { return };
+		let digits = name.trim_start_matches(|c: char| !c.is_ascii_digit());
+		let kind = match &name[..name.len() - digits.len()] {
+			"f" => EntryKind::Function,
+			"x" => EntryKind::Parametric,
+			"r" => EntryKind::Polar,
+			"s" => EntryKind::Scatter,
+			"rel" => EntryKind::Relation,
+			"u" => EntryKind::Sequence,
+			"p" => EntryKind::Custom,
+			"e" => EntryKind::Template,
+			"y" => EntryKind::DiffEq,
+			_ => return,
+		};
+		if let Ok(slot) = digits.parse() {
+			self.open_entry(kind, slot);
+		}
+	}
+
 	/// Edit ▸ Color ▸ Line Color: the picked graph in the palette's colour `name`; it stays picked.
 	pub fn set_line_colour(&self, name: &str) {
 		let Some(rgb) = palette_colour(name) else { return };
@@ -214,7 +235,11 @@ impl GraphsView {
 			Some(Picked::Result(_)) => graphsmenu::RESULT_CONTEXT,
 			Some(Picked::Grid) | None => graphsmenu::PAGE_CONTEXT,
 		};
-		let menu = crate::ui::editor::action_menu(items, &graphsmenu::action);
+		let traced = self.figure().is_some_and(|f| f.has_trace());
+		let menu = crate::ui::graphmenu::context(items, graphsmenu::MENU, &|c| match c {
+			"erase-trace" if !traced => "unavailable".into(),
+			_ => graphsmenu::action(c),
+		});
 		let at = graphene::Point::new(at.0 as f32, at.1 as f32);
 		if let Some(p) = self.area.compute_point(&self.root, &at) {
 			crate::ui::popup_menu(self.root.upcast_ref(), &menu, p.x().into(), p.y().into());

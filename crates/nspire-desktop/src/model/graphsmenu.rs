@@ -22,7 +22,8 @@ const POINTS: Item = Sub(
 	],
 );
 
-const ZOOM: Item = Sub(
+/// Window / Zoom.
+pub const ZOOM: Item = Sub(
 	"Window / Zoom",
 	&[
 		Insert("Window Settings...", "window-settings"),
@@ -40,12 +41,83 @@ const ZOOM: Item = Sub(
 	],
 );
 
+const TRACE: Item = Sub(
+	"Trace",
+	&[
+		Insert("Graph Trace", "graph-trace"),
+		Insert("Trace All", "trace-all"),
+		Insert("Trace Step...", "trace-step"),
+		Sub(
+			"Path Plot",
+			&[
+				Insert("Function", "path-function"),
+				Insert("Parametric", "path-parametric"),
+				Insert("Polar", "path-polar"),
+				Insert("Path Setup...", "path-setup"),
+			],
+		),
+		Insert("Geometry Trace", "geometry-trace"),
+		Insert("Erase Geometry Trace", "erase-trace"),
+	],
+);
+
+const ANALYZE: Item = Sub(
+	"Analyze Graph",
+	&[
+		Insert("Zero", "analyze-zero"),
+		Insert("Minimum", "analyze-minimum"),
+		Insert("Maximum", "analyze-maximum"),
+		Insert("Intersection", "analyze-intersection"),
+		Insert("Inflection", "analyze-inflection"),
+		Insert("dy/dx", "analyze-dydx"),
+		Insert("Integral", "analyze-integral"),
+		Insert("Bounded Area", "analyze-bounded-area"),
+		Sub(
+			"Analyze Conics",
+			&[
+				Insert("Center", "conic-center"),
+				Insert("Vertices", "conic-vertices"),
+				Insert("Foci", "conic-foci"),
+				Insert("Axes of Symmetry", "conic-axes"),
+				Insert("Directrix", "conic-directrix"),
+				Insert("Asymptotes", "conic-asymptotes"),
+				Insert("Radius", "conic-radius"),
+				Insert("Eccentricity", "conic-eccentricity"),
+				Insert("Latus Rectum", "conic-latus-rectum"),
+			],
+		),
+	],
+);
+
+const TABLE: Item = Sub(
+	"Table",
+	&[
+		Insert("Split-screen Table", "split-table"),
+		Insert("Remove Table", "remove-table"),
+	],
+);
+
+const SELECT: Item = Sub(
+	"Select",
+	&[
+		Insert("Region", "select-region"),
+		Insert("Image", "select-image"),
+		Insert("Grid", "select-grid"),
+	],
+);
+
 /// The menu of one graph (a right click on it).
 pub const GRAPH_CONTEXT: &[Item] = &[
+	Off("Label"),
 	Insert("Attributes", "picked-attributes"),
 	Insert("Hide", "picked-hide"),
 	Insert("Delete", "picked-delete"),
-	Sub("Color", super::mathbox::COLOR),
+	Insert("Edit Relation", "picked-edit"),
+	TRACE,
+	ANALYZE,
+	TABLE,
+	Off("Pin"),
+	super::geometrymenu::COLOR,
 	Insert("Conditions...", "picked-conditions"),
 ];
 
@@ -55,9 +127,12 @@ pub const RESULT_CONTEXT: &[Item] = &[Insert("Delete", "picked-delete")];
 /// The menu of the empty page.
 pub const PAGE_CONTEXT: &[Item] = &[
 	Insert("Hide/Show", "hide-show"),
+	SELECT,
 	ZOOM,
 	Insert("Text", "text"),
 	Insert("Delete all", "delete-all"),
+	Insert("Erase Geometry Trace", "erase-trace"),
+	Off("Pin"),
 ];
 
 /// TI's Graphs menu.
@@ -66,14 +141,7 @@ pub const MENU: &[Item] = &[
 		"Actions",
 		&[
 			Insert("Pointer", "pointer"),
-			Sub(
-				"Select",
-				&[
-					Insert("Region", "select-region"),
-					Insert("Image", "select-image"),
-					Insert("Grid", "select-grid"),
-				],
-			),
+			SELECT,
 			Insert("Hide/Show", "hide-show"),
 			Insert("Attributes", "attributes"),
 			Insert("Set Conditions", "set-conditions"),
@@ -161,59 +229,9 @@ pub const MENU: &[Item] = &[
 		],
 	),
 	ZOOM,
-	Sub(
-		"Trace",
-		&[
-			Insert("Graph Trace", "graph-trace"),
-			Insert("Trace All", "trace-all"),
-			Insert("Trace Step...", "trace-step"),
-			Sub(
-				"Path Plot",
-				&[
-					Insert("Function", "path-function"),
-					Insert("Parametric", "path-parametric"),
-					Insert("Polar", "path-polar"),
-					Insert("Path Setup...", "path-setup"),
-				],
-			),
-			Insert("Geometry Trace", "geometry-trace"),
-			Insert("Erase Geometry Trace", "erase-trace"),
-		],
-	),
-	Sub(
-		"Analyze Graph",
-		&[
-			Insert("Zero", "analyze-zero"),
-			Insert("Minimum", "analyze-minimum"),
-			Insert("Maximum", "analyze-maximum"),
-			Insert("Intersection", "analyze-intersection"),
-			Insert("Inflection", "analyze-inflection"),
-			Insert("dy/dx", "analyze-dydx"),
-			Insert("Integral", "analyze-integral"),
-			Insert("Bounded Area", "analyze-bounded-area"),
-			Sub(
-				"Analyze Conics",
-				&[
-					Insert("Center", "conic-center"),
-					Insert("Vertices", "conic-vertices"),
-					Insert("Foci", "conic-foci"),
-					Insert("Axes of Symmetry", "conic-axes"),
-					Insert("Directrix", "conic-directrix"),
-					Insert("Asymptotes", "conic-asymptotes"),
-					Insert("Radius", "conic-radius"),
-					Insert("Eccentricity", "conic-eccentricity"),
-					Insert("Latus Rectum", "conic-latus-rectum"),
-				],
-			),
-		],
-	),
-	Sub(
-		"Table",
-		&[
-			Insert("Split-screen Table", "split-table"),
-			Insert("Remove Table", "remove-table"),
-		],
-	),
+	TRACE,
+	ANALYZE,
+	TABLE,
 	Sub("Geometry", &[POINTS, SHAPES, MEASUREMENT, CONSTRUCTION, TRANSFORMATION]),
 	Sub("Settings...", &[Insert("Settings...", "settings")]),
 ];

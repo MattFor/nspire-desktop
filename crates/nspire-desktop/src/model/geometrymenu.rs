@@ -241,29 +241,58 @@ pub const OBJECT_CONTEXT: &[Item] = &[
 	Insert("Coordinates and Equations", "picked-coordinates"),
 	Sub(
 		"Measurement",
-		&[
-			Insert("Length", "picked-length"),
-			Insert("Area", "picked-area"),
-			Insert("Slope", "picked-slope"),
-			Insert("Angle", "picked-angle"),
-			Insert("Directed Angle", "picked-directed-angle"),
-		],
+		&[Insert("Length", "picked-length"), Insert("Area", "picked-area")],
 	),
 	Insert("Geometry Trace", "picked-geometry-trace"),
-	Off("Pin"),
-	Sub("Color", super::mathbox::COLOR),
+	Insert("Pin", "picked-pin"),
+	COLOR,
 	Insert("Conditions...", "picked-conditions"),
 ];
+
+/// The menu of a text or a name, below Recent.
+pub const TEXT_CONTEXT: &[Item] = &[
+	Insert("Hide", "picked-hide"),
+	Insert("Delete", "picked-delete"),
+	Insert("Calculate", "picked-calculate"),
+	Off("Convert to geometric"),
+	Insert("Pin", "picked-pin"),
+	Off("Attach"),
+	Off("Detach"),
+	Insert("Conditions...", "picked-conditions"),
+];
+
+/// The menu of the text of a number, below Recent.
+pub const NUMBER_CONTEXT: &[Item] = &[
+	Off("Attributes"),
+	Insert("Hide", "picked-hide"),
+	Insert("Delete", "picked-delete"),
+	Off("Store"),
+	Off("Variables"),
+	Insert("Pin", "picked-pin"),
+	Off("Attach"),
+	Off("Detach"),
+	Insert("Conditions...", "picked-conditions"),
+];
+
+/// Color in a right-click menu, where TI puts the line first.
+pub const COLOR: Item = Sub(
+	"Color",
+	&[
+		Sub("Line Color", super::mathbox::LINE_COLORS),
+		Sub("Fill Color", super::mathbox::FILL_COLORS),
+		Sub("Text Color", super::mathbox::TEXT_COLORS),
+	],
+);
 
 /// The menu of the empty page, below Recent.
 pub const PAGE_CONTEXT: &[Item] = &[
 	Insert("Hide/Show", "hide-show"),
 	SELECT,
-	Off("Window / Zoom"),
+	super::graphsmenu::ZOOM,
 	Insert("Text", "text"),
 	Insert("Delete all", "delete-all"),
 	Insert("Erase Geometry Trace", "erase-trace"),
-	Off("Pin"),
+	Insert("Pin", "pin"),
 ];
 
 /// The menu of a Geometry page: Geometry's own, or while the analytic window shows the Graphs menu (run 11).

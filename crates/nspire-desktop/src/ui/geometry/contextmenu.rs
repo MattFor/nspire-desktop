@@ -1,21 +1,23 @@
 //! The menu of a right click or the Menu key: on an object what can be done with it, elsewhere the page's own tools.
 
 use super::*;
-use crate::model::geometrymenu::{OBJECT_CONTEXT, PAGE_CONTEXT};
+use crate::model::calcmenu::Item;
+use crate::model::geometrymenu::{NUMBER_CONTEXT, OBJECT_CONTEXT, PAGE_CONTEXT, TEXT_CONTEXT};
 use crate::ui::graphmenu;
 
-/// Whether TI's menu offers `command` for object `o`.
-fn offered(command: &str, o: &FigObject) -> bool {
+/// Whether TI's menu offers `command` for object `o` of `page`.
+fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 	let class = o.class.as_str();
 	match command {
-		"label" | "angle" | "directed-angle" => class == "point",
+		"label" => class == "point",
 		"attributes" => Takes::Lined.fits(class),
 		"redefine" => nspire_doc::apps::POINTS.contains(&o.constructor.as_str()),
-		"coordinates" => class != "segment" && Takes::Equation.fits(class),
-		"length" => Takes::Length.fits(class),
+		"coordinates" => (page.graphing || page.analytic) && class != "segment" && Takes::Equation.fits(class),
+		// Two points have a length between them, one has none.
+		"length" => class != "point" && Takes::Length.fits(class),
 		"area" => Takes::Closed.fits(class),
-		"slope" => Takes::Straight.fits(class),
 		"geometry-trace" => class == "point" || Takes::Lined.fits(class),
+		"calculate" => page.variables(o.id).is_some(),
 		_ => true,
 	}
 }
@@ -62,7 +64,7 @@ impl GeometryView {
 	/// this view.
 	fn context_menu(&self, id: Option<u32>, (x, y): (f64, f64)) -> bool {
 		self.input.grab_focus();
-		let items = if let Some(id) = id {
+		let mut items = if let Some(id) = id {
 			self.set_tool(Tool::Pointer);
 			let mut selected = self.selected.borrow_mut();
 			// The menu is about the object under the pointer; Delete takes the other selected ones too.
@@ -80,18 +82,38 @@ impl GeometryView {
 			PAGE_CONTEXT
 		};
 		let page = self.page.borrow();
-		let object = id.zip(page.as_ref()).and_then(|(id, p)| self.object(p, id));
+		let Some(page) = page.as_ref() else { return false };
+		let object = id.and_then(|id| self.object(page, id));
 		if id.is_some() && object.is_none() {
 			return false;
 		}
+		if let Some(o) = object.filter(|o| matches!(o.class.as_str(), "text" | "label")) {
+			let number = |id: &u32| self.object(page, *id).is_some_and(|n| n.class == "number");
+			items = if o.parents.first().is_some_and(number) {
+				NUMBER_CONTEXT
+			} else {
+				TEXT_CONTEXT
+			};
+		}
+		let mut items = items.to_vec();
+		if object.map_or(page.pinned, |o| o.pinned) {
+			for i in &mut items {
+				if let Item::Insert(label @ "Pin", _) = i {
+					*label = "Unpin";
+				}
+			}
+		}
 		let action = |command: &str| {
 			let on = match object {
-				Some(o) => offered(command.trim_start_matches("picked-"), o),
+				Some(o) => offered(command.trim_start_matches("picked-"), o, page),
+				// Without graphs the window has nothing to show.
+				None if command.starts_with("zoom-") || command == "window-settings" => false,
 				None => command != "erase-trace" || self.has_trace(),
 			};
 			if on { "geometry-menu" } else { "unavailable" }.to_owned()
 		};
-		let menu = graphmenu::context(items, &self.tools(), &action);
+		self.menu_at.set(self.page_at(x, y));
+		let menu = graphmenu::context(&items, &self.tools(), &action);
 		crate::ui::popup_menu(&self.pointed, &menu, x, y);
 		true
 	}
@@ -112,6 +134,33 @@ impl GeometryView {
 			"hide" => {
 				self.apply("Hide/Show", GeometryEdit::Show { id, shown: false });
 			}
+			"pin" => {
+				let page = self.page.borrow();
+				let on = page
+					.as_ref()
+					.and_then(|p| self.object(p, id))
+					.is_some_and(|o| !o.pinned);
+				drop(page);
+				let label = if on { "Pin" } else { "Unpin" };
+				self.apply(label, GeometryEdit::Pin { id: Some(id), on });
+			}
+			"length" | "area" => {
+				let kind = if command == "area" {
+					Measurement::Area
+				} else {
+					Measurement::Length
+				};
+				// TI puts the text at once, below and right of the pointer.
+				let at = self.menu_at.get() + Pt::new(0.56, -0.06);
+				self.apply(
+					kind.title(),
+					GeometryEdit::Measure {
+						kind,
+						of: vec![id],
+						at: Some([at.x, at.y]),
+					},
+				);
+			}
 			"label" => {
 				self.commit_name();
 				let page = self.page.borrow();
@@ -124,7 +173,7 @@ impl GeometryView {
 			_ => {
 				self.menu(command);
 				match self.tool.get() {
-					Tool::Redefine => self.taken.borrow_mut().push(id),
+					Tool::Redefine | Tool::Calculate => self.taken.borrow_mut().push(id),
 					Tool::Trace => self.traced.borrow_mut().push(id),
 					_ => self.take(id),
 				}

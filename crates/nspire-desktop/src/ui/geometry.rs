@@ -265,6 +265,8 @@ pub struct Inner {
 	of_graphs: RefCell<HashSet<u32>>,
 	/// What was made in Plane Geometry: faint over graphs.
 	of_plane: RefCell<HashSet<u32>>,
+	/// The place on the page where the right-click menu opened.
+	menu_at: Cell<Pt>,
 	figure: RefCell<Figure>,
 	/// TI's id of each figure object, by figure id.
 	ti: RefCell<Vec<u32>>,
@@ -766,6 +768,7 @@ impl GeometryView {
 			index: RefCell::new(HashMap::new()),
 			of_graphs: RefCell::new(HashSet::new()),
 			of_plane: RefCell::new(HashSet::new()),
+			menu_at: Cell::new(Pt::default()),
 			figure: RefCell::new(Figure::new()),
 			ti: RefCell::new(Vec::new()),
 			tool: Cell::new(Tool::Pointer),
@@ -2173,6 +2176,9 @@ impl GeometryView {
 			return;
 		}
 		if let Some(id) = self.text_at(x, y).filter(|_| self.tool.get() == Tool::Pointer) {
+			if self.pinned(id) {
+				return;
+			}
 			let labels = self.labels.borrow();
 			let at = labels.iter().find(|(_, l)| *l == Some(id));
 			*self.drag.borrow_mut() = Some(Drag {
@@ -2185,7 +2191,7 @@ impl GeometryView {
 			return;
 		}
 		let Some(ti) = self.hit(x, y, false) else {
-			let view = self.page.borrow().as_ref().and_then(|p| p.view);
+			let view = self.page.borrow().as_ref().filter(|p| !p.pinned).and_then(|p| p.view);
 			if let Some(view) = view {
 				*self.drag.borrow_mut() = Some(Drag {
 					start: self.page_at(x, y),
@@ -2206,6 +2212,7 @@ impl GeometryView {
 		if !together.contains(&id) {
 			together = vec![id];
 		}
+		together.retain(|&i| !self.pinned(ids[i]));
 		// A point on an object moves along it; anything else moves its free points.
 		let mut movers: Vec<Id> = together
 			.into_iter()
@@ -2219,7 +2226,10 @@ impl GeometryView {
 		let points = movers
 			.into_iter()
 			// The axes' origin is a point of the figure, not of the page.
-			.filter(|&i| self.class(ids[i]).as_deref() == Some("point") && self.held(ids[i]) != [true; 2])
+			.filter(|&i| {
+				let id = ids[i];
+				self.class(id).as_deref() == Some("point") && self.held(id) != [true; 2] && !self.pinned(id)
+			})
 			.filter_map(|i| match shapes.get(i)? {
 				Some(Shape::Point(p)) => Some((ids[i], i, *p)),
 				_ => None,
@@ -2337,6 +2347,12 @@ impl GeometryView {
 		if !moves.is_empty() {
 			self.apply("Move", GeometryEdit::Move(moves));
 		}
+	}
+
+	/// Whether Pin holds object `ti` where it is.
+	fn pinned(&self, ti: u32) -> bool {
+		let page = self.page.borrow();
+		page.as_ref().and_then(|p| self.object(p, ti)).is_some_and(|o| o.pinned)
 	}
 
 	/// Whether typed expressions hold point `ti` in x, and in y.
@@ -2809,6 +2825,11 @@ impl GeometryView {
 			}
 			"selection-guides" => {
 				self.toggle_guides();
+				return;
+			}
+			"pin" => {
+				let on = self.page.borrow().as_ref().is_some_and(|p| !p.pinned);
+				self.apply(if on { "Pin" } else { "Unpin" }, GeometryEdit::Pin { id: None, on });
 				return;
 			}
 			"erase-trace" => {

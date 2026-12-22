@@ -3737,9 +3737,6 @@ impl GraphsView {
 
 	/// Graph Entry/Edit ▸ Parametric or Polar: the entry line with a new graph of that kind.
 	fn start_curve(&self, kind: EntryKind) {
-		self.end_trace();
-		self.set_tool(Tool::Pointer);
-		self.kind.set(kind);
 		let slot = match kind {
 			EntryKind::Scatter => {
 				let used = |n: u32| {
@@ -3768,6 +3765,14 @@ impl GraphsView {
 			EntryKind::Polar => self.free_slot(&["r"]),
 			_ => self.free_slot(&["x", "y"]),
 		};
+		self.open_entry(kind, slot);
+	}
+
+	/// The entry line at graph `slot` of `kind`.
+	fn open_entry(&self, kind: EntryKind, slot: u32) {
+		self.end_trace();
+		self.set_tool(Tool::Pointer);
+		self.kind.set(kind);
 		self.slot.set(slot);
 		self.show_current(false);
 		self.entry_box.set_visible(true);
@@ -4208,6 +4213,7 @@ impl GraphsView {
 			"picked-hide" => self.picked_hide(),
 			"picked-delete" => self.delete_picked(),
 			"picked-conditions" => self.picked_conditions(),
+			"picked-edit" => self.picked_edit(),
 			"split-table" if self.table_pane().is_none() => self.toggle_table(),
 			"remove-table" if self.table_pane().is_some() => self.toggle_table(),
 			"parametric" => self.start_curve(EntryKind::Parametric),

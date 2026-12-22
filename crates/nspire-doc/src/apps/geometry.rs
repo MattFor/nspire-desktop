@@ -52,6 +52,8 @@ pub struct Geometry {
 	pub view: Option<[f64; 2]>,
 	/// Whether the scale bar shows (`ToolScale/vis`).
 	pub scale_bar: bool,
+	/// The page is pinned (`bkgp`): a drag does not move it.
+	pub pinned: bool,
 	/// View ▸ Show Analytic Window is on (`mode` 0, TI's Plane Geometry view with the analytic window).
 	pub analytic: bool,
 	/// The construction in file order, the analytic window's objects included.
@@ -76,6 +78,7 @@ impl Default for Geometry {
 			unit: "cm".into(),
 			view: None,
 			scale_bar: false,
+			pinned: false,
 			analytic: false,
 			objects: Vec::new(),
 			digits: FLOAT_4,
@@ -180,6 +183,8 @@ pub struct FigObject {
 	pub value: Option<f64>,
 	/// A number's digits (`apre`, 0 to 12), significant ones or decimals as [`Geometry::digits`] is.
 	pub precision: Option<u8>,
+	/// Pinned (`pin`): a drag does not move it.
+	pub pinned: bool,
 }
 
 impl FigObject {
@@ -311,6 +316,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		},
 		view: f("vpx").zip(f("vpy")).map(|(x, y)| [x, y]),
 		scale_bar,
+		pinned: f("bkgp").is_some_and(|b| b != 0.0),
 		analytic: f("mode") == Some(0.0),
 		objects,
 		digits: FLOAT_4,
@@ -357,6 +363,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 		precision: text("apre")
 			.and_then(|t| t.trim().parse().ok())
 			.filter(|d| (0..=12).contains(d)),
+		pinned: num("pin").is_some_and(|p| p != 0.0),
 	}
 }
 
@@ -1743,6 +1750,13 @@ pub enum GeometryEdit {
 		weight: u8,
 		/// 0 to 2.
 		style: u8,
+	},
+	/// Pin or Unpin of an object, or without `id` of the page.
+	Pin {
+		/// The object.
+		id: Option<u32>,
+		/// Pinned from now on.
+		on: bool,
 	},
 	/// Edit ▸ Color: the line, point or text colour of objects `of` becomes the palette's `name` (`Navy` … `Black`), or
 	/// with `fill` their fill colour, `None` for no fill. An object without such a colour stays as it is.
@@ -3216,6 +3230,19 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				}
 			}
 			write_positions(objs, ns, &after, &fig, &ti);
+			Ok(())
+		}
+		GeometryEdit::Pin { id: Some(id), on } => {
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			if ns.find(e, "pin").is_none() {
+				return Err(invalid(format!("object {id} cannot be pinned")));
+			}
+			set_text(e, ns, "pin", if on { "1" } else { "0" });
+			Ok(())
+		}
+		GeometryEdit::Pin { id: None, on } => {
+			let fig = child_mut(w, ns, "fig").ok_or_else(|| invalid("no figure"))?;
+			set_text(fig, ns, "bkgp", if on { "2" } else { "0" });
 			Ok(())
 		}
 		GeometryEdit::Colour { of, name, fill } => {
