@@ -579,14 +579,11 @@ impl GiacCas {
 					}
 				}
 				MathNode::Binary {
+				// Also in x=1 or x=2.
 					op: BinaryOp::With,
 					rhs,
 					..
-				} => {
-					let mut conds = Vec::new();
-					split_and(rhs, &mut conds);
-					own.extend(conds.iter().filter_map(|c| condition(c)).map(|(v, _)| v.to_lowercase()));
-				}
+				} => visit(rhs, &mut |c| own.extend(condition(c).map(|(v, _)| v.to_lowercase()))),
 				_ => {}
 			});
 		}

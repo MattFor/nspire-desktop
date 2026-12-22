@@ -1171,3 +1171,29 @@ fn large_parameters() {
 		("invBinomN(0.5,0.3,1000000)", "Error 780"),
 	]);
 }
+
+/// A condition with `or`: the answer when it is the same for each value, else the condition is left out, as in TI.
+#[test]
+fn a_condition_with_or() {
+	auto(&[
+		("sol:=solve(x^2=4,x)", "x=−2 or x=2"),
+		("x^2|sol", "4"),
+		("x|sol", "x"),
+		("x^2|x=−2 or x=2", "4"),
+		("x^2*y|x=−2 or x=2", "4*y"),
+		("x^2|x=−a or x=a", "a^2"),
+		("x^2+y|(x=−1 or x=1) and y=3", "4"),
+		("x^2+y^2|(x=1 and y=2) or (x=2 and y=1)", "5"),
+		("sin(x)|x=0 or x=π", "0"),
+		("x^2=4|sol", "true"),
+		("x+1|x=1 or x=2", "x+1"),
+		("1/x|x=0 or x=1", "1/x"),
+		("x^2|x=1 or x=2 and y=1", "x^2"),
+		("x|x>0 or x<−1", "x"),
+		("solve(x^2=4,x)|x=2 or x=5", "x=−2 or x=2"),
+		("x:=7", "7"),
+		("x^2|x=−2 or x=2", "4"),
+		("x+1|x=1 or x=2", "8"),
+		("x", "7"),
+	]);
+}
