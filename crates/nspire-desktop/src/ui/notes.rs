@@ -3316,7 +3316,8 @@ impl NotesView {
 			}
 			return;
 		}
-		// Shown only: a failure keeps the stored result (TI's engine made it; ours may lack a function).
+		// Shown only: a failure keeps the stored result (TI's engine made it; ours may lack a function), unless it is
+		// of older values.
 		let keep = store.is_none() && m.result().is_some();
 		// A box last approximated (`comp="3"`) stays approximated when it is evaluated again for display.
 		let approx = store.unwrap_or(m.setting("comp") == Some("3"));
@@ -3337,7 +3338,7 @@ impl NotesView {
 		let Some(node) = node else { return };
 		let r = result.clone();
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
-		let (asked, problem) = (store.is_some(), self.pane.problem);
+		let (asked, pane, problem) = (store.is_some(), self.pane, self.pane.problem);
 		let end = if asked {
 			self.asked.clone()
 		} else {
@@ -3390,7 +3391,7 @@ impl NotesView {
 			}
 			let w: gtk::Widget = match &out {
 				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
-				_ if keep => return,
+				_ if keep && !tab.upgrade().is_some_and(|t| t.outdated(pane, &m)) => return,
 				Some(Err(e)) => error_label(&model::error_text(e)),
 				None => error_label("Error: Internal error"),
 			};

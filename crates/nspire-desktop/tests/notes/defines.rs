@@ -29,6 +29,56 @@ fn value_of(t: &DocTab, name: &str) -> Option<String> {
 	vars.into_iter().find(|v| v.name == name).map(|v| v.value)
 }
 
+/// A box that takes too long after a change of what it reads says so; one that does not read it keeps its result.
+pub(super) fn editor_notes_slow_box(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if !giac("editor_notes_slow_box") {
+		return Ok(());
+	}
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "Define v(x)=Func:While x>0:EndWhile:Return x:EndFunc", false)?;
+	t.insert_page();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	focus_main(c)?;
+	let v = t.notes_view().ok_or("notes")?;
+	let enter = |text: &str| -> Result<(), String> {
+		let b = v.buffer();
+		b.place_cursor(&b.end_iter());
+		let m = v.insert_math_box().ok_or("no math box")?;
+		m.set_text(text);
+		text_behind(&v);
+		m.grab_focus();
+		let n = v.math_boxes().len();
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("result", || v.results().len() == n)
+			.map_err(|e| format!("{text}: {e}"))
+	};
+	for text in ["a:=0", "v(a)", "b:=v(a)+1", "2+3"] {
+		enter(text)?;
+	}
+	c.wait("results", || v.results() == ["0", "0", "1", "5"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	let m = v.math_boxes().into_iter().next().ok_or("no box")?;
+	m.set_text("a:=1");
+	m.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	let stopped = ["1", "Error: Break", "Error: Break", "5"];
+	let start = std::time::Instant::now();
+	while v.results() != stopped && start.elapsed().as_secs() < 40 {
+		c.h.pump(200);
+	}
+	c.h.shot("notes-slow-box.png")?;
+	check(v.results() == stopped, || format!("{:?}", v.results()))?;
+	drop((m, v, t));
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 /// `a:=5` in a math box is the problem's variable, saved with it. A box that defines from it follows on every page,
 /// one that defines from itself runs once per change, and drawing the page keeps a newer value.
 pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {

@@ -11,6 +11,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{App, AppKind, MathBox, NewApp};
+use nspire_doc::deps::Dependent;
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip};
 
 use super::window::{WeakWindow, Window};
@@ -219,6 +220,8 @@ pub struct TabInner {
 	pub vars_changed: Cell<bool>,
 	/// The math boxes whose run made the change that is being applied ([`notes::follow`] takes them).
 	pub own_boxes: RefCell<Vec<MathBox>>,
+	/// Which stored results of math boxes are of older values ([`DocTab::outdated`]).
+	ages: RefCell<Ages>,
 	/// The changes of variables whose math boxes have to run, or ran for a later step.
 	pub(super) follows: RefCell<Vec<notes::Follow>>,
 	/// How often in a row the results of math boxes led spreadsheets on.
@@ -269,8 +272,38 @@ fn angle_text(doc: &Document) -> &'static str {
 	}
 }
 
+/// When variables changed, and when the math boxes last stored a result: counted in changes.
+#[derive(Default)]
+struct Ages {
+	now: u64,
+	names: HashMap<String, u64>,
+	/// By the text of the box.
+	boxes: HashMap<String, u64>,
+}
+
+impl Ages {
+	/// `ran`: the boxes whose run made the changes.
+	fn changed(&mut self, changes: &[Change], ran: &[MathBox]) {
+		self.now += 1;
+		for c in changes {
+			if let Change::Variables { names, .. } = c {
+				let names = names.iter().map(|n| (nspire_math::name_key(n), self.now));
+				self.names.extend(names);
+			}
+		}
+		self.boxes.extend(ran.iter().map(|m| (m.text().to_owned(), self.now)));
+	}
+
+	/// The variables that changed after `m` stored its result.
+	fn since(&self, m: &MathBox) -> Vec<&str> {
+		let stored = self.boxes.get(m.text()).copied().unwrap_or(0);
+		let later = self.names.iter().filter(|n| *n.1 > stored);
+		later.map(|n| n.0.as_str()).collect()
+	}
+}
+
 /// What reads the variables of a step again.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Follow {
 	/// The math boxes that define from them, and the formulas of spreadsheets.
 	All,
@@ -391,6 +424,7 @@ impl DocTab {
 			moving: RefCell::default(),
 			vars_changed: Cell::new(false),
 			own_boxes: RefCell::default(),
+			ages: RefCell::default(),
 			follows: RefCell::default(),
 			rounds: Cell::default(),
 			sets: Cell::default(),
@@ -1259,6 +1293,9 @@ impl DocTab {
 	}
 
 	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool, follow: Follow) {
+		if follow != Follow::Nothing {
+			self.ages.borrow_mut().changed(changes, &self.own_boxes.borrow());
+		}
 		let page = self.page.get();
 		let mut rerender = false;
 		let mut variables = false;
@@ -2215,6 +2252,22 @@ impl DocTab {
 	/// Whether `cas` is still the engine of `problem`. Undo and most changes of variables replace it.
 	pub(super) fn is_engine(&self, problem: usize, cas: &CasWorker) -> bool {
 		self.cas.borrow().get(&problem).is_some_and(|c| c.0.is(cas))
+	}
+
+	/// Whether a variable that math box `m` of `pane` reads has changed since its result was stored.
+	pub(super) fn outdated(&self, pane: PaneId, m: &MathBox) -> bool {
+		let ages = self.ages.borrow();
+		let names = ages.since(m);
+		let doc = self.doc.borrow();
+		let Ok(p) = doc.problem(pane.problem) else { return false };
+		let hit = p.dependencies().affected(&names);
+		hit.iter().any(|d| match d {
+			Dependent::MathBox { pane: at, index } if *at == pane => {
+				let app = p.page(at.page).ok().and_then(|g| g.panes().nth(at.pane)?.app().ok());
+				matches!(app, Some(App::Notes(n)) if n.boxes().nth(*index) == Some(m))
+			}
+			_ => false,
+		})
 	}
 
 	/// Whether what ran on `cas` since variables had changed `sets` times has the document's values.
