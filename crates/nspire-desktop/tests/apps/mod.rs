@@ -159,15 +159,16 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.shot("question-correct-shown.png")?;
 
-	// Clear Answers ▸ Current Question removes the answer and its variable; Undo brings both back.
+	// Clear Answers ▸ Current Question empties the answer and its variable, which TI reads; Undo brings both back.
 	w.activate_with("question-menu", "clear");
 	c.wait("cleared", || {
-		stored(&t.doc.borrow(), 0).is_ok_and(|q| q.response.is_none())
+		stored(&t.doc.borrow(), 0).is_ok_and(|q| q.response.as_deref() == Some("choice(_)"))
 	})?;
-	let gone = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
-	check(gone.iter().all(|x| x.name != var.to_lowercase()), || {
-		format!("{gone:?}")
-	})?;
+	let left = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	check(
+		left.iter().any(|x| x.name == var.to_lowercase() && x.value == "{}"),
+		|| format!("{left:?}"),
+	)?;
 	let v = t.question_view().ok_or("no view after clear")?;
 	check(v.choices.iter().all(|b| !b.is_active()), || {
 		"a choice is still on".into()

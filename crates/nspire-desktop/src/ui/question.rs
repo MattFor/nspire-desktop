@@ -776,8 +776,8 @@ pub fn clear_document(tab: &DocTab) -> bool {
 		doc.problems()
 			.flat_map(|p| p.pages().collect::<Vec<_>>())
 			.flat_map(|pg| pg.panes().collect::<Vec<_>>())
-			// The empty boxes of a question are a response too.
-			.filter(|p| matches!(p.app(), Ok(App::Question(q)) if q.response.is_some() && (q.fields.is_empty() || q.answer().is_some())))
+			// An unanswered question has a response too, an empty one.
+			.filter(|p| matches!(p.app(), Ok(App::Question(q)) if q.answer().is_some()))
 			.map(|p| Edit::Question {
 				pane: p.id(),
 				edit: QuestionEdit::Clear,

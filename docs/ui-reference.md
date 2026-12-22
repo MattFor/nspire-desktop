@@ -3362,7 +3362,7 @@ The saved answer names its parts: `expression(x^2)`, `equation(y=2*x)`, `point(1
 `chemistry("H₂O")`. In an open response, a box is `\0el {x^2}` or `\chem {H₂O}` inside `text("…")`.
 
 **Clear Answers.** TI keeps the names of the boxes and of a text, with nothing in them: `text("")`, `expression()`.
-This app does the same. For a choice question it takes the answer and its variable off.
+A choice becomes `choice(_)`, several choices `choices({})`, and the variable an empty list. This app does the same.
 
 **Check Answer [TI].** A right answer gives `Your current answer is correct.` with OK. A wrong one gives
 `Your current answer is incorrect.` with Show Correct Answer and Try Again. Show Correct Answer marks the

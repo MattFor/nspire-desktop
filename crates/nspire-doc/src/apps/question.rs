@@ -228,9 +228,8 @@ impl Question {
 			return n.trim().parse().ok().map(|n| Answer::Choices(vec![n]));
 		}
 		if let Some(list) = r.strip_prefix("choices({").and_then(|r| r.strip_suffix("})")) {
-			return Some(Answer::Choices(
-				list.split(',').filter_map(|n| n.trim().parse().ok()).collect(),
-			));
+			let ids: Vec<u32> = list.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+			return (!ids.is_empty()).then_some(Answer::Choices(ids));
 		}
 		// Chemistry answers of Nspire Desktop 1.0 are `text("…")`.
 		let s = ["text(\"", "chemistry(\""]
@@ -687,11 +686,14 @@ fn linear(text: &str) -> Result<String, Error> {
 fn stored(q: &Question, answer: &Answer) -> Result<Stored, Error> {
 	let mut out = Stored::default();
 	match (answer, &q.kind) {
-		(Answer::Choices(ids), QuestionKind::MultipleChoice) if ids.len() == 1 => {
-			let v = out.keep("mcl", VarKind::List, &format!("{{{}}}", ids[0]), &ids[0].to_string());
+		// No choice is a cleared answer.
+		(Answer::Choices(ids), QuestionKind::MultipleChoice) if ids.len() <= 1 => {
+			let id = ids.first().map(u32::to_string);
+			let list = format!("{{{}}}", id.as_deref().unwrap_or_default());
+			let v = out.keep("mcl", VarKind::List, &list, id.as_deref().unwrap_or("_"));
 			out.call("choice(", v, ")");
 		}
-		(Answer::Choices(ids), QuestionKind::MultipleResponse) if !ids.is_empty() => {
+		(Answer::Choices(ids), QuestionKind::MultipleResponse) => {
 			let mut ids = ids.clone();
 			ids.sort_unstable();
 			ids.dedup();
@@ -830,23 +832,13 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 			let typed = q.fields.iter().filter(|f| f.role != FieldRole::Start);
 			Answer::Fields(typed.map(|_| String::new()).collect())
 		}
-		// TI keeps `text("")` and an empty variable **[TI]**.
-		QuestionEdit::Clear
-			if q.response.is_some() && matches!(q.kind, QuestionKind::Open | QuestionKind::Chemistry) =>
-		{
+		// TI keeps `text("")` or `choice(_)` and an empty variable **[TI]**: `qn:vinfo` names it, and without it TI
+		// takes its name for the answer.
+		QuestionEdit::Clear if q.answer().is_none() => return Ok(()),
+		QuestionEdit::Clear if matches!(q.kind, QuestionKind::Open | QuestionKind::Chemistry) => {
 			Answer::Text(String::new())
 		}
-		QuestionEdit::Clear => {
-			let w = root.element_mut(path).ok_or_else(|| structure("pane"))?;
-			if let Some(s) = ques_child_mut(w, ns, "srsp") {
-				s.children.clear();
-				s.self_closing = false;
-			}
-			if let Some(v) = &q.variable {
-				crate::sym::remove(root, v);
-			}
-			return Ok(());
-		}
+		QuestionEdit::Clear => Answer::Choices(Vec::new()),
 	};
 	let stored = stored(&q, &answer)?;
 	let guid = ns
@@ -917,12 +909,6 @@ fn ques_mut<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
 		.find(w, "ques")
 		.ok_or_else(|| structure("Question page without qn:ques"))?;
 	w.children[i].as_element_mut().ok_or_else(|| structure("qn:ques"))
-}
-
-fn ques_child_mut<'e>(w: &'e mut Element, ns: &Ns, local: &str) -> Option<&'e mut Element> {
-	let q = ques_mut(w, ns).ok()?;
-	let (i, _) = ns.find(q, local)?;
-	q.children[i].as_element_mut()
 }
 
 /// Child `local` of `e`, created after the last of `after` that exists (else after the body) when missing.
@@ -1030,7 +1016,7 @@ mod tests {
 		apply(&mut root, &PATH, &ns(), QuestionEdit::Clear, FRESH).unwrap();
 		let xml = root.to_xml();
 		assert!(
-			xml.contains("<qn:srsp></qn:srsp>") && !xml.contains("_mcl</n>"),
+			xml.contains("<qn:frsp>choice(_)</qn:frsp>") && xml.contains("_mcl</n><v>{}</v>"),
 			"{xml}"
 		);
 		assert_eq!(read(root.element(&PATH).unwrap(), &ns()).answer(), None);
@@ -1066,6 +1052,10 @@ mod tests {
 		)
 		.unwrap();
 		assert!(root.to_xml().contains("<qn:frsp>choices({1,3})</qn:frsp>") && root.to_xml().contains("<v>{1,3}</v>"));
+		apply(&mut root, &PATH, &ns(), QuestionEdit::Clear, FRESH).unwrap();
+		let q = read(root.element(&PATH).unwrap(), &ns());
+		assert_eq!((q.response.as_deref(), q.answer()), (Some("choices({})"), None));
+		assert!(root.to_xml().contains("_mcl</n><v>{}</v>"), "{}", root.to_xml());
 
 		let open = format!(
 			"<qn:open case=\"0\"><qn:mtxt>{R2D}</qn:mtxt><qn:rstr>text(\"\")</qn:rstr><qn:rsft>text(\"\")</qn:rsft></qn:open>"
