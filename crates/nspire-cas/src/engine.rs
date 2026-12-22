@@ -4092,28 +4092,31 @@ impl GiacCas {
 			let derivative = lower == nspire_math::DERIVATIVE || lower == "derivative" || lower == "d";
 			let line = matches!(lower.as_str(), "tangentline" | "normalline");
 			let indefinite = (lower == nspire_math::INTEGRAL || lower == "integral") && args.len() == 2;
-			let put_back = derivative || line || indefinite || matches!(lower.as_str(), "series" | "taylor");
+			let put_back = derivative || line || indefinite || matches!(lower.as_str(), "series" | "taylor" | "impdif");
 			let free = matches!(
 				lower.as_str(),
 				"solve" | "csolve" | "nsolve" | "zeros" | "czeros" | "polyroots" | "cpolyroots" | "arclen" | "nint"
 			);
-			let var = match args.as_slice() {
-				[_, MathNode::Symbol(v), ..] if put_back || free => v,
+			let vars = match args.as_slice() {
+				[_, MathNode::Symbol(x), MathNode::Symbol(y), ..] if lower == "impdif" => vec![x, y],
+				[_, MathNode::Symbol(v), ..] if put_back || free => vec![v],
 				[
 					_,
 					MathNode::Binary {
 						op: BinaryOp::Eq, lhs, ..
 					},
 				] if line => match lhs.as_ref() {
-					MathNode::Symbol(v) => v,
+					MathNode::Symbol(v) => vec![v],
 					_ => return,
 				},
 				_ => return,
 			};
-			if let Some(Definition::Value(value)) = self.find(var)
-				&& !held.iter().any(|(h, ..)| name_key(h) == name_key(var))
-			{
-				held.push((var.clone(), value.clone(), put_back));
+			for var in vars {
+				if let Some(Definition::Value(value)) = self.find(var)
+					&& !held.iter().any(|(h, ..)| name_key(h) == name_key(var))
+				{
+					held.push((var.clone(), value.clone(), put_back));
+				}
 			}
 		});
 		held

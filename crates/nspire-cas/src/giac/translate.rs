@@ -767,8 +767,8 @@ impl<'a> Translator<'a> {
 			// TI's ln(0) is undef (Giac: −∞), and ln(8) is 3*ln(2).
 			"ln" => one("ln__")?,
 			// Never expr: Giac's reads a string as Giac code. The own command parses TI's syntax instead.
-			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "exp" | "abs" | "conj" | "trace" | "rref"
-			| "diag" | "coldim" | "rowdim" | "colnorm" | "rownorm" => one(&lower)?,
+			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "exp" | "abs" | "conj" | "rref" | "diag"
+			| "coldim" | "rowdim" | "colnorm" | "rownorm" => one(&lower)?,
 			"zeros" | "czeros" | "csolve" | "solve" if n > 2 => {
 				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
 			}
@@ -811,6 +811,13 @@ impl<'a> Translator<'a> {
 			"polyeval" => format!("expand(polyEval({all}))"),
 			// TI multiplies the expansion out: 4*sin(φ)*(cos(φ))^2-sin(φ).
 			"texpand" => format!("expand({})", one("texpand")?),
+			// Giac ends with a crash on one name for both, and on no name.
+			"impdif"
+				if (n == 3 || n == 4)
+					&& !matches!((&args[1], &args[2]), (MathNode::Symbol(x), MathNode::Symbol(y)) if !x.eq_ignore_ascii_case(y)) =>
+			{
+				return Err(CasError::ti(40));
+			}
 			"impdif" if n == 3 => format!("implicitdiff({},{},{})", a[0], a[2], a[1]),
 			"series" | "taylor" if n >= 3 => {
 				let point = a.get(3).cloned().unwrap_or_else(|| "0".into());
@@ -919,7 +926,9 @@ impl<'a> Translator<'a> {
 				}
 			}
 			"npr" => format!("perm({all})"),
-			"norm" => format!("frobenius_norm({all})"),
+			// Of a number or a name Giac ends with a crash.
+			"norm" if n == 1 => format!("frobenius_norm(ml__({all}))"),
+			"trace" if n == 1 => format!("trace(ml__({all}))"),
 			"identity" => format!("idn({all})"),
 			"dotp" => format!("dot({all})"),
 			"crossp" => format!("cross({all})"),

@@ -1562,6 +1562,39 @@ fn nint_of_a_derivative() {
 }
 
 #[test]
+fn arguments_of_another_kind() {
+	auto(&[
+		// Worked out without end before.
+		("∫(varSamp(x),x,0,1)", "undef"),
+		("∫(varSamp({x,1}),x,0,1)", "1/6"),
+		("norm(2)", "Error 40"),
+		("norm(x)", "Error 40"),
+		("trace(x)", "Error 40"),
+		("norm({3,4})", "5"),
+		("m:=[1,2;3,4]", "[[1,2][3,4]]"),
+		("norm(m)", "√(30)"),
+		("trace(m)", "5"),
+	]);
+}
+
+#[test]
+fn impdif_takes_two_names() {
+	auto(&[
+		("impDif(x,x,x)", "Error 40"),
+		("impDif(x*y,x,x^2)", "Error 40"),
+		("impDif({},{},{})", "Error 40"),
+		("product(2,2,2)", "Error 90"),
+		("product({1,2,3},2,3)", "6"),
+		// Stored values go into the answer, as in d(x^2,x).
+		("x:=3", "3"),
+		("impDif(x^2+y^2=1,x,y)", "-3/y"),
+		("impDif(x^2+y^2=1,x,y,2)", "-1/y-9/y^3"),
+		("y:=4", "4"),
+		("impDif(x^2+y^2=1,x,y)", "-3/4"),
+	]);
+}
+
+#[test]
 fn exponentials_of_a_logarithm_are_powers() {
 	auto(&[
 		("ℯ^(t*ln(t))", "t^t"),

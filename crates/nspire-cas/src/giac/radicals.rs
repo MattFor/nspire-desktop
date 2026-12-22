@@ -521,7 +521,8 @@ fn number(t: &Tree) -> Option<Radical> {
 					Some(k) => power_of(&n, k)?,
 				}
 			}
-			("*" | "/" | "inv", _) | ("-", [_]) => {
+			// Only what `factor` takes apart: it asks for the number of anything else.
+			("*", _) | ("/", [_, _]) | ("inv" | "-", [_]) => {
 				let mut p = Product::new();
 				p.factor(t, 1);
 				p.value()?

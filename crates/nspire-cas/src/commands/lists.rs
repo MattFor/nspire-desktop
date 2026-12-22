@@ -384,6 +384,7 @@ pub(crate) fn partial(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 	let len = match &list {
 		MathNode::List(items) => items.len(),
 		MathNode::Matrix(rows) => rows.len(),
+		MathNode::Number(_) => return Err(CasError::ti(90)),
 		_ => return Ok(None),
 	};
 	let first = int_arg(host, first)?;

@@ -82,4 +82,5 @@ vl__(v__):={ if (type(v__)!=DOM_LIST) { return v__; } if (size(v__)>0 and type(v
 sm__(a__,b__,s__):={ if (type(a__)==DOM_LIST) { if (type(b__)!=DOM_LIST) { throw(dimension__); } } else { if (type(b__)==DOM_LIST) { throw(dimension__); } } return a__+s__*b__; }:;
 zf__(f__,k__,a__):={ local j__; if (type(a__)!=DOM_INT) { return 0; } for j__ from a__ to a__+999 do if (subst(f__,k__=j__)==0) { return 1; } od; return 0; }:;
 su__(r__,f__,k__,a__,b__,g__):={ if (b__==+infinity) { return [ci__(r__,f__,k__,a__,g__),r__]; } return [ck__(r__,f__,k__,a__,b__,g__),r__]; }:;
+ml__(m__):={ if (type(m__)!=DOM_LIST) { throw(argument__); } return m__; }:;
 maple_mode(3)
