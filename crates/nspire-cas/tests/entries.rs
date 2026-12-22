@@ -744,12 +744,12 @@ fn small_forms_of_elements_bounds_and_units() {
 #[test]
 fn an_interval_stays_one_chain_beside_another_condition() {
 	auto(&[
-		("1<x<5 and x=3", "1<x<5 and x=3"),
+		("1<x<5 and x=3", "x=3"),
 		("1<x<5 and x≠3", "1<x<5 and x≠3"),
 		("1<x and y>2", "x>1 and y>2"),
 		("an:=x>1 and x<5", "1<x<5"),
-		("an and x=3", "1<x<5 and x=3"),
-		("x=3 and an", "x=3 and 1<x<5"),
+		("an and x=3", "x=3"),
+		("x=3 and an", "x=3"),
 	]);
 }
 
@@ -977,6 +977,27 @@ fn systems_that_the_engine_answers_with_wrong_or_single_points_stay_as_typed() {
 		),
 		("solve(sin(x)=2 and y=x,{x,y})", "false"),
 		("solve(abs(x)=1 and abs(y)=x,{x,y})", "x=1 and y=1 or x=1 and y=−1"),
+	]);
+}
+
+#[test]
+fn relations_joined_with_or_and_open_integrals() {
+	auto(&[
+		("x>1 or x<0", "x<0 or x>1"),
+		("x>1 or x<0 or x=1/2", "x<0 or x=1/2 or x>1"),
+		("x=3 or x<1", "x<1 or x=3"),
+		("x>1 xor x<5", "x≤1 or x≥5"),
+		("s:=solve(x^2=4,x)", "x=−2 or x=2"),
+		("s and x>0", "x=2"),
+		("s and x>5", "false"),
+		("s and x<5", "x=−2 or x=2"),
+		("x^2|s", "4"),
+		("x^3|s", "x^3"),
+		("√(x)|x=−1 or x=−2", "√(x)"),
+		("c:=∫(sin(t^t),t)", "∫(sin(t^t),t)"),
+		("d(c,t)", "sin(t^t)"),
+		("t:=5", "5"),
+		("d(c,t)", "sin(3125)"),
 	]);
 }
 

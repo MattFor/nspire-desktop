@@ -1196,7 +1196,7 @@ impl GiacCas {
 			op: op @ (BinaryOp::And | BinaryOp::Or),
 			..
 		} = &n
-			&& (logic_equation(&n) || mentions_unequal(&n))
+			&& (logic_equation(&n) || mentions_unequal(&n) || *op == BinaryOp::Or && bounds_alone(&n))
 		{
 			let and = *op == BinaryOp::And;
 			let mut parts = Vec::new();
@@ -1231,7 +1231,7 @@ impl GiacCas {
 				.into_iter()
 				.reduce(|a, b| MathNode::binary(*op, a, b))
 				.unwrap_or(MathNode::Constant(if and { Constant::True } else { Constant::False }));
-			return Ok(ascending_conditions(merge_bounds(joined)));
+			return Ok(ascending_relations(ascending_conditions(merge_bounds(joined))));
 		}
 		// TI shows a system as the list of its equations.
 		if let MathNode::Call { name, args } = &n
@@ -2613,6 +2613,15 @@ impl GiacCas {
 			let tree = self.giac(&code, s)?;
 			result = back.node(&tree)?;
 		}
+		// An integral that stays open keeps its function: the engine shows t*sin(ℯ^(t*ln(t)))/t for sin(t^t).
+		if let (MathNode::Call { name, args }, MathNode::Call { name: left, args: open }) = (n, &result)
+			&& calculus::is_integral(name)
+			&& calculus::is_integral(left)
+			&& let ([f, x], [_, _]) = (args.as_slice(), open.as_slice())
+			&& let Ok(f) = self.expression(f, s)
+		{
+			result = MathNode::call(left, vec![f, x.clone()]);
+		}
 		if s.complex == ComplexFormat::Real && has_imaginary(&result) && !has_imaginary(n) && !complex_command(n) {
 			return Err(CasError::ti(800));
 		}
@@ -2635,7 +2644,12 @@ impl GiacCas {
 			}
 		}
 		let result = self.decided(settled(result, s), s)?;
-		Ok(merge_bounds(self.number_constants(result)))
+		let result = merge_bounds(self.number_constants(result));
+		Ok(if matches!(n, MathNode::Binary { op: BinaryOp::Xor, .. }) {
+			ascending_relations(result)
+		} else {
+			result
+		})
 	}
 
 	/// `ln(8)=3*ln(2)` is true: the engine compares two numbers in 60 digits, also in a list of equations.
@@ -2899,6 +2913,45 @@ impl GiacCas {
 			});
 		}
 		sum.ok_or_else(|| CasError::ti(40))
+	}
+
+	/// `x^2|x=−2 or x=2` is 4: the value that `expr` has at each place.
+	fn same_at_each(
+		&mut self,
+		expr: &MathNode,
+		conditions: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let mut places = Vec::new();
+		split_or(conditions, &mut places);
+		let names = free_names(expr);
+		let mut variables: Vec<Option<String>> = (places.iter())
+			.map(|c| {
+				condition(c)
+					.filter(|(_, at)| value_of(at, s).is_some())
+					.map(|(v, _)| name_key(v))
+			})
+			.collect();
+		variables.dedup();
+		if places.len() < 2
+			|| !matches!(variables.as_slice(), [Some(v)] if names.contains(v))
+			|| matches!(expr, MathNode::Call { .. }) && variable_arguments(&top_call(expr).unwrap_or_default()) > 0
+		{
+			return Ok(None);
+		}
+		let mut found: Option<MathNode> = None;
+		for c in places {
+			let value = match self.expression(&MathNode::binary(BinaryOp::With, expr.clone(), c.clone()), s) {
+				Err(e) if e.code() == 180 => return Err(e),
+				Err(_) => return Ok(None),
+				Ok(value) => value,
+			};
+			if found.as_ref().is_some_and(|f| *f != value) {
+				return Ok(None);
+			}
+			found = Some(value);
+		}
+		Ok(found)
 	}
 
 	/// `v|conds` for each relation under the `and` and `or` of `v`; `true` and `false` drop out as in TI. A
@@ -3920,6 +3973,9 @@ impl GiacCas {
 		split_and(conditions, &mut conds);
 		if conds.contains(&&MathNode::Constant(Constant::False)) {
 			return Ok(Some(MathNode::Constant(Constant::Undef)));
+		}
+		if let Some(value) = self.same_at_each(expr, conditions, s)? {
+			return Ok(Some(value));
 		}
 		// TI leaves out a condition with `or`, and one on what solve is to find: solve(x^2=4,x)|x=2 has two answers.
 		let sought = match expr {
@@ -5740,6 +5796,40 @@ fn mentions_unequal(n: &MathNode) -> bool {
 		}
 		_ => false,
 	}
+}
+
+/// Whether all parts under the `or` compare a name with a number.
+fn bounds_alone(n: &MathNode) -> bool {
+	let mut terms = Vec::new();
+	flatten_op(n, BinaryOp::Or, &mut terms);
+	terms.iter().all(|t| {
+		matches!(t, MathNode::Binary { op, lhs, rhs }
+			if is_relation(*op) && matches!(lhs.as_ref(), MathNode::Symbol(_)) && free_names(rhs).is_empty())
+	})
+}
+
+/// Relations of one variable with numbers as TI lists them: `x>1 or x<0` is `x<0 or x>1`, and `(x=−2 or x=2) and x>0`
+/// is `x=2`.
+fn ascending_relations(n: MathNode) -> MathNode {
+	if !matches!(
+		&n,
+		MathNode::Binary {
+			op: BinaryOp::And | BinaryOp::Or,
+			..
+		}
+	) {
+		return n;
+	}
+	if calculus::holds(&n, &|c| matches!(c, MathNode::Binary { op: BinaryOp::Ne, .. })) {
+		return n;
+	}
+	let mut names = free_names(&n);
+	names.sort();
+	names.dedup();
+	if names.len() != 1 {
+		return n;
+	}
+	crate::giac::conditions::joined(&n).unwrap_or(MathNode::Constant(Constant::False))
 }
 
 /// Conditions on one variable joined by `and`, with a `≠` among them, in the order of their values, as TI lists

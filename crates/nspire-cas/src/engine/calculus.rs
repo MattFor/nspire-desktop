@@ -57,6 +57,16 @@ impl GiacCas {
 			return self.at_points(&n, s).map(ControlFlow::Break);
 		}
 		let n = self.written_out(&n, s.angle, &mut Opened::of(&n));
+		// d(∫(f(x),x),x) is f(x), also where the integral has no closed form.
+		if let MathNode::Call { args, .. } = &n
+			&& let (Some((body, x)), 2) = (limits::derivative_of(&n), args.len())
+			&& let MathNode::Call { name, args: inner } = self.recall(body)
+			&& is_integral(&name)
+			&& let [f, MathNode::Symbol(v)] = inner.as_slice()
+			&& name_key(v) == name_key(x)
+		{
+			return self.expression(f, s).map(ControlFlow::Break);
+		}
 		if self.searches_steps(&n) {
 			// TI shows the equation alone.
 			return match &n {
