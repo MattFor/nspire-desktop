@@ -346,7 +346,10 @@ impl Back<'_> {
 				} => *arg,
 				x => MathNode::prefix(nspire_math::PrefixOp::Not, x),
 			},
-			"!" | "factorial" => MathNode::postfix(PostfixOp::Factorial, one()?),
+			"!" | "factorial" => match one()? {
+				infinity @ MathNode::Constant(Constant::Infinity) => infinity,
+				n => MathNode::postfix(PostfixOp::Factorial, n),
+			},
 			"of" => match args {
 				// The prelude's unevaluated integral (arcLen of an undefined function).
 				[Tree::Ident(f), Tree::Vec(1, items)] if f == "ig__" => {

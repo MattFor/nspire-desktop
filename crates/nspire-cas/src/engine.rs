@@ -33,6 +33,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 mod calculus;
+mod inequalities;
 mod integrals;
 mod inverse;
 mod limits;
@@ -40,6 +41,8 @@ mod ode;
 mod periodic;
 mod solve;
 mod sums;
+mod systems;
+mod unresolved;
 pub(crate) use sums::HELD;
 
 /// Default time limit for one engine evaluation.
@@ -1154,7 +1157,10 @@ impl GiacCas {
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		match self.prepared(n, s)? {
 			ControlFlow::Break(answer) => Ok(answer),
-			ControlFlow::Continue(n) => self.engine_answer_unchecked(&n, s),
+			ControlFlow::Continue(n) => match self.engine_answer_unchecked(&n, s) {
+				Err(e) => self.without_closed_form(&n, e, s),
+				answer => answer,
+			},
 		}
 	}
 
@@ -1305,7 +1311,8 @@ impl GiacCas {
 			return Ok(self.number_constants(r));
 		}
 		let mut t = Translator::new(s);
-		t.real_roots = s.complex == ComplexFormat::Real && matches!(top.as_deref(), Some("solve" | "zeros"));
+		t.real_roots =
+			s.complex == ComplexFormat::Real && matches!(top.as_deref(), Some("solve" | "zeros" | "limit" | "lim"));
 		// TI leaves series and taylor of an undefined function unevaluated, with the point: series(f(1/x),x,3,0).
 		if let (Some("series" | "taylor"), MathNode::Call { name, args }) = (top.as_deref(), n)
 			&& (3..=5).contains(&args.len())

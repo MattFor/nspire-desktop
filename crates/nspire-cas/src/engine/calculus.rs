@@ -4,7 +4,7 @@
 use super::*;
 
 /// Function bodies are written out this deep at most.
-const DEPTH: u32 = 16;
+pub(super) const DEPTH: u32 = 16;
 
 impl GiacCas {
 	/// The answer to `n`, or `n` in a form that the engine answers right.
@@ -13,17 +13,91 @@ impl GiacCas {
 		n: &MathNode,
 		s: &DisplaySettings,
 	) -> Result<ControlFlow<MathNode, MathNode>, CasError> {
-		let n = self.written_out(n, s.angle, DEPTH);
+		let n = self.with_free_bodies(&unresolved::constant_expansions(n), s, true)?;
+		let n = self.written_out(&n, s.angle, DEPTH);
 		if let Some(answer) = self.with_unknown_functions(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}
 		if let Some(answer) = self.trigonometric(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}
+		let bounded = matches!(&n, MathNode::Binary { op: BinaryOp::With, rhs, .. }
+			if holds(rhs, &|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) && *op != BinaryOp::Eq)));
+		let n = if bounded {
+			n
+		} else {
+			map_children(&n, |c| self.with_inner_solutions(c, s))?
+		};
+		if let Some(answer) = self.rational_inequality(&n, s)? {
+			return Ok(ControlFlow::Break(answer));
+		}
 		let n = self.checked_sums(&n, s)?;
 		let n = self.checked_integrals(&n, s);
 		let n = self.checked_limits(&n, s, true)?;
 		self.in_radians(&n, s)
+	}
+
+	/// `n` with its zeros and solve calls of trigonometric functions answered: dim(zeros(sin(x),x)|0≤x≤9). The engine
+	/// has no condition inside an entry.
+	fn with_inner_solutions(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		if let Some(answer) = self.trigonometric(n, s)? {
+			return Ok(answer);
+		}
+		match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} if self.asks_for_angles(lhs) => self.engine_answer(n, s),
+			_ => map_children(n, |c| self.with_inner_solutions(c, s)),
+		}
+	}
+
+	/// g(2) after g(x):=d(f(x),x): the body is answered with its variable free, then 2 goes in.
+	fn with_free_bodies(&mut self, n: &MathNode, s: &DisplaySettings, root: bool) -> Result<MathNode, CasError> {
+		let n = map_children(n, |c| self.with_free_bodies(c, s, false))?;
+		let MathNode::Call { name, args } = &n else {
+			return Ok(n);
+		};
+		let Some(Definition::Function { params, body }) = self.find(name) else {
+			return Ok(n);
+		};
+		if params.len() != args.len()
+			|| root && args.iter().all(|a| matches!(a, MathNode::Symbol(_)))
+			|| !binds(body, params)
+		{
+			return Ok(n);
+		}
+		let (params, body) = (params.clone(), body.clone());
+		// Not the plain names: a value may be stored in them.
+		let free: Vec<MathNode> = params.iter().map(|p| MathNode::Symbol(format!("{p}{HELD}"))).collect();
+		match self.inlined(|me| me.engine_answer(&with_arguments(&body, &params, &free), s)) {
+			Err(e) if matches!(e.code(), 180 | 670) => Err(e),
+			Ok(r) if !binds(&r, &params) => Ok(with_arguments(&r, &params, args)),
+			_ => Ok(n),
+		}
+	}
+
+	/// `n` with every stored value and function body in.
+	pub(super) fn with_definitions(&self, n: &MathNode, depth: u32) -> MathNode {
+		let n = map_children(n, |c| Ok(self.with_definitions(c, depth))).unwrap_or_else(|_| n.clone());
+		if depth == 0 {
+			return n;
+		}
+		let known = match &n {
+			MathNode::Symbol(v) => match self.find(v) {
+				Some(Definition::Value(value)) => Some(value.clone()),
+				_ => None,
+			},
+			MathNode::Call { name, args } => match self.find(name) {
+				Some(Definition::Function { params, body }) if params.len() == args.len() => {
+					with_free_arguments(body, params, args)
+				}
+				_ => None,
+			},
+			_ => None,
+		};
+		known.map_or(n, |k| self.with_definitions(&k, depth - 1))
 	}
 
 	/// `n` with the calls of user functions whose body holds a sum or an integral replaced by that body. Outside
@@ -99,7 +173,12 @@ impl GiacCas {
 	}
 
 	/// An answer in radians, with its angles in units of which `half_turn` make π.
-	fn in_units(&mut self, n: &MathNode, half_turn: &MathNode, radian: &DisplaySettings) -> Result<MathNode, CasError> {
+	pub(super) fn in_units(
+		&mut self,
+		n: &MathNode,
+		half_turn: &MathNode,
+		radian: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
 		if !holds(n, &angular) {
 			return Ok(n.clone());
 		}
@@ -185,7 +264,7 @@ pub(super) fn angle_use(name: &str) -> Option<AngleUse> {
 }
 
 /// Whether the value of `n` itself changes with the angle mode.
-fn angular(n: &MathNode) -> bool {
+pub(super) fn angular(n: &MathNode) -> bool {
 	match n {
 		MathNode::Call { name, .. } => angle_use(name).is_some(),
 		MathNode::Postfix { op, .. } => is_angle_mark(*op),
@@ -272,6 +351,21 @@ fn sum_or_integral(n: &MathNode) -> bool {
 
 pub(super) fn is_integral(name: &str) -> bool {
 	name == nspire_math::INTEGRAL || name.eq_ignore_ascii_case("integral")
+}
+
+/// Whether a derivative, limit, integral or sum in `body` runs over one of the names.
+fn binds(body: &MathNode, names: &[String]) -> bool {
+	holds(body, &|c| {
+		let MathNode::Call { name, args } = c else { return false };
+		let over = |v: &MathNode| matches!(v, MathNode::Symbol(v) if names.iter().any(|p| name_key(p) == name_key(v)));
+		(name == nspire_math::DERIVATIVE
+			|| sum_or_integral(c)
+			|| matches!(
+				name.to_lowercase().as_str(),
+				"derivative" | "diff" | "limit" | "lim" | "series" | "taylor"
+			))
+			&& args.get(1).is_some_and(over)
+	})
 }
 
 /// The commands that the engine answers wrong in its degree mode.

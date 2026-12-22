@@ -857,8 +857,9 @@ impl<'a> Translator<'a> {
 			"arclen" => match n {
 				// Of an undefined function (its derivative stays diff(…)), TI shows the integral. Inline, as
 				// Giac 1.9 differentiates a prelude parameter to 0; ifte picks one branch, so arcLen never sees it.
+				// Giac 1.9 also keeps the assumption that the variable is between the bounds.
 				4 => format!(
-					"ifte(inString(string(diff({0},{1})),\"diff\")>0,ig__(sqrt(diff({0},{1})^2+1),{1},{2},{3}),arcLen({all}))",
+					"ifte(inString(string(diff({0},{1})),\"diff\")>0,ig__(sqrt(diff({0},{1})^2+1),{1},{2},{3}),[arcLen({all}),assume({1},DOM_SYMBOLIC)][1])",
 					a[0], a[1], a[2], a[3]
 				),
 				_ => return Err(CasError::ti(if n < 4 { 930 } else { 940 })),

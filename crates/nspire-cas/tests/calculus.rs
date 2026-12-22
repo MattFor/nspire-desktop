@@ -3,7 +3,7 @@
 //! many points. The entries are random, the same in each run. Without Giac the tests pass.
 
 use nspire_cas::{Cas, CasError, GiacCas, locate_giac};
-use nspire_math::eval::{CompiledFunction, Environment, NoEnvironment, Num, Value, compile, evaluate};
+use nspire_math::eval::{CompiledFunction, Environment, NoEnvironment, Value, compile, evaluate};
 use nspire_math::format::{AngleMode, DisplaySettings};
 use nspire_math::{BinaryOp, Constant, MathNode, parse, to_linear};
 
@@ -35,7 +35,9 @@ struct Count(i64);
 
 impl Environment for Count {
 	fn variable(&self, name: &str) -> Option<Value> {
-		(name == "n").then(|| Value::Number(Num::Approx(self.0 as f64)))
+		let count = MathNode::int(self.0.unsigned_abs());
+		let value = evaluate(&count, &NoEnvironment, &DisplaySettings::default());
+		value.ok().filter(|_| name == "n")
 	}
 }
 
@@ -72,6 +74,22 @@ impl Session {
 
 fn close(a: f64, b: f64, tolerance: f64) -> bool {
 	(a - b).abs() <= tolerance * (1.0 + a.abs().max(b.abs()))
+}
+
+/// An answer with an arbitrary integer in it, for the integers from −9 to 9.
+fn periods(text: &str) -> Vec<MathNode> {
+	let mut pieces = text.split(COUNT);
+	let first = pieces.next().unwrap_or_default();
+	let rest: Vec<&str> = pieces
+		.map(|p| p.trim_start_matches(|c: char| c.is_ascii_digit()))
+		.collect();
+	let range = if rest.is_empty() { 0..=0 } else { -9..=9 };
+	range
+		.map(|v| {
+			let one = rest.iter().fold(first.to_owned(), |t, p| format!("{t}({v}){p}"));
+			parse(&one).expect("an answer")
+		})
+		.collect()
 }
 
 /// Whether `n` holds a call of a function whose name starts so.
@@ -124,8 +142,16 @@ fn closed_forms_equal_their_sums() {
 			let direct = if product { terms.product::<f64>() } else { terms.sum() };
 			let got = match evaluate(&answer, &Count(n), &session.settings) {
 				Ok(Value::Number(v)) => v.to_f64(),
-				other => panic!("{entry} is {} at n={n}: {other:?}", to_linear(&answer)),
+				// (n+1/3)! is the engine's.
+				_ => {
+					let text = session.text(&format!("approx(({})|n={n})", to_linear(&answer)));
+					let number = parse(&text).ok().and_then(|t| session.function(&t, "k"));
+					number
+						.unwrap_or_else(|| panic!("{entry} is {} at n={n}: {text}", to_linear(&answer)))
+						.eval(0.0)
+				}
 			};
+			let close = |a: f64, b: f64, by: f64| close(a, b, if calls(&answer, "!") { 1e-4 } else { by });
 			assert!(
 				close(got, direct, 1e-9),
 				"case {case}: {entry} is {} at n={n}: {got} for {direct}",
@@ -211,6 +237,9 @@ fn integrals_over_a_pole_have_no_value() {
 		("∫(1/(x^2+1),x,−∞,∞)", "π"),
 		("∫(ln(x),x,0,1)", "−1"),
 		("2+∫(1/x,x,−1,1)", "undef"),
+		("∫(x^(−99/100),x,0,1)", "100"),
+		("∫(1/x,x,−a,a)", "undef"),
+		("∫(1/(x-a),x,0,2)|a=1", "undef"),
 	] {
 		assert_eq!(session.text(entry), value, "{entry}");
 	}
@@ -279,6 +308,8 @@ fn limits_keep_their_sides() {
 		("limit(sin(x)/x,x,0)", "1"),
 		("limit((1-cos(x))/x^2,x,0)", "1/2"),
 		("1+limit(abs(x)/x,x,0,1)", "2"),
+		("limit(tan⁻¹(1000000*x),x,0)", "0"),
+		("limit(1/(1+@e^(−20*(x-2005))),x,2005)", "1/2"),
 	] {
 		assert_eq!(session.text(entry), value, "{entry}");
 	}
@@ -317,6 +348,7 @@ fn truth(n: &MathNode, x: f64, angle: AngleMode) -> bool {
 				rhs: middle,
 				..
 			} = lhs.as_ref()
+				&& matches!(op, BinaryOp::Lt | BinaryOp::Le)
 			{
 				let right = MathNode::binary(*op, middle.as_ref().clone(), rhs.as_ref().clone());
 				return truth(lhs, x, angle) && truth(&right, x, angle);
@@ -363,17 +395,7 @@ fn trigonometric_inequalities_hold_for_every_period() {
 				.unwrap_or_else(|e| panic!("{entry}: {}", e.display()));
 			let text = to_linear(&answer);
 			// The answer for the integers that reach the sample points.
-			let periods: Vec<MathNode> = match text.find(COUNT) {
-				Some(k) => {
-					let rest = text[k..].chars().skip(1);
-					let name: String = rest.take_while(char::is_ascii_digit).collect();
-					let name = format!("{COUNT}{name}");
-					(-9..=9)
-						.map(|v| parse(&text.replace(&name, &format!("({v})"))).expect("an answer"))
-						.collect()
-				}
-				None => vec![answer.clone()],
-			};
+			let periods = periods(&text);
 			for k in 0..60 {
 				let x = turn * (f64::from(k) * 0.061_803_4 - 1.8);
 				let all = text.contains('≠');
@@ -385,6 +407,282 @@ fn trigonometric_inequalities_hold_for_every_period() {
 				assert_eq!(got, truth(&relation, x, angle), "{entry} {angle:?} is {text}, at {x}");
 			}
 		}
+	}
+}
+
+/// The values of the alternatives `x=…` in `n`.
+fn solutions(n: &MathNode, session: &Session, out: &mut Vec<f64>) {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Or,
+			lhs,
+			rhs,
+		} => {
+			solutions(lhs, session, out);
+			solutions(rhs, session, out);
+		}
+		MathNode::Binary {
+			op: BinaryOp::Eq, rhs, ..
+		} => out.push(session.function(rhs, "x").expect("a number").eval(0.0)),
+		MathNode::List(items) => out.extend(
+			items
+				.iter()
+				.map(|i| session.function(i, "x").expect("a number").eval(0.0)),
+		),
+		MathNode::Constant(Constant::False) => {}
+		other => panic!("not solutions: {}", to_linear(other)),
+	}
+}
+
+#[test]
+fn trigonometric_equations_lose_no_solution() {
+	for angle in ANGLES {
+		let Some(mut session) = Session::new(angle) else { return };
+		let turn = match angle {
+			AngleMode::Radian => std::f64::consts::TAU,
+			AngleMode::Degree => 360.0,
+			AngleMode::Gradian => 400.0,
+		};
+		let mut r = Random(77);
+		for _ in 0..40 {
+			let (a, b) = (r.from(1, 3), r.from(1, 3));
+			let c = r.pick(&["0", "1/2", "1", "−1/2", "1/3", "0.3", "0.25"]);
+			let (lhs, rhs) = match r.below(8) {
+				0 if a != b => (format!("sin({a}*x)"), format!("sin({b}*x)")),
+				1 => (format!("sin({a}*x)"), format!("cos({b}*x)")),
+				2 => ("2*cos(x)^2-sin(x)".to_owned(), "1".to_owned()),
+				3 => ("sin(x)+cos(x)".to_owned(), r.pick(&["0", "1"]).to_owned()),
+				4 => (format!("tan({a}*x)"), c.to_owned()),
+				5 => ("2.*sin(x)+cos(x)".to_owned(), "1.2".to_owned()),
+				6 => ("tan(x)".to_owned(), "1.5".to_owned()),
+				_ => (format!("{}({a}*x)", r.pick(&["sin", "cos"])), c.to_owned()),
+			};
+			let f = parse(&format!("{lhs}-({rhs})")).expect("a function");
+			let f = session.function(&f, "x").expect("a function");
+			let end = turn as i64;
+			let entry = match r.below(3) {
+				0 => format!("zeros({lhs}-({rhs}),x)"),
+				1 => format!("solve({lhs}={rhs},x)|0≤x≤{end}"),
+				_ => format!("solve({lhs}={rhs},x)"),
+			};
+			let answer = session
+				.ask(&entry)
+				.unwrap_or_else(|e| panic!("{entry} {angle:?}: {}", e.display()));
+			let text = to_linear(&answer);
+			let mut found = Vec::new();
+			for p in periods(&text) {
+				solutions(&p, &session, &mut found);
+			}
+			let close = if text.contains('.') { 1e-3 } else { 1e-5 };
+			for x in &found {
+				assert!(f.eval(*x).abs() < close, "{entry} {angle:?} is {text}: not zero at {x}");
+			}
+			// Every change of sign up to the end of the range, but not at a pole.
+			let at = |k: u32| f64::from(end as u32) * (f64::from(k) + 0.37) / 700.0;
+			for k in 0..699 {
+				let (mut lo, mut hi) = (at(k), at(k + 1));
+				if f.eval(lo) * f.eval(hi) >= 0.0 {
+					continue;
+				}
+				for _ in 0..60 {
+					let middle = f64::midpoint(lo, hi);
+					if f.eval(middle) * f.eval(lo) > 0.0 {
+						lo = middle
+					} else {
+						hi = middle
+					}
+				}
+				assert!(
+					f.eval(lo).abs() > 1e-3 || found.iter().any(|x| (x - lo).abs() < 1e-5 * turn),
+					"{entry} {angle:?} is {text}, without {lo}"
+				);
+			}
+		}
+	}
+}
+
+#[test]
+fn bounds_and_second_equations_choose_solutions() {
+	let Some(mut session) = Session::new(AngleMode::Degree) else {
+		return;
+	};
+	// 30, 90, 150 and 270 for the first; 0, 45, 135, 180, 225, 315 and 360 for the second.
+	for (entry, count) in [
+		("solve(sin(2*x)=cos(x),x)|0≤x≤360", 4),
+		("solve(sin(3*x)=sin(x),x)|0≤x≤360", 7),
+		("solve(sin(3*x)=sin(x),x)|0≤x≤3600", 61),
+	] {
+		let answer = session
+			.ask(entry)
+			.unwrap_or_else(|e| panic!("{entry}: {}", e.display()));
+		let mut found = Vec::new();
+		solutions(&answer, &session, &mut found);
+		assert_eq!(found.len(), count, "{entry} is {}", to_linear(&answer));
+	}
+	for angle in ANGLES {
+		let Some(mut session) = Session::new(angle) else { return };
+		let turn = match angle {
+			AngleMode::Radian => std::f64::consts::TAU,
+			AngleMode::Degree => 360.0,
+			AngleMode::Gradian => 400.0,
+		};
+		let answer = session.ask("solve(sin(x)=0 and cos(x)=1,x)").expect("an answer");
+		let mut found = Vec::new();
+		for p in periods(&to_linear(&answer)) {
+			solutions(&p, &session, &mut found);
+		}
+		assert_eq!(found.len(), 19, "{}", to_linear(&answer));
+		assert!(found.iter().all(|x| close((x / turn).fract(), 0.0, 1e-9)), "{found:?}");
+		// The ends of the range are solutions.
+		let entry = "solve(cos(x)>0,x)|0≤x≤1";
+		let text = session.text(entry);
+		for (x, inside) in [(0.0, true), (1.0, true), (0.5, true), (-0.1, false), (1.1, false)] {
+			let holds = periods(&text).iter().any(|p| truth(p, x, angle));
+			assert_eq!(holds, inside, "{entry} {angle:?} is {text}, at {x}");
+		}
+	}
+}
+
+#[test]
+fn systems_of_waves_have_every_period() {
+	for (angle, turn) in [(AngleMode::Radian, "2*π"), (AngleMode::Degree, "360")] {
+		let Some(mut session) = Session::new(angle) else { return };
+		for (equations, places) in [
+			(["sin(x)-1/2", "cos(y)"], 4),
+			(["sin(2*x)-cos(x)", "y-1"], 4),
+			(["tan(x)-1", "sin(y)"], 2),
+		] {
+			let [f, g] = equations;
+			let answer = session.ask(&format!("zeros({{{f},{g}}},{{x,y}})")).expect("an answer");
+			let text = to_linear(&answer);
+			let mut found: Vec<(f64, f64)> = Vec::new();
+			let turn = parse(turn).expect("a period");
+			let turn = session.function(&turn, "x").expect("a number").eval(0.0);
+			for p in periods(&text) {
+				let MathNode::Matrix(rows) = p else { panic!("{text}") };
+				for row in &rows {
+					let [x, y] = [0, 1].map(|k| session.function(&row[k], "x").expect("a number").eval(0.0));
+					for e in [f, g] {
+						let e = parse(e).expect("an equation");
+						let at_y = session.function(&e, "y").map(|e| e.eval(y));
+						let at_x = session.function(&e, "x").map(|e| e.eval(x));
+						let value = if to_linear(&e).contains('y') { at_y } else { at_x };
+						assert!(value.is_some_and(|v| v.abs() < 1e-6), "{f}, {g} is {text}: {x}, {y}");
+					}
+					let turns = |v: f64| (v / turn + 1e-7).rem_euclid(1.0);
+					if !found
+						.iter()
+						.any(|(a, b)| close(*a, turns(x), 1e-6) && close(*b, turns(y), 1e-6))
+					{
+						found.push((turns(x), turns(y)));
+					}
+				}
+			}
+			assert!(text.contains(COUNT) && found.len() >= places, "{f}, {g} is {text}");
+		}
+	}
+}
+
+#[test]
+fn inequalities_of_polynomials_hold_where_they_say() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	let mut r = Random(909);
+	for case in 0..120 {
+		let mut polynomial = |degree: u32| match case {
+			// Giac 1.9 finds no solution of the first two.
+			4 => "x^3+2*x^2-6*x+6".to_owned(),
+			10 => "x^3-2*x+7".to_owned(),
+			16 => "x^3-3*x+1".to_owned(),
+			22 => "x^3-2*x-5".to_owned(),
+			_ => (0..=degree).fold(String::from("0"), |t, k| format!("{t}+({})*x^{k}", r.from(-6, 6))),
+		};
+		let (p, q) = (polynomial(3 + case % 2), polynomial(1));
+		let op = r.pick(&["<", ">", "≤", "≥"]);
+		let relation = match case % 6 {
+			0 => format!("{p}{op}{q}"),
+			1 => format!("({q})/(x^3+x+1){op}2"),
+			2 => format!("{p}{op}0 and x>−1"),
+			3 => format!("{p}{op}0 or x>5"),
+			_ => format!("{p}{op}0"),
+		};
+		let answer = session
+			.ask(&format!("solve({relation},x)"))
+			.unwrap_or_else(|e| panic!("{relation}: {}", e.display()));
+		let entry = parse(&relation).expect("a relation");
+		for k in 0..160 {
+			let x = f64::from(k) * 0.1 - 7.987_654;
+			assert_eq!(
+				truth(&answer, x, AngleMode::Radian),
+				truth(&entry, x, AngleMode::Radian),
+				"{relation} is {}, at {x}",
+				to_linear(&answer)
+			);
+		}
+	}
+	session.text("Define f(x)=x^3-3*x+1");
+	let text = session.text("solve(f(x)>0,x)");
+	assert_eq!(text, session.text("solve(x^3-3*x+1>0,x)"));
+	assert!(text.contains(" or "), "{text}");
+	assert_eq!(session.text("solve(x^3≥2*x^2,x)"), "x=0 or x≥2");
+}
+
+#[test]
+fn an_equation_without_an_answer_in_degrees_comes_back() {
+	for angle in [AngleMode::Degree, AngleMode::Gradian] {
+		let Some(mut session) = Session::new(angle) else { return };
+		for (entry, answer) in [
+			("solve(sin(x)+x^2>cos(y),x)", "x^2+sin(x)>cos(y)"),
+			("solve({sin(x)=y*x,cos(y)=x*y},{x,y})", "sin(x)=x*y and cos(y)=x*y"),
+		] {
+			let text = session.text(entry);
+			assert!(!text.contains("rror"), "{entry} is {text}");
+			let sorted = |t: &str| {
+				let mut c: Vec<char> = t.chars().collect();
+				c.sort_unstable();
+				c
+			};
+			assert_eq!(sorted(&text), sorted(answer), "{entry} is {text}");
+		}
+	}
+}
+
+#[test]
+fn the_length_of_an_arc_leaves_its_variable_free() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	session.text("arcLen(x^2,x,0,1)");
+	assert_eq!(session.text("abs(x-7)"), session.text("abs(y-7)").replace('y', "x"));
+	session.text("x:=5");
+	session.text("arcLen(x^2,x,0,1)");
+	assert_eq!(session.text("x"), "5");
+}
+
+#[test]
+fn a_named_derivative_takes_a_number() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for definition in [
+		"f(x)=x^3-2*x",
+		"g(x)=d(f(x),x)",
+		"h(x)=∫(f(x),x)",
+		"u(a)=limit(f(x)/a,x,a)",
+	] {
+		assert_eq!(session.text(&format!("Define {definition}")), "Done");
+	}
+	for (entry, value) in [
+		("g(2)", "10"),
+		("g(x)", "3*x^2-2"),
+		("g(1)+g(3)", "26"),
+		("seq(g(n),n,1,3)", "{1,10,25}"),
+		("g({1,2})", "{1,10}"),
+		("h(2)", "0"),
+		("u(2)", "2"),
+	] {
+		assert_eq!(session.text(entry), value, "{entry}");
 	}
 }
 

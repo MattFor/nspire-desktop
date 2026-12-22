@@ -27,8 +27,23 @@ impl GiacCas {
 			return Ok(n);
 		}
 		let undef = MathNode::Constant(Constant::Undef);
+		// limit(f(x),x,0) of an f without a definition is not f(0).
+		if holds(&args[0], &|c| self.undefined_call(c, s)) {
+			return Ok(MathNode::call(&format!("limit{HELD}"), args.clone()));
+		}
+		if self.nowhere_real(args, s) {
+			return Err(CasError::ti(800));
+		}
 		if args.len() == 3 && self.sides_differ(&args[0], &args[1], &args[2], s) {
-			return Ok(undef);
+			// Steep but continuous, as tan⁻¹(1000000*x), has one value on both sides.
+			return match (
+				self.one_sided(name, args, false, s),
+				self.one_sided(name, args, true, s),
+			) {
+				(Err(e), _) | (_, Err(e)) if e.code() == 180 => Err(e),
+				(Ok(l), Ok(r)) if l == r => Ok(l),
+				_ => Ok(undef),
+			};
 		}
 		let oscillates = |e: &CasError| matches!(e, CasError::Unsupported(what) if what.ends_with("bounded_function"));
 		let error = match self.engine_answer_unchecked(&n, s) {
@@ -41,6 +56,12 @@ impl GiacCas {
 		if oscillates(&error) {
 			return Ok(undef);
 		}
+		// limit(tan(x),x,∞)
+		if let (Some(_), MathNode::Symbol(x)) = (sums::infinite(&args[2]), &args[1])
+			&& self.period(&args[0], x, s).is_some()
+		{
+			return Ok(undef);
+		}
 		// limit((f(x+h)-f(x))/h,h,0) stays as typed.
 		if self.of_other_names(&args[0], &args[1], s) {
 			return Ok(MathNode::call(&format!("limit{HELD}"), args.clone()));
@@ -48,19 +69,46 @@ impl GiacCas {
 		if args.len() == 4 || error.code() == 800 {
 			return Ok(n);
 		}
-		let mut side = |right: bool| {
-			let one = MathNode::int(1);
-			let mut args = args.clone();
-			args.push(if right { one } else { MathNode::negate(one) });
-			self.engine_answer_unchecked(&MathNode::call(name, args), s)
+		Ok(
+			match (
+				self.one_sided(name, args, false, s),
+				self.one_sided(name, args, true, s),
+			) {
+				(Ok(l), Ok(r)) if l == r => l,
+				(Ok(_), Ok(_)) => undef,
+				(Err(e), _) | (_, Err(e)) if e.code() == 180 => return Err(e),
+				(l, r) if [&l, &r].iter().any(|e| e.as_ref().is_err_and(oscillates)) => undef,
+				_ => n,
+			},
+		)
+	}
+
+	/// Whether a limit from one side runs where its function has no real value: limit(ln(x),x,0,−1).
+	fn nowhere_real(&self, args: &[MathNode], s: &DisplaySettings) -> bool {
+		let [f, MathNode::Symbol(x), at, side] = args else {
+			return false;
 		};
-		Ok(match (side(false), side(true)) {
-			(Ok(l), Ok(r)) if l == r => l,
-			(Ok(_), Ok(_)) => undef,
-			(Err(e), _) | (_, Err(e)) if e.code() == 180 => return Err(e),
-			(l, r) if [&l, &r].iter().any(|e| e.as_ref().is_err_and(oscillates)) => undef,
-			_ => n,
-		})
+		let (Some(at), Some(side)) = (self.number(at, s).filter(|a| a.is_finite()), self.number(side, s)) else {
+			return false;
+		};
+		let env = Env { vars: &self.vars };
+		s.complex == ComplexFormat::Real
+			&& side != 0.0
+			&& nspire_math::eval::compile(f, x, &env, s.angle)
+				.is_ok_and(|g| (1..7).all(|k| g.eval(at + side.signum() * 10f64.powi(-k) * at.abs().max(1.0)).is_nan()))
+	}
+
+	fn one_sided(
+		&mut self,
+		name: &str,
+		args: &[MathNode],
+		right: bool,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let one = MathNode::int(1);
+		let mut args = args.to_vec();
+		args.push(if right { one } else { MathNode::negate(one) });
+		self.engine_answer_unchecked(&MathNode::call(name, args), s)
 	}
 
 	fn of_other_names(&self, f: &MathNode, x: &MathNode, s: &DisplaySettings) -> bool {

@@ -236,7 +236,7 @@ impl GiacCas {
 		let args = format!("{f_code},{k},{a},{}", b?);
 		let name = if product { "product" } else { "sum" };
 		// The engine's sum takes its variable unevaluated, so it cannot run inside a prelude function.
-		let code = format!("cs__({name}({args}),{args},{})", u8::from(product));
+		let code = format!("su__({name}({args}),{args},{})", u8::from(product));
 		let reply = match self.giac(&code, s) {
 			Err(e) if e.code() == 180 => return Err(e),
 			Err(_) => return Ok(Closed::Wrong),

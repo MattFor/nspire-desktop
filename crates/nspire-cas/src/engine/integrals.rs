@@ -1,7 +1,7 @@
 //! Definite integrals with numbers as bounds. The engine takes F(b)−F(a), also across a pole (∫(1/x,x,−1,1) as 0),
 //! so the integrand decides whether there is a value.
 
-use super::calculus::is_integral;
+use super::calculus::{holds, is_integral};
 use super::*;
 
 /// Points of the search for poles.
@@ -10,12 +10,50 @@ const GRID: usize = 720;
 impl GiacCas {
 	/// `n` with ∞, −∞ or undef for each definite integral that has no value.
 	pub(super) fn checked_integrals(&self, n: &MathNode, s: &DisplaySettings) -> MathNode {
+		// ∫(1/(x-a),x,0,2)|a=1: the value decides whether there is a pole.
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = n
+		{
+			let mut conds = Vec::new();
+			split_and(rhs, &mut conds);
+			let given = conds.iter().fold(lhs.as_ref().clone(), |n, c| match c {
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} => match lhs.as_ref() {
+					MathNode::Symbol(v) if !holds(&n, &|c| over(c, v)) => substitute(&n, v, rhs),
+					_ => n,
+				},
+				_ => n,
+			});
+			let checked = self.checked_integrals(&given, s);
+			let lhs = if checked == given {
+				lhs.as_ref().clone()
+			} else {
+				checked
+			};
+			return MathNode::binary(BinaryOp::With, lhs, rhs.as_ref().clone());
+		}
 		if let MathNode::Call { name, args } = n
 			&& is_integral(name)
 			&& let [f, MathNode::Symbol(x), a, b] = args.as_slice()
-			&& let Some(value) = self.divergence(f, x, a, b, s)
+			&& let Some(value) = self.divergence_for_all(f, x, a, b, s)
 		{
 			return value;
+		}
+		// The engine's x*floor(x) jumps, and F(b)−F(a) of it is wrong. TI shows this integral as typed.
+		if let MathNode::Call { name, args } = n
+			&& is_integral(name)
+			&& let [f, MathNode::Symbol(x)] = args.as_slice()
+			&& holds(
+				f,
+				&|c| matches!(c, MathNode::Call { name, args } if steps(name) && args.iter().any(|a| free_names(a).contains(&name_key(x)))),
+			) {
+			return MathNode::call(&format!("{}{HELD}", nspire_math::INTEGRAL), args.clone());
 		}
 		map_children(n, |c| Ok(self.checked_integrals(c, s))).unwrap_or_else(|_| n.clone())
 	}
@@ -28,6 +66,43 @@ impl GiacCas {
 		let env = self.env();
 		let f = nspire_math::eval::compile(n, "\u{1}", &env, s.angle).ok()?;
 		Some(f.eval(0.0)).filter(|v| v.is_finite())
+	}
+
+	/// As `divergence`, with numbers for the names without a value: ∫(1/x,x,−a,a) has none for every a.
+	fn divergence_for_all(
+		&self,
+		f: &MathNode,
+		x: &str,
+		a: &MathNode,
+		b: &MathNode,
+		s: &DisplaySettings,
+	) -> Option<MathNode> {
+		const NUMBERS: [f64; 5] = [0.73, -1.31, 2.17, -0.58, 1.94];
+		let mut names: Vec<String> = [f, a, b].into_iter().flat_map(free_names).collect();
+		names.sort();
+		names.dedup();
+		names.retain(|v| *v != name_key(x) && self.find(v).is_none());
+		if names.is_empty() {
+			return self.divergence(f, x, a, b, s);
+		}
+		let mut values = (0..NUMBERS.len()).map(|j| {
+			let put = |n: &MathNode| {
+				names.iter().enumerate().fold(n.clone(), |n, (k, v)| {
+					substitute(&n, v, &commands::float(NUMBERS[(j + k) % NUMBERS.len()]))
+				})
+			};
+			self.divergence(&put(f), x, &put(a), &put(b), s)
+		});
+		let first = values.next()??;
+		values.try_fold(first, |known, v| {
+			v.map(|v| {
+				if v == known {
+					known
+				} else {
+					MathNode::Constant(Constant::Undef)
+				}
+			})
+		})
 	}
 
 	/// ∞, −∞ or undef where the integral of `f` grows without bound; `None` where it does not, or where names in it
@@ -63,6 +138,20 @@ impl GiacCas {
 			commands::float(if first == up { f64::INFINITY } else { f64::NEG_INFINITY })
 		})
 	}
+}
+
+fn steps(name: &str) -> bool {
+	let name = name.to_lowercase();
+	[
+		"floor", "int", "ipart", "fpart", "ceiling", "round", "mod", "remain", "intdiv",
+	]
+	.contains(&name.as_str())
+}
+
+/// Whether `n` is a call that runs over the name `x`.
+pub(super) fn over(n: &MathNode, x: &str) -> bool {
+	matches!(n, MathNode::Call { args, .. } if args.len() >= 2
+		&& matches!(&args[1], MathNode::Symbol(v) if name_key(v) == name_key(x)))
 }
 
 /// What can make `n` unbounded where it is zero: denominators, bases of powers, the arguments of logarithms.
@@ -155,10 +244,13 @@ fn growth(g: &dyn Fn(f64) -> f64, at: f64, scale: f64, right: bool) -> Option<bo
 	if values.iter().any(|v| !v.is_finite() || *v == 0.0 || v * first < 0.0) {
 		return None;
 	}
-	let grows = values.windows(2).all(|w| {
-		let power = (w[1] / w[0]).log10();
-		if at.is_finite() { power > 0.98 } else { power > -1.003 }
-	});
+	let powers: Vec<f64> = values.windows(2).map(|w| (w[1] / w[0]).log10()).collect();
+	// x^(−0.99) has an integral from 0 on: close to the point the power itself shows.
+	let grows = if at.is_finite() {
+		powers.iter().all(|p| *p > 0.98) && powers.last().is_some_and(|p| *p > 0.9999)
+	} else {
+		powers.iter().all(|p| *p > -1.003) && powers.last().is_some_and(|p| *p > -1.0001)
+	};
 	grows.then_some(first > 0.0)
 }
 
@@ -172,6 +264,9 @@ mod tests {
 		assert_eq!(at(&|x| 1.0 / x, 0.0, true), Some(true));
 		assert_eq!(at(&|x| 1.0 / x, 0.0, false), Some(false));
 		assert_eq!(at(&|x| 1.0 / x.abs().sqrt(), 0.0, true), None);
+		assert_eq!(at(&|x| x.powf(-0.99), 0.0, true), None);
+		assert_eq!(at(&|x| x.powf(-1.001), f64::INFINITY, false), None);
+		assert_eq!(at(&|x| 1.0 / x.sin(), 0.0, true), Some(true));
 		assert_eq!(at(&|x| x.sin() / x, 0.0, true), None);
 		assert_eq!(at(&|x| x / (x * x + 1.0), f64::INFINITY, false), Some(true));
 		assert_eq!(at(&|x| 1.0 / (x * x), f64::INFINITY, false), None);
