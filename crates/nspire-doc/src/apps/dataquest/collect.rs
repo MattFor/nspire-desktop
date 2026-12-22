@@ -336,6 +336,13 @@ pub(super) fn add_offline(root: &mut Element, c: &Collection) -> Result<(), Erro
 	let new = sensor_object(&own, s, ids[1], stamp, None)?;
 	push(child_mut(controller, &own, "snsw")?, &own, new);
 	name_sensors(root, run, &ids, &[stamp])?;
+	if s.range.0 < s.range.1 {
+		edit_run(root, run, |set, ns| {
+			let column = column_mut(set, ns, ids[1])?;
+			set_text(column, ns, "rmin", &decimal(s.range.0))?;
+			set_text(column, ns, "rmax", &decimal(s.range.1))
+		})?;
+	}
 	if let Some((_, column)) = data_world(root).column(ids[1]) {
 		store_meter(root, None, &column.name)?;
 	}
@@ -550,6 +557,7 @@ pub(super) fn collect(
 			crate::sym::set(root, &Variable::new(&name, VarKind::Number, &list_number(v)))?;
 		}
 	}
+	columns::recalculate(root, angle)?;
 	show(root, path, ns, c, (&names, &ids), angle)
 }
 
@@ -578,7 +586,18 @@ fn show(
 			("graphView/axis/label".into(), heading(0, &c.base)),
 		]));
 	}
-	let traced = |g: usize| page.graphs.get(g).is_some_and(|p| p.traces.contains(&ids[g + 1]));
+	// A graph of Velocity or Acceleration stays one, with the column of this run.
+	let world = data_world(root);
+	let motion = |g: usize| {
+		let (_, old) = world.column(*page.graphs.get(g)?.traces.first()?)?;
+		let run = world
+			.runs
+			.iter()
+			.find(|r| r.columns.iter().any(|c| c.id == Some(ids[0])))?;
+		let new = run.columns.iter().find(|c| c.motion && c.name == old.name)?;
+		if old.motion { Some((new.id?, new)) } else { None }
+	};
+	let traced = |g: usize| motion(g).is_some() || page.graphs.get(g).is_some_and(|p| p.traces.contains(&ids[g + 1]));
 	let shown = c.sensors.len().min(page.graphs.len()).min(2);
 	if !(0..shown).all(traced) {
 		edits.push(VernierEdit::ShowGraphs([true, shown > 1]));
@@ -602,7 +621,29 @@ fn show(
 		span.filter(|(a, b)| a < b)
 			.map(|data| VernierEdit::Autoscale { graph: None, data }),
 	);
+	for (g, graph) in page.graphs.iter().enumerate().take(2) {
+		let Some((id, column)) = motion(g) else { continue };
+		if !graph.traces.contains(&id) {
+			edits.push(VernierEdit::Traces {
+				graph: g,
+				columns: vec![id],
+				label: column.heading(),
+			});
+		}
+		let data = if started {
+			column.range
+		} else {
+			fitted(ends(&column.values))
+		};
+		edits.extend(
+			data.filter(|(a, b)| a < b)
+				.map(|data| VernierEdit::Autoscale { graph: Some(g), data }),
+		);
+	}
 	for (g, s) in c.sensors.iter().enumerate().take(shown) {
+		if motion(g).is_some() {
+			continue;
+		}
 		if !traced(g) {
 			edits.push(VernierEdit::Traces {
 				graph: g,
@@ -908,9 +949,36 @@ mod tests {
 			number: 69,
 			..sensor("USB_MD", spec("Position", "Pos", "m", 3), &values)
 		};
-		let (world, before) = edit(&mut root, collection(None, 12, vec![motion])).unwrap();
-		let (_, after) = edit(&mut root, traces(world.runs.last().unwrap(), 2)).unwrap();
-		assert_eq!(after.graphs[0].y_axis.range, before.graphs[0].y_axis.range);
+		let (_, page) = edit(&mut root, traces(&world.runs[0], 2)).unwrap();
+		assert_eq!(page.graphs[0].y_axis.range, Some((-5.0, 5.0)));
+		// The graph stays on Velocity and fits its values.
+		let (world, page) = edit(&mut root, collection(None, 12, vec![motion])).unwrap();
+		let velocity = &world.runs.last().unwrap().columns[2];
+		assert_eq!(page.graphs[0].traces, [velocity.id.unwrap()]);
+		let fastest = velocity.values.iter().flatten().fold(0.0, |a: f64, b| a.max(*b));
+		let (low, high) = page.graphs[0].y_axis.range.unwrap();
+		assert!(low == 0.0 && (fastest..2.0 * fastest).contains(&high), "{low} {high}");
+	}
+
+	/// The first graph of a sensor that is not connected has the range of the sensor.
+	#[test]
+	fn an_empty_graph_of_a_sensor_has_its_range() {
+		for (number, range) in [(20, (0.0, 14.0)), (60, (0.0, 50.0)), (25, (-10.0, 10.0))] {
+			let mut root = experiment();
+			let (world, _) = edit(&mut root, offline(number)).unwrap();
+			let columns = vec![world.sensors[0].column.unwrap()];
+			let label = String::new();
+			let (_, page) = edit(
+				&mut root,
+				VernierEdit::Traces {
+					graph: 0,
+					columns,
+					label,
+				},
+			)
+			.unwrap();
+			assert_eq!(page.graphs[0].y_axis.range, Some(range), "{number}");
+		}
 	}
 
 	/// What TI's software gave for these readings with 7 points.

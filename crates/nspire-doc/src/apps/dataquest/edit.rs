@@ -425,11 +425,11 @@ pub(crate) fn apply(
 			}
 			replace(g, ns, "traceId", &["title"], new);
 			set_text(g, ns, "axis/label", &label)?;
-			// Velocity and Acceleration have a range of their own until there are values **[TI]**.
+			// A column has a range of its own until there are values **[TI]**.
 			let world = data_world(root);
 			let traced: Vec<&DataColumn> = columns.iter().filter_map(|c| Some(world.column(*c)?.1)).collect();
 			let empty = traced.iter().all(|c| c.values.iter().all(Option::is_none));
-			if let Some(range) = traced.first().filter(|c| c.motion && empty).and_then(|c| c.range) {
+			if let Some(range) = traced.first().filter(|_| empty).and_then(|c| c.range) {
 				let graph = Some(graph);
 				apply(root, path, ns, VernierEdit::Axis { graph, range }, angle)?;
 			}
@@ -502,10 +502,7 @@ pub(crate) fn apply(
 		}
 		VernierEdit::NewExperiment => new::new_experiment(root, path)?,
 		VernierEdit::NewRun => columns::new_run(root)?,
-		VernierEdit::Collect(c) => {
-			collect::collect(root, path, ns, &c, angle)?;
-			columns::recalculate(root, angle)?;
-		}
+		VernierEdit::Collect(c) => collect::collect(root, path, ns, &c, angle)?,
 		VernierEdit::SetUp(c) => {
 			collect::set_up(root, &c)?;
 			columns::recalculate(root, angle)?;

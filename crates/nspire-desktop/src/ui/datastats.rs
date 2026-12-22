@@ -471,6 +471,8 @@ enum Pick {
 
 #[derive(Default)]
 struct State {
+	/// The labels have the shades for a dark theme.
+	dark: bool,
 	page: Option<DataStats>,
 	columns: Vec<Column>,
 	/// The page's distribution curve (Lists & Spreadsheet's Draw), drawn instead of lists.
@@ -1205,7 +1207,7 @@ impl DataStatsView {
 		*self.labels.borrow_mut() = labels;
 		{
 			let mut s = self.state.borrow_mut();
-			(s.scene, s.stops) = (scene, stops);
+			(s.scene, s.stops, s.dark) = (scene, stops, dark);
 		}
 		self.area.queue_draw();
 	}
@@ -1227,6 +1229,15 @@ impl DataStatsView {
 		};
 		// The thin or the thick lines, each in its own colour; TI's black is the text colour.
 		let dark = super::graphs::is_dark(&fg);
+		if dark != s.dark {
+			// The theme changed: the labels need their other shade.
+			let weak = Rc::downgrade(&self.0);
+			glib::idle_add_local_once(move || {
+				if let Some(v) = weak.upgrade() {
+					DataStatsView(v).relayout();
+				}
+			});
+		}
 		let stroke = |thick: bool| {
 			let lines = if thick { &s.scene.fits } else { &s.scene.lines };
 			let paint = |range: Range<usize>, rgb: u32| {
@@ -2659,11 +2670,13 @@ impl DataStatsView {
 			.collect()
 	}
 
-	/// For tests: the labels drawn in the colour of their line.
-	pub fn coloured_labels(&self) -> Vec<String> {
+	/// For tests: the labels drawn in the colour of their line, and that colour.
+	pub fn coloured_labels(&self) -> Vec<(String, String)> {
 		let labels = self.labels.borrow();
-		let own = labels.iter().filter(|l| l.attributes().is_some());
-		own.map(|l| l.text().into()).collect()
+		let own = labels
+			.iter()
+			.filter_map(|l| Some((l.text().into(), l.attributes()?.to_str().into())));
+		own.collect()
 	}
 
 	/// For tests: the thick lines drawn (the selected line, fit, plotted value or function).

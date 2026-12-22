@@ -3666,7 +3666,9 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
   20 s, both together 0.05 s and 20 s. Without a sensor they are 0.2 s and 40 s again.
 - **[TI]** A Go!Motion, connected or offline, also brings the calculated columns `Velocity` and `Acceleration`, with the
   expressions `derivative (Position, Time, 1, 0)` and `derivative (Position, Time, 2, 0)`. They have no meter. Their
-  ranges in the file are ±5 and ±100, and a graph of one starts there while the column has no values.
+  ranges in the file are ±5 and ±100. A graph starts at the range of its column while the column has no values. For an
+  offline sensor that is the range of the sensor: Flow Rate ±4, Temperature 0 to 50.
+- A graph of `Velocity` or `Acceleration` stays one when a collection starts, and fits its values at the end.
 - **[TI]** A derivative over `2h+1` points (Derivative Settings) is the weighted mean of the slopes between the rows
   `r−k` and `r+k`, for `k` from 1 to `h`, with the weights `h+1−k`. The first and the last row stand for those beyond
   them. The second derivative is the derivative of the first.

@@ -1010,6 +1010,27 @@ pub fn editor_datastats_colour(c: &Ctx) -> Result<(), String> {
 		p.view().is_ok_and(|v| v.coloured_labels().len() == 1)
 	})?;
 	c.h.shot("datastats-colour-line.png")?;
+	let settings = gtk::Settings::default().ok_or("no settings")?;
+	// A dark page has a lighter navy.
+	c.w.activate_with("line-color", "Navy");
+	c.wait("a navy line", || {
+		p.plot().colours.first().is_some_and(|l| l.1 != 0xFE_00FF)
+	})?;
+	c.h.pump(200);
+	let light = p.view()?.coloured_labels();
+	settings.set_gtk_application_prefer_dark_theme(true);
+	c.wait("the label in the shade for a dark theme", || {
+		p.view().is_ok_and(|v| v.coloured_labels() != light)
+	})?;
+	c.h.shot("datastats-colour-dark.png")?;
+	settings.set_gtk_application_prefer_dark_theme(false);
+	c.wait("the label as before", || {
+		p.view().is_ok_and(|v| v.coloured_labels() == light)
+	})?;
+	c.w.activate_with("line-color", "Magenta");
+	c.wait("magenta again", || {
+		p.plot().colours.first().is_some_and(|l| l.1 == 0xFE_00FF)
+	})?;
 	// A drag of the line keeps its colour.
 	let at = p.view()?.line_point("m1", 0.5).ok_or("line")?;
 	p.drag(at, (at.0 + 40.0, at.1))?;

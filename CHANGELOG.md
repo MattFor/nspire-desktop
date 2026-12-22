@@ -63,7 +63,7 @@
 - DataQuest pages collect live data from Vernier's Go!Temp, Go!Link and Go!Motion on Linux (experimental, tested with
   simulated sensors only). The sensors need the udev rule of the newest nspire-driver. A collection can use events, wait
   for a trigger or run as a Strip Chart. You can calibrate a sensor, or set it up before you connect it: the page then
-  has the rate, the duration and the columns that suit it.
+  has the rate, the duration, the axes and the columns that suit it.
 - Question pages take expressions, numbers, equations, points, lists and chemistry, and Check Answer marks them. Image
   questions take typed labels or chosen points, and Drop Points questions take a point on a graph.
 - An error in a program opens TI's Error dialog, where View and Edit go to the line.
