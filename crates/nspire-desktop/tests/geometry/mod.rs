@@ -1441,8 +1441,8 @@ pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
-/// A line shows from its point to 6 units on, and a click past its end takes nothing. A drag of an end makes it longer
-/// or shorter, also at the end that lies on a point; a ray keeps its start.
+/// A line shows from 2 units before its point to 6 units on, and a click past its end takes nothing. A drag of an end
+/// makes it longer or shorter; a ray keeps its start.
 pub fn editor_geometry_line_ends(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -1474,13 +1474,13 @@ pub fn editor_geometry_line_ends(c: &Ctx) -> Result<(), String> {
 	click(c, &v, 48.0, 50.0)?;
 	check(v.selected().is_none(), || "a click past the end takes the line".into())?;
 	drag(c, &v, [46.0, 50.0], [50.0, 50.4])?;
-	c.wait("a longer line", || is("line", 0.0, 10.0))?;
+	c.wait("a longer line", || is("line", -2.0, 10.0))?;
 	click(c, &v, 48.0, 50.0)?;
 	check(v.selected().is_some(), || {
 		"a click on the longer part takes nothing".into()
 	})?;
-	drag(c, &v, [40.7, 50.0], [37.0, 50.0])?;
-	c.wait("longer at its point too", || is("line", -3.0, 10.0))?;
+	drag(c, &v, [38.0, 50.0], [36.0, 50.0])?;
+	c.wait("longer before its point too", || is("line", -4.0, 10.0))?;
 	drag(c, &v, [46.0, 45.0], [43.0, 45.0])?;
 	c.wait("a shorter ray", || is("ray", 0.0, 3.0))?;
 	c.h.shot("geometry-line-ends.png")?;
@@ -1490,7 +1490,7 @@ pub fn editor_geometry_line_ends(c: &Ctx) -> Result<(), String> {
 	check(is("ray", 0.0, 3.0), || format!("{:?}", extent("ray")))?;
 	w.activate("undo");
 	w.activate("undo");
-	c.wait("the ray back", || is("ray", 0.0, 6.0) && is("line", -3.0, 10.0))?;
+	c.wait("the ray back", || is("ray", 0.0, 6.0) && is("line", -4.0, 10.0))?;
 	Ok(())
 }
 
