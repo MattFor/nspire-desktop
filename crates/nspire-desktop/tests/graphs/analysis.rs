@@ -103,6 +103,13 @@ pub fn editor_graphs_analyze_follow(c: &Ctx) -> Result<(), String> {
 		store("a", VarKind::Number, None, "1");
 		c.wait("the integral with a = 1", || numbers().last().is_some_and(|n| n == "6"))
 			.map_err(|e| format!("{e}: {:?}", numbers()))?;
+		let shown = || view().is_ok_and(|v| v.measures_shown());
+		check(shown(), || "the numbers are hidden".into())?;
+		t.apply(Edit::DeleteVariable {
+			problem: 0,
+			name: "a".into(),
+		});
+		c.wait("no number without a graph", || !shown())?;
 	}
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

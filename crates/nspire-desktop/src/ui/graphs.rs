@@ -2195,6 +2195,14 @@ impl GraphsView {
 		for (at, below, l) in labels {
 			self.place_mark(l, Some(at), &vp, below);
 		}
+		// No number of a graph that has none now: a name in its function lost its value.
+		if !self.compiling.get() {
+			let gone = |m: &Measure| m.graphs.iter().any(|g| self.function(Some(g)).is_none());
+			measures
+				.iter()
+				.filter(|(m, _)| gone(m))
+				.for_each(|(_, l)| l.set_visible(false));
+		}
 		drop((points, measures));
 		// A scatter plot's label: left edge at its dot, as TI hangs it (s8, j11).
 		for s in self.scatters.borrow().iter() {
@@ -2736,6 +2744,11 @@ impl GraphsView {
 			.iter()
 			.map(|(_, l)| l.text().to_string())
 			.collect()
+	}
+
+	/// For tests: whether those numbers show.
+	pub fn measures_shown(&self) -> bool {
+		self.measures.borrow().iter().any(|(_, l)| l.is_visible())
 	}
 
 	/// For tests: Analyze Graph's question or message, while it shows.
