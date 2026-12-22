@@ -2,5 +2,6 @@
 
 pub(crate) mod back;
 pub(crate) mod process;
+pub(crate) mod radicals;
 pub(crate) mod translate;
 pub(crate) mod tree;

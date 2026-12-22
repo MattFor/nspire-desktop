@@ -14,8 +14,9 @@
 use self::solve::{high_polynomial, value_of};
 use crate::commands::{self, Host};
 use crate::error::CasError;
-use crate::giac::back::{Back, factored, has_imaginary};
+use crate::giac::back::{Back, common_root, factored, has_imaginary};
 use crate::giac::process::{BreakHandle, Failure, GiacProcess, Reply, locate_giac};
+use crate::giac::radicals::{signs_out, simplified, split_roots};
 use crate::giac::translate::{Translator, mangle};
 use crate::giac::tree::{Tree, parse_tree};
 use crate::{Cas, Definition, Outcome};
@@ -1416,6 +1417,31 @@ impl GiacCas {
 				FORM_COMMANDS.contains(&t) && !["texpand", "tcollect", "factor", "cfactor"].contains(&t)
 			}) && !whole_denominator(n),
 		};
+		// expand(u) and propFrac keep like terms apart; expand(u,x) collects the powers of x.
+		let apart = matches!((top.as_deref(), n), (Some("expand"), MathNode::Call { args, .. }) if args.len() == 1);
+		let mut tree = simplified(&tree, !apart && top.as_deref() != Some("propfrac"));
+		if top.as_deref() == Some("expand") {
+			tree = split_roots(&tree);
+		}
+		// The variable of (x-1)^2=2 is isolated (1-√(2)), x^2-2*x=1 takes the quadratic formula (-(√(2)-1)).
+		let formula = |args: &[MathNode]| match args {
+			[eq, x] => free_names(x)
+				.iter()
+				.any(|x| free_names(eq).iter().filter(|n| *n == x).count() > 1),
+			_ => false,
+		};
+		if top.as_deref() == Some("polyroots")
+			|| matches!((top.as_deref(), n), (Some("solve" | "zeros"), MathNode::Call { args, .. }) if formula(args))
+		{
+			tree = signs_out(&tree);
+		}
+		// TI keeps √(6)+√(2); its factor gives (√(3)+1)*√(2).
+		if let (Some("factor"), Tree::Op(o, args)) = (top.as_deref(), &tree)
+			&& o == "+"
+			&& let Some(t) = common_root(args)
+		{
+			tree = t;
+		}
 		let mut result = back.node(&tree)?;
 		if factors
 			|| matches!(top.as_deref(), Some("csolve" | "czeros"))

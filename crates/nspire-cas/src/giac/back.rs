@@ -9,6 +9,7 @@
 //!
 //! Anything the converter does not recognise is an error, never Giac text.
 
+use super::radicals::{Root as RootKey, root_key};
 use super::translate::demangle;
 use super::tree::{LIST_SUBTYPE, Tree};
 use crate::engine::visit;
@@ -18,7 +19,9 @@ use nspire_math::{
 	BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, PrefixOp, SQRT, SUM,
 };
 use num_bigint::{BigInt, BigUint};
-use num_traits::{One, Signed, Zero};
+use num_rational::Ratio;
+use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::cmp::Reverse;
 
 type Res = Result<MathNode, CasError>;
 
@@ -511,7 +514,7 @@ impl Back<'_> {
 	}
 
 	fn sum(&self, args: &[Tree], d: u32) -> Res {
-		if let Some(t) = self.hyperbolic(args).or_else(|| common_root(args)) {
+		if let Some(t) = self.hyperbolic(args) {
 			return self.convert(&t, d);
 		}
 		let mut terms = Vec::new();
@@ -535,8 +538,9 @@ impl Back<'_> {
 			variables(t, &mut vars);
 			vars.is_empty()
 		};
-		// Three terms or more with a variable keep the highest power first (-x^2-2*x+3).
-		if (terms.len() == 2 || terms.iter().filter(|t| !has_imaginary(t)).all(constant))
+		// Three terms or more keep the highest power first (-x^2-2*x+3, -√(5)+√(3)+1).
+		let real = terms.iter().filter(|t| !has_imaginary(t));
+		if (terms.len() == 2 || real.clone().count() == 2 && real.clone().all(constant))
 			&& terms.first().is_some_and(leading_negative)
 			&& let Some(k) = terms.iter().position(|t| !leading_negative(t))
 			&& !(terms.iter().all(constant) && has_imaginary(&terms[k]) && !has_imaginary(&terms[0]))
@@ -596,21 +600,6 @@ impl Back<'_> {
 		}
 		if !self.keep_order {
 			merge_calls(&mut f);
-		}
-		// Two of them in the numerator are one.
-		while let Some(i) = f.num.iter().position(|g| root(g).is_some())
-			&& let Some(j) = (i + 1..f.num.len()).find(|&j| root(&f.num[j]).is_some())
-			&& let (Some(a), Some(b)) = (root(&f.num[i]), root(&f.num[j]))
-		{
-			let g = gcd(a.clone(), b.clone());
-			let v = (a / &g) * (b / &g);
-			f.num.remove(j);
-			f.num_coef *= g;
-			if v.is_one() {
-				f.num.remove(i);
-			} else {
-				f.num[i] = MathNode::call(SQRT, vec![int_node(&v)]);
-			}
 		}
 		let common = gcd(f.num_coef.clone(), f.den_coef.clone());
 		if !common.is_one() {
@@ -974,7 +963,7 @@ fn is_half(t: &Tree) -> bool {
 }
 
 /// `√(6)+√(2)` → `(√(3)+1)*√(2)`: whole numbers under the roots of a sum give their common factor.
-fn common_root(args: &[Tree]) -> Option<Tree> {
+pub(crate) fn common_root(args: &[Tree]) -> Option<Tree> {
 	let radicand = |t: &Tree| match t {
 		Tree::Op(n, x) if n == "sqrt" => match x.as_slice() {
 			[Tree::Int(v)] if v.is_positive() => Some(v.clone()),
@@ -1072,12 +1061,12 @@ fn square_out(args: &[Tree]) -> Option<Tree> {
 /// TI's order of the factors of a product (oracle runs): constants first, then by the first variable a factor
 /// contains (`cos(θ)*r`, `a*sin(b)`, `sin(a)*b`, `ℯ^x*y`); a variable or its power before `ℯ^…`, and that before
 /// other functions of the same variable (`x*ln(x)`, `ℯ^x*sin(x)`). Equal keys keep Giac's order.
-type FactorKey = (u8, Option<(u8, String)>, u8, (u8, i64), u8);
+type FactorKey = (u8, Option<(u8, String)>, u8, (u8, i64), u8, Reverse<RootKey>);
 
 fn factor_key(n: &MathNode) -> FactorKey {
 	// Arbitrary constants lead (𝑛1*π, 𝑐1*x).
 	if matches!(n, MathNode::Symbol(s) if is_arbitrary(s)) {
-		return (0, None, 0, (0, 0), 0);
+		return (0, None, 0, (0, 0), 0, Reverse(Vec::new()));
 	}
 	// Among factors of one variable: x, then x+c by c ascending (z*(z-2)*(z-1), (x-2)*(x-1)*(x+2)), then the rest.
 	let constant = |c: &MathNode| match c {
@@ -1107,7 +1096,7 @@ fn factor_key(n: &MathNode) -> FactorKey {
 		MathNode::Call { .. } => 2,
 		MathNode::Binary {
 			op: BinaryOp::Pow, lhs, ..
-		} if matches!(lhs.as_ref(), MathNode::Call { .. }) => 2,
+		} if matches!(lhs.as_ref(), MathNode::Call { .. } | MathNode::Number(_)) => 2,
 		// A sum of constants follows the constants it is built from: 2*ℯ*(ℯ+1).
 		MathNode::Binary {
 			op: BinaryOp::Add | BinaryOp::Sub,
@@ -1127,7 +1116,12 @@ fn factor_key(n: &MathNode) -> FactorKey {
 		MathNode::Call { name, .. } if name == "cos" => 1,
 		_ => 2,
 	};
-	(1 + u8::from(first.is_some()), first, kind, linear, trig)
+	// Among constants the largest root first: (√(3)+1)*(√(2)+1), √(3)*2^(1/3).
+	let mut root = Vec::new();
+	if first.is_some() || !constant_root(n, &mut root) {
+		root.clear();
+	}
+	(1 + u8::from(first.is_some()), first, kind, linear, trig, Reverse(root))
 }
 
 /// `cos(-u)` → `cos(u)`, `sin(-u)` → `-sin(u)`: an even or odd function of an expression that leads with a minus in
@@ -1263,8 +1257,8 @@ fn main_variable(n: &MathNode) -> Option<(u8, String)> {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
 	/// The variable, then the place of a function of it (before every power), then the higher degree first.
-	Variable((u8, String), u8, std::cmp::Reverse<i64>),
-	End(bool, u8),
+	Variable((u8, String), u8, Reverse<i64>),
+	End(bool, u8, Reverse<RootKey>),
 }
 
 const NO_FUNCTION: u8 = 21;
@@ -1328,14 +1322,73 @@ fn term_key(n: &MathNode) -> Vec<Place> {
 				NO_FUNCTION
 			};
 			// Sixtieths tell the roots apart: x^(3/2), x, √(x), x^(1/3).
-			Place::Variable(v, rank, std::cmp::Reverse((d * 60.0).round() as i64))
+			Place::Variable(v, rank, Reverse((d * 60.0).round() as i64))
 		})
 		.collect();
-	// Constants: roots, π and logarithms, then rational numbers, then the imaginary part (2*x+√(5)+1).
-	let kind = if has_imaginary(n) { 2 } else { u8::from(is_rational(n)) };
+	// Constants: π and logarithms, then roots, the one with the largest prime first (√(5)+√(6)+√(3)), then rational
+	// numbers, then the imaginary part (2*x+√(5)+1).
+	let mut root = Vec::new();
+	let kind = match constant_root(n, &mut root) {
+		_ if has_imaginary(n) => 3,
+		_ if is_rational(n) => 2,
+		only => u8::from(only),
+	};
+	if kind != 1 || !key.is_empty() {
+		root.clear();
+	}
 	// A power with a negative exponent goes after its positive twin, whatever order Giac gives: @e^x-@e^(-x).
-	key.push(Place::End(negative_power(n), if key.is_empty() { kind } else { 0 }));
+	key.push(Place::End(
+		negative_power(n),
+		if key.is_empty() { kind } else { 0 },
+		Reverse(root),
+	));
 	key
+}
+
+/// Whether a term is built of numbers and their roots only; the largest root goes to `root`.
+fn constant_root(n: &MathNode, root: &mut RootKey) -> bool {
+	let whole = |n: &MathNode| match n {
+		MathNode::Number(Number::Integer(v)) => Some(BigInt::from(v.clone())),
+		_ => None,
+	};
+	let mut found = |n: &MathNode, exponent| {
+		let key = whole(n).map(|n| root_key(&n, exponent));
+		*root = std::mem::take(root).max(key.unwrap_or_default());
+	};
+	match n {
+		MathNode::Number(_) => true,
+		MathNode::Prefix { arg, .. } => constant_root(arg, root),
+		MathNode::Call { name, args } if name == SQRT && args.len() == 1 => {
+			found(&args[0], Ratio::new(1, 2));
+			constant_root(&args[0], root)
+		}
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} => {
+			if let MathNode::Binary {
+				op: BinaryOp::Div,
+				lhs: p,
+				rhs: q,
+			} = rhs.as_ref()
+				&& let (Some(p), Some(q)) = (whole(p).and_then(|p| p.to_i64()), whole(q).and_then(|q| q.to_i64()))
+				&& q > 0
+			{
+				found(lhs, Ratio::new(p.into(), q.into()));
+			}
+			constant_root(lhs, root) && constant_root(rhs, &mut Vec::new())
+		}
+		MathNode::Binary {
+			op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div,
+			lhs,
+			rhs,
+		} => {
+			let left = constant_root(lhs, root);
+			constant_root(rhs, root) && left
+		}
+		_ => false,
+	}
 }
 
 /// Whether a term is a whole number, a decimal or a fraction of them, with or without a sign.
