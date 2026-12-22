@@ -44,6 +44,7 @@ mod sampling;
 mod sequence;
 mod template;
 use diffeq::DiffEqs;
+pub use pathplot::PathKind;
 use sampling::{Formula, Kept, Pieces, Points, Shape};
 use sequence::Sequence;
 pub(super) use sequence::{KeptSequence, with_sequences};

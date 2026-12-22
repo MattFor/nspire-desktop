@@ -1537,7 +1537,7 @@ impl Window {
 			};
 			if let Some(v) = tab.picked_figure() {
 				v.set_colour(name, false);
-			} else if let Some(v) = tab.graphs_view() {
+			} else if let Some(v) = tab.page_graphs() {
 				v.set_line_colour(name);
 			}
 		});
@@ -3235,7 +3235,7 @@ impl Window {
 		let graphs = tab
 			.as_ref()
 			.filter(|_| editable)
-			.and_then(DocTab::graphs_view)
+			.and_then(DocTab::page_graphs)
 			.map(|v| (v.view_state().2, v.table_pane().is_some()));
 		let math = editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Notes));
 		let notes = tab.as_ref().filter(|_| editable).and_then(DocTab::notes_view);
@@ -3394,7 +3394,7 @@ impl Window {
 				"line-color",
 				tab.as_ref()
 					.filter(|_| editable)
-					.and_then(DocTab::graphs_view)
+					.and_then(DocTab::page_graphs)
 					.is_some_and(|v| v.takes_line_colour())
 					|| figure.as_ref().is_some_and(|v| v.takes_colour(false)),
 			),

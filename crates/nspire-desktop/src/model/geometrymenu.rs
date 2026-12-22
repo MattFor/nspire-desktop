@@ -9,7 +9,7 @@ const SELECT: Item = Sub(
 	&[
 		Insert("Region", "select-region"),
 		Insert("Image", "select-image"),
-		Off("Grid"),
+		Insert("Grid", "select-grid"),
 	],
 );
 
@@ -63,9 +63,15 @@ const VIEW: [Item; 2] = [
 	),
 ];
 
+/// TI greys Path Setup here: Plane Geometry draws no graph.
 const PATH_PLOT: Item = Sub(
 	"Path Plot",
-	&[Off("Function"), Off("Parametric"), Off("Polar"), Off("Path Setup...")],
+	&[
+		Insert("Function", "path-function"),
+		Insert("Parametric", "path-parametric"),
+		Insert("Polar", "path-polar"),
+		Off("Path Setup..."),
+	],
 );
 
 const TRACE: Item = Sub(
@@ -296,10 +302,10 @@ pub const PAGE_CONTEXT: &[Item] = &[
 	Insert("Pin", "pin"),
 ];
 
-/// The action that runs `command`: Select ▸ Image has the one of a Graphs page, grey without a picture.
+/// The action that runs `command`: Select ▸ Image and Grid have those of a Graphs page, grey without one.
 pub fn action(command: &str) -> String {
 	match command {
-		"select-image" => super::graphsmenu::action(command),
+		"select-image" | "select-grid" => super::graphsmenu::action(command),
 		_ => "geometry-menu".into(),
 	}
 }

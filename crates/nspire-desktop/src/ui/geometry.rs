@@ -2869,6 +2869,20 @@ impl GeometryView {
 			"pointer" => Tool::Pointer,
 			"hide-show" => Tool::HideShow,
 			"geometry-trace" => Tool::Trace,
+			// Plane Geometry shows no graphs; the analytic window's answer above.
+			"path-function" | "path-parametric" | "path-polar" => {
+				use super::graphs::PathKind;
+				self.set_tool(Tool::Pointer);
+				let kind = match command {
+					"path-function" => PathKind::Function,
+					"path-parametric" => PathKind::Parametric,
+					_ => PathKind::Polar,
+				};
+				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+					glib::spawn_future_local(async move { super::dialogs::info(&w.win, kind.missing()).await });
+				}
+				return;
+			}
 			"text" => Tool::Text,
 			"coordinates" => Tool::Coordinates,
 			"point" => Tool::Point,

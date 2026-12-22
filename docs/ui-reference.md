@@ -3157,7 +3157,8 @@ Observed 2026-12-05 in 6.3.0.119 on a new Geometry page (Handheld page size, def
   `B:MathDraw`.
 - `2:View`: `1:Graphing`, `2:Plane Geometry` (disabled while current), `3:3D Graphing` | `4:Show Analytic Window`,
   `5:Hide Scale` | `6:Hide Object Selection Guides`.
-- `3:Trace`: `1:Path Plot ▸`, `2:Geometry Trace`, `3:Erase Geometry Trace` (disabled).
+- `3:Trace`: `1:Path Plot ▸` (`1:Function`, `2:Parametric`, `3:Polar`, and `4:Path Setup...` disabled), `2:Geometry
+  Trace`, `3:Erase Geometry Trace` (disabled). Without the analytic window the app says that the page shows no graph.
 - `4:Points & Lines`: `1:Point (p)`, `2:Point On`, `3:Intersection Point(s)` | `4:Line`, `5:Segment`, `6:Ray`,
   `7:Tangent`, `8:Vector`, `9:Circle arc`.
 - `5:Shapes`: `1:Circle`, `2:Triangle`, `3:Rectangle`, `4:Polygon`, `5:Regular Polygon`, `6:Ellipse`,

@@ -2424,6 +2424,11 @@ impl DocTab {
 		}
 	}
 
+	/// The graphs on the active page: a Graphs page, or a Geometry page's analytic window.
+	pub fn page_graphs(&self) -> Option<graphs::GraphsView> {
+		self.graphs_view().or_else(|| self.geometry_view()?.graphs())
+	}
+
 	/// The figure on the active page, a graph page's too, while something in it is selected.
 	pub fn picked_figure(&self) -> Option<geometry::GeometryView> {
 		self.geometry_view()

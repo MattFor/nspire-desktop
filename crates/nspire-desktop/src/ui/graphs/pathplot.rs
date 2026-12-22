@@ -24,6 +24,17 @@ pub enum PathKind {
 	Polar,
 }
 
+impl PathKind {
+	/// What to say on a page that shows no graph of the kind.
+	pub fn missing(self) -> &'static str {
+		match self {
+			PathKind::Function => "The page shows no function graph for Path Plot to follow.",
+			PathKind::Parametric => "The page shows no parametric graph for Path Plot to follow.",
+			PathKind::Polar => "The page shows no polar graph for Path Plot to follow.",
+		}
+	}
+}
+
 /// What Path Setup sets. It is the page's until it closes: nothing of it is saved.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PathSetup {
@@ -98,15 +109,15 @@ impl GraphsView {
 				_ => false,
 			})
 			.collect();
-		if targets.len() > MOST
-			&& let Some(w) = self.tab.upgrade().and_then(|t| t.window())
-		{
-			glib::spawn_future_local(async move {
-				let text = "Path Plot follows up to 4 graphs. Hide some of them and try again.";
-				crate::ui::dialogs::info(&w.win, text).await;
-			});
-		}
 		if targets.is_empty() || targets.len() > MOST {
+			if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+				let text = if targets.is_empty() {
+					kind.missing()
+				} else {
+					"Path Plot follows up to 4 graphs. Hide some of them and try again."
+				};
+				glib::spawn_future_local(async move { crate::ui::dialogs::info(&w.win, text).await });
+			}
 			return;
 		}
 		self.show_entry(false, true);
@@ -156,7 +167,11 @@ impl GraphsView {
 				v.path_to(f64::NEG_INFINITY);
 			}
 		});
-		self.root.add_overlay(&bar);
+		// The page's corner: over an analytic window the bar would cover the graphs.
+		let page = self.entry_row.ancestor(gtk::Overlay::static_type());
+		page.and_downcast::<gtk::Overlay>()
+			.unwrap_or_else(|| self.root.clone())
+			.add_overlay(&bar);
 		*self.path.borrow_mut() = Some(PathPlot {
 			targets,
 			range,
@@ -175,7 +190,9 @@ impl GraphsView {
 			return;
 		};
 		path.stop();
-		self.root.remove_overlay(&path.bar);
+		if let Some(page) = path.bar.parent().and_downcast::<gtk::Overlay>() {
+			page.remove_overlay(&path.bar);
+		}
 		self.path_moved();
 	}
 
