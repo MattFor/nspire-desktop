@@ -762,6 +762,18 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu gone", || items().is_empty())?;
 	c.wait("the perimeter", || count("perim_pol") == 1)?;
+	// A polygon takes a name too.
+	right(43.5, 49.0)?;
+	c.wait("the triangle's menu", || !items().is_empty())?;
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("the menu gone", || items().is_empty())?;
+	c.h.xdotool(&["key", "d", "Return"])?;
+	c.wait("the triangle named", || {
+		objects()
+			.iter()
+			.any(|o| o.constructor == "lbl_pol" && o.text.as_deref() == Some("d"))
+	})?;
+	c.h.shot("geometry-polygon-label.png")?;
 	// Variables ▸ Store Var gives the measurement a name; the variable has its value until Unlink.
 	let number = objects().iter().find(|o| o.constructor == "perim_pol").map(|o| o.id);
 	let text = || objects().into_iter().find(|o| o.parents.first().copied() == number);
@@ -814,7 +826,7 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.h.shot("geometry-colours.png")?;
 	c.h.xdotool(&["key", "Menu"])?;
 	c.wait("the triangle's menu", || items().contains(&"Delete".to_owned()))?;
-	c.h.xdotool(&["key", "Down", "Down", "Down", "Return"])?;
+	c.h.xdotool(&["key", "Down", "Down", "Down", "Down", "Return"])?;
 	c.wait("the triangle deleted", || {
 		count("triangle_ppp") == 0 && count("side_pol") == 0
 	})

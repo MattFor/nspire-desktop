@@ -641,7 +641,7 @@ fn a_point_on_a_line_stays_on_it() {
 
 #[test]
 fn edits_refuse_what_ti_cannot_build() {
-	let (mut doc, [a, b, _, s, t]) = triangle();
+	let (mut doc, [a, b, _, s, _]) = triangle();
 	for bad in [
 		GeometryEdit::Add {
 			kind: Construct::Segment,
@@ -665,9 +665,9 @@ fn edits_refuse_what_ti_cannot_build() {
 			at: [44.0, 30.0],
 		},
 		GeometryEdit::Delete(vec![999]),
-		// A segment has a label in TI's files; what one of a triangle looks like was not seen.
+		// The axes take no name.
 		GeometryEdit::Rename {
-			id: t,
+			id: 1,
 			name: "t".into(),
 		},
 	] {
@@ -3301,7 +3301,7 @@ fn a_measurement_stored_to_a_variable_follows_the_figure() {
 /// `dx dy`. They follow the figure and go with their object.
 #[test]
 fn a_label_of_a_line_or_a_circle_follows_it() {
-	let (mut doc, [a, b, c, segment, triangle]) = triangle();
+	let (mut doc, [a, b, c, segment, _]) = triangle();
 	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
 	let place = |doc: &Document, id: u32| {
 		let g = page(doc);
@@ -3346,7 +3346,7 @@ fn a_label_of_a_line_or_a_circle_follows_it() {
 	assert!(label(&doc, segment).is_none());
 	edit(&mut doc, GeometryEdit::Delete(vec![circle]));
 	assert!(label(&doc, circle).is_none());
-	let bad = name(triangle, "t", middle);
+	let bad = name(s.id, "t", middle);
 	assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
 }
 
@@ -3411,6 +3411,85 @@ fn a_point_on_a_conic_through_five_points_stands_where_tis_software_puts_it() {
 		let made = page(&doc).objects.into_iter().find(|o| o.id == id).expect("the point");
 		let ours = made.param("t").expect("t");
 		assert!((ours - t).abs() < 1e-6, "{hyperbola} {turn}: {ours}, TI {t}");
+	}
+}
+
+/// The labels that TI's software gave an arc, a triangle, a polygon, a parabola and a conic through five points: with
+/// the corner where TI put it, the place on the object is TI's.
+#[test]
+fn a_label_of_an_arc_a_polygon_or_a_conic_is_stored_as_in_tis_software() {
+	let conic = [[57.0, 45.0], [60.0, 47.0], [63.0, 45.0], [60.0, 43.0], [62.0, 46.5]];
+	let (arc, sides) = (
+		[[35.5, 53.0], [38.0, 56.0], [40.0, 53.0]],
+		[[43.0, 53.0], [46.0, 58.0], [49.0, 53.0]],
+	);
+	let polygon = [[51.0, 53.0], [51.0, 57.0], [54.0, 58.0], [56.0, 54.0]];
+	for (kind, points, ctor, corner, stored) in [
+		(
+			Some(Construct::Arc),
+			&arc[..],
+			"lbl_ca",
+			[36.4407232704403, 55.3466981132075],
+			[0.3219327135256, 0.1332246229947, -0.1709505340097],
+		),
+		(
+			Some(Construct::Triangle),
+			&sides[..],
+			"lbl_pol",
+			[44.5916666666667, 55.4473270440252],
+			[0.5003422123566, 0.0906400295967, -0.054384017758],
+		),
+		(
+			None,
+			&polygon[..],
+			"lbl_pol",
+			[51.0319182389937, 54.9441823899371],
+			[0.4860455974843, 0.0319182389937, 0.0],
+		),
+		(
+			Some(Construct::Parabola),
+			&[[50.0, 42.0], [50.0, 41.0]][..],
+			"lbl_gco",
+			[47.0067610062893, 43.1705974842767],
+			[1.4806139416805, -0.0320111103497, -0.0216201600219],
+		),
+		(
+			Some(Construct::Conic5),
+			&conic[..],
+			"lbl_gco",
+			[58.176572327044, 46.4913522012579],
+			[0.4800052228032, 0.0367600152132, -0.0691641880347],
+		),
+	] {
+		let mut doc = Document::new(NewApp::Geometry);
+		let parents: Vec<u32> = (points.iter())
+			.map(|&at| edit(&mut doc, GeometryEdit::AddPoint { at }))
+			.collect();
+		let moved = parents[0];
+		let of = match kind {
+			Some(kind) => edit(&mut doc, GeometryEdit::Add { kind, parents }),
+			None => edit(&mut doc, GeometryEdit::AddPolygon(parents)),
+		};
+		let name = "x".to_owned();
+		let label = edit(
+			&mut doc,
+			GeometryEdit::Label {
+				id: of,
+				name,
+				at: corner,
+			},
+		);
+		let o = |doc: &Document| page(doc).objects.into_iter().find(|o| o.id == label).expect("there");
+		let made = o(&doc);
+		assert_eq!((made.constructor.as_str(), &made.parents[..]), (ctor, &[of][..]));
+		for (key, v) in ["t", "dx", "dy"].into_iter().zip(stored) {
+			let ours = made.param(key).expect(key);
+			assert!((ours - v).abs() < 1e-9, "{ctor} {key}: {ours}, TI {v}");
+		}
+		// It follows the object.
+		let to = [points[0][0] - 0.3, points[0][1] + 0.4];
+		edit(&mut doc, GeometryEdit::Move(vec![(moved, to)]));
+		assert_ne!(o(&doc).at, made.at, "{ctor}");
 	}
 }
 

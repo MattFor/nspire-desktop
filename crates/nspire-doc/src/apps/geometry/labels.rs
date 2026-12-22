@@ -1,20 +1,28 @@
-//! The names of objects: a point's hangs at the point, a line's or a circle's at a place on it.
+//! The names of objects: a point's hangs at the point, any other object's at a place on it.
 
 use std::collections::HashMap;
 
-use super::{FigObject, Geometry, LINE_H, POINT_COLOUR, append, label_width, n, object_mut, objs_mut, set_text, tail};
+use super::{
+	FigObject, Geometry, LINE_H, POINT_COLOUR, append, conic_angle, is_conic, label_width, n, object_mut, objs_mut,
+	position, set_text, tail,
+};
 use crate::apps::check_text;
 use crate::xml::{self, Element, Ns};
 use crate::{Error, invalid};
-use nspire_geo::{Figure, Pt, Shape};
+use nspire_geo::{Conic, Figure, Pt, Shape};
 
-/// How TI builds the label of an object of `class`. shortcut: how it stores one of an arc, a polygon or a conic was
-/// not seen, add these when it is.
+/// The ways TI builds a label, a point's first.
+pub(super) const CONSTRUCTORS: [&str; 6] = ["lbl_p", "lbl_l", "lbl_c", "lbl_ca", "lbl_pol", "lbl_gco"];
+
+/// How TI builds the label of an object of `class`.
 fn constructor(class: &str) -> Option<&'static str> {
 	match class {
 		"point" => Some("lbl_p"),
 		"line" | "ray" | "segment" | "vector" => Some("lbl_l"),
 		"circle" => Some("lbl_c"),
+		"circle_arc" => Some("lbl_ca"),
+		"triangle" | "polygon" => Some("lbl_pol"),
+		c if is_conic(c) => Some("lbl_gco"),
 		_ => None,
 	}
 }
@@ -27,30 +35,35 @@ impl FigObject {
 
 	/// This is the name of an object.
 	pub fn is_name(&self) -> bool {
-		matches!(self.constructor.as_str(), "lbl_p" | "lbl_l" | "lbl_c")
+		CONSTRUCTORS.contains(&self.constructor.as_str())
 	}
 }
 
 impl Geometry {
-	/// The text and the top left corner of `o`, the label of a line or a circle.
+	/// The text and the top left corner of `o`, the label of anything but a point; `conic` is the curve it is on.
 	pub(super) fn label_place(
 		&self,
 		o: &FigObject,
 		unit: f64,
 		shapes: &HashMap<u32, &Shape>,
+		conic: impl FnOnce(u32) -> Option<Conic>,
 	) -> Option<(String, Pt, bool)> {
-		if !matches!(o.constructor.as_str(), "lbl_l" | "lbl_c") {
+		if o.constructor == CONSTRUCTORS[0] || !o.is_name() {
 			return None;
 		}
-		let shape = shapes.get(o.parents.first()?)?;
-		let on = shape.at(o.param("t").unwrap_or(0.0) * unit)?;
+		let (&of, t) = (o.parents.first()?, o.param("t").unwrap_or(0.0));
+		let on = if o.constructor == "lbl_gco" {
+			conic(of)?.at(conic_angle(t))?
+		} else {
+			shapes.get(&of)?.at(t * unit)?
+		};
 		let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
 		Some((o.text.clone()?, on + d, true))
 	}
 }
 
-/// Names object `id`, or with an empty `name` takes its name away. A new label of a line or a circle has its corner at
-/// `at`, without it at the middle; `next` is the label's id.
+/// Names object `id`, or with an empty `name` takes its name away. A new label of anything but a point has its corner
+/// at `at`, without it on the object; `next` is the label's id.
 pub(super) fn rename(
 	w: &mut Element,
 	ns: &Ns,
@@ -72,15 +85,18 @@ pub(super) fn rename(
 		(0.0, Pt::default(), Pt::new(x, y))
 	} else {
 		let shapes = fig.shapes();
-		let place = |shape: &Shape| {
-			let (t, on) = match at {
-				Some(at) => shape.project(at)?,
-				None => (0.5, shape.at(0.5)?),
+		let place = |i: usize| {
+			let shape = shapes[i].as_ref()?;
+			let near = at.or_else(|| shape.at(0.5))?;
+			let (t, on) = match fig.rail(i, &shapes) {
+				Some(conic) => conic.project(near)?,
+				None => shape.project(near)?,
 			};
-			Some((t / page.line_unit(o), at.unwrap_or(on) - on, at.unwrap_or(on)))
+			let corner = at.unwrap_or(on);
+			Some((position(ctor, t) / page.line_unit(o), corner - on, corner))
 		};
 		let i = ti.iter().position(|&t| t == id);
-		i.and_then(|i| place(shapes[i].as_ref()?)).ok_or_else(none)?
+		i.and_then(place).ok_or_else(none)?
 	};
 	let label = page.objects.iter().find(|o| o.class == "label" && o.parents == [id]);
 	let p = ns.prefix();

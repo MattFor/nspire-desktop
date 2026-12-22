@@ -544,10 +544,9 @@ impl Geometry {
 						.map(|[x, y]| Def::Point(Pt::new(x, y)))
 				}
 				"pton_c" | "pton_pol" | "pton_arc" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
-				"pton_gco" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
-					on,
-					t: (-t.atan()).rem_euclid(std::f64::consts::PI),
-				}),
+				"pton_gco" => p(0)
+					.zip(o.param("t"))
+					.map(|(on, t)| Def::PointOn { on, t: conic_angle(t) }),
 				"side_pol" => p(0)
 					.zip(o.param("i").filter(|i| (0.0..1000.0).contains(i)))
 					.map(|(of, i)| Def::Side { of, index: i as usize }),
@@ -1256,11 +1255,16 @@ impl Geometry {
 			.filter_map(|o| Some((o.id, *o.parents.first()?)))
 			.collect();
 		let units: HashMap<u32, f64> = self.objects.iter().map(|o| (o.id, self.line_unit(o))).collect();
+		let conics = std::cell::OnceCell::new();
 		let mut budget = WORK;
 		let mut out = HashMap::new();
 		for o in &self.objects {
 			let unit = |p: Option<&u32>| p.and_then(|p| units.get(p)).copied().unwrap_or(1.0);
-			if let Some(t) = self.label_place(o, unit(o.parents.first()), &by_ti) {
+			let conic = |of: u32| {
+				let (fig, _) = conics.get_or_init(|| self.figure());
+				fig.rail(ti.iter().position(|&t| t == of)?, shapes)
+			};
+			if let Some(t) = self.label_place(o, unit(o.parents.first()), &by_ti, conic) {
 				out.insert(o.id, t);
 			}
 			if !is_text(&o.constructor) && o.constructor != "equa_l" {
@@ -2085,7 +2089,7 @@ fn rebuild(objs: &mut Element, ns: &Ns, old: &FigObject, moved: &HashMap<u32, u3
 			set_number(e, ns, "x", at.x);
 			set_number(e, ns, "y", at.y);
 		} else if ctor.is_none()
-			&& ["lbl_p", "lbl_l", "lbl_c"].iter().any(|c| ns.find(e, c).is_some())
+			&& labels::CONSTRUCTORS.iter().any(|c| ns.find(e, c).is_some())
 			&& ns.text(e, "par").is_some_and(|t| t.trim() == old.id.to_string())
 		{
 			// The name of a point that is gone.
@@ -2141,10 +2145,15 @@ fn par_xml(p: &str, parents: &[u32]) -> String {
 /// conic's (as [`Conic::at`] counts it on [`Figure::rail`]) the tangent of the angle turned the other way.
 fn position(ctor: &str, t: f64) -> f64 {
 	match ctor {
-		"pton_c" => t.rem_euclid(std::f64::consts::TAU),
-		"pton_gco" => -t.tan(),
+		"pton_c" | "lbl_c" => t.rem_euclid(std::f64::consts::TAU),
+		"pton_gco" | "lbl_gco" => -t.tan(),
 		_ => t,
 	}
+}
+
+/// The angle on a conic's curve that `t` of a point or a label on it stands for: [`position`] undone.
+fn conic_angle(t: f64) -> f64 {
+	(-t.atan()).rem_euclid(std::f64::consts::PI)
 }
 
 /// A point on an object's constructor, `t` its place there.
