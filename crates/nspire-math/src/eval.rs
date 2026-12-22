@@ -900,6 +900,8 @@ impl Evaluator<'_> {
 					Num::Exact(r) if r.is_zero() && f.at(0.0, self.s.angle) == 0.0 => Ok(x.clone()),
 					Num::Exact(_) if !self.approx => Err(CAS),
 					// NaN is a pole here: `approx` makes it undef.
+					// 14 digits of such a number do not tell the place in the turn. TI leaves sin(1ᴇ13) as it is.
+					_ if n.to_f64().abs() >= 1e13 => Ok(Value::Undef),
 					_ => approx(f.at(n.to_f64(), self.s.angle)),
 				}
 			})
@@ -2753,6 +2755,7 @@ mod tests {
 		ok("0.1+0.2=0.3", "true");
 		ok("1.1*1.1=1.21", "true");
 		ok("0.3-0.2-0.1", "0.");
+		ok("sin(1.\u{F000}13)", "undef");
 		ok("2.^60-1152921504606846976", "0.");
 		ok("20!*1.-2432902008176640000", "0.");
 		ok("1.15+2.3-3.45", "0.");

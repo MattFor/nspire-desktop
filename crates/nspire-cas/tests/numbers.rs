@@ -236,7 +236,15 @@ fn long_numbers_inside_a_calculation_count() {
 				("round(approx(10^400/10^399),9)", "10."),
 				("round(approx(7^400/3^800)*10^44,9)", "2.19893418"),
 				("round(approx(nCr(2000,1000)/2^2000),9)", "0.017839011"),
-				("round(ln(1000!)*1.,6)", "5912.128178"),
+				// TI's 1000! is ∞ in Approximate mode.
+				(
+					"round(ln(1000!)*1.,6)",
+					if calculation == CalculationMode::Auto {
+						"5912.128178"
+					} else {
+						"∞"
+					},
+				),
 				("round(approx(log(10^400)),9)", "400."),
 				("Define s=sum(seq(1/k,k,1,1000))", "Done"),
 				("round(nInt(s*x,x,0,1),9)", "3.74273543"),
