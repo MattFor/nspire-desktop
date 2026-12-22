@@ -30,6 +30,7 @@ pub mod mathwiz;
 pub mod names;
 pub mod osupdate;
 pub mod progmenu;
+pub mod pychoices;
 pub mod pymenu;
 pub mod sequence;
 pub mod setup;

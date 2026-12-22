@@ -351,8 +351,6 @@ is copied in as the scratch home's `gtk.css`.
     defined, and keeps its text. Editing a box's text, or changing its Display Digits or Angle
     or choosing No Calculation, resets it to TI's never-evaluated form (`comp="1"`, no result). An evaluation
     error is not stored (tns-format 7.1 records results only).
-  - Formatting a run that has a colour, size or font of its own gives it the first format entry's look: only
-    entries that differ from the first in their attributes are reused or added.
   - Check Syntax & Save on a program that compiles shows nothing; TI's header reads `<name>.py saved successfully`
     (ui-reference 12.14). The Shell's Ctrl+R does not rerun the last program; its menu item does.
   - A copied Python page does not paste into the document that holds its program: the file name is taken, and

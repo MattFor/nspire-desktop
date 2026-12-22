@@ -959,6 +959,32 @@ mod tests {
 		let mut more = Vec::new();
 		paragraph_of(&[text("b", bold)], &foreign, &mut more, false);
 		assert_eq!(more, [(0, bold)]);
+		// Bold on red text of another font and size keeps all three.
+		let red = TextFormat {
+			color: 16_711_681,
+			size: 16,
+			font: nspire_doc::apps::Font::Math,
+			..TextFormat::default()
+		};
+		let own = Notes {
+			formats: [(0, TextFormat::default()), (4, red)]
+				.map(|(id, format)| nspire_doc::apps::FormatEntry {
+					id,
+					format,
+					plain: true,
+				})
+				.to_vec(),
+			..notes.clone()
+		};
+		let piece = Piece::Text {
+			text: "r".into(),
+			format: TextFormat { bold: true, ..red },
+			id: Some(4),
+			style: TextStyle::Word,
+		};
+		let mut more = Vec::new();
+		paragraph_of(&[piece], &own, &mut more, true);
+		assert_eq!(more, [(1, TextFormat { bold: true, ..red })]);
 		// An empty Triangle is kept, as TI keeps it (session r2).
 		let empty = [Piece::Shape {
 			kind: 1,

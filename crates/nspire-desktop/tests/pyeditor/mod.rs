@@ -5,6 +5,7 @@ use super::*;
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_python_fields", editor_python_fields),
+	("editor_python_choices", editor_python_choices),
 	("editor_python_edit", editor_python_edit),
 	("editor_python_undo", editor_python_undo),
 	("editor_python_search", editor_python_search),
@@ -511,6 +512,46 @@ fn editor_python_fields(c: &Ctx) -> Result<(), String> {
 		format!("field {size} px, letter {letter} px, {:?}", p.source())
 	})?;
 	c.h.shot("python-fields-reopened.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// A snippet field with a fixed set of values opens their list, in the editor and in the Shell: the value picked takes
+/// the field's place and the next field is selected.
+fn editor_python_choices(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::PythonEditor {
+		name: "pick".into(),
+		source: String::new(),
+	});
+	c.h.pump(300);
+	focus_main(c)?;
+	let p = t.python_view().ok_or("python")?;
+	activate_with(c, "python-menu", "set_pen(\"\u{E05E}\",\"\u{E056}\")\r")?;
+	c.h.pump(400);
+	c.h.shot("python-choices.png")?;
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("medium", || p.source().starts_with("set_pen(\"medium\",\"\u{E056}\")"))
+		.map_err(|e| format!("{e}: {:?}", p.source()))?;
+	// The next field's list opens by itself; Escape leaves the field selected, to type in.
+	c.h.pump(400);
+	c.h.xdotool(&["key", "Escape"])?;
+	c.h.pump(400);
+	c.h.xdotool(&["type", "x"])?;
+	c.wait("typed", || p.source().starts_with("set_pen(\"medium\",\"x\")"))
+		.map_err(|e| format!("{e}: {:?}", p.source()))?;
+	check(p.go_to_shell(), || "no Shell".into())?;
+	c.h.pump(300);
+	let s = t.shell_view().ok_or("shell")?;
+	activate_with(c, "python-menu", "plt.axes(\"\u{E01D}\")\r")?;
+	c.h.pump(400);
+	c.h.shot("python-choices-shell.png")?;
+	c.h.xdotool(&["key", "Down", "Down", "Return"])?;
+	c.wait("axes", || s.entry.text() == "plt.axes(\"axes\")")
+		.map_err(|e| format!("{e}: {:?}", s.entry.text()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

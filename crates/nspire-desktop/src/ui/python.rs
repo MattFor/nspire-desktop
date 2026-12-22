@@ -549,11 +549,30 @@ fn program_list(
 	parent: &impl IsA<gtk::Widget>,
 	picked: impl Fn(&DocTab, &str) + 'static,
 ) -> gtk::Popover {
+	let items: Vec<_> = programs(tab)
+		.into_iter()
+		.map(|stem| (format!("{stem}.py"), stem))
+		.collect();
+	let weak = tab.downgrade();
+	list_over(parent, "Programs", &items, move |stem| {
+		if let Some(tab) = weak.upgrade() {
+			picked(&tab, stem);
+		}
+	})
+}
+
+/// A list called `name` over `parent`: `items` are the text of each row and what `picked` gets for it.
+fn list_over(
+	parent: &impl IsA<gtk::Widget>,
+	name: &str,
+	items: &[(String, String)],
+	picked: impl Fn(&str) + 'static,
+) -> gtk::Popover {
 	let list = gtk::ListBox::new();
-	list.update_property(&[gtk::accessible::Property::Label("Programs")]);
-	for stem in programs(tab) {
-		let row = gtk::Label::builder().label(format!("{stem}.py")).xalign(0.0).build();
-		row.set_widget_name(&stem);
+	list.update_property(&[gtk::accessible::Property::Label(name)]);
+	for (text, value) in items {
+		let row = gtk::Label::builder().label(text).xalign(0.0).build();
+		row.set_widget_name(value);
 		list.append(&row);
 	}
 	let scroll = gtk::ScrolledWindow::builder()
@@ -564,19 +583,16 @@ fn program_list(
 		.build();
 	let pop = gtk::Popover::builder().child(&scroll).has_arrow(false).build();
 	pop.set_parent(parent);
-	let weak = tab.downgrade();
 	list.connect_row_activated(move |l, row| {
-		let stem = row.child().map(|c| c.widget_name().to_string()).unwrap_or_default();
+		let value = row.child().map(|c| c.widget_name().to_string()).unwrap_or_default();
 		if let Some(p) = l.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
 			p.popdown();
 		}
-		if let Some(tab) = weak.upgrade() {
-			picked(&tab, &stem);
-		}
+		picked(&value);
 	});
 	pop.connect_closed(|p| {
 		let p = p.clone();
-		glib::idle_add_local_once(move || p.unparent());
+		glib::idle_add_local_once(move || super::take_off(&p));
 	});
 	pop.connect_map(move |_| {
 		if let Some(first) = list.row_at_index(0) {
@@ -585,6 +601,13 @@ fn program_list(
 		}
 	});
 	pop
+}
+
+/// The list of values TI offers for the snippet field `ch` over `parent`; `None` for a field to type in.
+fn choice_list(parent: &impl IsA<gtk::Widget>, ch: char, picked: impl Fn(&str) + 'static) -> Option<gtk::Popover> {
+	let choices = crate::model::pychoices::of(ch);
+	let name = crate::model::pymenu::hint(ch).unwrap_or_default();
+	(!choices.is_empty()).then(|| list_over(parent, name, &choices, picked))
 }
 
 /// The text sizes TI's Settings... offers for Python pages **\[TI\]**; 11, its default, is the app's own text size.
@@ -1122,6 +1145,8 @@ pub struct EditorView(Rc<EditorInner>);
 pub struct EditorInner {
 	/// The pane's widget.
 	pub root: gtk::Box,
+	/// The program's name, or that it was saved.
+	header: gtk::Label,
 	/// The program text.
 	pub view: gtk::TextView,
 	buffer: gtk::TextBuffer,
@@ -1389,6 +1414,7 @@ impl EditorView {
 		root.append(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build());
 		let v = EditorView(Rc::new(EditorInner {
 			root,
+			header,
 			view,
 			buffer,
 			tab: tab.downgrade(),
@@ -1415,6 +1441,7 @@ impl EditorView {
 				}
 			}));
 			if let Some(v) = weak.upgrade().map(EditorView) {
+				v.header.set_label(&v.name);
 				v.schedule_flush();
 			}
 		});
@@ -1459,11 +1486,49 @@ impl EditorView {
 				z.forward_char();
 				b.select_range(&at, &z);
 				self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+				self.offer();
 				return true;
 			}
 			at.forward_char();
 		}
 		false
+	}
+
+	/// The list of values for the selected snippet field, where TI has one: the value picked takes its place, and the
+	/// next field is selected.
+	fn offer(&self) {
+		let Some((at, _)) = self.buffer.selection_bounds() else {
+			return;
+		};
+		let Some(field) = at.paintable().and_downcast::<Field>() else {
+			return;
+		};
+		let weak = Rc::downgrade(&self.0);
+		let Some(pop) = choice_list(&self.root, field.imp().ch.get(), move |value| {
+			let Some(v) = weak.upgrade().map(EditorView) else {
+				return;
+			};
+			v.buffer.delete_selection(true, true);
+			v.buffer.insert_at_cursor(value);
+			v.view.grab_focus();
+			v.next_field();
+		}) else {
+			return;
+		};
+		let v = self.clone();
+		// Once the text is laid out: the field has its place then.
+		glib::idle_add_local_once(move || {
+			let r = v.view.iter_location(&v.buffer.iter_at_mark(&v.buffer.get_insert()));
+			let (x, y) = v
+				.view
+				.buffer_to_window_coords(gtk::TextWindowType::Widget, r.x(), r.y());
+			let at = graphene::Point::new(x as f32, y as f32);
+			if let Some(at) = v.view.compute_point(&v.root, &at) {
+				let (x, y) = (at.x() as i32, at.y() as i32);
+				pop.set_pointing_to(Some(&gdk::Rectangle::new(x, y, r.width().max(1), r.height())));
+			}
+			pop.popup();
+		});
 	}
 
 	/// Edit ▸ Find, Replace and Go to Line (TI's forms), Insert Line Above and Paste Line Below.
@@ -1768,6 +1833,7 @@ impl EditorView {
 		if self.view.height() > 0 {
 			self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
 		}
+		self.offer();
 	}
 
 	/// The program buffer (tests type through it).
@@ -1792,15 +1858,17 @@ impl EditorView {
 		}
 	}
 
-	/// Run ▸ Check Syntax & Save (Ctrl+B): store the program and compile it without running it. A syntax error is
-	/// reported with its line, and the cursor goes to that line.
+	/// Run ▸ Check Syntax & Save (Ctrl+B): store the program and compile it without running it. The header says that it
+	/// is saved until the text changes; a syntax error is reported with its line, and the cursor goes to that line.
 	pub fn check_syntax(&self) {
 		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
 			return;
 		}
 		let v = self.clone();
 		glib::spawn_future_local(async move {
-			v.checked().await;
+			if v.checked().await {
+				v.header.set_label(&format!("{} saved successfully", v.name));
+			}
 		});
 	}
 
@@ -2399,6 +2467,60 @@ impl ShellView {
 		if a == z {
 			self.entry.set_position(n(a));
 		}
+		self.offer();
+	}
+
+	/// The list of values for the selected snippet field, as in the editor.
+	fn offer(&self) {
+		let e = &self.entry;
+		let Some((a, z)) = e.selection_bounds() else { return };
+		let Some(ch) = e
+			.text()
+			.chars()
+			.nth(usize::try_from(a).unwrap_or(0))
+			.filter(|_| z == a + 1)
+		else {
+			return;
+		};
+		let weak = Rc::downgrade(&self.0);
+		let Some(pop) = choice_list(e, ch, move |value| {
+			let Some(v) = weak.upgrade().map(ShellView) else { return };
+			let mut at = a;
+			v.entry.delete_text(a, a + 1);
+			v.entry.insert_text(value, &mut at);
+			v.entry.grab_focus_without_selecting();
+			v.entry.set_position(at);
+			v.next_field();
+		}) else {
+			return;
+		};
+		let Some(text) = e.delegate().and_downcast::<gtk::Text>() else {
+			return;
+		};
+		let (at, _) = text.compute_cursor_extents(usize::try_from(z).unwrap_or(0));
+		pop.set_pointing_to(Some(&gdk::Rectangle::new(
+			at.x() as i32,
+			at.y() as i32,
+			1,
+			at.height() as i32,
+		)));
+		pop.popup();
+	}
+
+	/// Tab selects the next empty snippet field after the caret.
+	fn next_field(&self) -> bool {
+		let e = &self.entry;
+		let from = e.selection_bounds().map_or_else(|| e.position(), |(_, z)| z);
+		let field = e
+			.text()
+			.chars()
+			.skip(usize::try_from(from).unwrap_or(0))
+			.position(crate::model::pymenu::is_field);
+		let Some(i) = field else { return false };
+		let at = from + i32::try_from(i).unwrap_or(0);
+		e.select_region(at, at + 1);
+		self.offer();
+		true
 	}
 
 	/// Edit ▸ Indent, Dedent and Comment/Uncomment on the input line; Beginning and End of Line; Jump to Top and
@@ -2412,21 +2534,7 @@ impl ShellView {
 			}
 			"top" => self.scroll.vadjustment().set_value(0.0),
 			"bottom" => self.scroll_to_end(),
-			"tab" => {
-				let from = e.selection_bounds().map_or_else(|| e.position(), |(_, z)| z);
-				let field = e
-					.text()
-					.chars()
-					.skip(usize::try_from(from).unwrap_or(0))
-					.position(crate::model::pymenu::is_field);
-				match field {
-					Some(i) => {
-						let at = from + i32::try_from(i).unwrap_or(0);
-						e.select_region(at, at + 1);
-					}
-					None => return self.edit("indent"),
-				}
-			}
+			"tab" => return self.next_field() || self.edit("indent"),
 			"indent" | "dedent" | "comment" => {
 				if !e.is_editable() {
 					return false;

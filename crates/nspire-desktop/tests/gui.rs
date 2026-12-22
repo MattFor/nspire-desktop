@@ -3055,11 +3055,17 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 		|| "Check Syntax & Save stores the program".into(),
 	)?;
 	b.set_text("x = 41\ndef f():\n    return x + 1\n");
+	// The header says that a valid program is saved, until the text changes.
+	let header = || v.root.first_child().and_downcast::<gtk::Label>().map(|l| l.label());
+	let named = header();
 	w.activate("python-check");
-	c.h.pump(1500);
+	c.wait("saved", || header().as_deref() == Some("tools.py saved successfully"))
+		.map_err(|e| format!("{e}: {:?}", header()))?;
 	check(c.h.window("Error").is_none(), || {
 		"a valid program reported an error".into()
 	})?;
+	b.insert_at_cursor("\n");
+	check(header() == named, || format!("{:?}", header()))?;
 	w.activate("python-go-shell");
 	c.wait("Shell page", || {
 		t.active_kind() == Some(nspire_doc::AppKind::PythonShell)
