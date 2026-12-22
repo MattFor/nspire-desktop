@@ -328,12 +328,10 @@ fn run_followers(tab: &DocTab, problem: usize) {
 		if edits.is_empty() {
 			return;
 		}
-		let step = tab.newest_step();
 		tab.own_boxes.replace(own);
-		let stored = tab.store_ran("Evaluate", edits, Some(pane));
+		let stored = tab.store_followers(edits, pane);
 		tab.own_boxes.take();
 		if stored {
-			tab.join(step);
 			for v in tab.notes_views() {
 				v.adopt(&swaps);
 			}

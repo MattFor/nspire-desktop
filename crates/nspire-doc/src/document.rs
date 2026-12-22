@@ -5,7 +5,7 @@ use crate::deps::DependencyGraph;
 use crate::journal::{self, DomOp, Journal, Op, Step, Target};
 use crate::sym::{self, Variable};
 use crate::xml::{self, Element, Node, XmlDoc};
-use crate::{Error, invalid, structure};
+use crate::{Edit, Error, invalid, structure};
 use nspire_math::format::DisplaySettings;
 use nspire_tns::{METHOD_TI, Package, RawEntry};
 
@@ -766,6 +766,35 @@ impl Document {
 		{
 			step.ops.extend(last.ops);
 		}
+	}
+
+	/// Applies `edits` as part of the last step and leaves Redo as it is. `None`, with nothing changed, when there is
+	/// no step, an edit does not fit, or one adds or removes a node: what Redo brings back finds its nodes by place.
+	pub fn amend(&mut self, edits: &[Edit]) -> Option<Vec<Change>> {
+		if self.journal.undo.is_empty() || self.journal.open.is_some() {
+			return None;
+		}
+		self.begin("");
+		let mut changes = Vec::new();
+		let fits = edits
+			.iter()
+			.try_for_each(|e| self.apply(e.clone()).map(|c| changes.extend(c)));
+		let stays = |op: &Op| match op {
+			Op::Dom { op, .. } => match op {
+				DomOp::Replace(old) => !matches!(old, Node::Element(_)),
+				DomOp::Tag(_) => true,
+				DomOp::Insert(..) | DomOp::Remove(_) => false,
+			},
+			_ => false,
+		};
+		let open = self.journal.open.as_ref();
+		if fits.is_err() || !open.is_some_and(|(step, _)| step.ops.iter().all(stays)) {
+			self.rollback();
+			return None;
+		}
+		let (step, _) = self.journal.open.take()?;
+		self.journal.undo.last_mut()?.ops.extend(step.ops);
+		Some(changes)
 	}
 
 	/// Abandons the outermost open transaction, reverting every edit made in it.

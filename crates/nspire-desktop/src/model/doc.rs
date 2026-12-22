@@ -125,6 +125,14 @@ impl Steps {
 		at.map(|i| self.undo.remove(i)).is_some()
 	}
 
+	/// The newest step got more edits; its id is new, as the document is not the one saved at it.
+	pub fn amended(&mut self) {
+		self.next += 1;
+		if let Some(id) = self.undo.last_mut() {
+			*id = self.next;
+		}
+	}
+
 	/// The newest step was undone.
 	pub fn undid(&mut self) {
 		if let Some(s) = self.undo.pop() {
@@ -636,6 +644,16 @@ mod tests {
 		s.did();
 		assert!(!s.join(None) && !s.join(s.newest()));
 		assert!(s.join(cause) && s.dirty(), "the joined step changed what was saved");
+		s.saved();
+		s.did();
+		s.undid();
+		s.amended();
+		assert!(s.dirty(), "so did the amended one");
+		s.undid();
+		s.redid();
+		s.redid();
+		assert!(s.dirty());
+		s.undid();
 		s.undid();
 		assert_eq!(s.newest(), None);
 		s.cleared();

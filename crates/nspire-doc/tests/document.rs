@@ -350,6 +350,48 @@ fn every_application_edits_and_reads_back() {
 }
 
 #[test]
+fn an_amended_step_keeps_redo() {
+	let mut doc = Document::new(NewApp::Notes);
+	let set = |name: &str, value: &str| Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new(name, VarKind::Number, value),
+	};
+	let show = |result: u64| {
+		let r = nspire_math::MathNode::int(result);
+		let math = MathBox::from_text("b:=a").with_result(&r, &r, false);
+		let paragraph = Paragraph::new(vec![Inline::Math(math)]);
+		let edit = NotesEdit::SetParagraph { index: 0, paragraph };
+		Edit::Notes { pane: P0, edit }
+	};
+	assert!(doc.amend(&[set("a", "1")]).is_none(), "there is no step yet");
+	doc.apply(set("b", "1")).unwrap();
+	doc.apply(show(1)).unwrap();
+	doc.apply(set("a", "2")).unwrap();
+	let changed = doc.save().unwrap();
+	doc.apply(set("c", "7")).unwrap();
+	let later = doc.save().unwrap();
+	doc.undo().unwrap();
+	// A new variable would move the nodes that Redo addresses.
+	assert!(doc.amend(&[set("b", "2"), set("d", "4")]).is_none() && doc.can_redo());
+	assert_eq!(doc.save().unwrap(), changed);
+	assert!(doc.amend(&[set("b", "2"), show(2)]).is_some());
+	let amended = doc.save().unwrap();
+	assert!(amended != changed && doc.can_redo());
+	doc.redo().unwrap();
+	assert_eq!(doc.problem(0).unwrap().variable("c").unwrap().value, "7");
+	assert_eq!(doc.problem(0).unwrap().variable("b").unwrap().value, "2");
+	assert_ne!(doc.save().unwrap(), later);
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), amended);
+	// The change and what it brought go together.
+	doc.undo().unwrap();
+	assert!(doc.problem(0).unwrap().variable("a").is_none());
+	assert_eq!(doc.problem(0).unwrap().variable("b").unwrap().value, "1");
+	doc.redo().unwrap();
+	assert_eq!(doc.save().unwrap(), amended);
+}
+
+#[test]
 fn joined_steps_undo_and_redo_together() {
 	let mut doc = Document::new(NewApp::Notes);
 	let set = |value: &str| Edit::SetVariable {

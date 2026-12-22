@@ -634,6 +634,11 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 	// One Undo takes back the last value; the boxes of the one before it never ran.
 	t.undo();
 	is("Undo to a value whose box did not run", &(slow + 3).to_string())?;
+	// Redo is there still, and the way back needs no run.
+	t.redo();
+	is("Redo to the last value", "4")?;
+	t.undo();
+	check(both(&(slow + 3).to_string()), || format!("Undo again: {:?}", have()))?;
 
 	// Enter in the box itself, and a value from a slider meanwhile.
 	t.go_to(notes);
@@ -652,6 +657,24 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 		stays("Enter, then another value", last)?;
 		check(v.results() == [last], || format!("on the page: {:?}", v.results()))?;
 	}
-	drop((m, v, t));
+	// Text typed while the box runs: Undo takes it back alone, and Redo brings it again.
+	let last = (slow + 5).to_string();
+	set(&last, false)?;
+	c.h.pump(300);
+	let b = v.buffer();
+	b.insert(&mut b.end_iter(), "typed");
+	v.flush();
+	is("the box after the text", &last)?;
+	t.undo();
+	c.h.pump(100);
+	is("Undo of the text", &last)?;
+	let text = || t.notes_view().map(|v| v.text()).unwrap_or_default();
+	check(!text().contains("typed") && t.can_undo_redo().1, || {
+		format!("{:?}, Undo and Redo {:?}", text(), t.can_undo_redo())
+	})?;
+	t.redo();
+	check(text().contains("typed"), || format!("Redo: {:?}", text()))?;
+	stays("Redo of the text", &last)?;
+	drop((m, b, v, t));
 	focus::close(c)
 }

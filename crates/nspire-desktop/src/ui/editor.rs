@@ -917,17 +917,45 @@ impl DocTab {
 	pub fn join(&self, with: Option<u64>) {
 		if self.steps.borrow_mut().join(with) {
 			self.doc.borrow_mut().join_steps();
-			// An entry that runs since step `with` is still the first that Undo takes back.
-			let newest = self.newest_step();
-			let mut runs = self.runs.borrow_mut();
-			runs.iter_mut()
-				.filter(|r| r.after == with)
-				.for_each(|r| r.after = newest);
-			for f in self.follows.borrow_mut().iter_mut() {
-				f.cause = newest.filter(|_| with == Some(f.cause)).unwrap_or(f.cause);
-				f.done = if f.done == with { newest } else { f.done };
-			}
+			self.newest_was(with);
 		}
+	}
+
+	/// The newest step had the id `with`.
+	fn newest_was(&self, with: Option<u64>) {
+		let newest = self.newest_step();
+		// An entry that runs since that step is still the first that Undo takes back.
+		let mut runs = self.runs.borrow_mut();
+		runs.iter_mut()
+			.filter(|r| r.after == with)
+			.for_each(|r| r.after = newest);
+		for f in self.follows.borrow_mut().iter_mut() {
+			f.cause = newest.filter(|_| with == Some(f.cause)).unwrap_or(f.cause);
+			f.done = if f.done == with { newest } else { f.done };
+		}
+	}
+
+	/// Stores what the math boxes of a change gave in the newest step: one Undo takes both back. After an Undo, what
+	/// Redo brings back stays, but not when a result adds a variable.
+	pub(super) fn store_followers(&self, edits: Vec<Edit>, origin: PaneId) -> bool {
+		let (step, sets, redo) = (self.newest_step(), self.sets.get(), self.can_undo_redo().1);
+		let amended = if redo {
+			self.doc.borrow_mut().amend(&edits)
+		} else {
+			None
+		};
+		let Some(changes) = amended else {
+			let stored = self.store_ran("Evaluate", edits, Some(origin));
+			if stored {
+				self.join(step);
+			}
+			return stored;
+		};
+		self.steps.borrow_mut().amended();
+		self.newest_was(step);
+		self.changed(&changes, Some(origin), true, true);
+		self.sets.set(sets);
+		true
 	}
 
 	/// Stores what ran on the engine as one undo step. The runs behind it there have read its variables.
