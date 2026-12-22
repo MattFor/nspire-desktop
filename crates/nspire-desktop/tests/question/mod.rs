@@ -135,7 +135,12 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 			q(3),
 			crct(&["<qn:crcp>point(1,2)</qn:crcp>"])
 		),
-		format!("<qn:list nlst=\"2\"><qn:mtxt>{}</qn:mtxt></qn:list>", q(4)),
+		// The teacher named the first list only.
+		format!(
+			"<qn:list nlst=\"2\"><qn:mtxt>{}</qn:mtxt></qn:list><qn:srsp><qn:frsp>list({{}},\"Organ\");list({{}},\"\")\
+			 </qn:frsp></qn:srsp>",
+			q(4)
+		),
 	];
 	on_questions(c, "zzquestion-boxes.tns", &bodies, |t, show| {
 		let w = &c.w;
@@ -221,10 +226,18 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 		let v = show(4)?;
 		v.fields[0].set_text("1,2,3");
 		v.flush();
-		is(4, "list({1,2,3},\"list1\");list({},\"list2\")")?;
+		is(4, "list({1,2,3},\"Organ\");list({},\"\")")?;
+		let name = |i: usize| -> Option<String> {
+			let l = v.fields[i].prev_sibling()?.downcast::<gtk::Label>().ok()?;
+			Some(l.text().into())
+		};
+		let names = [name(0), name(1)];
+		check(names == [Some("Organ".into()), Some("list2".into())], || {
+			format!("{names:?}")
+		})?;
 		c.h.shot("question-lists.png")?;
 		w.activate_with("question-menu", "clear");
-		c.wait("cleared", || response(4) == "list({},\"list1\");list({},\"list2\")")?;
+		c.wait("cleared", || response(4) == "list({},\"Organ\");list({},\"\")")?;
 		let v = show(4)?;
 		check(v.fields.iter().all(|f| f.text().is_empty()), || {
 			"a list is still there".into()

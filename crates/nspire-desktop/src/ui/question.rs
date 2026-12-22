@@ -133,7 +133,16 @@ fn field_boxes(q: &Question, editable: bool, answer: &gtk::Box) -> Vec<MathEdit>
 		answer.append(&r);
 		r
 	};
-	let word = |r: &gtk::Box, text: &str| r.append(&gtk::Label::new(Some(text)));
+	let word = |r: &gtk::Box, text: &str| {
+		let l = gtk::Label::new(Some(text));
+		// The teacher's name of a list may be a sentence, which must not widen the page.
+		if q.kind == QuestionKind::Lists {
+			l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+			l.set_max_width_chars(20);
+			l.set_tooltip_text(Some(text));
+		}
+		r.append(&l);
+	};
 	let mut current = row();
 	let mut steps = 0;
 	let mut out = Vec::new();
@@ -159,6 +168,7 @@ fn field_boxes(q: &Question, editable: bool, answer: &gtk::Box) -> Vec<MathEdit>
 				format!("{steps}.")
 			}
 			(FieldRole::Answer, QuestionKind::Coordinates) => if second { "," } else { "(" }.to_owned(),
+			(FieldRole::Answer, QuestionKind::Lists) if !f.name.trim().is_empty() => f.name.clone(),
 			(FieldRole::Answer, QuestionKind::Lists) => format!("list{}", i + 1),
 			(FieldRole::Answer, _) if q.show_work => format!("Final answer: {left}"),
 			(FieldRole::Answer, QuestionKind::Number) => "Enter number:".to_owned(),

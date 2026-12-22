@@ -94,6 +94,8 @@ pub struct Field {
 	pub suffix: String,
 	/// Its text in TI's linear form, empty without one.
 	pub text: String,
+	/// The teacher's name of a list, which may be empty; empty for every other box.
+	pub name: String,
 }
 
 /// A multiple-choice answer.
@@ -436,8 +438,14 @@ fn body<'e>(ques: &'e Element, ns: &Ns) -> Option<&'e Element> {
 		.find(|e| !["lout", "srsp", "vinfo"].iter().any(|n| ns.is(e, n)))
 }
 
-/// The boxes of a question and what `response` holds in them.
-fn fields(kind: &QuestionKind, body: &Element, names: usize, response: &str) -> Vec<Field> {
+/// The name in the part `{…},"name"` of a stored list.
+fn list_name(part: &str) -> Option<String> {
+	let name = split(part, ',').get(1)?.trim();
+	Some(name.strip_prefix('"')?.strip_suffix('"')?.replace("\"\"", "\""))
+}
+
+/// The boxes of a question and what `response` holds in them. `format` is its `qn:rfmt`, which names the lists too.
+fn fields(kind: &QuestionKind, body: &Element, names: usize, response: &str, format: &str) -> Vec<Field> {
 	let count = |name: &str| -> usize {
 		let n = body.attr(name).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
 		MAX_FIELDS.min(n)
@@ -446,6 +454,7 @@ fn fields(kind: &QuestionKind, body: &Element, names: usize, response: &str) -> 
 		role,
 		suffix,
 		text: filled(text.unwrap_or_default()),
+		name: String::new(),
 	};
 	let mut out = Vec::new();
 	// `promptexpression(…);steps({…});expression(…)` when the work is shown.
@@ -497,10 +506,15 @@ fn fields(kind: &QuestionKind, body: &Element, names: usize, response: &str) -> 
 		}
 		QuestionKind::Lists => {
 			let given = calls(response, "list");
+			let formats = calls(format, "list");
 			for i in 0..count("nlst").max(1) {
 				let list = given.get(i).and_then(|t| split(t, ',').first().copied()).map(str::trim);
 				let bare = list.map(|l| l.strip_prefix('{').and_then(|l| l.strip_suffix('}')).unwrap_or(l));
-				out.push(field(FieldRole::Answer, format!("l{}", i + 1), bare));
+				let name = [&given, &formats].into_iter().find_map(|l| list_name(l.get(i)?));
+				out.push(Field {
+					name: name.unwrap_or_else(|| format!("list{}", i + 1)),
+					..field(FieldRole::Answer, format!("l{}", i + 1), bare)
+				});
 			}
 		}
 		_ => {}
@@ -591,7 +605,10 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 			})
 			.unwrap_or_default(),
 		fields: body
-			.map(|b| fields(&kind, b, points, response.as_deref().unwrap_or_default()))
+			.map(|b| {
+				let format = vinfo.and_then(|v| ns.text(v, "rfmt")).unwrap_or_default();
+				fields(&kind, b, points, response.as_deref().unwrap_or_default(), &format)
+			})
 			.unwrap_or_default(),
 		accepted,
 		tolerance: tolerance.unwrap_or(0.0).abs(),
@@ -741,9 +758,9 @@ fn stored_fields(q: &Question, texts: &[String]) -> Result<Stored, Error> {
 			}
 		}
 		QuestionKind::Lists => {
-			for (i, (f, text)) in boxes.iter().enumerate() {
+			for (f, text) in &boxes {
 				let v = out.keep(&f.suffix, VarKind::List, text, text);
-				out.call("list(", v, &format!(",\"list{}\")", i + 1));
+				out.call("list(", v, &format!(",{})", quoted(&f.name)));
 			}
 		}
 		_ => {
@@ -882,10 +899,8 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 	}
 	if q.kind == QuestionKind::Lists {
 		// The names the lists show under, each with the end of its variable.
-		let pairs = stored.variables.iter().enumerate();
-		let pairs: Vec<String> = pairs
-			.map(|(i, (suffix, ..))| format!("\"list{}\",\"{suffix}\"", i + 1))
-			.collect();
+		let pairs = q.fields.iter().map(|f| format!("{},\"{}\"", quoted(&f.name), f.suffix));
+		let pairs: Vec<String> = pairs.collect();
 		let mut var = Variable::new(
 			&nspire_math::name_key(&labels),
 			VarKind::List,
@@ -1286,6 +1301,37 @@ mod tests {
 		);
 		assert_eq!(q.answer(), Some(boxes(&["1,2,3", "x,y"])));
 		assert_eq!(q.check(&q.answer().unwrap(), &mut never), None);
+	}
+
+	/// The teacher names the lists: one name with a quote and a comma, one empty, as in TI's own documents.
+	#[test]
+	fn a_list_answer_keeps_the_names_of_the_teacher() {
+		let body = format!(
+			"<qn:list nlst=\"3\"><qn:mtxt>{R2D}</qn:mtxt></qn:list>{{}}<qn:vinfo><qn:rfmt>list(q1.q2_l1,\"Organ\");\
+			 list(q1.q2_l2,\"5\"\", old\");list(q1.q2_l3,\"\")</qn:rfmt><qn:vnam>q1.q2_l1</qn:vnam>\
+			 <qn:vnam>q1.q2_l2</qn:vnam><qn:vnam>q1.q2_l3</qn:vnam><qn:lnam>q1.q2_l0</qn:lnam></qn:vinfo>"
+		);
+		let response = "<qn:srsp><qn:frsp>list({},\"Organ\");list({},\"5\"\", old\");list({},\"\")</qn:frsp></qn:srsp>";
+		for response in [response, "<qn:srsp></qn:srsp>"] {
+			let mut root = problem(&body.replace("{}", response), "");
+			let q = read(root.element(&PATH).unwrap(), &ns());
+			let names: Vec<&str> = q.fields.iter().map(|f| f.name.as_str()).collect();
+			assert_eq!(names, ["Organ", "5\", old", ""]);
+			set(&mut root, boxes(&["1,2", "", "3"]));
+			let answered = "list({1,2},\"Organ\");list({},\"5\"\", old\");list({3},\"\")";
+			assert_eq!(saved(&root).0, answered);
+			assert_eq!(
+				saved(&root).1,
+				"list(q1.q2_l1,\"Organ\");list(q1.q2_l2,\"5\"\", old\");list(q1.q2_l3,\"\")"
+			);
+			let labels = crate::sym::read(&root)
+				.into_iter()
+				.find(|v| v.name == "q1.q2_l0")
+				.unwrap();
+			assert_eq!(labels.value, "{\"Organ\",\"l1\",\"5\"\", old\",\"l2\",\"\",\"l3\"}");
+			apply(&mut root, &PATH, &ns(), QuestionEdit::Clear, FRESH).unwrap();
+			assert_eq!(saved(&root).0, answered.replace("1,2", "").replace('3', ""));
+		}
 	}
 
 	/// Boxes between the words of an open response, as TI writes them.
