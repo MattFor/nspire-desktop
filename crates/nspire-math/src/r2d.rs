@@ -68,7 +68,7 @@ pub struct MathBox {
 /// A Program Editor tree (`0mlstatement` with `0prgm`) decodes to `Define …=` with a [`BlockKind::Prgm`]
 /// block: the tree does not say whether it is a `Func`; callers that know (`pe:type`) set the kind.
 pub fn from_xml(xml: &str) -> Result<Option<MathNode>, R2dError> {
-	let doc = Document::parse(xml).map_err(|e| R2dError::Xml(e.to_string()))?;
+	let doc = document(xml)?;
 	let mut rows = Vec::new();
 	top_rows(doc.root_element(), &mut rows);
 	match rows.first() {
@@ -77,9 +77,54 @@ pub fn from_xml(xml: &str) -> Result<Option<MathNode>, R2dError> {
 	}
 }
 
+/// Attributes of one element: the parser compares each with all others, so 100 000 take minutes. TI's elements have
+/// fewer than ten.
+const ATTRIBUTES_LIMIT: usize = 100;
+
+fn document(xml: &str) -> Result<Document<'_>, R2dError> {
+	if too_many_attributes(xml) {
+		return Err(R2dError::Xml(format!(
+			"an element has more than {ATTRIBUTES_LIMIT} attributes"
+		)));
+	}
+	Document::parse(xml).map_err(|e| R2dError::Xml(e.to_string()))
+}
+
+/// Whether an element of `text` has more than [`ATTRIBUTES_LIMIT`] attributes, counted by their quoted values, as in
+/// `nspire-tns`.
+fn too_many_attributes(text: &str) -> bool {
+	let mut rest = text;
+	'markup: while let Some(at) = rest.find('<') {
+		rest = &rest[at..];
+		for (open, close) in [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")] {
+			if let Some(inside) = rest.strip_prefix(open) {
+				rest = inside.split_once(close).map_or("", |(_, after)| after);
+				continue 'markup;
+			}
+		}
+		let mut values = 0;
+		loop {
+			let Some(at) = rest.find(['>', '"', '\'']) else {
+				return false;
+			};
+			let quote = rest.as_bytes()[at] as char;
+			rest = &rest[at + 1..];
+			if quote == '>' {
+				break;
+			}
+			values += 1;
+			if values > ATTRIBUTES_LIMIT {
+				return true;
+			}
+			rest = rest.split_once(quote).map_or("", |(_, after)| after);
+		}
+	}
+	false
+}
+
 /// Every top-level math row of an r2dtotree document, in document order (Notes math boxes, an entry line).
 pub fn math_boxes(r2dtotree: &str) -> Result<Vec<MathBox>, R2dError> {
-	let doc = Document::parse(r2dtotree).map_err(|e| R2dError::Xml(e.to_string()))?;
+	let doc = document(r2dtotree)?;
 	let mut rows = Vec::new();
 	top_rows(doc.root_element(), &mut rows);
 	Ok(rows
@@ -389,6 +434,21 @@ mod tests {
 		let node = parse(text).unwrap_or_else(|e| panic!("{text}: {e}"));
 		let xml = to_r2dtotree(&node);
 		assert_eq!(from_xml(&xml), Ok(Some(node)), "{text} via {xml}");
+	}
+
+	#[test]
+	fn an_element_with_too_many_attributes_is_refused() {
+		let tree = |n: usize| {
+			let attributes: String = (0..n).map(|i| format!(" a{i}=\"'>\"")).collect();
+			format!(
+				"<!-- it's --><r2dtotree{attributes}><node name=\"0el\"><leaf name=\"0text\">2</leaf></node></r2dtotree>"
+			)
+		};
+		let start = std::time::Instant::now();
+		assert!(from_xml(&tree(100)).is_ok_and(|n| n.is_some()));
+		assert!(from_xml(&tree(100_000)).is_err());
+		assert!(math_boxes(&tree(100_000)).is_err());
+		assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 	}
 
 	#[test]
