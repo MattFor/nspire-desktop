@@ -57,9 +57,11 @@ impl DataStats {
 			.filter(|c| !c.is_empty())
 	}
 
-	/// Whether the page is a histogram of the list on y: its bars lie, and the horizontal axis counts **[TI]**.
+	/// Whether the page is a histogram or a chart of the list on y alone: its bars lie, and the horizontal axis counts
+	/// **[TI]**.
 	pub fn lying(&self) -> bool {
-		self.x.is_none() && self.y.is_some() && self.kind() == Some(PlotKind::Histogram)
+		let bars = |k: PlotKind| k == PlotKind::Histogram || k.chart();
+		self.x.is_none() && self.y.is_some() && self.kind().is_some_and(bars)
 	}
 
 	/// The list a histogram counts.
@@ -300,6 +302,8 @@ pub struct Movable {
 	pub squares: Option<f64>,
 	/// The line of a plot of one list (`UnivarX`): it stands at a value, and its variable is that number.
 	pub vertical: bool,
+	/// That list is on y (`UnivarY`): the line lies across the plot.
+	pub on_y: bool,
 	/// Display Digits of its label ([`stats_settings`]); a page alone reads as Float 6.
 	pub digits: DisplayDigits,
 }
@@ -313,6 +317,7 @@ impl Default for Movable {
 			locked: false,
 			squares: None,
 			vertical: false,
+			on_y: false,
 			digits: DisplayDigits::FloatN(6),
 		}
 	}
@@ -432,7 +437,7 @@ impl PlotKind {
 		matches!(self, PlotKind::Scatter | PlotKind::XyLine)
 	}
 
-	/// Charts of a string list on x.
+	/// Charts of a string list.
 	pub fn chart(self) -> bool {
 		matches!(self, PlotKind::DotChart | PlotKind::BarChart | PlotKind::PieChart)
 	}
@@ -904,7 +909,7 @@ fn is_normal_pdf(e: &Element, ns: &Ns) -> bool {
 /// The movable lines of a `DG_PLOT`, in page order.
 fn movable_lines<'a>(p: &'a Element, ns: &'a Ns) -> impl Iterator<Item = &'a Element> {
 	ns.children(p, "PlotLine")
-		.filter(|l| matches!(l.attr("type").as_deref(), Some("Movable" | "UnivarX")))
+		.filter(|l| matches!(l.attr("type").as_deref(), Some("Movable" | "UnivarX" | "UnivarY")))
 }
 
 /// Whose residuals a scatter plot's `ResidualTarget` names: `movableIndex` is a line's place, else `functionType` with
@@ -1073,10 +1078,12 @@ fn plotted_in(p: &Element, ns: &Ns) -> Vec<Plotted> {
 
 /// A plotted value or function as TI writes it (run 6): its label box where TI first placed it, editable.
 // TI places the label anew by the value's line (`TextPositioned` 0); the app writes run 6's first place.
-fn plotted_element(ns: &Ns, p: &Plotted) -> Element {
+fn plotted_element(ns: &Ns, p: &Plotted, on_y: bool) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
 	let place = if p.function {
 		["185", "80", "254", "101"]
+	} else if on_y {
+		["153", "102", "204", "123"]
 	} else {
 		["195", "40", "238", "61"]
 	};
@@ -1095,7 +1102,7 @@ fn plotted_element(ns: &Ns, p: &Plotted) -> Element {
 	if p.function {
 		e = e.child_with(t("IndependentVar", "x"));
 	}
-	e.child_with(t("Orientation", "horizontal"))
+	e.child_with(t("Orientation", if on_y { "vertical" } else { "horizontal" }))
 		.child_with(text)
 		.child_with(t("TextFixed", "0"))
 		.child_with(t("DrawSquares", "0"))
@@ -1278,7 +1285,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 									.filter(|v| v.is_finite())
 									.unwrap_or(0.0)
 							}),
-							vertical: l.attr("type").as_deref() == Some("UnivarX"),
+							vertical: matches!(l.attr("type").as_deref(), Some("UnivarX" | "UnivarY")),
+							on_y: l.attr("type").as_deref() == Some("UnivarY"),
 							..Movable::default()
 						})
 					})
@@ -1470,18 +1478,30 @@ fn colour_categories(src: &mut Element, ns: &Ns, v: &AxisVar) {
 	}
 }
 
-/// The fitted line of a normal probability plot, as TI writes it.
-fn normal_line(ns: &Ns, mean: f64, sd: f64) -> Element {
+/// The line of a normal probability plot; `on_y` for a list on y, whose line gives the value for a z **[TI]**.
+fn normal_line(ns: &Ns, mean: f64, sd: f64, on_y: bool) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let [short, long] = [6, 12].map(|digits| (significant(mean, digits), significant(sd, digits)));
+	// TI marks each approximate number with U+F000.
+	let (place, label, expression) = if on_y {
+		(
+			["164", "125", "318", "146"],
+			format!("y = {}*x+{}", short.1, short.0).replace("+-", "-"),
+			format!("{}\u{f000}+0*zzz_dummy+{}\u{f000}+0", long.1, long.0),
+		)
+	} else {
+		(
+			["189", "93", "273", "139"],
+			format!("y = (x-{})/{}", short.0, short.1),
+			format!("(zzz_dummy-{}\u{f000}+0)/{}\u{f000}+0", long.0, long.1),
+		)
+	};
 	let text = Element::new(&ns.name("TextDisplay"))
-		.child_with(t("TextLeft", "189"))
-		.child_with(t("TextTop", "93"))
-		.child_with(t("TextRight", "273"))
-		.child_with(t("TextBottom", "139"))
-		.child_with(t(
-			"TextLine1",
-			&format!("y = (x-{})/{}", significant(mean, 6), significant(sd, 6)),
-		))
+		.child_with(t("TextLeft", place[0]))
+		.child_with(t("TextTop", place[1]))
+		.child_with(t("TextRight", place[2]))
+		.child_with(t("TextBottom", place[3]))
+		.child_with(t("TextLine1", &label))
 		.child_with(t("AutoPlacementDisabled", "0"))
 		.child_with(t("TextPositioned", "0"))
 		.child_with(t("TextEditable", "0"))
@@ -1491,15 +1511,7 @@ fn normal_line(ns: &Ns, mean: f64, sd: f64) -> Element {
 		.child_with(t("FunctionType", "QuantileFunction").attr_with("value", "11"))
 		.child_with(t("FunctionSubType", "NormalQuantile").attr_with("value", "26"))
 		.child_with(Element::new(&ns.name("Association")))
-		.child_with(t(
-			"Expression",
-			// TI marks each approximate number with U+F000.
-			&format!(
-				"(zzz_dummy-{}\u{f000}+0)/{}\u{f000}+0",
-				significant(mean, 12),
-				significant(sd, 12)
-			),
-		))
+		.child_with(t("Expression", &expression))
 		.child_with(t("IndependentVar", "zzz_dummy"))
 		.child_with(t("Orientation", "horizontal"))
 		.child_with(text)
@@ -1588,7 +1600,9 @@ fn movable_line(ns: &Ns, line: &Movable) -> Element {
 	let mut lines = vec![("TextLine1", line.label())];
 	lines.extend(line.squares.map(|s| ("TextLine2", squares_text(s))));
 	// Run 6: the second line grows the box 20 up and 7 down.
-	let place = if line.vertical {
+	let place = if line.on_y {
+		["139", "108", "161", "129"]
+	} else if line.vertical {
 		["181", "85", "203", "106"]
 	} else if line.squares.is_some() {
 		["138", "85", "318", "133"]
@@ -1597,8 +1611,13 @@ fn movable_line(ns: &Ns, line: &Movable) -> Element {
 	};
 	let text = text_display(ns, place, &lines);
 	let name = &line.name;
+	let kind = match (line.vertical, line.on_y) {
+		(false, _) => "Movable",
+		(true, false) => "UnivarX",
+		(true, true) => "UnivarY",
+	};
 	Element::new(&ns.name("PlotLine"))
-		.attr_with("type", if line.vertical { "UnivarX" } else { "Movable" })
+		.attr_with("type", kind)
 		.child_with(t("SymName", name))
 		.child_with(t("LineEquation", &line_equation(line)))
 		.child_with(t("Slope", &dg_number(line.m)))
@@ -1660,9 +1679,13 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 /// One change of [`analyze`] on the page's plot.
 fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 	let numbers_ok = |v: &[f64]| v.iter().all(|x| x.is_finite());
-	let numeric_x = ns
-		.child(graph, "XAttr")
-		.is_some_and(|x| x.attr("role").as_deref() == Some("PrimaryNumeric"));
+	let numeric = |axis: &str| {
+		let attr = ns.child(graph, axis);
+		attr.is_some_and(|a| a.attr("role").as_deref() == Some("PrimaryNumeric"))
+	};
+	let numeric_x = numeric("XAttr");
+	// A list on y alone has its lines and values on the vertical axis.
+	let numeric_y = numeric("YAttr") && ns.child(graph, "XAttr").is_none();
 	let plot = need(graph, ns, "DG_PLOT")?;
 	// The value or function of that name.
 	let is_plotted = |c: &Node, name: &str| {
@@ -1701,8 +1724,11 @@ fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error
 		}
 		DataStatsEdit::HideRegression(fit) => plot.children.retain(|c| !is_fit(c, fit)),
 		DataStatsEdit::MovableLine(line)
-			if (if line.vertical { numeric_x } else { two })
-				&& numbers_ok(&[line.m, line.b])
+			if (match (line.vertical, line.on_y) {
+				(true, true) => numeric_y,
+				(true, false) => numeric_x,
+				_ => two,
+			}) && numbers_ok(&[line.m, line.b])
 				&& crate::sym::valid_name(&line.name) =>
 		{
 			let line = Movable {
@@ -1757,12 +1783,12 @@ fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error
 			}
 		}
 		DataStatsEdit::Plotted(p)
-			if numeric_x
+			if (numeric_x || numeric_y && !p.function)
 				&& crate::sym::valid_name(&p.name)
 				&& text_ok(&[&p.expression, &p.shown])
 				&& !p.expression.trim().is_empty() =>
 		{
-			let mut e = plotted_element(ns, &p);
+			let mut e = plotted_element(ns, &p, numeric_y);
 			match plot.children.iter().position(|c| is_plotted(c, &p.name)) {
 				Some(i) => {
 					if let Some(old) = plot.children[i].as_element() {
@@ -1804,10 +1830,14 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 			let one = [(&spec.x, &spec.y), (&spec.y, &spec.x)];
 			one.iter().any(|(list, other)| numeric(list) && other.is_none()) && spec.bins.is_some()
 		}
-		PlotKind::NormalProbability => numeric(&spec.x) && spec.y.is_none() && spec.normal.is_some(),
+		PlotKind::NormalProbability => {
+			numeric(&spec.x) != numeric(&spec.y) && (spec.x.is_none() || spec.y.is_none()) && spec.normal.is_some()
+		}
 		PlotKind::Scatter | PlotKind::XyLine => numeric(&spec.x) && numeric(&spec.y),
+		// The list of names alone, on either axis.
 		PlotKind::DotChart | PlotKind::BarChart | PlotKind::PieChart => {
-			spec.x.as_ref().is_some_and(|x| !x.categories.is_empty()) && spec.y.is_none()
+			let mut lists = [&spec.x, &spec.y].into_iter().flatten();
+			lists.next().is_some_and(|v| !v.categories.is_empty()) && lists.next().is_none()
 		}
 	};
 	let names_ok = [&spec.x, &spec.y]
@@ -1986,11 +2016,14 @@ fn set_split(w: &mut Element, ns: &Ns, split: Option<&AxisVar>, top: f64) -> Res
 		}
 	}
 	let graph = need(widget, ns, "DG_GRAPH")?;
-	let x = ns.text(graph, "XAttr").unwrap_or_default();
+	// Names on y alone: the axes change places.
+	let lying = ns.child(graph, "XAttr").is_none();
+	let of = if lying { "YAttr" } else { "XAttr" };
+	let names = ns.text(graph, of).unwrap_or_default();
 	remove(graph, ns, "AddAttr");
 	if let Some(v) = split {
 		let e = attr_element(ns, "AddAttr", &v.name, ("3", "Legend"), ("6", "SplitNominal"));
-		insert(graph, ns, e, &["XAttr"]);
+		insert(graph, ns, e, &[of]);
 	}
 	let plot = need(graph, ns, "DG_PLOT")?;
 	let bars = match ns
@@ -2011,12 +2044,14 @@ fn set_split(w: &mut Element, ns: &Ns, split: Option<&AxisVar>, top: f64) -> Res
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
 		.filter(|e| ns.is(e, "DG_AXIS"));
-	if let Some(h) = axes.next() {
-		let label = split.map_or_else(|| x.clone(), |v| format!("{x} / {}", v.name));
+	let (first, second) = (axes.next(), axes.next());
+	let (along, counts) = if lying { (second, first) } else { (first, second) };
+	if let Some(h) = along {
+		let label = split.map_or_else(|| names.clone(), |v| format!("{names} / {}", v.name));
 		put(h, ns, "Label", &label, &["LabelMode"]);
 		remove(h, ns, "AxisCell");
 	}
-	if let Some(v) = axes.next() {
+	if let Some(v) = counts {
 		if bars {
 			put(v, ns, "WorldMax", &dg_number(top), &["WorldMin"]);
 		} else {
@@ -2272,7 +2307,9 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		remove(graph, ns, old);
 	}
 	let categorical = spec.x.as_ref().is_some_and(|x| !x.categories.is_empty());
-	let upright = (categorical || spec.x.is_none()) && spec.y.is_some();
+	// A list of names on y alone.
+	let named = spec.x.is_none() && spec.y.as_ref().is_some_and(|y| !y.categories.is_empty());
+	let upright = (categorical || spec.x.is_none()) && spec.y.is_some() && !named;
 	let alone = upright && !categorical;
 	if let Some(x) = &spec.x {
 		let role = if upright {
@@ -2288,6 +2325,8 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	if let Some(y) = &spec.y {
 		let role = if upright {
 			("1", "PrimaryNumeric")
+		} else if named {
+			("4", "PrimaryNominal")
 		} else if y.categories.is_empty() {
 			("2", "SecondaryNumeric")
 		} else {
@@ -2297,17 +2336,19 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		insert(graph, ns, e, &["right", "XAttr"]);
 	}
 	let kind = spec.kind;
-	// A histogram of the list on y: its horizontal axis counts.
-	let lying = alone && kind == PlotKind::Histogram;
+	// The bars of the list on y: the horizontal axis counts them; that of a normal probability plot shows z.
+	let lying = alone && kind == PlotKind::Histogram || named && kind == PlotKind::BarChart;
+	let quantiles = alone && kind == PlotKind::NormalProbability;
 	// TI's axis band is a pixel higher under category names.
 	let bottom = match (&spec.x, categorical) {
-		(None, _) if !lying => "192",
+		(None, _) if !lying && !quantiles => "192",
 		(Some(_), true) => "171",
 		_ => "170",
 	};
 	let band = match (upright, alone) {
 		(_, true) if !lying => 40,
 		(true, _) => 48,
+		_ if named => 41,
 		_ => kind.band(spec.y.is_some()),
 	};
 	let band = band.to_string();
@@ -2335,14 +2376,18 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	ty.children = vec![Node::Text(kind.text().into())];
 	put(plot, ns, "PlotType2", &kind.code().to_string(), &["PlotType"]);
 	// A pie chart has no axes: its plot reaches the page's foot.
-	let plot_bottom = if kind == PlotKind::PieChart { "192" } else { bottom };
+	let (plot_bottom, plot_left) = if kind == PlotKind::PieChart {
+		("192", "20")
+	} else {
+		(bottom, band.as_str())
+	};
 	put(plot, ns, "bottom", plot_bottom, &["top"]);
-	put(plot, ns, "left", &band, &["bottom"]);
+	put(plot, ns, "left", plot_left, &["bottom"]);
 	// TI sorts the rows of a split box plot (it writes 1 on saving one).
 	let sorted = kind == PlotKind::Box && spec.y.is_some() && !alone;
 	put(plot, ns, "sortOrder", if sorted { "1" } else { "0" }, &["right"]);
 	// A scatter plot leaves them (TI keeps the new page's 0 to 1).
-	if let (false, [h, v]) = (kind.two_lists() || alone && !lying, shown.as_slice()) {
+	if let (false, [h, v]) = (kind.two_lists() || (alone || named) && !lying, shown.as_slice()) {
 		if matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some() {
 			put(plot, ns, "MinWorldX", &h[0], &["sortOrder"]);
 			put(plot, ns, "MaxWorldX", &h[1], &["MinWorldX"]);
@@ -2361,8 +2406,10 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		(a, b) => a.is_none() && b.is_none(),
 	};
 	let same = same(&old.x, &spec.x) && same(&old.y, &spec.y) && !categorical && !kind.two_lists();
-	let stays =
-		|e: &Element| e.attr("type").as_deref() == Some("UnivarX") || e.attr("ElementType").as_deref() == Some("value");
+	let stays = |e: &Element| {
+		matches!(e.attr("type").as_deref(), Some("UnivarX" | "UnivarY"))
+			|| e.attr("ElementType").as_deref() == Some("value")
+	};
 	plot.children.retain(|c| {
 		c.as_element().is_none_or(|e| {
 			let drawn = ns.is(e, "PlotLine") || ns.is(e, "PlotElement");
@@ -2393,7 +2440,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	let extra = match kind {
 		PlotKind::Box => Some(ns.text_element("WhiskerType", "1")),
 		PlotKind::Histogram => spec.bins.map(|b| histogram(ns, b, lying)),
-		PlotKind::NormalProbability => spec.normal.map(|[m, s]| normal_line(ns, m, s)),
+		PlotKind::NormalProbability => spec.normal.map(|[m, s]| normal_line(ns, m, s, alone)),
 		_ => None,
 	};
 	if let Some(e) = extra {
@@ -2439,10 +2486,17 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	put(h, ns, "WorldMax", &dg_number(x_range[1]), &["WorldMin"]);
 	let numeric_x = spec.x.is_some() && !categorical;
 	let flag = |on: bool| if on { "1" } else { "0" };
-	put(h, ns, "TicsEnabled", flag(numeric_x || lying), &["FrequencyAxis"]);
+	put(
+		h,
+		ns,
+		"TicsEnabled",
+		flag(numeric_x || lying || quantiles),
+		&["FrequencyAxis"],
+	);
 	let modes = match (numeric_x, lying) {
 		(true, _) => ["3", "3", "5"],
 		(_, true) => ["0", "0", "0"],
+		_ if quantiles => ["3", "4", "4"],
 		_ => ["3", "3", "3"],
 	};
 	put(h, ns, "ScaleMode", modes[0], &["TicsEnabled"]);
@@ -2459,7 +2513,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		h,
 		ns,
 		"FrequencyAxis",
-		flag(lying || upright && !alone),
+		flag(lying || quantiles || upright && !alone),
 		&["LockedZero"],
 	);
 	remove(h, ns, "AxisCell");
@@ -2473,10 +2527,11 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	put(v, ns, "AxisMax", bottom, &["AxisMin"]);
 	put(v, ns, "WorldMin", &dg_number(y_range[0]), &["AxisMax"]);
 	put(v, ns, "WorldMax", &dg_number(y_range[1]), &["WorldMin"]);
-	let locked = !upright && matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::BarChart);
+	let locked = !upright && !lying && matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::BarChart);
 	put(v, ns, "LockedZero", if locked { "1" } else { "0" }, &["WorldMax"]);
 	// A split dot plot stacks counts; a split box plot does not.
-	let frequency = !lying
+	let frequency = !alone
+		&& !named
 		&& matches!(
 			kind,
 			PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
@@ -2489,15 +2544,17 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		if frequency { "1" } else { "0" },
 		&["LockedZero"],
 	);
-	let ticks = matches!(
-		kind,
-		PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
-	) || kind.two_lists()
+	let ticks = !named
+		&& matches!(
+			kind,
+			PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
+		)
+		|| kind.two_lists()
 		|| upright;
 	put(v, ns, "TicsEnabled", if ticks { "1" } else { "0" }, &["FrequencyAxis"]);
 	let modes = match kind {
 		PlotKind::Histogram | PlotKind::BarChart if !lying => ["0", "0", "0"],
-		PlotKind::NormalProbability => ["3", "4", "4"],
+		PlotKind::NormalProbability if !alone => ["3", "4", "4"],
 		PlotKind::Scatter | PlotKind::XyLine => ["3", "3", "5"],
 		_ if upright => ["3", "3", "5"],
 		_ => ["3", "3", "3"],
@@ -2656,7 +2713,34 @@ mod tests {
 		apply(&mut w, &ns, DataStatsEdit::Summary { plot, list }).expect("sums");
 		assert_eq!(dg_widget(&w), theirs(include_str!("../../tests/datastats/ti-124.xml")));
 		assert_eq!(read(&w, &ns).plots[0].summary.as_deref(), Some("b1"));
+		// Its line and value lie too, and stay on the normal probability plot, whose axes change places. TI only moves
+		// the labels.
+		let mut w = widget(include_str!("../../tests/datastats/ti-125.xml"));
+		let plot = &read(&w, &ns).plots[0];
+		let (line, value) = (plot.movables[0].clone(), plot.plotted[0].clone());
+		assert!(line.on_y && line.vertical && line.m == 5.5 && !value.function);
+		let normal = PlotSpec {
+			kind: PlotKind::NormalProbability,
+			x_range: Some([-1.911_862_580_136_546, 1.911_862_580_136_546]),
+			y_range: Some([0.099_999_999_999_999_97, 10.9]),
+			bins: None,
+			normal: Some([33.0 / 9.0, 7.0_f64.sqrt()]),
+			..lying(1.0)
+		};
+		apply(&mut w, &ns, DataStatsEdit::Plot(normal)).expect("normal probability plot");
+		let mut theirs = widget(include_str!("../../tests/datastats/ti-126.xml"));
+		for w in [&mut w, &mut theirs] {
+			assert_eq!(read(w, &ns).plots[0].plotted.len(), 1);
+			apply(w, &ns, DataStatsEdit::RemovePlotted(value.name.clone())).expect("value off");
+			apply(w, &ns, DataStatsEdit::RemoveMovableLine(line.name.clone())).expect("line off");
+			assert!(read(w, &ns).plots[0].movables.is_empty());
+			apply(w, &ns, DataStatsEdit::MovableLine(line.clone())).expect("line on");
+		}
+		let [xml, theirs] = [&w, &theirs].map(|w| dg_widget(w).replace("9999997E-00002", "9999996E-00002"));
+		assert_eq!(xml, theirs);
+		assert!(xml.contains("<dg:PlotLine type=\"UnivarY\"><dg:SymName>m1<"), "{xml}");
 		// Another plot of the list stands again.
+		let mut w = widget(include_str!("../../tests/datastats/ti-124.xml"));
 		let dot = PlotSpec {
 			kind: PlotKind::Dot,
 			bins: None,
@@ -3199,9 +3283,9 @@ mod tests {
 			..dot.clone()
 		};
 		for (spec, ti) in [
-			(dot, include_str!("../../tests/datastats/ti-41.xml")),
-			(bar, include_str!("../../tests/datastats/ti-42.xml")),
-			(pie, include_str!("../../tests/datastats/ti-43.xml")),
+			(dot.clone(), include_str!("../../tests/datastats/ti-41.xml")),
+			(bar.clone(), include_str!("../../tests/datastats/ti-42.xml")),
+			(pie.clone(), include_str!("../../tests/datastats/ti-43.xml")),
 		] {
 			let kind = spec.kind;
 			let mut w = new_widget().expect("new page");
@@ -3212,6 +3296,29 @@ mod tests {
 				.replace("3.299999999999999E+00000", &dg_number(3.3))
 				.replace("<dg:Caption>e1<", "<dg:Caption> <");
 			assert_eq!(dg_widget(&w), want, "{kind:?}");
+			assert_eq!(read(&w, &ns).kind(), Some(kind));
+		}
+		// The same list on y alone: the bars lie, their axis is the horizontal one.
+		let mut w = widget(include_str!("../../tests/datastats/ti-127.xml"));
+		let lying = |of: &PlotSpec| PlotSpec {
+			x: None,
+			y: of.x.clone(),
+			x_range: of.y_range,
+			y_range: None,
+			..of.clone()
+		};
+		for (spec, ti) in [
+			(lying(&dot), include_str!("../../tests/datastats/ti-127.xml")),
+			(lying(&bar), include_str!("../../tests/datastats/ti-128.xml")),
+			(lying(&pie), include_str!("../../tests/datastats/ti-129.xml")),
+			(lying(&dot), include_str!("../../tests/datastats/ti-127.xml")),
+		] {
+			let kind = spec.kind;
+			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
+			// A pie chart shows no axis: TI leaves the range of the bars before it there.
+			let top = if kind == PlotKind::BarChart { 3.3 } else { 1.0 };
+			let want = dg_widget(&widget(ti)).replace("3.299999999999999E+00000", &dg_number(top));
+			assert_eq!(dg_widget(&w), want, "{kind:?} on y");
 			assert_eq!(read(&w, &ns).kind(), Some(kind));
 		}
 	}

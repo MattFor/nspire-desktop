@@ -218,12 +218,11 @@ pub fn as_read(mut columns: Vec<Column>, page: &DataStats) -> Vec<Column> {
 	// A case without a value in the split list is not drawn.
 	if let Some(by) = find(&columns, page.split.as_deref()).cloned() {
 		let same = |c: &&mut Column| {
-			page.x
-				.as_deref()
-				.is_some_and(|n| nspire_doc::sym::same_name(&c.name, n))
+			let names = page.x.as_deref().or(page.y.as_deref());
+			names.is_some_and(|n| nspire_doc::sym::same_name(&c.name, n))
 		};
-		if let Some(x) = columns.iter_mut().find(same) {
-			for (i, item) in x.items.iter_mut().enumerate() {
+		if let Some(names) = columns.iter_mut().find(same) {
+			for (i, item) in names.items.iter_mut().enumerate() {
 				if by.text(i).is_none() {
 					*item = Item::Void;
 				}
@@ -255,7 +254,7 @@ pub fn split(columns: &[Column], page: &DataStats, by: Option<&str>) -> Option<(
 		..page.clone()
 	};
 	let columns = as_read(columns.to_vec(), &page);
-	let x = find(&columns, page.x.as_deref())?;
+	let x = find(&columns, page.x.as_deref().or(page.y.as_deref()))?;
 	let by = match by {
 		Some(n) => Some(find(&columns, Some(n))?),
 		None => None,
@@ -484,6 +483,17 @@ pub fn overlay(
 	for o in items {
 		let chosen = matches!(selected, Some(Selected::Plotted(n)) if nspire_doc::sym::same_name(n, &o.name));
 		let (pieces, at) = match &o.draw {
+			Drawn::Value(v) if s.on_y => (
+				if (vlo..=vhi).contains(v) {
+					vec![(left, py(*v), right, py(*v))]
+				} else {
+					Vec::new()
+				},
+				(
+					(left + right) / 2.0 - 25.0 * unit,
+					(py(*v) + 5.0 * unit).clamp(0.0, bottom - 16.0 * unit),
+				),
+			),
 			Drawn::Value(v) => (
 				if (lo..=hi).contains(v) {
 					vec![(px(*v), 0.0, px(*v), bottom)]
@@ -616,6 +626,11 @@ pub fn segment(scene: &Scene, line: &Movable) -> Option<[f64; 4]> {
 	let [lo, hi, vlo, vhi, left, right, bottom] = scene.frame?;
 	let px = |v: f64| left + (v - lo) / (hi - lo) * (right - left);
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
+	if line.on_y {
+		return (vlo..=vhi)
+			.contains(&line.m)
+			.then(|| [left, py(line.m), right, py(line.m)]);
+	}
 	if line.vertical {
 		return (lo..=hi)
 			.contains(&line.m)
@@ -675,6 +690,7 @@ pub fn dragged_value(v: f64, per_pixel: f64) -> String {
 /// `[xmin, xmax, ymin, ymax]`; none when the drag gives no line.
 pub fn dragged(line: &Movable, grip: Grip, from: (f64, f64), to: (f64, f64), window: [f64; 4]) -> Option<[f64; 2]> {
 	let out = match grip {
+		_ if line.on_y => [line.m + to.1 - from.1, 0.0],
 		_ if line.vertical => [line.m + to.0 - from.0, 0.0],
 		Grip::Move => [line.m, line.b + (to.1 - from.1) - line.m * (to.0 - from.0)],
 		Grip::Turn => {
@@ -813,7 +829,7 @@ pub fn movable_line([x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> [f64; 2] {
 }
 
 /// The movable lines of a plot of one list, over the drawing: the selected one thick with its value beside it.
-// TI's side for the value of a line near the right edge is not observed; the left side here.
+// TI's side for the value of a line near the right edge or the foot is not observed; the other side here.
 pub fn vertical_lines(s: &mut Scene, page: &DataStats, selected: Option<&Selected>, width: f64, unit: f64) {
 	let lines = page.plots.first().map_or(&[][..], |p| &p.movables);
 	for l in lines.iter().filter(|l| l.vertical) {
@@ -823,6 +839,17 @@ pub fn vertical_lines(s: &mut Scene, page: &DataStats, selected: Option<&Selecte
 		let chosen = matches!(selected, Some(Selected::Line(n)) if nspire_doc::sym::same_name(n, &l.name));
 		s.line(chosen, Some(page), &Coloured::Line(l.name.clone()), [(x0, y0, x1, y1)]);
 		if chosen {
+			if l.on_y {
+				let foot = s.frame.map_or(y0, |f| f[6]);
+				let (y, side) = if y0 + 30.0 * unit < foot {
+					(y0 + 11.5 * unit, 0.0)
+				} else {
+					(y0 - 2.0 * unit, 1.0)
+				};
+				s.anchored
+					.push((shown(&l.label()), (x0 + x1) / 2.0 - 29.0 * unit, y, 0.5, side));
+				continue;
+			}
 			let (x, side) = if x0 < width - 60.0 * unit {
 				(x0 + 12.0 * unit, 0.0)
 			} else {
@@ -998,8 +1025,10 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 		normal: None,
 	};
 	let (x, y) = (find(columns, x), find(columns, y));
-	// The histogram of a list on y alone is that of the list on x, lying.
-	if let (PlotKind::Histogram, None, Some(y)) = (kind, x, y.filter(|y| y.is_numeric())) {
+	// The histogram and the normal probability plot of a list on y alone are those of the list on x with the axes
+	// changed over.
+	if let (PlotKind::Histogram | PlotKind::NormalProbability, None, Some(y)) = (kind, x, y.filter(|y| y.is_numeric()))
+	{
 		let mut s = spec(columns, Some(&y.name), None, kind)?;
 		(s.x, s.y) = (s.y, s.x);
 		(s.x_range, s.y_range) = (s.y_range, s.x_range);
@@ -1016,28 +1045,28 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 		s.kind = if kind == PlotKind::Box { kind } else { PlotKind::Dot };
 		return Some(s);
 	}
-	let Some(x) = x else {
-		return y.is_none().then_some(s);
-	};
-	if !x.is_numeric() {
-		// A string list: TI's quick plot is a dot chart.
-		let (names, counts) = x.tally(None);
-		if names.is_empty() {
-			return None;
-		}
-		s.x = Some(x.axis_var());
-		if y.is_some() {
+	if let Some(list) = x.or(y).filter(|c| !c.is_numeric()) {
+		// A string list: TI's quick plot is a dot chart. On y alone its chart lies.
+		let (names, counts) = list.tally(None);
+		if names.is_empty() || x.is_some() && y.is_some() {
 			return None;
 		}
 		s.kind = match kind {
 			PlotKind::BarChart | PlotKind::PieChart => kind,
 			_ => PlotKind::DotChart,
 		};
-		if s.kind == PlotKind::BarChart {
-			s.y_range = Some([0.0, 1.1 * counts.into_iter().fold(1.0, f64::max)]);
+		let range = (s.kind == PlotKind::BarChart).then(|| [0.0, 1.1 * counts.into_iter().fold(1.0, f64::max)]);
+		let list = Some(list.axis_var());
+		if x.is_some() {
+			(s.x, s.y_range) = (list, range);
+		} else {
+			(s.y, s.x_range) = (list, range);
 		}
 		return Some(s);
 	}
+	let Some(x) = x else {
+		return Some(s);
+	};
 	s.x = Some(x.axis_var());
 	s.y = y.map(Column::axis_var);
 	if let Some(y) = y.filter(|c| c.is_numeric()) {
@@ -1187,6 +1216,8 @@ pub struct Scene {
 	pub small: Vec<(f64, f64)>,
 	/// Tick labels of the horizontal axis: text and the top centre where it goes.
 	pub texts: Vec<(String, f64, f64)>,
+	/// The width of a category's place when `texts` are names: those that do not fit side by side stand upright.
+	pub slot: Option<f64>,
 	/// Tick labels of the vertical axis: text and the right middle where it goes.
 	pub y_texts: Vec<(String, f64, f64)>,
 	/// Case labels: text and its left middle.
@@ -1204,8 +1235,8 @@ pub struct Scene {
 	pub turned: Vec<(String, f64, f64, f64)>,
 	/// The shape of each dot (circle, square, triangle, diamond, and again); empty when all are circles.
 	pub shapes: Vec<usize>,
-	/// The strokes under the stacks of a split dot chart: from x, y, to x, colour.
-	pub feet: Vec<(f64, f64, f64, u32)>,
+	/// The strokes under the stacks of a split dot chart, `[x0, y0, x1, y1]`, and their colour.
+	pub feet: Vec<([f64; 4], u32)>,
 	/// The legend of a split.
 	pub legend: Option<Legend>,
 	/// The cases behind the dots, bars and slices.
@@ -1225,6 +1256,8 @@ pub struct Scene {
 	/// The window `[xmin, xmax, ymin, ymax]` of a plot of a numeric list and where it lies: left, right and bottom
 	/// in pixels (top 0). A plot without a vertical scale has 0 to 1.
 	pub frame: Option<[f64; 7]>,
+	/// The page's one list is on y: lines and values lie across the plot.
+	pub on_y: bool,
 }
 
 impl Scene {
@@ -1370,8 +1403,13 @@ pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
 			[s.x_range, s.y_range] = histogram::on_axes(page, [values, counts]).map(Some);
 		}
 	}
-	if let (Some(x), PlotKind::BarChart, Some(list)) = (x, s.kind, summary(columns, page)) {
-		s.y_range = Some(histogram::around(&x.tally(Some(list)).1));
+	if let (Some(names), PlotKind::BarChart, Some(list)) = (x.or(y), s.kind, summary(columns, page)) {
+		let around = Some(histogram::around(&names.tally(Some(list)).1));
+		if x.is_some() {
+			s.y_range = around;
+		} else {
+			s.x_range = around;
+		}
 	}
 	Some(s)
 }
@@ -1419,10 +1457,13 @@ pub fn zoomed(
 		Place::Plot
 	};
 	let counted = matches!(kind, PlotKind::Histogram | PlotKind::BarChart);
-	let numbers = kind != PlotKind::BarChart;
 	let scaled = counted || kind.two_lists() || kind == PlotKind::NormalProbability;
-	let across = numbers && place != Place::Vertical;
-	let up = scaled && (place == Place::Vertical || (place == Place::Plot && numbers));
+	// A bar chart has one scale, and only its band zooms it.
+	let (across, up) = if kind == PlotKind::BarChart {
+		(lying && place == Place::Horizontal, !lying && place == Place::Vertical)
+	} else {
+		(place != Place::Vertical, scaled && place != Place::Horizontal)
+	};
 	// The new ends of an axis from `lo` at pixel `p0` to `hi` at `p1`; `a` and `b` are the drag's ends in pixels.
 	let axis = |[lo, hi]: [f64; 2], [p0, p1]: [f64; 2], [a, b]: [f64; 2], fixed: bool| {
 		let at = |p: f64| lo + (p - p0) / (p1 - p0) * (hi - lo);
@@ -1479,6 +1520,7 @@ pub fn layout(
 		x_caption: x.map(|c| c.name.clone()),
 		y_caption: y.map(|c| c.name.clone()),
 		empty: columns.is_empty(),
+		on_y: x.is_none() && upright,
 		..Scene::default()
 	};
 	let mut spec = match page {
@@ -1500,6 +1542,7 @@ pub fn layout(
 		&& page.and_then(|p| p.plots.first()).is_some_and(|p| p.residual.is_some());
 	let lying = page.is_some_and(DataStats::lying);
 	let foot = match (x, kind) {
+		(None, Some(PlotKind::NormalProbability | PlotKind::BarChart)) => BAND_X,
 		(None, _) if lying => BAND_X,
 		(None, _) | (_, Some(PlotKind::PieChart)) => BAND,
 		(_, Some(k)) if k.chart() || upright => BAND_CATEGORIES,
@@ -1516,6 +1559,7 @@ pub fn layout(
 	.filter(|s| sums.is_none() || *s != HistogramScale::Frequency);
 	let band = match kind {
 		Some(PlotKind::Scatter | PlotKind::XyLine) if residual => BAND_RESIDUAL,
+		Some(PlotKind::BarChart) if split.is_some() => BAND_SPLIT,
 		Some(
 			PlotKind::Histogram
 			| PlotKind::BarChart
@@ -1530,6 +1574,7 @@ pub fn layout(
 			.as_ref()
 			.and_then(|s| s.y_range)
 			.map_or(BAND, |range| label_band(range, bottom / unit, None)),
+		Some(PlotKind::PieChart) => BAND,
 		_ if split.is_some() => BAND_SPLIT,
 		_ => BAND,
 	};
@@ -1582,6 +1627,24 @@ pub fn layout(
 		});
 		return s;
 	}
+	if let (true, Some(y), Some([mean, sd]), Some([lo, hi]), Some([vlo, vhi])) =
+		(s.on_y, y, spec.normal, spec.x_range, spec.y_range)
+	{
+		horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit, None);
+		vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, None);
+		s.x_caption = Some(EXPECTED_Z.into());
+		s.frame = Some([lo, hi, vlo, vhi, left, width, bottom]);
+		let px = |z: f64| left + (z - lo) / (hi - lo) * (width - left);
+		let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
+		quantiles(&mut s, y, &|v, z| (px(z), py(v)));
+		let zero = px(0.0).round() + 0.5;
+		s.grid.push((zero, 0.0, zero, bottom));
+		s.fits.push((px(lo), py(mean + sd * lo), px(hi), py(mean + sd * hi)));
+		// TI's text box is 164 to 318 by 125 to 146.
+		let label = format!("y = {}\u{B7}x+{}", significant(sd), significant(mean)).replace("+\u{2212}", "\u{2212}");
+		s.anchored.push((label, width - 2.0 * unit, 135.5 * unit, 1.0, 0.5));
+		return s;
+	}
 	let extended = page.and_then(|p| p.plots.first()).is_some_and(|p| p.extended);
 	let boxes = (spec.kind == PlotKind::Box).then_some(extended);
 	if let (true, Some(y), Some([lo, hi])) = (upright, y, spec.y_range) {
@@ -1593,6 +1656,7 @@ pub fn layout(
 		});
 		let slot = (width - left) / names.len().max(1) as f64;
 		if slot >= 8.0 * unit && x.is_some() {
+			s.slot = Some(slot);
 			for (i, &c) in order.iter().enumerate() {
 				s.texts
 					.push((names[c].clone(), left + slot * (i as f64 + 0.5), bottom + 3.0 * unit));
@@ -1605,27 +1669,51 @@ pub fn layout(
 		rows(&mut s, &cases, (&order, &colours), slot, boxes, unit, &at);
 		return s;
 	}
-	let Some(x) = x else {
-		return s;
-	};
-	if spec.kind.chart() {
-		let order = x.order(sort, sums);
+	if let (true, Some(names)) = (spec.kind.chart(), x.or(y)) {
+		let order = names.order(sort, sums);
 		let labels = page.and_then(|p| p.plots.first()).is_some_and(|p| p.all_labels);
-		let by = page.and_then(|p| find(columns, p.split.as_deref()));
-		if let (Some(by), None, true) = (by, sums, spec.kind != PlotKind::PieChart) {
-			return split_chart(s, [x, by], &order, &spec, labels, [left, bottom, width, unit]);
-		}
-		if spec.kind == PlotKind::PieChart && x.tally(sums).1.iter().any(|&n| n < 0.0) {
+		let by = page
+			.and_then(|p| find(columns, p.split.as_deref()))
+			.filter(|_| sums.is_none() && spec.kind != PlotKind::PieChart);
+		if spec.kind == PlotKind::PieChart && names.tally(sums).1.iter().any(|&n| n < 0.0) {
 			s.anchored
 				.push((INVALID_SUMS.into(), (left + width) / 2.0, bottom / 2.0, 0.5, 0.5));
 			return s;
 		}
-		let mut s = chart(s, x, sums, &order, &spec, left, bottom, width, unit);
-		if labels {
-			count_labels(&mut s, x, sums, &order, unit);
+		let draw = |s: Scene, spec: &PlotSpec, area: [f64; 4]| match by {
+			Some(by) => split_chart(s, [names, by], &order, spec, labels, area),
+			None => {
+				let mut s = chart(s, names, sums, &order, spec, area[0], area[1], area[2], unit);
+				if labels {
+					count_labels(&mut s, names, sums, &order, unit);
+				}
+				s
+			}
+		};
+		if x.is_some() || spec.kind == PlotKind::PieChart {
+			return draw(s, &spec, [left, bottom, width, unit]);
+		}
+		// Names on y: the chart of names on x, drawn on its side.
+		let radius = s.radius;
+		let upright = PlotSpec {
+			y_range: spec.x_range,
+			..spec.clone()
+		};
+		let blank = Scene {
+			radius,
+			..Scene::default()
+		};
+		let chart = draw(blank, &upright, [0.0, width - left, bottom, unit]);
+		lay(&mut s, chart, [left, bottom, width, unit]);
+		if let Some([lo, hi]) = spec.x_range {
+			horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit, scale);
+			s.frame = Some([lo, hi, 0.0, 1.0, left, width, bottom]);
 		}
 		return s;
 	}
+	let Some(x) = x else {
+		return s;
+	};
 	let Some([lo, hi]) = spec.x_range else {
 		return s;
 	};
@@ -1638,7 +1726,7 @@ pub fn layout(
 	if matches!(spec.kind, PlotKind::Histogram | PlotKind::NormalProbability) || two {
 		match spec.kind {
 			PlotKind::Histogram => s.y_caption = counted,
-			PlotKind::NormalProbability => s.y_caption = Some("Expected z".into()),
+			PlotKind::NormalProbability => s.y_caption = Some(EXPECTED_Z.into()),
 			_ => {}
 		}
 		vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, scale);
@@ -1797,12 +1885,7 @@ pub fn layout(
 			let Some([mean, sd]) = spec.normal else {
 				return s;
 			};
-			let sorted = split_cases(x, None, &[]);
-			let n = sorted.len() as f64;
-			for (i, &(_, v, row)) in sorted.iter().enumerate() {
-				s.dots.push((px(v), py(inv_phi((i as f64 + 0.5) / n)), x.colour()));
-				s.cases.dots.push(row);
-			}
+			quantiles(&mut s, x, &|v, z| (px(v), py(z)));
 			let zero = py(0.0).round() + 0.5;
 			s.grid.push((left, zero, width, zero));
 			s.fits
@@ -1829,6 +1912,73 @@ pub fn layout(
 	let colours = split.map_or(vec![x.colour()], |c| c.category_colours(&names));
 	rows(&mut s, &cases, (&order, &colours), row_h, boxes, unit, &at);
 	s
+}
+
+/// Draws `chart`, one of names on x in a plot that starts at 0, on its side: the names run down the vertical axis, and
+/// what stood on them starts at it.
+fn lay(s: &mut Scene, chart: Scene, [left, bottom, width, unit]: [f64; 4]) {
+	let x = |y: f64| width - y;
+	s.rows
+		.extend(chart.texts.into_iter().map(|(t, at, _)| (t, left * 0.72, at)));
+	s.dots.extend(chart.dots.into_iter().map(|(a, b, rgb)| (x(b), a, rgb)));
+	s.rects.extend(
+		chart
+			.rects
+			.into_iter()
+			.map(|(a, b, w, h, rgb)| (x(b + h), a, h, w, rgb)),
+	);
+	s.feet.extend(
+		chart
+			.feet
+			.into_iter()
+			.map(|([a, b, c, d], rgb)| ([x(b), a, x(d), c], rgb)),
+	);
+	// A label over a bar goes beside its end, one inside it stays inside.
+	s.anchored.extend(
+		chart
+			.turned
+			.into_iter()
+			.map(|(t, a, b, above)| (t, x(b), a, 1.0 - above, 0.5)),
+	);
+	(s.radius, s.cases, s.shapes) = (chart.radius, chart.cases, chart.shapes);
+	if chart.y_caption.is_some() {
+		s.x_caption = chart.y_caption;
+	}
+	// The legend of a split stands upright.
+	if let Some(mut legend) = chart.legend {
+		s.y_caption = chart.x_caption;
+		let fits = |y: f64| y + LEGEND_ROW * unit / 2.0 <= bottom;
+		legend.symbols.retain(|l| fits(l.1));
+		legend.area[0] += left;
+		legend.area[3] = legend.area[3].min(LEGEND_ROW * unit * (legend.symbols.len() + 1) as f64);
+		for l in &mut legend.symbols {
+			l.0 += left;
+		}
+		let [_, _, w, h] = legend.area;
+		s.anchored.retain(|t| t.1 > left + w || t.2 > h);
+		s.anchored.extend(
+			chart
+				.anchored
+				.into_iter()
+				.filter(|t| fits(t.2))
+				.map(|(t, a, b, c, d)| (t, a + left, b, c, d)),
+		);
+		s.legend = Some(legend);
+	}
+}
+
+/// The title of the axis of a normal probability plot that has no list.
+const EXPECTED_Z: &str = "Expected z";
+
+/// The dots of a normal probability plot; `at` gives the point for a case's value and the z expected for it.
+fn quantiles(s: &mut Scene, list: &Column, at: &dyn Fn(f64, f64) -> (f64, f64)) {
+	let sorted = split_cases(list, None, &[]);
+	let n = sorted.len() as f64;
+	for (i, &(_, v, row)) in sorted.iter().enumerate() {
+		let (x, y) = at(v, inv_phi((i as f64 + 0.5) / n));
+		s.dots.push((x, y, list.colour()));
+		s.cases.dots.push(row);
+	}
 }
 
 /// Draws `cases` (place and value, sorted) as box plots (`boxes`: with extended whiskers) or stacked dots. A place is
@@ -2272,6 +2422,7 @@ fn split_chart(
 		.map(|t| label_width(t))
 		.fold(0.0, f64::max);
 	let area = [(26.0 + widest) * unit, LEGEND_ROW * unit * (rows + 1) as f64];
+	s.slot = Some(slot);
 	for (i, &c) in order.iter().enumerate() {
 		let from = left + slot * i as f64;
 		if slot >= 8.0 * unit {
@@ -2307,7 +2458,7 @@ fn split_chart(
 				}
 				continue;
 			}
-			s.feet.push((at, bottom, at + part, colour));
+			s.feet.push(([at, bottom - 0.5, at + part, bottom - 0.5], colour));
 			let y = |level: usize| bottom - r - unit - level as f64 * 2.0 * r;
 			for (level, &row) in rows.iter().enumerate().take_while(|&(l, _)| y(l) > -r) {
 				s.dots.push((at + part / 2.0, y(level), colour));
@@ -2487,6 +2638,7 @@ fn chart(
 	let mid = |i: usize| left + slot * (i as f64 + 0.5);
 	s.axes.push((left, bottom + 0.5, width, bottom + 0.5));
 	if slot >= 8.0 * unit {
+		s.slot = Some(slot);
 		for (i, name) in names.iter().enumerate() {
 			s.texts.push((name.to_string(), mid(i), bottom + 3.0 * unit));
 		}
@@ -2780,6 +2932,60 @@ mod tests {
 		assert_eq!(clip(0.0, 20.0, [0.0, 1.0], [0.0, 1.0]), None);
 		assert_eq!(clip(0.0, 0.5, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.5, 1.0, 0.5]));
 		assert_eq!(clip(2.0, 0.0, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.0, 0.5, 1.0]));
+	}
+
+	/// A list on y alone: the charts of names lie with the first name on top, and the axes of a normal probability plot
+	/// change places.
+	#[test]
+	fn a_list_on_y_alone_lies() {
+		let vars = [
+			Variable::new("c1", VarKind::List, "{\"a\",\"b\",\"a\",\"c\"}"),
+			Variable::new("n1", VarKind::List, "{1,2,3}"),
+		];
+		let cols = columns(&vars);
+		let page = |y: &str, kind: PlotKind| DataStats {
+			x: None,
+			y: Some(y.into()),
+			nominal: [false, y == "c1"],
+			split: None,
+			attributes: Vec::new(),
+			axes: Vec::new(),
+			plots: vec![nspire_doc::apps::Plot {
+				plot_type: Some(kind.galileo()),
+				..Default::default()
+			}],
+		};
+		let draw = |page: &DataStats| layout(&cols, Some(page), &[], None, 318.0, 212.0);
+
+		let bars = draw(&page("c1", PlotKind::BarChart));
+		let names: Vec<_> = bars.rows.iter().map(|r| r.0.as_str()).collect();
+		assert_eq!(names, ["a", "b", "c"]);
+		assert!(bars.rows.is_sorted_by(|a, b| a.2 < b.2));
+		let (left, top, width, _, _) = bars.rects[0];
+		assert!(bars.rects[1].1 > top && (bars.rects[1].2 * 2.0 - width).abs() < 1e-9);
+		assert!(bars.rects.iter().all(|r| (r.0 - left).abs() < 1e-9));
+		assert_eq!(bars.x_caption.as_deref(), Some("Frequency"));
+		assert_eq!(bars.frame.map(|f| [f[0], f[1]]), Some([0.0, 2.2]));
+
+		let dots = draw(&page("c1", PlotKind::DotChart)).dots;
+		assert!(dots[0].1 == dots[1].1 && dots[0].0 < dots[1].0 && dots[2].1 > dots[0].1);
+		let mut split = page("c1", PlotKind::BarChart);
+		split.split = Some("c1".into());
+		assert!(draw(&split).legend.is_some());
+		assert!(draw(&page("c1", PlotKind::PieChart)).rects.is_empty());
+
+		let normal = draw(&page("n1", PlotKind::NormalProbability));
+		assert_eq!(normal.x_caption.as_deref(), Some(EXPECTED_Z));
+		assert!(normal.dots.is_sorted_by(|a, b| a.0 < b.0 && a.1 > b.1));
+		assert!(
+			normal.anchored.iter().any(|t| t.0 == "y = 1\u{B7}x+2"),
+			"{:?}",
+			normal.anchored
+		);
+		// The middle case stands at z = 0 on the fitted line.
+		let (x0, y0, x1, y1) = normal.fits[0];
+		let on_line = y0 + (normal.dots[1].0 - x0) / (x1 - x0) * (y1 - y0);
+		assert!((on_line - normal.dots[1].1).abs() < 1e-9);
 	}
 
 	/// Lists, categories and lines are drawn in the colours that the page stores.

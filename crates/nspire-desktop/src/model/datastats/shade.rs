@@ -130,6 +130,7 @@ pub fn curve_at(s: &Scene, fits: &[Fit], overlays: &[Overlay], x: f64, y: f64) -
 		})
 	};
 	let plotted = overlays.iter().rev().find(|o| match o.draw {
+		Drawn::Value(v) if s.on_y => (bottom - (v - vlo) / (vhi - vlo) * bottom - y).abs() <= REACH,
 		Drawn::Value(v) => (left + (v - lo) / (hi - lo) * (right - left) - x).abs() <= REACH,
 		Drawn::Function(_) => near(ShadeTarget::Function(o.name.clone())),
 	});

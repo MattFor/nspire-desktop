@@ -23,6 +23,7 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_cell_formulas", editor_datastats_cell_formulas),
 	("editor_datastats_settings", editor_datastats_settings),
 	("editor_datastats_context_menu", editor_datastats_context_menu),
+	("editor_datastats_names_on_y", editor_datastats_names_on_y),
 	("editor_datastats_colour", editor_datastats_colour),
 	("editor_datastats_caption", editor_datastats_caption),
 	("editor_datastats_vertical_line", editor_datastats_vertical_line),
@@ -862,6 +863,50 @@ pub fn editor_datastats_context_menu(c: &Ctx) -> Result<(), String> {
 	p.close()
 }
 
+/// Names on the vertical axis alone: dot, bar and pie chart, with a split, sums and a trace; numbers there also give a
+/// normal probability plot.
+pub fn editor_datastats_names_on_y(c: &Ctx) -> Result<(), String> {
+	let lists = [
+		("c1", "{\"cat\",\"dog\",\"cat\",\"elephant\"}"),
+		("c2", "{\"m\",\"f\",\"f\",\"m\"}"),
+		("n1", "{1,2,3,7}"),
+	];
+	let p = Page::new(c, &lists, None, Some("c1"))?;
+	c.wait("a dot chart", || kind_of(&p) == Some(PlotKind::DotChart))?;
+	c.wait("four dots", || p.view().is_ok_and(|v| v.dots().len() == 4))?;
+	let dots = p.view()?.dots();
+	check(dots[0].1 == dots[1].1 && dots[0].0 < dots[1].0, || format!("{dots:?}"))?;
+	c.h.shot("datastats-names-dots.png")?;
+	p.menu("bar-chart")?;
+	c.wait("three bars", || p.view().is_ok_and(|v| v.rects() == 3))?;
+	p.menu("all-labels")?;
+	c.wait("labels", || p.plot().all_labels)?;
+	c.h.shot("datastats-names-bars.png")?;
+	p.menu("graph-trace")?;
+	c.wait("the first bar", || p.view().is_ok_and(|v| v.trace_label().is_some()))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the trace ends", || p.view().is_ok_and(|v| v.trace_label().is_none()))?;
+	p.menu("split")?;
+	c.wait("the lists", || p.view().is_ok_and(|v| v.picking()))?;
+	p.view()?.choose("c2");
+	c.wait("a split", || p.page().is_ok_and(|d| d.split.as_deref() == Some("c2")))?;
+	c.wait("a bar for each pair", || p.view().is_ok_and(|v| v.rects() == 6))?;
+	c.h.shot("datastats-names-split.png")?;
+	c.w.activate("undo");
+	c.wait("one list", || p.page().is_ok_and(|d| d.split.is_none()))?;
+	p.menu("pie-chart")?;
+	c.wait("a pie", || kind_of(&p) == Some(PlotKind::PieChart))?;
+	c.h.shot("datastats-names-pie.png")?;
+	p.view()?.set_variable(false, Some("n1".into()));
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	p.menu("normal-probability")?;
+	c.wait("a normal probability plot", || {
+		kind_of(&p) == Some(PlotKind::NormalProbability) && p.view().is_ok_and(|v| v.dots().len() == 4)
+	})?;
+	c.h.shot("datastats-names-normal.png")?;
+	p.close()
+}
+
 /// Color: a right click on a bar fills its category, Edit ▸ Color a numeric list's points and a selected line.
 pub fn editor_datastats_colour(c: &Ctx) -> Result<(), String> {
 	let lists = [("c1", "{\"a\",\"b\",\"a\",\"c\"}"), ("n1", "{1,2,3,5}")];
@@ -962,12 +1007,37 @@ pub fn editor_datastats_vertical_list(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Escape"])?;
 	let on = p.on();
 	check(
-		on.iter().any(|l| l == "Box Plot") && !on.iter().any(|l| l == "Add Movable Line"),
+		on.iter().any(|l| l == "Box Plot") && !on.iter().any(|l| l == "Plot Function"),
 		|| format!("{on:?}"),
 	)?;
-	p.menu("box-plot")?;
-	c.wait("a box plot", || kind_of(&p) == Some(PlotKind::Box))?;
-	c.h.shot("datastats-vertical-box.png")?;
+	// A movable line and a plotted value lie across the plot, and another plot of the list keeps them.
+	p.menu("movable-line")?;
+	let line = || p.page().ok()?.plots.first()?.movables.first().cloned();
+	c.wait("a line", || line().is_some_and(|l| l.on_y && l.m == 5.5))?;
+	c.wait("the line drawn", || {
+		p.view().is_ok_and(|v| {
+			let ends = [0.1, 0.9].map(|t| v.line_point("m1", t));
+			matches!(ends, [Some(a), Some(b)] if a.1 == b.1 && a.0 < b.0)
+		})
+	})?;
+	let from = p.view()?.line_point("m1", 0.8).ok_or("no line")?;
+	p.drag(from, (from.0 + 40.0, from.1 - 60.0))?;
+	c.wait("moved up", || line().is_some_and(|l| l.m > 5.6))?;
+	let moved = line().ok_or("line")?;
+	p.menu("plot-value")?;
+	p.view()?.entry.set_text("3");
+	p.view()?.entry.emit_activate();
+	c.wait("a value", || p.plot().plotted.len() == 1)?;
+	c.h.shot("datastats-vertical-lines.png")?;
+	for (kind, is) in [("histogram", PlotKind::Histogram), ("box-plot", PlotKind::Box)] {
+		p.menu(kind)?;
+		c.wait(kind, || kind_of(&p) == Some(is))?;
+		check(line() == Some(moved.clone()) && p.plot().plotted.len() == 1, || {
+			format!("{kind}: {:?}", p.plot())
+		})?;
+		c.wait("drawn", || p.view().is_ok_and(|v| v.line_point("m1", 0.5).is_some()))?;
+		c.h.shot(&format!("datastats-vertical-{kind}.png"))?;
+	}
 	p.view()?.set_variable(true, Some("b1".into()));
 	c.wait("a scatter plot", || kind_of(&p) == Some(PlotKind::Scatter))?;
 	p.menu("remove-x")?;

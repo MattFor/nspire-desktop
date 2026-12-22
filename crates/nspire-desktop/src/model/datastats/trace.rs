@@ -128,8 +128,9 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 		PlotKind::Scatter | PlotKind::XyLine | PlotKind::Dot | PlotKind::DotChart => {
 			let mut order: Vec<(f64, usize)> = Vec::with_capacity(s.cases.dots.len());
 			for (i, &row) in s.cases.dots.iter().enumerate() {
-				// Categories have no value: their stacks are visited from the left.
-				let v = number(x, row).or(number(y, row)).unwrap_or(s.dots[i].0);
+				// Categories have no value: their stacks are visited from the left, those of names on y from the top.
+				let place = if x.is_some() { s.dots[i].0 } else { s.dots[i].1 };
+				let v = number(x, row).or(number(y, row)).unwrap_or(place);
 				order.push((v, i));
 			}
 			order.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -137,7 +138,7 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 				let (dot, row) = (s.dots[i], s.cases.dots[i]);
 				let label = match (number(x, row), number(y, row)) {
 					(Some(a), Some(b)) => format!("({}, {})", significant(a), significant(b)),
-					(None, None) => x.and_then(|x| x.text(row)).unwrap_or_default(),
+					(None, None) => x.or(y).and_then(|c| c.text(row)).unwrap_or_default(),
 					_ => significant(v),
 				};
 				out.push(Stop {
@@ -188,7 +189,7 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 		}
 		PlotKind::Box => return (s.quartiles.clone(), 0),
 		PlotKind::BarChart | PlotKind::PieChart => {
-			let Some(x) = x else {
+			let Some(x) = x.or(y) else {
 				return (out, 0);
 			};
 			let by = find(columns, page.split.as_deref()).filter(|_| sums.is_none());

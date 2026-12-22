@@ -173,11 +173,12 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		.map(|p| (p.movables, p.regressions, p.fit_squares, p.plotted))
 		.unwrap_or_default();
 	// Plot Value needs a numeric x axis; Plot Function also a vertical scale.
-	let numeric = kind.is_some_and(|k| k != PlotKind::Case && !k.chart()) && !upright;
-	let scaled = matches!(
-		kind,
-		Some(PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::Scatter | PlotKind::XyLine)
-	);
+	let numeric = kind.is_some_and(|k| k != PlotKind::Case && !k.chart()) && (!upright || !has[0]);
+	let scaled = !upright
+		&& matches!(
+			kind,
+			Some(PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::Scatter | PlotKind::XyLine)
+		);
 	let selected = view.and_then(|v| v.state.borrow().selected.clone());
 	let line = view.and_then(DataStatsView::lock_target);
 	// Run 3: with a fit selected, item 1 reads its Hide.
@@ -239,8 +240,8 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		// Run 8: a page with a list or sums on y takes no other there.
 		"add-y" => Some((label.to_owned(), !split && !has[1] && (lying || !sums))),
 		"add-x-summary" | "pick-x-summary" => {
-			let plotted = upright && kind != Some(PlotKind::Case);
-			Some((label.to_owned(), has == [false, true] && plotted))
+			let one = has == [false, true] && !split && kind != Some(PlotKind::Case);
+			Some((label.to_owned(), one))
 		}
 		"add-y-summary" | "pick-y-summary" => {
 			let one = has == [true, false] && !split && kind != Some(PlotKind::Case);
@@ -257,7 +258,7 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		"force-y" => view.map(|v| v.force_item(false)),
 		"normal-pdf" => Some((
 			if curved { "Hide Normal PDF" } else { "Show Normal PDF" }.to_owned(),
-			kind == Some(PlotKind::Histogram),
+			kind == Some(PlotKind::Histogram) && !lying,
 		)),
 		"whiskers" => Some((
 			if extended {
@@ -1101,10 +1102,28 @@ impl DataStatsView {
 			self.marks.remove(&l);
 		}
 		let mut labels = Vec::new();
-		for (text, x, y) in &scene.texts {
-			let l = label(text, "datastats-mark");
-			let (lw, _) = size(&l);
-			self.marks.put(&l, (x - lw / 2.0).clamp(0.0, (width - lw).max(0.0)), *y);
+		let below: Vec<_> = scene
+			.texts
+			.iter()
+			.map(|t| (label(&t.0, "datastats-mark"), t.1, t.2))
+			.collect();
+		// Names that do not fit side by side stand upright, as TI's; the longest end above the caption.
+		let turned = scene
+			.slot
+			.is_some_and(|slot| below.iter().any(|(l, ..)| size(l).0 > slot));
+		for (l, x, y) in below {
+			let (lw, lh) = size(&l);
+			if turned {
+				let room = (foot - xh - y).max(lh);
+				l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+				let lw = lw.min(room);
+				l.set_size_request(lw as i32, -1);
+				self.marks.put(&l, 0.0, 0.0);
+				self.marks
+					.set_child_transform(&l, Some(&upright(x, y + lw / 2.0, lw, lh)));
+			} else {
+				self.marks.put(&l, (x - lw / 2.0).clamp(0.0, (width - lw).max(0.0)), y);
+			}
 			labels.push(l);
 		}
 		for (text, x, y) in &scene.y_texts {
@@ -1283,11 +1302,11 @@ impl DataStatsView {
 		}
 		let _ = cr.stroke();
 		let r = s.scene.radius;
-		for &(x0, y, x1, rgb) in &s.scene.feet {
+		for &([x0, y0, x1, y1], rgb) in &s.scene.feet {
 			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
 			cr.set_source_rgb(ch(16), ch(8), ch(0));
-			cr.move_to(x0, y - 0.5);
-			cr.line_to(x1, y - 0.5);
+			cr.move_to(x0, y0);
+			cr.line_to(x1, y1);
 			let _ = cr.stroke();
 		}
 		bars::dots(cr, &s.scene, &fg);
@@ -1424,6 +1443,10 @@ impl DataStatsView {
 		}
 		let b: &gtk::Widget = match pick {
 			Pick::Caption => self.caption.upcast_ref(),
+			// Names on y alone are split there.
+			Pick::Split if self.state.borrow().page.as_ref().is_some_and(|p| p.x.is_none()) => {
+				self.y_caption.upcast_ref()
+			}
 			_ if horizontal => self.x_caption.upcast_ref(),
 			_ => self.y_caption.upcast_ref(),
 		};
@@ -1629,15 +1652,16 @@ impl DataStatsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let [Some(xr), yr] = self.window() else {
-			return;
+		let (kind, on_y) = {
+			let s = self.state.borrow();
+			(s.page.as_ref().and_then(|p| p.kind()), s.scene.on_y)
 		};
-		let kind = self.state.borrow().page.as_ref().and_then(|p| p.kind());
 		let vertical = !kind.is_some_and(PlotKind::two_lists);
-		let [m, b] = match yr {
-			_ if vertical => [f64::midpoint(xr[0], xr[1]), 0.0],
-			Some(yr) => model::movable_line(xr, yr),
-			None => return,
+		let [m, b] = match self.window() {
+			[_, Some(yr)] if on_y => [f64::midpoint(yr[0], yr[1]), 0.0],
+			[Some(xr), _] if vertical => [f64::midpoint(xr[0], xr[1]), 0.0],
+			[Some(xr), Some(yr)] => model::movable_line(xr, yr),
+			_ => return,
 		};
 		let taken = tab
 			.doc
@@ -1657,6 +1681,7 @@ impl DataStatsView {
 			m,
 			b,
 			vertical,
+			on_y,
 			digits: stats_settings(&tab.doc.borrow()).digits,
 			..Movable::default()
 		};

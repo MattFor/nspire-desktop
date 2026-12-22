@@ -2978,7 +2978,13 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   end of the numbers. An area without end has no label in the app; TI writes a number such as `-3.318E+28`.
 - A numeric list on the vertical axis alone gives an upright dot plot, its stacks growing to the right, or an upright
   box plot. Its histogram lies: the bars grow to the right, and the horizontal axis counts. Histogram Scale, Bin
-  Settings and Window / Zoom act on the same axes there, and Window Settings has no `XMin:`.
+  Settings and Window / Zoom act on the same axes there, and Window Settings has no `XMin:`. Its movable lines and
+  plotted values lie across the plot; Plot Function is grey. In its normal probability plot the axes change places:
+  `Expected z` is horizontal, and the line reads `y = 2.64575·x+3.66667`, the standard deviation and the mean.
+- Names on the vertical axis alone give a dot chart, bar chart or pie chart. The first name is on top, dots stack to the
+  right and bars grow to the right, with `Frequency` under them.
+- Names under an axis stand upright when they do not fit side by side. **[TI]** TI draws the labels of bars and slices
+  also where they cover one another; the app leaves out those with less than 4 px of room.
 - **Add Movable Line** on a dot plot, box plot, histogram or normal probability plot adds a vertical line in the middle
   of the window, with its value beside it (`5.5`). Its variable `m1` is that number, and a drag moves it sideways.
 - **Plot Type** offers what the page's lists can make: a numeric list alone gives a dot plot, box plot, histogram or
