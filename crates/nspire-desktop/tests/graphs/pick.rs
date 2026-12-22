@@ -53,6 +53,7 @@ pub fn editor_graphs_delete(c: &Ctx) -> Result<(), String> {
 			_ => None,
 		})
 	};
+	c.wait("a label", || label().is_some())?;
 	let (from, before) = (label().ok_or("no label")?, window().map_err(|e| e.to_string())?);
 	let place = |x: f64, y: f64| -> Result<[String; 2], String> {
 		let v = view()?;

@@ -9,7 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -36,9 +36,11 @@ mod follow;
 mod image;
 mod label;
 mod pick;
+mod sampling;
 mod sequence;
 mod template;
 use diffeq::DiffEqs;
+use sampling::{Formula, Kept, Pieces, Points, Shape};
 use sequence::Sequence;
 use template::TemplateRow;
 
@@ -68,28 +70,8 @@ struct Curve {
 	anchor: Option<[f64; 3]>,
 	/// The graph object's id: Trace's Up and Down follow construction order.
 	id: u32,
-	/// The pieces of the last view drawn.
-	drawn: RefCell<Option<(Viewport, Rc<Pieces>)>>,
+	drawn: Rc<Kept<Pieces>>,
 }
-
-/// A curve in graph units, without its gaps.
-type Pieces = Vec<Vec<(f64, f64)>>;
-
-impl Curve {
-	/// The curve in view `vp`, kept for the next redraw of the same view.
-	fn pieces(&self, vp: &Viewport) -> Option<Rc<Pieces>> {
-		if let Some((_, s)) = self.drawn.borrow().as_ref().filter(|(at, _)| at == vp) {
-			return Some(s.clone());
-		}
-		let f = self.compiled.as_ref()?;
-		let s = Rc::new(nspire_plot::sample(|x| f.eval(x), &vp.window, vp.width as usize));
-		*self.drawn.borrow_mut() = Some((*vp, s.clone()));
-		Some(s)
-	}
-}
-
-/// The points of a curve in order, `None` where it has none.
-type Points = Rc<Vec<Option<(f64, f64)>>>;
 
 /// A parametric or polar graph as drawn.
 struct ParamCurve {
@@ -113,39 +95,21 @@ struct ParamCurve {
 	id: u32,
 	/// θ's unit: the document's angle, which the body is compiled in too (TI's Graphing Angle Auto follows it).
 	angle: AngleMode,
-	/// [`ParamCurve::points`] of the last redraw.
-	drawn: RefCell<Option<Points>>,
+	drawn: Rc<Kept<Points>>,
 }
 
 impl ParamCurve {
 	/// The curve's point at `t`, once compiled.
 	fn at(&self, t: f64) -> Option<(f64, f64)> {
-		let (x, y) = match self.compiled.as_slice() {
-			[Some(r)] => polar_point(r.eval(t), t, self.angle),
-			[Some(fx), Some(fy)] => (fx.eval(t), fy.eval(t)),
-			_ => return None,
-		};
-		(x.is_finite() && y.is_finite()).then_some((x, y))
+		curve_point(&self.compiled, t, self.angle)
 	}
 
-	/// The curve in graph units, 8 samples for each of TI's steps; `None` breaks the line. A document's range can
-	/// be anything: at most 4097 samples, none for NaN. Kept until the curve is compiled again.
-	fn points(&self) -> Rc<Vec<Option<(f64, f64)>>> {
-		if self.compiled.iter().any(Option::is_none) {
-			return Rc::default();
-		}
-		if let Some(p) = self.drawn.borrow().as_ref() {
-			return p.clone();
-		}
-		let [t0, t1, _] = self.range;
-		let n = self.samples();
-		let points: Vec<_> = (0..=n).map(|i| self.at(t0 + (t1 - t0) * i as f64 / n as f64)).collect();
-		let points = Rc::new(points);
-		*self.drawn.borrow_mut() = Some(points.clone());
-		points
+	/// The curve as drawn, in graph units; `None` breaks the line.
+	fn points(&self) -> Rc<Points> {
+		self.drawn.last().map(|d| d.1).unwrap_or_default()
 	}
 
-	/// 8 samples for each of TI's steps, 8 to 4096.
+	/// 8 samples for each of TI's steps, 8 to 4096: a document's range can be anything.
 	fn samples(&self) -> usize {
 		let [t0, t1, step] = self.range;
 		((t1 - t0) / step * 8.0).abs().clamp(8.0, 4096.0) as usize
@@ -213,10 +177,10 @@ struct Relation {
 	visible: bool,
 	weight: u8,
 	style: u8,
-	/// `lhs − rhs` in x with y in its slot, once compiled; one with problem variables comes from the CAS thread.
-	compiled: Option<(Arc<CompiledFunction>, Slot)>,
-	/// The samples of the last view drawn.
-	drawn: RefCell<Option<(Viewport, Rc<Samples>)>>,
+	/// `lhs − rhs` in x with y in its slot, once compiled, and the sampling thread's own; one with problem variables
+	/// comes from the CAS thread.
+	compiled: Option<(Formula, Arc<Mutex<Formula>>)>,
+	drawn: Rc<Kept<Shape>>,
 	/// Its label `x²+y²=9` and the label's top left corner in graph units (`nspire_doc::apps::Relation::label`).
 	label: MathView,
 	anchor: Option<[f64; 2]>,
@@ -240,7 +204,7 @@ impl Relation {
 			weight: r.weight,
 			style: r.style,
 			compiled: compile_relation(&body, &nspire_math::eval::NoEnvironment, angle),
-			drawn: RefCell::default(),
+			drawn: Rc::default(),
 			body,
 			op,
 			colour,
@@ -250,20 +214,8 @@ impl Relation {
 
 	/// `lhs − rhs` at `(x, y)`; NaN until it is compiled.
 	fn value(&self, x: f64, y: f64) -> f64 {
-		self.compiled.as_ref().map_or(f64::NAN, |(f, slot)| {
-			slot.set(y);
-			f.eval(x)
-		})
-	}
-
-	/// [`Relation::sample`] of the page's view, kept for the next redraw of the same view.
-	fn samples(&self, vp: &Viewport) -> Rc<Samples> {
-		if let Some((_, s)) = self.drawn.borrow().as_ref().filter(|(at, _)| at == vp) {
-			return s.clone();
-		}
-		let s = Rc::new(self.sample(vp, RELATION_CELL));
-		*self.drawn.borrow_mut() = Some((*vp, s.clone()));
-		s
+		let here = self.compiled.as_ref().map(|c| &c.0);
+		here.map_or(f64::NAN, |f| sampling::value(f, x, y))
 	}
 
 	/// Whether its line passes within `reach` pixels of `(px, py)`: `lhs − rhs` changes sign around it.
@@ -278,38 +230,27 @@ impl Relation {
 			width: 2.0 * reach,
 			height: 2.0 * reach,
 		};
-		let (values, _) = self.sample(&around, reach / 4.0);
+		let (values, _) = sampling::grid(|x, y| self.value(x, y), &around, reach / 4.0);
 		let signs = values.iter().filter(|v| v.is_finite()).map(|v| *v < 0.0);
 		signs.clone().any(|s| s) && signs.clone().any(|s| !s)
 	}
-
-	/// `lhs − rhs` on a grid over the view, `cell` pixels apart.
-	fn sample(&self, vp: &Viewport, cell: f64) -> Samples {
-		let cols = (vp.width / cell).ceil() as usize + 1;
-		let rows = (vp.height / cell).ceil() as usize + 1;
-		let mut values = Vec::with_capacity(cols * rows);
-		for r in 0..rows {
-			let y = vp.from_px(0.0, r as f64 * cell).1;
-			values.extend((0..cols).map(|c| self.value(vp.from_px(c as f64 * cell, 0.0).0, y)));
-		}
-		(values, cols)
-	}
 }
-
-/// Values on a grid, row by row, and its columns.
-type Samples = (Vec<f64>, usize);
 
 /// The point on a sequence's first term (`acol` 98304).
 const FIRST_TERM: gdk::RGBA = gdk::RGBA::new(0.0, 0.5, 0.0, 1.0);
 
-/// Pixels between two samples of a drawn relation.
-const RELATION_CELL: f64 = 2.0;
-
-/// A relation's `lhs − rhs` as a function of x with y in a slot.
-fn compile_relation(body: &MathNode, env: &dyn Environment, angle: AngleMode) -> Option<(Arc<CompiledFunction>, Slot)> {
-	let y = Slot::default();
-	let f = nspire_math::eval::compile_with(body, "x", &[("y", y.clone())], env, angle).ok()?;
-	Some((Arc::new(f), y))
+/// A relation's `lhs − rhs` as a function of x with y in a slot, for the window's thread and for the sampling one.
+fn compile_relation(
+	body: &MathNode,
+	env: &dyn Environment,
+	angle: AngleMode,
+) -> Option<(Formula, Arc<Mutex<Formula>>)> {
+	let formula = || {
+		let y = Slot::default();
+		let f = nspire_math::eval::compile_with(body, "x", &[("y", y.clone())], env, angle).ok()?;
+		Some((Arc::new(f), y))
+	};
+	Some((formula()?, Arc::new(Mutex::new(formula()?))))
 }
 
 /// What Graph Trace is on: a function (an index into `curves`), a parametric or polar graph (into `params`), a
@@ -457,6 +398,9 @@ pub struct Inner {
 	diffeq: DiffEqs,
 	/// Automatically hide plot labels, and the graph under the pointer while it is on.
 	hide_labels: Cell<bool>,
+	/// The thread that makes pictures of curves and relations, and whether a redraw leaves them all to it.
+	sampling: RefCell<Option<sampling::Job>>,
+	slow: Cell<bool>,
 	/// Where each graph's label is, and the one a drag moves with its place before.
 	label_spots: RefCell<Vec<label::Spot>>,
 	label_drag: RefCell<Option<(label::Spot, (f64, f64))>>,
@@ -631,6 +575,16 @@ fn turn(angle: AngleMode) -> f64 {
 		AngleMode::Degree => 360.0,
 		AngleMode::Gradian => 400.0,
 	}
+}
+
+/// The point at `t` of a parametric graph `x(t)`, `y(t)` or a polar one `r(t)`.
+fn curve_point(functions: &[Option<Arc<CompiledFunction>>], t: f64, angle: AngleMode) -> Option<(f64, f64)> {
+	let (x, y) = match functions {
+		[Some(r)] => polar_point(r.eval(t), t, angle),
+		[Some(fx), Some(fy)] => (fx.eval(t), fy.eval(t)),
+		_ => return None,
+	};
+	(x.is_finite() && y.is_finite()).then_some((x, y))
 }
 
 /// The point at distance `r` and angle `t` in `angle`'s unit.
@@ -856,6 +810,8 @@ impl GraphsView {
 			template,
 			diffeq,
 			hide_labels: Cell::new(false),
+			sampling: RefCell::default(),
+			slow: Cell::new(false),
 			label_spots: RefCell::default(),
 			label_drag: RefCell::default(),
 			under: RefCell::new(None),
@@ -1070,7 +1026,8 @@ impl GraphsView {
 		let kept = |name: &str, body: &MathNode| {
 			old.iter()
 				.find(|c| c.name == name && c.body == *body)
-				.and_then(|c| c.compiled.clone())
+				.map(|c| (c.compiled.clone(), c.drawn.clone()))
+				.unwrap_or_default()
 		};
 		let curves: Vec<Curve> = graphs
 			.functions
@@ -1089,8 +1046,10 @@ impl GraphsView {
 				}
 				label.set_visible(f.visible);
 				self.marks.put(&label, 0.0, 0.0);
+				let (compiled, drawn) = kept(&f.name, &body);
 				Some(Curve {
-					compiled: kept(&f.name, &body),
+					compiled,
+					drawn,
 					name: f.name.clone(),
 					body,
 					colour,
@@ -1100,7 +1059,6 @@ impl GraphsView {
 					anchor: f.label,
 					label,
 					id: f.id.unwrap_or(0),
-					drawn: RefCell::default(),
 				})
 			})
 			.collect();
@@ -1137,10 +1095,13 @@ impl GraphsView {
 				}
 				label.set_visible(false);
 				self.marks.put(&label, 0.0, 0.0);
-				let compiled = old
+				let (compiled, drawn) = old
 					.iter()
 					.find(|o| o.names == c.names && o.bodies == bodies && o.var == c.var)
-					.map_or_else(|| vec![None; bodies.len()], |o| o.compiled.clone());
+					.map_or_else(
+						|| (vec![None; bodies.len()], Rc::default()),
+						|o| (o.compiled.clone(), o.drawn.clone()),
+					);
 				Some(ParamCurve {
 					names: c.names.clone(),
 					bodies,
@@ -1155,7 +1116,7 @@ impl GraphsView {
 					label,
 					id: c.id.unwrap_or(0),
 					angle,
-					drawn: RefCell::default(),
+					drawn,
 				})
 			})
 			.collect();
@@ -1207,15 +1168,23 @@ impl GraphsView {
 				}),
 			})
 			.collect();
-		for r in self.relations.take() {
+		let old = self.relations.take();
+		for r in &old {
 			self.marks.remove(&r.label);
 		}
-		// Each relation is sampled on every redraw: as many as the entry line has slots.
+		// Each relation is sampled for every view: as many as the entry line has slots.
 		*self.relations.borrow_mut() = graphs
 			.relations
 			.iter()
 			.take(SLOTS as usize)
 			.filter_map(|r| Relation::parse(r, colour_of(r.colour, dark), angle))
+			.map(|mut r| {
+				if let Some(o) = old.iter().find(|o| o.name == r.name && o.text == r.text) {
+					r.drawn = o.drawn.clone();
+					r.drawn.defined(true);
+				}
+				r
+			})
 			.collect();
 		for r in self.relations.borrow().iter() {
 			r.label.set_visible(false);
@@ -1291,6 +1260,7 @@ impl GraphsView {
 	pub(super) fn recompile(&self, tab: &DocTab) {
 		let generation = self.generation.get() + 1;
 		self.generation.set(generation);
+		self.stop_sampling();
 		self.compute_sequences(tab);
 		self.compute_diffeq(tab);
 		let bodies: Vec<(String, MathNode)> = self
@@ -1347,19 +1317,20 @@ impl GraphsView {
 			if v.generation.get() != generation {
 				return;
 			}
+			v.stop_sampling();
 			for (c, f) in v.curves.borrow_mut().iter_mut().zip(compiled) {
+				c.drawn.defined(f.is_some());
 				c.compiled = f;
-				c.drawn.take();
 			}
 			let mut params = params.into_iter();
 			for c in v.params.borrow_mut().iter_mut() {
 				c.compiled = c.bodies.iter().map(|_| params.next().flatten()).collect();
-				c.drawn.take();
+				c.drawn.defined(c.compiled.iter().all(Option::is_some));
 			}
 			for (r, f) in v.relations.borrow_mut().iter_mut().zip(relations) {
-				if f.is_some() {
+				if r.compiled.is_none() {
+					r.drawn.defined(f.is_some());
 					r.compiled = f;
-					r.drawn.take();
 				}
 			}
 			v.place_marks();
@@ -1540,6 +1511,9 @@ impl GraphsView {
 		};
 		self.draw_pictures(cr, width, height);
 		let limit = 4.0 * (width + height);
+		// Hide/Show draws hidden graphs light grey, as TI does (round 4, d19).
+		let hide_show = self.tool.get() == Tool::HideShow;
+		self.sample(&vp, hide_show);
 		// Integrals and bounded areas: TI's grey (lighter on a dark page) under the curves and axes.
 		if self.dark.get() {
 			cr.set_source_rgba(0.75, 0.75, 0.75, 0.35);
@@ -1552,27 +1526,26 @@ impl GraphsView {
 			.iter()
 			.filter(|(m, _)| m.kind != MeasureKind::Slope)
 		{
-			let (Some(f), [a, b, ..]) = (self.function(m.graphs.first()), m.points.as_slice()) else {
+			let [a, b, ..] = m.points.as_slice() else {
 				continue;
 			};
-			let g = self.function(m.graphs.get(1));
-			if m.kind == MeasureKind::Area && g.is_none() {
-				continue;
-			}
-			let lower = |x: f64| g.as_ref().map_or(0.0, |g| g.eval(x));
-			// Only the part in the window, one sample a pixel; a foreign document's bounds can be anything.
+			// Only the part in the window; a foreign document's bounds can be anything.
 			let (lo, hi) = (a[0].min(b[0]).max(w.xmin), a[0].max(b[0]).min(w.xmax));
 			// min and max skip NaN, so a NaN bound gives lo == hi here.
 			if lo >= hi {
 				continue;
 			}
-			let n = (width as usize).max(2);
-			let xs: Vec<f64> = (0..=n).map(|i| lo + (hi - lo) * i as f64 / n as f64).collect();
-			let ys = xs
-				.iter()
-				.map(|&x| (x, f.eval(x)))
-				.chain(xs.iter().rev().map(|&x| (x, lower(x))));
-			for (x, y) in ys.filter(|(_, y)| y.is_finite()) {
+			let Some(upper) = self.edge(m.graphs.first(), lo, hi) else {
+				continue;
+			};
+			let lower = match m.kind {
+				MeasureKind::Area => self.edge(m.graphs.get(1), lo, hi),
+				_ => Some(vec![(lo, 0.0), (hi, 0.0)]),
+			};
+			let Some(lower) = lower else {
+				continue;
+			};
+			for (x, y) in upper.into_iter().chain(lower.into_iter().rev()) {
 				let (px, py) = vp.to_px(x, y);
 				cr.line_to(px, py.clamp(-limit, limit));
 			}
@@ -1670,8 +1643,6 @@ impl GraphsView {
 			self.hover.get() == Some(i)
 				|| matches!(self.tool.get(), Tool::Analyze { graphs, .. } if graphs.contains(&Some(i)))
 		};
-		// Hide/Show draws hidden graphs light grey, as TI does (round 4, d19).
-		let hide_show = self.tool.get() == Tool::HideShow;
 		let colour = |c: Option<&gdk::RGBA>, visible: bool| {
 			if visible {
 				*c.unwrap_or(&fg)
@@ -1686,7 +1657,7 @@ impl GraphsView {
 			.enumerate()
 			.filter(|(_, c)| c.visible || hide_show)
 		{
-			let Some(pieces) = c.pieces(&vp) else {
+			let Some((_, pieces)) = c.drawn.last() else {
 				continue;
 			};
 			pen(cr, c.weight, c.style, thick(i));
@@ -1733,23 +1704,18 @@ impl GraphsView {
 		// Relations: an inequality's region in its colour, lightened, then the boundary, broken where it is not
 		// part of the region (TI, s8, J and K).
 		for r in self.relations.borrow().iter().filter(|r| r.visible || hide_show) {
-			use nspire_math::BinaryOp::{Eq, Ge, Gt, Lt};
 			let c = colour(r.colour.as_ref(), r.visible);
-			let cell = RELATION_CELL;
-			let samples = r.samples(&vp);
-			let (values, cols) = (&samples.0, samples.1);
-			if r.op != Eq {
+			let Some((from, shape)) = r.drawn.last() else {
+				continue;
+			};
+			if !shape.region.is_empty() {
 				// Lighter on a dark page, where the line colours are lightened too.
 				set(&c.with_alpha(if self.dark.get() { 0.3 } else { 0.45 } * c.alpha()));
-				let above = matches!(r.op, Gt | Ge);
-				for (i, _) in values
-					.iter()
-					.enumerate()
-					.filter(|(_, v)| if above { **v > 0.0 } else { **v < 0.0 })
-				{
-					let (x, y) = ((i % cols) as f64 * cell, (i / cols) as f64 * cell);
-					cr.rectangle(x - cell / 2.0, y - cell / 2.0, cell, cell);
-				}
+				sampling::in_view(cr, &from, &vp, || {
+					for &[x, y, width] in &shape.region {
+						cr.rectangle(x, y, width, shape.cell);
+					}
+				});
 				let _ = cr.fill();
 			}
 			set(&c);
@@ -1757,27 +1723,14 @@ impl GraphsView {
 			let picked = under || self.is_picked(&r.name);
 			pen(cr, r.weight, r.style, picked);
 			cr.set_line_cap(gtk::cairo::LineCap::Round);
-			// A strict boundary keeps the segments in every other square of a fine checkerboard, which reads as TI's
-			// dotted line in any direction (s8, L).
-			let square = 1.5 * HANDHELD;
-			let grid = nspire_plot::Grid { values, cols, cell };
-			let segments = grid.contour();
-			if matches!(r.op, Lt | Gt) {
-				for [(x0, y0), (x1, y1)] in segments {
-					let (mx, my) = ((x0 + x1) / (2.0 * square), (y0 + y1) / (2.0 * square));
-					if (mx.floor() + my.floor()) as i64 % 2 == 0 {
-						cr.move_to(x0, y0);
-						cr.line_to(x1, y1);
-					}
-				}
-			} else {
-				for line in nspire_plot::chains(&segments) {
+			sampling::in_view(cr, &from, &vp, || {
+				for line in &shape.line {
 					cr.new_sub_path();
-					for (x, y) in line {
+					for &(x, y) in line {
 						cr.line_to(x, y);
 					}
 				}
-			}
+			});
 			let _ = cr.stroke();
 		}
 		self.draw_diffeq(cr, &vp, &fg, hide_show);
@@ -3993,37 +3946,16 @@ impl GraphsView {
 			.collect()
 	}
 
-	/// For tests: each relation as drawn now, the segments of its line and the samples in its region.
+	/// For tests: each relation as drawn, the segments of its line and the samples in its region.
 	pub fn relation_shapes(&self) -> Vec<(usize, usize)> {
-		use nspire_math::BinaryOp::{Eq, Ge, Gt};
-		let vp = Viewport {
-			window: self.window.get(),
-			width: f64::from(self.area.width()),
-			height: f64::from(self.area.height()),
+		let size = |r: &Relation| {
+			let (_, s) = r.drawn.last()?;
+			let region: f64 = s.region.iter().map(|b| b[2] / s.cell).sum();
+			let line = s.line.iter().map(|l| l.len().saturating_sub(1)).sum();
+			Some((line, region as usize))
 		};
-		self.relations
-			.borrow()
-			.iter()
-			.map(|r| {
-				let (values, cols) = r.sample(&vp, 2.0);
-				let above = matches!(r.op, Gt | Ge);
-				let region = match r.op {
-					Eq => 0,
-					_ => values
-						.iter()
-						.filter(|v| if above { **v > 0.0 } else { **v < 0.0 })
-						.count(),
-				};
-				let line = nspire_plot::Grid {
-					values: &values,
-					cols,
-					cell: 2.0,
-				}
-				.contour()
-				.len();
-				(line, region)
-			})
-			.collect()
+		let relations = self.relations.borrow();
+		relations.iter().map(|r| size(r).unwrap_or_default()).collect()
 	}
 
 	/// For tests: the function graphs whose label shows.

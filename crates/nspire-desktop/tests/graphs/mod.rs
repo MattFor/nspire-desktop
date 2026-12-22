@@ -1,4 +1,3 @@
-//! GUI cases for Graphs pages.
 
 mod analysis;
 mod analyze;
@@ -11,6 +10,7 @@ mod relation;
 mod scatter;
 mod sequence;
 mod settings;
+mod slow;
 mod table;
 mod tablescroll;
 mod template;
@@ -27,6 +27,7 @@ pub use relation::editor_graphs_relation;
 pub use scatter::editor_graphs_scatter;
 pub use sequence::editor_graphs_sequence;
 pub use settings::{editor_graphs_settings, editor_graphs_zoom_user};
+pub use slow::editor_graphs_slow;
 pub use table::editor_graphs_table;
 pub use tablescroll::editor_graphs_table_scroll;
 pub use template::editor_graphs_template;

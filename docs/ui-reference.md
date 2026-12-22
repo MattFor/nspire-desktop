@@ -2341,6 +2341,10 @@ Edit ▸ Color ▸ Line Color colours it with its label. A right-click, the Menu
 **Domains.** `f1(x)=x^2|x>0` and `f1(x)=x|0<x<3` draw only where the condition holds, and Trace shows `undef` outside.
 A relation may be limited in the same way: `x>1 and y<2` fills the common region and draws the line x = 1 only **[TI]**.
 
+**Slow graphs.** Graphs that take more than a few milliseconds are worked out beside the window. While the page moves,
+their last picture moves with it. A costly relation shows a coarse picture first, and stays coarse when the page's
+relations need more than some seconds.
+
 **Pictures [files].** A picture lies behind the graphs. Its place and size are parts of the page's width and height.
 In this app a new picture keeps its proportions and fits the page. `Select ▸ Image` picks it: a drag moves it, a drag
 of its lower right corner resizes it, and Backspace removes it.
