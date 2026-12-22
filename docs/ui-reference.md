@@ -2963,8 +2963,12 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   - Every menu ends with Color.
 - **Add Y Summary List** opens the lists beside the vertical axis: the bars become the sums of the list, with its name on
   the axis. TI has it only with one list, on the horizontal axis. The app greys it on a split page and on a plot of
-  cases, greys lists that are not numeric, and takes the list off with Remove Y Variable. Graph Trace writes
-  `[2.000, 3.000) b1 = 8` there; TI's label is not seen. Add X Summary List needs a lying histogram and is grey.
+  cases, greys lists that are not numeric, and takes the list off with Remove Y Variable. Add X Summary List needs a
+  lying histogram and is grey.
+- **[TI]** A bar chart of sums has the sums and zero in its window, and a tenth of that range at each end. A sum below zero
+  hangs from the zero line. Graph Trace writes the sum and its share of the signed total (`5 (58.8%)`). A histogram and
+  a pie chart with a sum below zero show only `Invalid Summary Plot data`. A histogram of sums stays a histogram. On its
+  bars the app writes `[2.000, 3.000) b1 = 8`; TI's label is not seen.
 - The app has no Color and no Set Caption in these menus yet, and no summary list on a page without lists. It opens them
   with the Menu key and Shift+F10 too.
 - **Settings...** opens `Data & Statistics Settings`: `Display Digits:` (`Auto`, `Float`, `Float 1`, and more) and

@@ -292,7 +292,11 @@ fn menu_of(view: Option<&DataStatsView>, items: &[Item]) -> gio::Menu {
 		}),
 		"movable-line" => Some((label.to_owned(), numeric)),
 		c => match plot_type(c) {
-			Some(kind) => view.map(|v| (label.to_owned(), v.spec_of(kind).is_some())),
+			Some(to) => view.map(|v| {
+				// TI leaves a histogram of sums a histogram.
+				let fixed = sums && kind == Some(PlotKind::Histogram) && to != PlotKind::Histogram;
+				(label.to_owned(), !fixed && v.spec_of(to).is_some())
+			}),
 			None => c
 				.strip_prefix("regression-")
 				.and_then(|n| Regression::ALL.get(n.parse::<usize>().ok()?))

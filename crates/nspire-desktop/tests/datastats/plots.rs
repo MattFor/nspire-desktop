@@ -984,18 +984,23 @@ pub fn editor_datastats_tools(c: &Ctx) -> Result<(), String> {
 		}
 		None
 	}
-	const ITEMS: [&str; 3] = ["Window Settings...", "Force Categorical X", "Box Plot"];
+	const ITEMS: [&str; 4] = [
+		"Window Settings...",
+		"Force Categorical X",
+		"Box Plot",
+		"Add Y Summary List",
+	];
 	let p = Page::new(c, &[("a1", "{1,2,2,3,10}")], None, None)?;
 	let on = || ITEMS.map(|i| row(c.w.win.upcast_ref(), i).is_some_and(|r| r.is_sensitive()));
-	check(on() == [false; 3], || format!("{:?}", on()))?;
+	check(on() == [false; 4], || format!("{:?}", on()))?;
 	p.menu("add-x")?;
 	c.wait("the lists", || p.view().is_ok_and(|v| v.picking()))?;
 	p.view()?.choose("a1");
-	c.wait("the tools", || on() == [true; 3])
+	c.wait("the tools", || on() == [true; 4])
 		.map_err(|e| format!("{e}: {:?}", on()))?;
 	c.h.shot("datastats-tools.png")?;
 	p.menu("remove-x")?;
-	c.wait("no tools", || on() == [false; 3])
+	c.wait("no tools", || on() == [false; 4])
 		.map_err(|e| format!("{e}: {:?}", on()))?;
 	p.close()
 }
@@ -1026,6 +1031,7 @@ pub fn editor_datastats_summary_list(c: &Ctx) -> Result<(), String> {
 		kind_of(&p) == Some(PlotKind::Histogram) && p.view().is_ok_and(|v| v.rects() == 6)
 	})?;
 	check(sums().as_deref() == Some("b1"), || format!("{:?}", sums()))?;
+	check(has("Histogram") && !has("Dot Plot"), || format!("{:?}", p.on()))?;
 	c.h.shot("datastats-summary-list.png")?;
 	p.menu("graph-trace")?;
 	let label = || p.view().ok().and_then(|v| v.trace_label()).unwrap_or_default();

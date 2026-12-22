@@ -111,7 +111,8 @@ pub fn window(bins: &[Bin], scale: HistogramScale) -> Option<([f64; 2], [f64; 2]
 	let (first, last) = (bins.first()?, bins.last()?);
 	let width = bins.iter().map(|b| b.hi - b.lo).fold(f64::INFINITY, f64::min);
 	let n = total(bins);
-	let bars = heights(bins.iter().map(|b| height(scale, b, n)), 1.15);
+	let highest = bins.iter().map(|b| height(scale, b, n)).fold(0.0, f64::max);
+	let bars = [0.0, 1.15 * if highest > 0.0 { highest } else { 1.0 }];
 	Some((
 		[
 			(whole(first.lo / width) - 0.5) * width,
@@ -121,13 +122,13 @@ pub fn window(bins: &[Bin], scale: HistogramScale) -> Option<([f64; 2], [f64; 2]
 	))
 }
 
-/// The vertical window of bars this high, `room` times the highest: from zero, or from the lowest bar when sums go
-/// below it **[inferred]**.
-pub fn heights(bars: impl Iterator<Item = f64>, room: f64) -> [f64; 2] {
-	match bars.fold((0.0, 0.0), |(a, b), v| (f64::min(a, v), f64::max(b, v))) {
-		(0.0, 0.0) => [0.0, room],
-		(lo, hi) => [lo * room, hi * room],
-	}
+/// The vertical window of a bar chart of sums: the sums and zero, and a tenth of that range at each end **[TI]**.
+pub fn around(sums: &[f64]) -> [f64; 2] {
+	let (lo, hi) = sums
+		.iter()
+		.fold((0.0, 0.0), |(a, b), &v| (f64::min(a, v), f64::max(b, v)));
+	let room = if hi > lo { (hi - lo) / 10.0 } else { 1.0 };
+	[lo - room, hi + room]
 }
 
 /// The height of the normal curve `[mean, sd, factor]` at `v`.

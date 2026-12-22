@@ -985,7 +985,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 			_ => PlotKind::DotChart,
 		};
 		if s.kind == PlotKind::BarChart {
-			s.y_range = Some(histogram::heights(counts.into_iter(), 1.1));
+			s.y_range = Some([0.0, 1.1 * counts.into_iter().fold(1.0, f64::max)]);
 		}
 		return Some(s);
 	}
@@ -1294,7 +1294,7 @@ pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
 		}
 	}
 	if let (Some(x), PlotKind::BarChart, Some(list)) = (x, s.kind, summary(columns, page)) {
-		s.y_range = Some(histogram::heights(x.tally(Some(list)).1.into_iter(), 1.1));
+		s.y_range = Some(histogram::around(&x.tally(Some(list)).1));
 	}
 	Some(s)
 }
@@ -1510,6 +1510,11 @@ pub fn layout(
 		if let (Some(by), None, true) = (by, sums, spec.kind != PlotKind::PieChart) {
 			return split_chart(s, [x, by], &order, &spec, labels, [left, bottom, width, unit]);
 		}
+		if spec.kind == PlotKind::PieChart && x.tally(sums).1.iter().any(|&n| n < 0.0) {
+			s.anchored
+				.push((INVALID_SUMS.into(), (left + width) / 2.0, bottom / 2.0, 0.5, 0.5));
+			return s;
+		}
 		let mut s = chart(s, x, sums, &order, &spec, left, bottom, width, unit);
 		if labels {
 			count_labels(&mut s, x, sums, &order, unit);
@@ -1664,9 +1669,10 @@ pub fn layout(
 			};
 			let scale = page.scale();
 			let bars = match histogram::of_page(columns, page, x) {
-				Ok(bars) => bars,
+				Ok(bars) if sums.is_none() || bars.iter().all(|b| b.cases >= 0.0) => bars,
 				// TI writes the reason in the plot's place.
-				Err(why) => {
+				refused => {
+					let why = refused.err().unwrap_or(INVALID_SUMS);
 					s.anchored
 						.push((why.into(), (left + width) / 2.0, bottom / 2.0, 0.5, 0.5));
 					return s;
@@ -2259,10 +2265,18 @@ pub struct Legend {
 	pub radius: f64,
 }
 
-/// The parts of a pie make up this; a category below zero has no place in it.
+/// What a pie and a histogram of sums say when a sum is below zero **[TI]**.
+const INVALID_SUMS: &str = "Invalid Summary Plot data";
+
+/// What the shares of `counts` are parts of: their total, sums below zero too **[TI]**.
 fn whole_of(counts: &[f64]) -> f64 {
-	let all: f64 = counts.iter().map(|n| n.max(0.0)).sum();
-	if all > 0.0 { all } else { 1.0 }
+	let all: f64 = counts.iter().sum();
+	if all == 0.0 { 1.0 } else { all }
+}
+
+/// `58.8%`, the share `n` has of `all`.
+fn share(n: f64, all: f64) -> String {
+	format!("{:.1}%", 100.0 * n / all).replace('-', "\u{2212}")
 }
 
 /// Show All Labels (run 9): `3 (30.0%)` along each bar, over it or, without the room, inside its top; `30.0%` inside
@@ -2272,7 +2286,7 @@ fn count_labels(s: &mut Scene, x: &Column, sums: Option<&Column>, order: &[usize
 	let total = whole_of(&counts);
 	let label = |slot: usize| {
 		let n = order.get(slot).map_or(0.0, |&i| counts[i]);
-		(nspire_plot::number(n, 6), format!("{:.1}%", 100.0 * n / total))
+		(nspire_plot::number(n, 6), share(n, total))
 	};
 	for slot in 0..s.rects.len() {
 		if s.rects[slot].2 < LABEL_ROOM * unit {
@@ -3007,6 +3021,12 @@ mod tests {
 		assert_eq!(pie.anchored.len(), 7);
 	}
 
+	#[test]
+	fn a_wrong_entry_is_named_in_tis_words() {
+		assert_eq!(function_body("2x+"), Err("Syntax error".to_owned()));
+		assert_eq!(function_body("abs(x"), Err("Missing )".to_owned()));
+	}
+
 	/// Summary plots: the histogram of TI's page (`a1` by `b1`: sums in bars of 1, up to 23), bars and slices of
 	/// strings, and sums below zero.
 	#[test]
@@ -3018,6 +3038,9 @@ mod tests {
 			list("cats", "{\"a\",\"b\",\"a\",\"c\"}"),
 			list("down", "{1.5,−2,2.5}"),
 			list("low", "{1,−2}"),
+			list("five", "{\"a\",\"b\",\"c\",\"d\",\"e\"}"),
+			list("ones", "{1,2,3,4,5}"),
+			list("counts", "{3,5,2,2.5,−4}"),
 		]);
 		let plot = |x: &str, l: &str, kind| match summary_plot(&cols, x, l, kind) {
 			Some(DataStatsEdit::Summary { plot, list }) => Some((plot, list)),
@@ -3030,7 +3053,9 @@ mod tests {
 			(Some([0.5, 12.5]), Some([0.0, 1.15 * 23.0]))
 		);
 		let (bars, _) = plot("cats", "down", PlotKind::Case).expect("bar chart");
-		assert_eq!((bars.kind, bars.y_range), (PlotKind::BarChart, Some([-2.2, 4.4])));
+		assert_eq!((bars.kind, bars.y_range), (PlotKind::BarChart, Some([-2.6, 4.6])));
+		let (bars, _) = plot("five", "counts", PlotKind::Case).expect("bar chart");
+		assert_eq!(bars.y_range, Some([-4.9, 5.9]), "TI's window");
 		assert_eq!(
 			plot("cats", "down", PlotKind::PieChart).map(|p| p.0.kind),
 			Some(PlotKind::PieChart)
@@ -3065,25 +3090,30 @@ mod tests {
 		let s = layout(&cols, Some(&page("cats", "down", 8)), &[], None, 318.0, 212.0);
 		// a: 1.5 + 2.5, b hangs from the zero line, c has no value beside it.
 		let zero = s.rects[0].1 + s.rects[0].3;
-		assert!(near(s.rects[0].3, 4.0 / 6.6 * 171.0) && near(s.rects[1].1, zero) && near(s.rects[2].3, 0.0));
+		assert!(near(s.rects[0].3, 4.0 / 7.2 * 171.0) && near(s.rects[1].1, zero) && near(s.rects[2].3, 0.0));
 		assert_eq!(s.y_caption.as_deref(), Some("down"));
-		// Graph Trace stops once at each drawn bar, those below zero too, and names the sum.
+		// Graph Trace stops once at each drawn bar, those below zero too; TI's shares are of the signed total.
 		let labels = |p: &DataStats| -> Vec<String> {
 			let s = layout(&cols, Some(p), &[], None, 318.0, 212.0);
 			stops(&s, &cols, p, 1.0).0.into_iter().map(|t| t.label).collect()
 		};
 		assert_eq!(
-			labels(&page("cats", "down", 8))[..2],
-			["a\ndown = 4", "b\ndown = \u{2212}2"]
+			labels(&page("five", "counts", 8))[1..3],
+			["b\n5 (58.8%)", "c\n2 (23.5%)"]
 		);
+		assert_eq!(labels(&page("five", "counts", 8))[4], "e\n\u{2212}4 (\u{2212}47.1%)");
 		assert_eq!(labels(&page("a1", "b1", 2)).len(), 5);
 		assert_eq!(labels(&page("a1", "b1", 2))[1], "[2.000, 3.000) b1 = 9");
-		assert_eq!(
-			labels(&page("a1", "low", 2)),
-			["[1.000, 2.000) low = 1", "[2.000, 3.000) low = \u{2212}2"]
-		);
-		let s = layout(&cols, Some(&page("cats", "down", 9)), &[], None, 318.0, 212.0);
-		assert!(near(s.wedges[0].4, std::f64::consts::TAU) && s.y_caption.is_none());
+		let s = layout(&cols, Some(&page("cats", "b1", 9)), &[], None, 318.0, 212.0);
+		assert!(!s.wedges.is_empty() && s.y_caption.is_none());
+		// A pie and a histogram draw nothing when a sum is below zero.
+		for (x, l, galileo) in [("a1", "low", 2), ("ones", "counts", 2), ("five", "counts", 9)] {
+			let page = page(x, l, galileo);
+			let s = layout(&cols, Some(&page), &[], None, 318.0, 212.0);
+			assert!(s.rects.is_empty() && s.wedges.is_empty(), "{x} {l}");
+			assert_eq!(s.anchored[0].0, "Invalid Summary Plot data");
+			assert!(labels(&page).is_empty());
+		}
 	}
 	/// Run 9: a1 read as categories under b1, its dots to the right from the left edge of each category; sorted charts.
 	#[test]

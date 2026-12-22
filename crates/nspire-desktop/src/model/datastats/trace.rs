@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use nspire_doc::apps::{DataStats, HistogramScale, PlotKind};
 
-use super::{Column, Item, Scene, find, histogram, significant, summary, whole_of};
+use super::{Column, Item, Scene, find, histogram, share, significant, summary, whole_of};
 
 /// A part of the drawing that stands for cases, by its place in the scene's list.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -206,10 +206,10 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 				};
 				let n = rows.len();
 				let label = match sums {
-					Some(list) => format!("{title}\n{} = {}", list.name, significant(of_name)),
+					Some(_) => format!("{title}\n{} ({})", significant(of_name), share(of_name, all)),
 					None => {
-						let percent = 100.0 * n as f64 / all;
-						format!("{title}\n{n} case{} ({percent:.1}%)", if n == 1 { "" } else { "s" })
+						let cases = if n == 1 { "case" } else { "cases" };
+						format!("{title}\n{n} {cases} ({})", share(n as f64, all))
 					}
 				};
 				let at = if bars {
