@@ -3143,9 +3143,16 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				return Err(invalid("a line needs two different ends"));
 			}
 			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
-			set_number(e, ns, "sm1", extent[0]);
-			set_number(e, ns, "sm2", extent[1]);
-			set_text(e, ns, "smrt", "0");
+			// Not the numbers that `mend_lines` takes for those of versions 1.0.x.
+			match extent {
+				[0.0, _] => set_text(e, ns, "sm1", extent::NEW_START),
+				_ => set_number(e, ns, "sm1", extent[0]),
+			}
+			match extent {
+				[-6.0, 6.0] => set_text(e, ns, "sm2", extent::NEW_END),
+				_ => set_number(e, ns, "sm2", extent[1]),
+			}
+			set_text(e, ns, "smrt", "1");
 			Ok(())
 		}
 		GeometryEdit::MoveText { id, by } => {

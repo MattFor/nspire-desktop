@@ -11,7 +11,7 @@ use crate::xml::{Element, Node};
 /// How far a new line shows each way from its first point: TI's 6 units. Versions 1.0.x wrote exactly 6 on lines that
 /// they drew across the page, so that a new line's number is another one.
 pub(super) const NEW_END: &str = "6.000001";
-/// Where a new line through one point begins: at the point, where versions 1.0.x wrote exactly 0.
+/// What TI writes as 0 for a new line through one point; versions 1.0.x wrote exactly 0.
 pub(super) const NEW_START: &str = "\u{2212}0.000001";
 /// How far a line goes past the points on it.
 const PAST: f64 = 2.0;
@@ -50,7 +50,7 @@ impl Geometry {
 					.iter()
 					.filter(|l| growing.contains(l))
 					.for_each(|&l| grow(l, o.id));
-			} else if grows(o) && matches!(o.constructor.as_str(), "line_pp" | "ray_pp") {
+			} else if grows(o) && matches!(o.constructor.as_str(), "line_pp" | "ray_pp" | "line_p" | "ray_p") {
 				o.parents.iter().for_each(|&p| grow(o.id, p));
 			}
 		}

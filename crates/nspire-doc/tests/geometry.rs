@@ -3931,9 +3931,6 @@ fn a_failed_lock_keeps_the_history() {
 	assert!(doc.can_undo());
 }
 
-/// Version 1.0.1 wrote a length for a place on a line or ray through two points and on an image of such a line: points
-/// 27, 28 and 32 and the slope's text 30. They stay where they were, a move of the line keeps them on it, and the file
-/// then holds TI's fraction.
 /// The parts of the lines and rays that show, in whole page units.
 fn shown_parts(doc: &Document) -> std::collections::BTreeMap<u32, [i64; 2]> {
 	let g = page(doc);
@@ -3995,10 +3992,18 @@ fn a_line_shows_the_part_that_the_document_gives_and_its_ends_move() {
 			extent: [-15.0, 3.0],
 		},
 	);
-	assert_eq!(shown_parts(&doc)[&line], [-15, 3]);
+	// As in TI's software, the points on the line stay on the part that shows.
+	assert_eq!(shown_parts(&doc)[&line], [-15, 22]);
+	// Numbers that version 1.0.1 wrote for lines across the page.
+	for (id, extent) in [(line, [-6.0, 6.0]), (ray, [0.0, 30.0])] {
+		edit(&mut doc, GeometryEdit::Extent { id, extent });
+	}
+	assert_eq!((shown_parts(&doc)[&line], shown_parts(&doc)[&ray]), ([-6, 22], [0, 30]));
 	let again = Document::open(&doc.save().expect("saves")).expect("opens");
 	assert_eq!(shown_parts(&again), shown_parts(&doc));
-	doc.undo().expect("undoes");
+	for _ in 0..3 {
+		doc.undo().expect("undoes");
+	}
 	assert_eq!(doc.save().expect("saves"), before);
 	for (id, extent) in [(line, [3.0, 3.0]), (line, [0.0, f64::NAN]), (a, [0.0, 1.0])] {
 		let edit = GeometryEdit::Extent { id, extent };
@@ -4022,7 +4027,7 @@ fn lines_of_1_0_1_still_cross_the_page() {
 		},
 	);
 	let doc = Document::open(&doc.save().expect("saves")).expect("opens");
-	assert_eq!(shown_parts(&doc)[&line], [0, 6]);
+	assert_eq!(shown_parts(&doc)[&line], [-2, 6]);
 	assert_eq!(shown_parts(&doc)[&25], [-1000, 1000]);
 	// TI's software writes the same numbers and means them.
 	let mut pkg = nspire_tns::Package::read(old).expect("reads");
@@ -4042,6 +4047,9 @@ fn lines_of_1_0_1_still_cross_the_page() {
 	assert_eq!(shown_parts(&ti)[&25][0], -6);
 }
 
+/// Version 1.0.1 wrote a length for a place on a line or ray through two points and on an image of such a line: points
+/// 27, 28 and 32 and the slope's text 30. They stay where they were, a move of the line keeps them on it, and the file
+/// then holds TI's fraction.
 #[test]
 fn places_on_lines_of_1_0_1_stay_where_they_were() {
 	let mut doc = Document::open(include_bytes!("geometry/lines-1.0.1.tns")).expect("opens");

@@ -3279,8 +3279,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 - A line or ray shows from `sm1` to `sm2` page units after its first point: −6 and 6, for a line through one point 0 and
   the distance of the click. With `smrt` 1 it goes on to 2 units past the points on it. We write 6.000001 and −0.000001
   instead of 6 and 0: versions 1.0.x wrote those on lines that they drew across the page, and such lines in a document
-  without `properties` still cross it. A drag of an end writes its new place and `smrt` 0 (TI's own way of doing this
-  was not seen).
+  without `properties` still cross it. A drag of an end writes its new place and `smrt` 1, as TI does, so the
+  points on the line stay on the part that shows.
 - A point on a line or ray (`pton_l`) keeps its place as `t`: on one through two points the fraction of the way from
   the first to the second, on every other line a length (run 24).
 - Settings ▸ Settings... opens `Graphs & Geometry Settings` (12.15). `Display Digits` lists `Auto`, `Float`,
