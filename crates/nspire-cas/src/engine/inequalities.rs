@@ -122,7 +122,9 @@ impl GiacCas {
 			let known = truth(&whole, v, &env, s.angle).is_some();
 			let sides = relations.iter().map(|r| (r.op, r.side.clone())).collect::<Vec<_>>();
 			let holds = |me: &Self, r: &MathNode| {
-				me.same_truth(&whole, r, v, (-60.0, 60.0), s) && me.right_at_its_ends(r, &shape, &sides, v, s)
+				!is_rough(&whole, r, v)
+					&& me.same_truth(&whole, r, v, (-60.0, 60.0), s)
+					&& me.right_at_its_ends(r, &shape, &sides, v, s)
 			};
 			let mut cut = None;
 			match &answer {
@@ -279,7 +281,7 @@ impl GiacCas {
 	/// Whether the answer `r` holds at x=`at` for some numbers in the place of the letters.
 	fn takes_in(&self, r: &MathNode, x: &str, at: &MathNode, letters: &[String], s: &DisplaySettings) -> bool {
 		let env = self.env();
-		[0.7, -0.7, 2.3, -2.3, 5.9, -5.9].iter().any(|start| {
+		[0.2, -0.2, 0.7, -0.7, 2.3, -2.3, 5.9, -5.9].iter().any(|start| {
 			let put = |n: &MathNode| {
 				(letters.iter().enumerate()).fold(n.clone(), |n, (k, name)| {
 					substitute(&n, name, &commands::float(start * (1.0 + 0.37 * k as f64)))
@@ -408,7 +410,7 @@ impl GiacCas {
 	) -> bool {
 		// Samples of x do not meet the one place that ≠ leaves out.
 		let unequal = |n: &MathNode| holds(n, &|c| matches!(c, MathNode::Binary { op: BinaryOp::Ne, .. }));
-		if unequal(entry) && !unequal(r) && !matches!(r, MathNode::Constant(_)) {
+		if unequal(entry) && !unequal(r) && !matches!(r, MathNode::Constant(_)) || is_rough(entry, r, x) {
 			return false;
 		}
 		let mut conditions = Vec::new();
@@ -419,7 +421,7 @@ impl GiacCas {
 		// Others for a condition like a>5.
 		const MORE: [f64; 12] = [0.3, -0.4, 1.1, -1.6, 3.7, -4.2, 7.3, -8.1, 13.0, -14.5, 31.0, -37.0];
 		let more = (0..24).map(|i| [MORE[i % 12], MORE[(5 * i + 3) % 12], MORE[(7 * i + 5 + i / 12) % 12]]);
-		let mut inside = 0;
+		let mut inside = false;
 		for numbers in first.into_iter().chain(more) {
 			let with = |n: &MathNode| {
 				letters.iter().enumerate().fold(n.clone(), |n, (k, name)| {
@@ -439,12 +441,10 @@ impl GiacCas {
 			if !self.same_truth(&with(entry), &with(r), x, (-60.0, 60.0), s) {
 				return false;
 			}
-			inside += 1;
-			if inside == 6 {
-				break;
-			}
+			// Each of them counts: abs(x-a)<x-4 has solutions for a>4 alone, and x<a is no answer to x<a and x≤5.
+			inside = true;
 		}
-		inside > 0
+		inside
 	}
 
 	/// The zeros and poles of all relations in ascending order; `None` when the engine does not find them.
@@ -789,6 +789,12 @@ fn is_fraction(n: &MathNode, x: &str) -> bool {
 		MathNode::Prefix { arg, .. } => is_fraction(arg, x),
 		other => is_polynomial(other, x),
 	}
+}
+
+/// Whether the answer `r` to an entry with a step function has the decimals of a search: floor(x)+x comes near 4
+/// before 3 and does not reach it.
+fn is_rough(entry: &MathNode, r: &MathNode, x: &str) -> bool {
+	contains_float(r) && !contains_float(entry) && integrals::steps_in(entry, x)
 }
 
 fn same(a: f64, b: f64) -> bool {

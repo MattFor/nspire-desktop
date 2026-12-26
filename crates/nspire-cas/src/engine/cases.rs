@@ -183,8 +183,9 @@ impl GiacCas {
 			_ => rows_of(r, unknowns),
 		};
 		let short = |me: &Self, r: &MathNode| {
-			let places = [0.531_807, -0.613_702];
-			places[..if letters.is_empty() { 1 } else { 2 }].iter().any(|at| {
+			// The small ones: √(1-4*a^2) is real for them.
+			let places = [0.531_807, -0.613_702, 0.231_807, -0.173_702];
+			places[..if letters.is_empty() { 1 } else { 4 }].iter().any(|at| {
 				let numbers = |n: &MathNode| {
 					(letters.iter().enumerate()).fold(plain(n), |n, (k, v)| {
 						put(&n, &[(v.clone(), commands::float(at * (1.0 + 0.37 * k as f64)))])

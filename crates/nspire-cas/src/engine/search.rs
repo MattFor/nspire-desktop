@@ -40,7 +40,8 @@ impl GiacCas {
 		if steps {
 			// x*floor(x)=2 comes near 2 at −1 and does not reach it.
 			let reached = |v: f64| curve.eval(v).abs() <= 1e-9;
-			let neat = |v: f64| format!("{v:.11e}").parse().unwrap_or(v);
+			// Nor does x-4+mod(x,4) reach 0 at 0, only just before it.
+			roots.iter_mut().filter(|r| neat(**r) == 0.0).for_each(|r| *r = 0.0);
 			roots.retain(|r| reached(neat(*r)));
 			roots.iter_mut().filter(|r| !reached(**r)).for_each(|r| *r = neat(*r));
 		}
@@ -77,6 +78,14 @@ impl GiacCas {
 		self.range = wide;
 		found.map(|r| self.filter_solutions(r, &call, &bounds, s))
 	}
+}
+
+/// The number that a root found by steps stands for: 2 for 1.9999999999999.
+pub(super) fn neat(v: f64) -> f64 {
+	if v.abs() < 1e-12 {
+		return 0.0;
+	}
+	format!("{v:.11e}").parse().unwrap_or(v)
 }
 
 /// The numbers between which the conditions keep the unknown of `call`.

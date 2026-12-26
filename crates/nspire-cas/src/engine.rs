@@ -2089,6 +2089,10 @@ impl GiacCas {
 			&& args.get(1) == l.first()
 			&& top_call(n).is_some_and(|t| ["zeros", "czeros"].contains(&t.as_str()))
 		{
+			// No list has the numbers above 1.
+			if !self.assumed.is_empty() {
+				return Ok(n.clone());
+			}
 			let any = format!("{}{}0", nspire_math::chars::ARB_REAL, crate::giac::back::FRESH);
 			return Ok(self.number_constants(MathNode::List(vec![MathNode::Symbol(any)])));
 		}

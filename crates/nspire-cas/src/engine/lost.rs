@@ -1,8 +1,8 @@
-//! Answers to an equation with a letter beside its unknown, tried with numbers for the letter: the engine calls
-//! sin(x)=cos(a)*x false, and x=0 solves it. An answer that leaves out a solution, or has a place where the entry has
-//! no value, is not given.
+//! Answers to an equation, tried with numbers: the engine calls sin(x)=cos(a)*x false, and x=0 solves it; it finds
+//! x=0 alone for mod(x,2)*x=0. An answer that leaves out a solution, or has a place where the entry has no value, is
+//! not given.
 
-use super::periodic::{count_in, equal_to, truth, unsolved};
+use super::periodic::{binder, count_in, equal_to, truth, unsolved};
 use super::*;
 use crate::commands::root;
 
@@ -26,11 +26,12 @@ const WIDE: f64 = 40.0;
 /// An equation with its bounds, and the answer to it.
 struct Entry<'a> {
 	f: MathNode,
-	conds: Vec<&'a MathNode>,
+	conds: Vec<MathNode>,
 	letters: Vec<String>,
 	x: &'a str,
 	unequal: bool,
-	answer: &'a MathNode,
+	complex: bool,
+	answer: MathNode,
 }
 
 /// `n` with numbers for the letters, but for one.
@@ -43,17 +44,34 @@ fn put(n: &MathNode, letters: &[String], numbers: &[f64], but: Option<usize>) ->
 }
 
 impl GiacCas {
-	/// The answer `r` of solve or zeros, or the entry as typed where `r` is wrong.
-	pub(super) fn unless_solutions_lost(&self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
-		if self.loses_a_solution(n, &r, s) == Some(true) {
-			unsolved(n)
-		} else {
-			r
+	/// The answer `r` of solve or zeros without places that are not real, or the entry as typed where `r` is wrong.
+	pub(super) fn unless_solutions_lost(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
+		let Some(mut entry) = self.entry_of(n, &r, s) else {
+			return r;
+		};
+		if !entry.complex && !entry.unequal && s.complex == ComplexFormat::Real {
+			entry.answer = self.real_places(&entry, s);
 		}
+		// Equations with sin, cos or tan have a check of their own.
+		let call = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => lhs,
+			n => n,
+		};
+		let checked = entry.letters.is_empty() && (entry.complex || self.asks_for_angles(call));
+		if checked || self.loses_a_solution(&entry, s) != Some(true) {
+			return entry.answer;
+		}
+		let alone = entry.letters.is_empty() && !integrals::steps_in(&entry.f, &name_key(entry.x));
+		let found = if alone { self.searched_between(n, s) } else { None };
+		found.unwrap_or_else(|| unsolved(n))
 	}
 
-	/// `None`: `r` tells nothing about solutions.
-	fn loses_a_solution(&self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> Option<bool> {
+	/// `n` as an equation in one unknown, with the answer `r`; `None` for another entry, and for `r` as typed.
+	fn entry_of<'a>(&mut self, n: &'a MathNode, r: &MathNode, s: &DisplaySettings) -> Option<Entry<'a>> {
 		let (body, given) = match n {
 			MathNode::Binary {
 				op: BinaryOp::With,
@@ -68,16 +86,18 @@ impl GiacCas {
 		let [what, MathNode::Symbol(v)] = args.as_slice() else {
 			return None;
 		};
-		let zeros = match name.to_lowercase().as_str() {
+		let command = name.to_lowercase();
+		let zeros = match command.as_str() {
 			"solve" | "csolve" => false,
 			"zeros" | "czeros" => true,
 			_ => return None,
 		};
 		let x = name_key(v);
-		if free_names(what).iter().all(|k| *k == x) || *r == unsolved(n) {
+		if *r == unsolved(n) {
 			return None;
 		}
 		let what = self.with_definitions_but(what, calculus::DEPTH, &x);
+		let what = self.with_calculus_done(&what, v, s).ok()?;
 		let mut parts = Vec::new();
 		if !zeros {
 			split_and(&what, &mut parts);
@@ -109,30 +129,93 @@ impl GiacCas {
 		letters.retain(|k| *k != x);
 		// A unit, an arbitrary number.
 		let named = |k: &String| k.starts_with(|c: char| c.is_alphabetic()) && self.find(k).is_none();
-		if letters.is_empty() || !letters.iter().all(named) {
-			return None;
-		}
-		let entry = Entry {
+		letters.iter().all(named).then(|| Entry {
 			f,
-			conds,
+			conds: conds.into_iter().cloned().collect(),
 			letters,
 			x: v,
 			unequal: *op == BinaryOp::Ne,
-			answer: r,
+			complex: command.starts_with('c'),
+			answer: r.clone(),
+		})
+	}
+
+	/// The answer without x=0 of x*√(x-1)=0, nor x=−3 of abs(x+3)*(x+3)/(x+3)=0.
+	fn real_places(&mut self, e: &Entry, s: &DisplaySettings) -> MathNode {
+		let x = MathNode::sym(e.x);
+		let zero = MathNode::binary(BinaryOp::Eq, e.f.clone(), MathNode::int(0));
+		let test = self.test_of(&zero, e.x, false, s);
+		let mut real = |at: &MathNode| {
+			self.number(at, s).is_none_or(|t| {
+				let hole = (test.as_ref()).is_some_and(|test| test.is_hole(t, 1e-5 * (1.0 + t.abs())));
+				!hole && !self.is_not_real(&e.f, e.x, (at, t), s)
+			})
 		};
+		if let MathNode::List(l) = &e.answer {
+			return MathNode::List(l.iter().filter(|at| real(at)).cloned().collect());
+		}
+		let mut alts = Vec::new();
+		split_or(&e.answer, &mut alts);
+		let all = alts.len();
+		alts.retain(|a| {
+			let mut parts = Vec::new();
+			split_and(a, &mut parts);
+			(parts.into_iter()).all(|p| equal_to(p.clone(), &x).is_none_or(|at| real(&at)))
+		});
+		if alts.len() == all {
+			return e.answer.clone();
+		}
+		(alts.into_iter())
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+			.unwrap_or(MathNode::Constant(Constant::False))
+	}
+
+	/// Whether a part of `n` is not real at `x`=`at`, which is `t`. A part with a letter tells nothing.
+	fn is_not_real(&mut self, n: &MathNode, x: &str, (at, t): (&MathNode, f64), s: &DisplaySettings) -> bool {
+		// Which part of a piecewise counts is not looked at.
+		let chooses = |c: &str| ["when", "piecewise"].contains(&c.to_lowercase().as_str());
+		if !free_names(n).contains(&name_key(x))
+			|| binder(n)
+			|| matches!(n, MathNode::Call { name, .. } if chooses(name))
+		{
+			return false;
+		}
+		let mut parts = Vec::new();
+		push_children(n, &mut parts);
+		if parts.into_iter().any(|p| self.is_not_real(p, x, (at, t), s)) {
+			return true;
+		}
+		if !matches!(n, MathNode::Call { .. } | MathNode::Binary { op: BinaryOp::Pow, .. }) {
+			return false;
+		}
+		let near = 1e-5 * (1.0 + t.abs());
+		let nothing = nspire_math::eval::compile(n, x, &self.env(), s.angle)
+			.is_ok_and(|f| [t - near, t, t + near].into_iter().all(|t| f.eval(t).is_nan()));
+		// √(−(x-√(2))^2) is real at √(2), which no decimal shows.
+		nothing
+			&& match self.expression(&substitute(n, x, at), s) {
+				Ok(v) => self.number(&v, s).is_none(),
+				Err(e) => e.code() == 800,
+			}
+	}
+
+	/// `None` where the numbers tell nothing.
+	fn loses_a_solution(&self, entry: &Entry, s: &DisplaySettings) -> Option<bool> {
+		let (x, v) = (name_key(entry.x), entry.x);
+		let enough = if entry.letters.is_empty() { 1 } else { ENOUGH };
 		let mut tried = 0;
 		for numbers in NUMBERS {
 			let numbers: Vec<f64> = (0..entry.letters.len())
 				.map(|k| numbers[k % 3] + (k / 3) as f64)
 				.collect();
-			let Some(lost) = self.loses_with(&entry, &numbers, None, s)? else {
+			let Some(lost) = self.loses_with(entry, &numbers, None, s)? else {
 				continue;
 			};
 			if lost {
 				return Some(true);
 			}
 			tried += 1;
-			if tried == ENOUGH {
+			if tried == enough {
 				break;
 			}
 		}
@@ -143,8 +226,12 @@ impl GiacCas {
 			.filter(|c| free_names(c) == [x.clone()])
 			.map(|c| truth(c, v, &env, s.angle))
 			.collect::<Option<_>>()?;
-		let places = (0..400).map(|k| 12.0 * (f64::from(k) * 0.618_034 + 0.53).fract() - 6.0);
-		for x in places.filter(|x| bounds.iter().all(|b| b(*x))).take(2 * ENOUGH) {
+		// Every other one is near 0: 3*x^2-a-(x+3)=abs(x) has a third solution between 0 and 1/3 for −10/3<a<−3.
+		let places = (0..400).map(|k| {
+			let part = (f64::from(k) * 0.618_034 + 0.53).fract() - 0.5;
+			part * if k % 2 == 0 { 12.0 } else { 3.0 }
+		});
+		for x in places.filter(|x| bounds.iter().all(|b| b(*x))).take(6 * ENOUGH) {
 			let of_letters = substitute(&entry.f, v, &commands::float(x));
 			for (k, letter) in entry.letters.iter().enumerate() {
 				let of_one = put(&of_letters, &entry.letters, &numbers, Some(k));
@@ -154,7 +241,7 @@ impl GiacCas {
 				let was = numbers[k];
 				for a in root::all_roots(&|a| curve.eval(a), None, (-WIDE, WIDE)).unwrap_or_default() {
 					numbers[k] = a;
-					if self.loses_with(&entry, &numbers, Some(x), s)? == Some(true) {
+					if self.loses_with(entry, &numbers, Some(x), s)? == Some(true) {
 						return Some(true);
 					}
 				}
@@ -186,9 +273,20 @@ impl GiacCas {
 		)?;
 		let solutions = match at {
 			Some(t) => vec![t],
-			None => root::all_roots(&|t| test.difference(t), None, (-WIDE, WIDE))?,
+			None => {
+				let all = root::all_roots(&|t| test.difference(t), None, (-WIDE, WIDE)).unwrap_or_default();
+				// floor(x)-x/2 comes near 0 before 2 and does not reach it.
+				let mut all: Vec<f64> = all.into_iter().map(search::neat).collect();
+				// The zeros of a step function are at whole numbers and between them.
+				all.extend(
+					(-160..=160)
+						.map(|k| f64::from(k) / 4.0)
+						.filter(|t| test.difference(*t) == 0.0),
+				);
+				all
+			}
 		};
-		let answer = put(e.answer);
+		let answer = put(&e.answer);
 		// −1 is no zero of a*x*(x+1)/((x+1)*(x-3)).
 		let hole = |at: &MathNode| {
 			count_in(at).is_none()
@@ -210,14 +308,21 @@ impl GiacCas {
 		// Of an identity as x^2/(x+0)=x there is only rounding, as large far from t as near it.
 		let grows = |t: f64, near: f64| {
 			let beside = |d: f64| test.difference(t - d).abs().max(test.difference(t + d).abs());
-			beside(100.0 * near) > 1e-12 + 5.0 * beside(near)
+			// mod(x,2) jumps at its zeros.
+			beside(near) > 1e-3 || beside(100.0 * near) > 1e-12 + 5.0 * beside(near)
 		};
 		Some(Some(solutions.into_iter().any(|t| {
 			let near = 1e-5 * (1.0 + t.abs());
+			let around = [t - near, t, t + near];
+			// floor(x)=0 holds on a whole stretch.
+			let flat = at.is_none() && around.iter().all(|t| test.difference(*t) == 0.0);
+			// mod(x,4)=0 at 4
+			let exact = (4.0 * t).fract() == 0.0 && test.difference(t) == 0.0;
 			// Not at the end of a bound, nor beside a place without a value.
-			[t - near, t, t + near].into_iter().all(meets)
-				&& test.holds(t, near) == Some(true)
-				&& grows(t, near)
+			(around.into_iter().all(meets) || exact && meets(t))
+				&& (flat || test.holds(t, near) == Some(true) && grows(t, near))
+				// (x^2-4)/(x-2)=4 comes near its place without a value.
+				&& !test.is_hole(t, 0.05)
 				&& !self.gives(&answer, e.x, t, e.unequal, s)
 		})))
 	}
@@ -228,14 +333,21 @@ impl GiacCas {
 		let is_x = |n: &MathNode| matches!(n, MathNode::Symbol(u) if name_key(u) == name_key(v));
 		let near = |at: &MathNode| {
 			let count = count_in(at);
+			// Of more roots, as those of a cubic, the imaginary parts can cancel.
+			let mut roots = 0;
+			visit(at, &mut |c| {
+				roots += usize::from(matches!(
+					c,
+					MathNode::Call { .. } | MathNode::Binary { op: BinaryOp::Pow, .. }
+				));
+			});
 			let variable = count.as_deref().unwrap_or("\u{1}");
 			let Ok(at) = nspire_math::eval::compile(at, variable, &env, s.angle) else {
 				return true;
 			};
 			let hits = |k: i32| {
 				let at = at.eval(f64::from(k));
-				// A real root can come through a complex number.
-				at.is_nan() || (at - t).abs() < 1e-6 * (1.0 + t.abs())
+				at.is_nan() && roots > 1 || (at - t).abs() < 1e-6 * (1.0 + t.abs())
 			};
 			if count.is_some() {
 				(-100..=100).any(hits)
@@ -260,7 +372,9 @@ impl GiacCas {
 							lhs,
 							rhs,
 						} if is_x(lhs) => near(rhs),
-						p if is_comparison(p) && !is_equation(p) && !periodic::counted(p) => {
+						p if is_comparison(p) && !is_equation(p) && !periodic::counted(p)
+							|| free_names(p).is_empty() =>
+						{
 							truth(p, v, &env, s.angle).is_none_or(|holds| holds(t))
 						}
 						_ => true,

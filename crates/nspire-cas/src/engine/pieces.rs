@@ -243,8 +243,8 @@ impl GiacCas {
 		Ok(Some(sort_solutions(merge_bounds(all), s)))
 	}
 
-	fn solve_pieces(&mut self, eq: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
-		let mut eq = self.expression(eq, s)?;
+	fn solve_pieces(&mut self, entry: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let mut eq = self.expression(entry, s)?;
 		// floor(x)=floor(x)
 		if matches!(eq, MathNode::Constant(Constant::True | Constant::False)) {
 			return Ok(Some(eq));
@@ -304,6 +304,10 @@ impl GiacCas {
 				continue;
 			}
 			let solution = self.expression(&MathNode::call("solve", vec![part, MathNode::sym(x)]), s)?;
+			// mod(x,2)*piecewise(…)=0: the entry says more than the floor(x/2) of its pieces.
+			if calculus::holds(&solution, &|c| is_equation(c) && integrals::steps_in(c, x)) {
+				return Ok(Some(entry.clone()));
+			}
 			let mut terms = Vec::new();
 			split_or(&solution, &mut terms);
 			for term in terms {

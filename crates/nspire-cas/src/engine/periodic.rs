@@ -283,7 +283,12 @@ impl GiacCas {
 	}
 
 	/// `n` with its derivatives, limits, integrals and sums over `x` worked out.
-	fn with_calculus_done(&mut self, n: &MathNode, x: &str, s: &DisplaySettings) -> Result<MathNode, CasError> {
+	pub(super) fn with_calculus_done(
+		&mut self,
+		n: &MathNode,
+		x: &str,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
 		if binder(n) && integrals::over(n, x) {
 			return match self.engine_answer(n, s) {
 				Err(e) if e.code() == 180 => Err(e),
@@ -1282,15 +1287,41 @@ impl GiacCas {
 			each.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 				.unwrap_or(b.clone())
 		});
+		let (entry, answer) = (a, b);
 		let (Some(a), Some(b)) = (truth(a, x, &env, s.angle), truth(b, x, &env, s.angle)) else {
 			return false;
 		};
 		let unit = if s.angle == AngleMode::Radian { 1.0 } else { 57.0 };
-		let differ = (0..SAMPLES)
-			.map(|k| unit * (lo + (hi - lo) * (f64::from(k) * 0.618_034).fract()))
-			.filter(|t| a(*t) != b(*t))
-			.count();
-		differ == 0
+		let mut places = (0..SAMPLES).map(|k| unit * (lo + (hi - lo) * (f64::from(k) * 0.618_034).fract()));
+		if places.any(|t| a(t) != b(t)) {
+			return false;
+		}
+		// √(x^2-1)*x≥0 holds at −1 too, a*abs(x+2)>0 not at −2, and floor(x) jumps at whole numbers.
+		// shortcut: such a single place at x=1/3 is missed; the zeros of each side would find it.
+		let quarters = (-240..=240)
+			.map(|k| f64::from(k) / 4.0)
+			.filter(|t| (lo..=hi).contains(t));
+		let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
+		let near = |n| compared(n, x, &env, s.angle, close);
+		let (Some(near_a), Some(near_b)) = (near(entry), near(answer)) else {
+			return false;
+		};
+		let mut sides = Vec::new();
+		visit(entry, &mut |c| {
+			if let MathNode::Binary { op, lhs, rhs } = c
+				&& (is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
+			{
+				sides.extend(
+					[lhs, rhs]
+						.into_iter()
+						.filter_map(|n| nspire_math::eval::compile(n, x, &env, s.angle).ok()),
+				);
+			}
+		});
+		// Its places without a value are taken out later.
+		let has_value = |t: f64| sides.iter().all(|f| f.eval(t).is_finite());
+		let mut beside = quarters.flat_map(|q| [q - 1e-5, q, q + 1e-5]);
+		!beside.any(|t| a(t) != b(t) && near_a(t) != near_b(t) && (a(t) || has_value(t)))
 	}
 }
 
@@ -1319,7 +1350,7 @@ pub(super) fn unsolved(n: &MathNode) -> MathNode {
 }
 
 /// Whether `n` is a call with a variable of its own.
-fn binder(n: &MathNode) -> bool {
+pub(super) fn binder(n: &MathNode) -> bool {
 	matches!(n, MathNode::Call { name, .. } if name == nspire_math::DERIVATIVE
 		|| is_integral(name)
 		|| sums::sum_or_product(name).is_some()

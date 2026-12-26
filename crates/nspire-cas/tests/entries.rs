@@ -1991,6 +1991,72 @@ fn an_equation_with_a_letter_is_not_false_without_proof() {
 }
 
 #[test]
+fn no_solution_is_lost_or_made_up() {
+	auto(&[
+		// The engine calls these false.
+		("solve(1/x-abs(2*x-2)=(x+2)^2,x)", "x=0.157721"),
+		("solve(√(x^2-4)≤4/(x+2),x)|x≥0 and x≤2", "x=2"),
+		("zeros(d(x^3-a*x-1/(x+2),x),x)", "zeros(d(x^3-a*x-1/(x+2),x),x)"),
+		("solve(abs(x-a)+√(x-3)<x-4,x)", "abs(x-a)+√(x-3)<x-4"),
+		// One place is missing.
+		("solve(√(x^2-1)*(1/x-1/(x+3))≥0,x)", "x=−1 or x<−3 or x≥1"),
+		("solve((x-a)/(x-1)+abs(4*x-5)=0,x)", "(x-a)/(x-1)+abs(4*x-5)=0"),
+		("solve(3*x^2-a-(x+3)=abs(x),x)", "3*x^2-a-(x+3)=abs(x)"),
+		// One place too many.
+		("solve(a*(x+2)^2>0,x)|a>0", "x>−2 and a>0 or x<−2 and a>0"),
+		("solve(abs(x+3)*(x+3)/(x+3)=0,x)", "false"),
+		// A bound or a case of the letter is missing.
+		("solve(x<a,x)|x≤5", "x<a and x≤5"),
+		(
+			"solve(4*x^2-a>3,x)",
+			"x>√(a+3)/2 and a≥−3 or x<−√(a+3)/2 and a≥−3 or a<−3",
+		),
+		("zeros(1/x-1/x,x)|x>1", "zeros(1/x-1/x,x)|x>1"),
+		// The rows have a sign that is right for a<0 alone.
+		("solve(x^2+y^2=1 and x*y=a,{x,y})", "solve(x^2+y^2=1 and x*y=a,{x,y})"),
+	]);
+}
+
+#[test]
+fn places_that_are_not_real_are_no_solutions() {
+	auto(&[
+		("solve((x^2-a*x)*√(x^2-4)=0,x)|x<2", "x=a or x=−2"),
+		("solve((x^2-3*x)*√(x^2-4)=0,x)", "x=−2 or x=2 or x=3"),
+		("zeros((x-1)*ln(x)*(x+1),x)", "{1}"),
+		("zeros(√(x^2-2)*ln(x-2),x)", "{3}"),
+		("solve(√(x-3)=√(1-x),x)", "false"),
+		("cSolve((x^2-3*x)*√(x^2-4)=0,x)", "x=−2 or x=0 or x=2 or x=3"),
+		// These are real.
+		("solve(√(−(x-√(2))^2)=0,x)", "x=√(2)"),
+		("solve(x*(x-8)^(1/3)=0,x)", "x=0 or x=8"),
+		("solve(√(x)=√(−x),x)", "x=0"),
+		// The letter decides.
+		("solve(x*√(x-a)=0,x)", "x=0 or x=a"),
+	]);
+}
+
+#[test]
+fn step_functions_have_all_solutions_or_stay() {
+	auto(&[
+		(
+			"solve(mod(x,2)*piecewise(x^2,x<2,x+1)=0,x)",
+			"mod(x,2)*piecewise(x^2,x<2,x+1)=0",
+		),
+		("zeros(√(x-a)*ceiling(x),x)|x>−1", "zeros(√(x-a)*ceiling(x),x)|x>−1"),
+		("solve(a*abs(x)*mod(x,4)=0,x)", "a*abs(x)*mod(x,4)=0"),
+		(
+			"solve(mod(x,4)*√(x^2-3)=0,x)|−3≤x≤4",
+			"mod(x,4)*√(x^2-3)=0 and (−3≤x and x≤4)",
+		),
+		("solve(x-4+mod(x,4)=0,x)|−3≤x≤3", "x=2."),
+		("solve(4*x+mod(x,2)>0,x)", "4*x+mod(x,2)>0"),
+		("solve(floor(x/3)<iPart(x),x)", "floor(x/3)<iPart(x)"),
+		("solve(floor(x)=2,x)", "2≤x<3"),
+		("solve(when(x>−3,x+2,3*x)≠mod(x,2),x)", "when(x>−3,x+2,3*x)≠mod(x,2)"),
+	]);
+}
+
+#[test]
 fn sums_of_many_roots() {
 	auto(&[
 		(
