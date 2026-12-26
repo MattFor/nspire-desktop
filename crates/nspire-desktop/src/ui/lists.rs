@@ -1880,11 +1880,11 @@ impl ListsView {
 				return;
 			};
 			let sheet = view.sheet.borrow().clone();
-			let Some((r, formula)) = model::stat_output(&sheet, d, &command, &result, &defined) else {
+			let Some((r, formulas)) = model::stat_output(&sheet, d, &command, &result, &defined) else {
 				dialogs::ask(&win, INVALID_OUTPUT.0, INVALID_OUTPUT.1, &["OK"], 0).await;
 				return;
 			};
-			let mut used = [r, r + 1].into_iter().filter_map(|c| sheet.columns.get(c));
+			let mut used = sheet.columns.iter().skip(r).take(1 + formulas.len());
 			if used.any(|c| !c.cells.is_empty() || c.formula.is_some())
 				&& !dialogs::proceed(&win, DATA_LOSS.0, DATA_LOSS.1).await
 			{
@@ -1899,24 +1899,27 @@ impl ListsView {
 					function,
 					args,
 				});
-			view.write_results(r, formula, test);
+			view.write_results(r, formulas, test);
 		});
 	}
 
-	/// A statistics dialog's output: column `r` loses its formula and gets the labels, `r + 1` gets `formula` and
-	/// its values ([`model::Job::Results`]), with a drawn page for `test`.
-	fn write_results(&self, r: usize, formula: String, test: Option<model::DrawnTest>) {
+	/// A statistics dialog's output: column `r` loses its formula and gets the labels ([`model::Job::Results`]), those
+	/// after it get `formulas` and their values, with a drawn page for `test`.
+	fn write_results(&self, r: usize, formulas: Vec<String>, test: Option<model::DrawnTest>) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let mut sheet = self.sheet.borrow().clone();
-		let formulas = [(r, None), (r + 1, Some(formula.clone()))];
-		let mut edits = Vec::new();
-		for (column, formula) in formulas {
+		let (mut edits, mut jobs) = (Vec::new(), Vec::new());
+		for (column, formula) in (r..).zip([None].into_iter().chain(formulas.into_iter().map(Some))) {
 			if let Some(col) = sheet.columns.get_mut(column) {
 				col.formula.clone_from(&formula);
 			}
+			jobs.extend(formula.clone().map(|f| match column - r {
+				1 => model::Job::Results(column, f),
+				_ => model::Job::Column(column, f),
+			}));
 			edits.push(ListsEdit::SetColumnFormula { column, formula });
 		}
-		let mut run = model::Run::new(&sheet, vec![model::Job::Results(r + 1, formula)], edits);
+		let mut run = model::Run::new(&sheet, jobs, edits);
 		run.test = test;
 		self.run_job(&tab, sheet, run);
 	}

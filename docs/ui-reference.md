@@ -2575,7 +2575,9 @@ the text `Type values for Formula, n0 and nMax.` (strings 130-131).
 
 **Statistics from the Lists menu.** `One-Variable Statistics` on B1 first asks `Num of Lists:` (a spin box), then
 shows `X1 List:` (`b[]`, the cursor's column), `Frequency List:` (1), `Category List:`, `Include Categories:` and
-`1st Result Column:` (`c[]`). The last field is not in the Calculator's dialog.
+`1st Result Column:` (`c[]`). The last field is not in the Calculator's dialog. With two lists the labels go into C,
+and each list has a column and a formula of its own: D `=OneVar(a[],1): CopyVar Stat., Stat1.`, E
+`=OneVar(b[],1): CopyVar Stat., Stat2.`. The `Data Loss` question covers all of them.
 
 **Sort** (`Actions ▸ Sort`, column A selected): `Range: a[]`, `Sort By:` (`a ▸`), `Sort:` (`Ascending ▸`), `OK`,
 `Cancel`.

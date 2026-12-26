@@ -1860,15 +1860,16 @@ pub enum Job {
 /// Where a statistics dialog's output goes and TI's column formula for it: the labels in column `result` (`c[]`),
 /// the values in the next. TI's rule [TI]: `=`, the command with `(` for its first space and `)` before its first
 /// `:` (TI writes ` : CopyVar`, so `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f2`) or at its end, then
-/// `: CopyVar Stat., StatN.` with the first N whose `statN.` group is not `defined` in the problem. `None` when an
-/// output column is past the page or not right of every column the command reads (TI's "Invalid output columns").
+/// `: CopyVar Stat., StatN.` with the first N whose `statN.` group is not `defined` in the problem. Each of several
+/// lists of OneVar has a column and a formula of its own (`=OneVar(b[],1): …`) [TI]. `None` when an output column is
+/// past the page or not right of every column the command reads (TI's "Invalid output columns").
 pub fn stat_output(
 	sheet: &Spreadsheet,
 	d: &Dialog,
 	command: &str,
 	result: &str,
 	defined: &[String],
-) -> Option<(usize, String)> {
+) -> Option<(usize, Vec<String>)> {
 	let r = parse_ref(&format!("{}1", result.trim().trim_end_matches("[]").to_lowercase()))?.column()?;
 	let group = |name: &str| {
 		let g = name.to_lowercase();
@@ -1892,16 +1893,22 @@ pub fn stat_output(
 		None => (rest.to_owned(), String::new()),
 	};
 	// shortcut: TI also counts on within a session (a number is not used twice before it restarts).
-	let n = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
-	let formula = format!("={head}({args}){store}: CopyVar Stat., Stat{n}.");
-	let (_, refs) = substitute(&formula, |_| String::new());
-	let named = sheet
-		.columns
-		.iter()
-		.enumerate()
-		.filter(|(_, c)| c.name.as_deref().is_some_and(|n| mentions(&formula, n)));
-	let left = refs.iter().all(|x| (r..COLUMNS).all(|k| !x.reads_column(k))) && named.into_iter().all(|(c, _)| c < r);
-	(r + 1 < COLUMNS && left).then_some((r, formula))
+	let free = (1..).filter(|n| !taken.contains(n));
+	let runs = match arguments(&format!("{head}({args})")) {
+		Some((_, a)) if d.id == "OneVar" && a.len() > 2 && a[0].parse() == Ok(a.len() - 1) => {
+			a[1..].iter().map(|list| format!("{list},1")).collect()
+		}
+		_ => vec![args],
+	};
+	let formulas: Vec<String> = (runs.iter().zip(free))
+		.map(|(args, n)| format!("={head}({args}){store}: CopyVar Stat., Stat{n}."))
+		.collect();
+	let left = |formula: &String| {
+		let (_, refs) = substitute(formula, |_| String::new());
+		let mut names = (sheet.columns.iter().skip(r)).filter_map(|c| c.name.as_deref());
+		refs.iter().all(|x| (r..COLUMNS).all(|k| !x.reads_column(k))) && !names.any(|n| mentions(formula, n))
+	};
+	(r + formulas.len() < COLUMNS && formulas.iter().all(left)).then_some((r, formulas))
 }
 
 /// The engine's form of TI's statistics column formula: `OneVar(xs,1): CopyVar Stat., Stat1.` runs as
@@ -2546,7 +2553,7 @@ mod tests {
 		};
 		let first = stat_output(&sheet, one, "OneVar xs,1: stat.results", "c[]", &[]);
 		let formula = "=OneVar(xs,1): CopyVar Stat., Stat1.";
-		assert_eq!(first, Some((2, formula.into())));
+		assert_eq!(first, Some((2, vec![formula.into()])));
 		sheet.columns[1].formula = Some(formula.into());
 		let quad_cmd = "QuadReg a[],b[],1: CopyVar stat.RegEqn,f2: stat.results";
 		// Getting Started's form, `1 )` included; Stat2 is in use on another page of the problem.
@@ -2555,9 +2562,19 @@ mod tests {
 			stat_output(&sheet, quad, quad_cmd, "C", &defined),
 			Some((
 				2,
-				"=QuadReg(a[],b[],1 ): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat3.".into()
+				vec!["=QuadReg(a[],b[],1 ): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat3.".into()]
 			))
 		);
+		// Two lists as TI saves them: a formula for each, with the next free number.
+		let several = |n: &str, at| stat_output(&sheet, one, &format!("OneVar {n}: stat.results"), at, &defined);
+		let formulas = [
+			"=OneVar(a[],1): CopyVar Stat., Stat3.".to_owned(),
+			"=OneVar({1,2,3},1): CopyVar Stat., Stat4.".into(),
+		];
+		assert_eq!(several("2,a[],{1,2,3}", "c[]"), Some((2, formulas.to_vec())));
+		assert!(several("2,a[],b[]", "x[]").is_some() && several("3,a[],b[],a[]", "w[]").is_some());
+		assert_eq!(several("2,a[],b[]", "y[]"), None);
+		assert_eq!(several("2,a[],c[]", "c[]"), None);
 		// Output left of an input column, or past the page.
 		assert_eq!(stat_output(&sheet, quad, quad_cmd, "b[]", &[]), None);
 		assert_eq!(stat_output(&sheet, one, "OneVar xs,1: stat.results", "a[]", &[]), None);
@@ -2733,7 +2750,8 @@ mod tests {
 				for v in [&v, &letters] {
 					let command = d.command(&stages, v).unwrap();
 					runs += 1;
-					let Some((r, formula)) = stat_output(&sheet, d, &command, "f[]", &[]) else {
+					let output = stat_output(&sheet, d, &command, "f[]", &[]);
+					let Some((r, formula)) = output.and_then(|(r, f)| Some((r, f.into_iter().next()?))) else {
 						failed.push(format!("{command}: no output columns"));
 						continue;
 					};
