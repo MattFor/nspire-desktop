@@ -52,6 +52,22 @@ impl GiacCas {
 		if !entry.complex && !entry.unequal && s.complex == ComplexFormat::Real {
 			entry.answer = self.real_places(&entry, s);
 		}
+		// 2≤x<3 for floor(x)=2 and x<5/2
+		if !entry.complex
+			&& !entry.unequal
+			&& entry.letters.is_empty()
+			&& !matches!(entry.answer, MathNode::Binary { op: BinaryOp::With, .. })
+			&& integrals::steps_in(&entry.f, &name_key(entry.x))
+			&& calculus::holds(
+				&entry.answer,
+				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op)),
+			) {
+			let zero = MathNode::binary(BinaryOp::Eq, entry.f.clone(), MathNode::int(0));
+			let whole = (entry.conds.iter()).fold(zero, |a, c| MathNode::binary(BinaryOp::And, a, c.clone()));
+			if !self.same_truth(&whole, &entry.answer, entry.x, (-60.0, 60.0), s) {
+				return unsolved(n);
+			}
+		}
 		// Equations with sin, cos or tan have a check of their own.
 		let call = match n {
 			MathNode::Binary {
