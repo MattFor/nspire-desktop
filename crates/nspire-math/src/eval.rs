@@ -1462,14 +1462,12 @@ impl Evaluator<'_> {
 						Some(a) => pick(a, x)?,
 					}))
 				})?
-				.map_or_else(
-					|| {
-						Ok(Value::Number(Num::Approx(if max {
-							f64::NEG_INFINITY
-						} else {
-							f64::INFINITY
-						})))
-					},
+				.map_or(
+					Ok(Value::Number(Num::Approx(if max {
+						f64::NEG_INFINITY
+					} else {
+						f64::INFINITY
+					}))),
 					Ok,
 				),
 			[a, b] => map2(a.clone(), b.clone(), &pick),

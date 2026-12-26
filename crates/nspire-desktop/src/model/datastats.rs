@@ -671,12 +671,10 @@ pub fn segment(scene: &Scene, line: &Movable) -> Option<[f64; 4]> {
 /// The point of the plot at pixel `(x, y)`.
 pub fn world(scene: &Scene, x: f64, y: f64) -> Option<(f64, f64)> {
 	let [lo, hi, vlo, vhi, left, right, bottom] = scene.frame?;
-	(right > left && bottom > 0.0).then(|| {
-		(
-			lo + (x - left) / (right - left) * (hi - lo),
-			vlo + (bottom - y) / bottom * (vhi - vlo),
-		)
-	})
+	(right > left && bottom > 0.0).then_some((
+		lo + (x - left) / (right - left) * (hi - lo),
+		vlo + (bottom - y) / bottom * (vhi - vlo),
+	))
 }
 
 /// The case (row from 0) of the plot's point within 6 px of pixel `(x, y)`, the nearest one; `xs` and `ys` are the

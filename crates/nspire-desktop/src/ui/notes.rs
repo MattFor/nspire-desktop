@@ -3831,7 +3831,7 @@ impl NotesView {
 		let rescale = changes.iter().any(|(n, _)| matches!(n.as_str(), "digits" | "angle"));
 		let all = changes.to_vec();
 		let apply = |m: MathBox| changes.iter().fold(m, |m, (name, value)| m.with_setting(name, value));
-		let Some(new) = self.box_of(entry).map(&apply) else {
+		let Some(new) = self.box_of(entry).map(apply) else {
 			return false;
 		};
 		// No Calculation leaves the box never evaluated (tns-format 7.1).

@@ -87,7 +87,7 @@ pub fn lit(s: &Scene, selected: &BTreeSet<usize>) -> Vec<(Mark, f64)> {
 	}
 	let share = |rows: &Vec<usize>| {
 		let n = rows.iter().filter(|r| selected.contains(r)).count();
-		(n > 0).then(|| n as f64 / rows.len() as f64)
+		(n > 0).then_some(n as f64 / rows.len() as f64)
 	};
 	let dots = s.cases.dots.iter().enumerate();
 	let dots = dots

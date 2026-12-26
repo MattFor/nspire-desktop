@@ -164,7 +164,7 @@ fn slopes(y: &DataColumn, x: &DataColumn, order: usize, points: usize) -> Vec<Op
 			let (sum, weights) = (1..=half)
 				.filter_map(pair)
 				.fold((0.0, 0.0), |s, (weight, slope)| (s.0 + weight * slope, s.1 + weight));
-			(weights > 0.0).then(|| sum / weights)
+			(weights > 0.0).then_some(sum / weights)
 		};
 		values = (0..kept.len()).map(slope).collect();
 	}

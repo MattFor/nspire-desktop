@@ -1423,7 +1423,7 @@ fn merge_part(first: &mut Element, second: &Element) -> Result<(), Error> {
 	for e in entries(second) {
 		let Some(old) = id(&e) else { continue };
 		let ours = entries(first);
-		let new = match ours.iter().find(|f| key(f) == key(&e)).and_then(&id) {
+		let new = match ours.iter().find(|f| key(f) == key(&e)).and_then(id) {
 			Some(i) => i,
 			None => {
 				let ids: Vec<u32> = ours.iter().filter_map(|f| id(f)?.parse().ok()).collect();
