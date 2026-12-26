@@ -256,7 +256,7 @@ for name, kind in pairs { drawPolyLine = 'poly', fillPolygon = 'fillpoly' } do
     for i = 1, n do
       p[i] = whole(tonumber(points[i]) or bad(1, name, 'invalid value in list of points'))
     end
-    if drawing then op(kind, unpack(p)) end
+    draw(kind, p)
   end
 end
 for name, kind in pairs { drawArc = 'arc', fillArc = 'fillarc' } do

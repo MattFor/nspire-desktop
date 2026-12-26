@@ -105,10 +105,19 @@ fn emit(lua: &Lua, args: Fields) -> mlua::Result<()> {
 	Ok(())
 }
 
-/// Records one drawing call.
+/// Records one drawing call. A shape's points come in a table: Lua passes at most 8000 values.
 fn op(lua: &Lua, args: Fields) -> mlua::Result<()> {
 	let mut parts = vec!["op".to_owned()];
-	parts.extend(args.iter().map(|v| cut(field(v), MAX_TEXT)));
+	for v in args.iter() {
+		match v {
+			Value::Table(points) => {
+				for v in points.sequence_values::<Value>() {
+					parts.push(field(&v?));
+				}
+			}
+			v => parts.push(cut(field(v), MAX_TEXT)),
+		}
+	}
 	let line = protocol::line(&parts);
 	let mut out = lua.app_data_mut::<Out>().ok_or_else(|| Error::runtime("no output"))?;
 	out.ops += 1;

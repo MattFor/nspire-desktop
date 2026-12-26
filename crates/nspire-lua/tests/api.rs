@@ -165,6 +165,24 @@ fn drawing_reaches_the_app() {
 	assert!(s.out().starts_with("sansserif\tr\t12\n"));
 }
 
+/// More numbers than Lua passes to a function.
+#[test]
+fn a_shape_of_many_points_is_drawn() {
+	let mut s = Script::new(
+		"local p = {} for i = 1, 200000 do p[i] = i % 300 end\n\
+		 function on.paint(gc) gc:fillPolygon(p) gc:drawPolyLine(p) print('drawn') end",
+	);
+	let ops = s.paint();
+	assert_eq!((s.out().as_str(), s.errors.len()), ("drawn", 0), "{:?}", s.errors);
+	for (op, filled) in ops.iter().zip([true, false]) {
+		let DrawOp::Poly { points, fill } = op else {
+			panic!("{op:?}")
+		};
+		assert_eq!((points.len(), points[1], *fill), (4096, (3.0, 4.0), filled));
+	}
+	assert_eq!(ops.len(), 2);
+}
+
 #[test]
 fn a_wrong_argument_names_the_line() {
 	for (code, error) in [
