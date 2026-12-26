@@ -879,3 +879,55 @@ pub fn editor_program_errors(c: &Ctx) -> Result<(), String> {
 	})?;
 	close_unsaved(c)
 }
+
+/// Lines typed one after the other stay in sight from the first one while the page has room for all of them.
+pub fn editor_program_in_sight(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	w.activate("insert-program");
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("sight");
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("the program", || t.program_view().0.is_some())?;
+	let v = t.program_view().0.ok_or("program")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	c.h.pump(500);
+	let top = || v.view.vadjustment().map_or(0.0, |a| a.value());
+	for (n, line) in ["Local i,s", "s:=0", "For i,1,5", "s:=s+i", "EndFor", "Disp s"]
+		.iter()
+		.enumerate()
+	{
+		c.h.xdotool(&["type", "--delay", "10", line])?;
+		c.h.pump(150);
+		c.h.xdotool(&["key", "Return"])?;
+		c.h.pump(700);
+		if n == 4 {
+			c.h.shot("program-in-sight.png")?;
+		}
+		check(top() == 0.0, || {
+			format!("line {}: {} pixels of the first lines are out of sight", n + 1, top())
+		})?;
+	}
+	w.win.clipboard().set_text("Disp 1\nDisp 2\nDisp 3\nDisp 4\nDisp 5");
+	c.h.xdotool(&["key", "ctrl+v"])?;
+	c.wait("the pasted lines", || v.body().len() == 11)?;
+	c.h.pump(700);
+	c.h.shot("program-in-sight-pasted.png")?;
+	check(top() == 0.0, || format!("Paste: {} pixels are out of sight", top()))?;
+	// With more lines than the page has room for, the caret stays in sight.
+	for _ in 0..12 {
+		c.h.xdotool(&["key", "Return"])?;
+		c.h.pump(60);
+	}
+	c.h.pump(700);
+	let b = v.buffer();
+	let caret = v.view.iter_location(&b.iter_at_mark(&b.get_insert()));
+	let seen = v.view.visible_rect();
+	check(
+		top() > 0.0 && caret.y() + caret.height() <= seen.y() + seen.height(),
+		|| format!("the caret is at {caret:?}, the page shows {seen:?}"),
+	)?;
+	close_unsaved(c)
+}

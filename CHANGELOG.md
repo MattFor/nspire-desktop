@@ -77,6 +77,7 @@
   replaces the first page's function.
 - A drag of a selection in Notes no longer deletes its math boxes and images.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
+- The Program Editor keeps the first lines of a program in sight while the page has room for them.
 - Print and PDF hold the graphs and drawings of pages that were not shown yet.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
 

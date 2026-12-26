@@ -485,6 +485,37 @@ impl std::ops::Deref for ProgramView {
 	}
 }
 
+/// GTK scrolls to a new line before `scroll` grows by it, and stays there: the first lines are out of sight while the
+/// page has room for all.
+fn keep_first_lines(scroll: &gtk::ScrolledWindow) {
+	let weak = scroll.downgrade();
+	scroll.vadjustment().connect_value_changed(move |a| {
+		let Some(scroll) = weak.upgrade().filter(|_| a.value() > 0.0) else {
+			return;
+		};
+		laid_out(&scroll, |s| {
+			let (a, room) = (s.vadjustment(), f64::from(s.height()));
+			if room >= a.upper() {
+				a.set_page_size(room);
+				a.set_value(0.0);
+			}
+		});
+	});
+}
+
+/// Calls `f` when `w` has the height of its new text: GTK measures the text, then lays out, in the next frames.
+fn laid_out<W: IsA<gtk::Widget>>(w: &W, f: impl Fn(&W) + 'static) {
+	let frames = Cell::new(0);
+	w.add_tick_callback(move |w, _| {
+		frames.set(frames.get() + 1);
+		if frames.get() < 3 {
+			return glib::ControlFlow::Continue;
+		}
+		f(w);
+		glib::ControlFlow::Break
+	});
+}
+
 fn fixed_label(text: &str) -> gtk::Label {
 	let l = gtk::Label::builder().label(text).xalign(0.0).build();
 	l.add_css_class("monospace");
@@ -550,12 +581,12 @@ impl ProgramView {
 		page.append(&define);
 		page.append(&block[0]);
 		// The view scrolls itself, so GTK draws only the lines in sight.
-		page.append(
-			&gtk::ScrolledWindow::builder()
-				.child(&view)
-				.propagate_natural_height(true)
-				.build(),
-		);
+		let scroll = gtk::ScrolledWindow::builder()
+			.child(&view)
+			.propagate_natural_height(true)
+			.build();
+		keep_first_lines(&scroll);
+		page.append(&scroll);
 		page.append(&block[1]);
 		page.set_vexpand(true);
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -765,7 +796,7 @@ impl ProgramView {
 			caret = b.iter_at_mark(&b.get_insert());
 		}
 		b.insert(&mut caret, &format!("\n{}", INDENT.repeat(level_of(row_u + 1))));
-		self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+		laid_out(&self.view, |v| v.scroll_mark_onscreen(&v.buffer().get_insert()));
 	}
 
 	/// Actions ▸ Comment/Uncomment (Ctrl+T): `©` before the caret's line, or taken away.
