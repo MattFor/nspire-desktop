@@ -51,6 +51,7 @@ mod ode;
 mod periodic;
 mod pieces;
 mod relations;
+mod roots;
 mod search;
 mod shapes;
 mod solve;

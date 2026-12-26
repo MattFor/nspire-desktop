@@ -74,7 +74,7 @@ fn plain(n: &MathNode) -> MathNode {
 	}
 }
 
-fn has(n: &MathNode, x: &MathNode) -> bool {
+pub(super) fn has(n: &MathNode, x: &MathNode) -> bool {
 	calculus::holds(n, &|c| c == x)
 }
 
@@ -92,7 +92,7 @@ impl GiacCas {
 		self.splits = 2;
 		let r = self.completed(n, answer, first, &sides, (&unknowns, &letters), s);
 		self.splits = 0;
-		Some(r)
+		Some(r.map(|r| self.with_letters_under_roots(n, r, (&sides, &unknowns, &letters), s)))
 	}
 
 	/// The same for a system with a product in it, which the engine need not see whole: sin(x)*y=0 and x+y=0. With

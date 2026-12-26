@@ -115,3 +115,21 @@ fn a_system_with_a_decimal_leaves_out_the_point_that_is_not_real() {
 		("solve({y=√(x),x=-1.5},{x,y})", "false"),
 	]);
 }
+
+/// y=√(x) and y=a has no solution for a<0.
+#[test]
+fn systems_of_roots_with_a_letter_say_for_which_numbers_they_have_solutions() {
+	check(&[
+		("solve({y=√(x),y=a},{x,y})", "x=a^2 and y=a and a≥0"),
+		(
+			"solve({y=√(x),y=a*x},{x,y})",
+			"x=0 and y=0 or x=(1/a)^2 and y=1/a and a>0",
+		),
+		("solve({√(x)+√(y)=a,x=y},{x,y})", "x=(a^2)/4 and y=(a/2)^2 and a≥0"),
+		("solve({√(x)=y+a,y=1},{x,y})", "x=(a+1)^2 and y=1 and a+1≥0"),
+		("zeros({y-√(x),y-a},{x,y})", "[piecewise(a^2,a≥0),piecewise(a,a≥0)]"),
+		("solve({y=√(x),x=a^2},{x,y})", "x=a^2 and y=abs(a)"),
+		("solve({p=√(q),q=r^2},{p,q})", "p=abs(r) and q=r^2"),
+		("solve({y=√(x),y=2},{x,y})", "x=4 and y=2"),
+	]);
+}
