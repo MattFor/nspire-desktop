@@ -87,8 +87,8 @@ pub struct GiacCas {
 	sent_mode: Option<(u8, u8, u8, String)>,
 	/// Set while an entry has a `when` or `piecewise`: the variables for which a point does not count.
 	points: Option<String>,
-	/// Long values not yet in the engine, by lowercase name, with their definition code: sent before the next
-	/// engine evaluation, so a program that doubles a string does not send it at each store.
+	/// What the engine does not know yet, in order: by lowercase name, the code that defines or purges it. Sent
+	/// together before the next request, so a loop that stores does not ask the engine each time.
 	unsent: Vec<(String, String)>,
 	ans: Option<MathNode>,
 	/// Locked variable names (`Lock`), lowercase.
@@ -302,40 +302,32 @@ impl GiacCas {
 				Err(f) => return Err(self.lose(f)),
 			}
 			self.sent_mode = None;
-			self.replay()?;
-			// A definition that ends the engine is left out of the next one.
-			if self.process.is_none() {
-				return self.engine();
-			}
+			self.replay();
 		}
 		self.process
 			.as_mut()
 			.ok_or_else(|| CasError::Engine("no engine".into()))
 	}
 
-	/// Define every variable again in a fresh engine.
-	fn replay(&mut self) -> Result<(), CasError> {
+	/// Queue every variable for a fresh engine.
+	fn replay(&mut self) {
 		let settings = DisplaySettings::default();
-		let defs: Vec<(String, Definition)> = self.vars.clone();
-		for (name, def) in defs {
-			if self.unsent.iter().any(|(k, _)| *k == name) || self.refused.contains(&name) {
-				continue;
-			}
-			if let Some(code) = giac_definition(&name, &def, &settings) {
-				// A definition Giac rejects stays ours only (TI may accept forms Giac cannot represent).
-				let answer = self.raw(&code);
-				if self.process.is_none() {
-					if let Err(e) = answer
-						&& e.code() == 180
-					{
-						return Err(e);
-					}
-					self.refused.push(name);
-					return Ok(());
-				}
-			}
-		}
-		Ok(())
+		let known: std::collections::HashSet<&String> =
+			self.unsent.iter().map(|(k, _)| k).chain(&self.refused).collect();
+		let mut all: Vec<_> = self
+			.vars
+			.iter()
+			.filter(|(name, _)| !known.contains(name))
+			.filter_map(|(name, def)| Some((name.clone(), giac_definition(name, def, &settings)?)))
+			.collect();
+		all.append(&mut self.unsent);
+		self.unsent = all;
+	}
+
+	/// Queue the code that defines or purges a name, in place of an earlier one.
+	fn tell(&mut self, key: &str, code: String) {
+		self.unsent.retain(|(k, _)| k != key);
+		self.unsent.push((key.to_owned(), code));
 	}
 
 	/// In Exact mode the variables and functions have fractions for their decimals, as TI answers with; with the
@@ -392,22 +384,41 @@ impl GiacCas {
 		answer
 	}
 
-	/// Define the long values a store put off.
+	/// Send what the engine does not know yet, in one request. When that fails, one by one: a definition that Giac
+	/// rejects stays ours only (TI may accept forms Giac cannot represent), and one that ends the engine is left out
+	/// of the next one.
 	fn send_unsent(&mut self) -> Result<(), CasError> {
-		while let Some((_, code)) = self.unsent.first().cloned() {
-			match self.raw(&format!("size([{code}])")) {
-				Ok(_) | Err(CasError::Unsupported(_)) => {}
-				Err(CasError::Ti(e)) if e.code != 180 => {}
-				Err(e) => return Err(e),
+		let mut alone = false;
+		while !self.unsent.is_empty() {
+			let count = if alone { 1 } else { self.unsent.len() };
+			// The reply is one number: the values themselves would come back coded (seconds for a long string). The
+			// brackets, as a comma binds before `:=`.
+			let codes: Vec<String> = self.unsent[..count].iter().map(|(_, c)| format!("({c})")).collect();
+			// The entry's limit may be short, and is not for its variables.
+			let limit = self.timeout.max(DEFAULT_TIMEOUT);
+			match self.request(&format!("size([{}])", codes.join(",")), limit) {
+				Err(e) if e.code() == 180 => return Err(e),
+				Err(_) if !alone => alone = true,
+				_ => {
+					let sent = self.unsent.drain(..count).map(|(k, _)| k);
+					if self.process.is_none() {
+						self.refused.extend(sent);
+					}
+				}
 			}
-			self.unsent.remove(0);
+			self.engine()?;
 		}
 		Ok(())
 	}
 
 	/// One request on the running engine, without mode handling.
 	fn raw(&mut self, code: &str) -> Result<Tree, CasError> {
-		let timeout = self.timeout;
+		self.engine()?;
+		self.send_unsent()?;
+		self.request(code, self.timeout)
+	}
+
+	fn request(&mut self, code: &str, timeout: Duration) -> Result<Tree, CasError> {
 		let brk = self.brk.clone();
 		let process = self.engine()?;
 		match process.request(code, timeout, brk.flag()) {
@@ -426,6 +437,8 @@ impl GiacCas {
 			return Err(CasError::ti(1040));
 		}
 		self.engine()?;
+		// Before the mode: a new engine that this starts has none.
+		self.send_unsent()?;
 		let mode = (
 			u8::from(settings.angle != AngleMode::Degree),
 			u8::from(settings.complex != ComplexFormat::Real),
@@ -436,7 +449,6 @@ impl GiacCas {
 			self.raw(&format!("md__({},{},{},quote([{}]))", mode.0, mode.1, mode.2, mode.3))?;
 			self.sent_mode = Some(mode);
 		}
-		self.send_unsent()?;
 		let reply = self.raw(code);
 		// A request that failed half way may leave the mode switched (ag__ works in radians): send it again.
 		if reply.is_err() {
@@ -2179,10 +2191,6 @@ impl GiacCas {
 		if let Some(Definition::Program { .. }) = called_program(n, &self.vars) {
 			return Err(CasError::ti(580));
 		}
-		// Before a variable is taken free (d(), solve()) and put back.
-		if s.cas != CasMode::Off {
-			self.send_unsent()?;
-		}
 		if let MathNode::Binary {
 			op: BinaryOp::With,
 			lhs,
@@ -2211,10 +2219,11 @@ impl GiacCas {
 			let Some(Definition::Value(value)) = self.find(v).cloned() else {
 				return self.dominant_term(f, x, rest.first(), 0, s);
 			};
-			let _ = self.raw(&format!("purge({})", mangle(v)));
+			let key = name_key(v);
+			self.tell(&key, format!("purge({})", mangle(v)));
 			let term = self.dominant_term(f, x, rest.first(), 0, s);
-			if let Some(code) = giac_definition(&name_key(v), &Definition::Value(value.clone()), s) {
-				let _ = self.raw(&code);
+			if let Some(code) = giac_definition(&key, &Definition::Value(value.clone()), s) {
+				self.tell(&key, code);
 			}
 			let put = MathNode::binary(BinaryOp::Eq, x.clone(), value);
 			return self.symbolic(&MathNode::binary(BinaryOp::With, term?, put), s);
@@ -2406,7 +2415,7 @@ impl GiacCas {
 		// d(), tangentLine and normalLine take their variable free, then put its stored value into the result (guide,
 		// d(): x:=3 then tangentLine(x^2,x,1) is 5). zeros and the like only take it free.
 		for (v, value, put_back) in &held {
-			let _ = self.raw(&format!("purge({})", mangle(v)));
+			self.tell(&name_key(v), format!("purge({})", mangle(v)));
 			if *put_back {
 				code = format!("subst({code},{}=({}))", mangle(v), t.expr(value)?);
 			}
@@ -2467,8 +2476,9 @@ impl GiacCas {
 		let tree = self.giac(&code, s);
 		self.purge_unbound(&bound);
 		for (v, value, _) in held {
-			if let Some(code) = giac_definition(&name_key(&v), &Definition::Value(value), s) {
-				let _ = self.raw(&code);
+			let key = name_key(&v);
+			if let Some(code) = giac_definition(&key, &Definition::Value(value), s) {
+				self.tell(&key, code);
 			}
 		}
 		let tree = match tree {
@@ -4528,7 +4538,7 @@ impl GiacCas {
 		self.unsent.retain(|(k, _)| k != key);
 		// An engine that starts later gets every definition.
 		if self.process.is_some() {
-			let _ = self.raw(&code.map_or_else(|| format!("purge({})", mangle(key)), |c| format!("size([{c}])")));
+			self.tell(key, code.unwrap_or_else(|| format!("purge({})", mangle(key))));
 		}
 		old
 	}
@@ -4538,7 +4548,7 @@ impl GiacCas {
 		for v in vars {
 			let name = mangle(v);
 			if self.find(v).is_none() && !self.assumed.contains(&name) {
-				let _ = self.raw(&format!("purge({name})"));
+				self.tell(&name_key(v), format!("purge({name})"));
 			}
 		}
 	}
@@ -4690,27 +4700,24 @@ impl Cas for GiacCas {
 			&& self.program.is_some()
 			&& settings.cas != CasMode::Off
 		{
-			if code.len() > LONG_VALUE {
-				self.unsent.push((key.clone(), code));
-				self.access.remove(&key);
-				self.spelling.insert(key.clone(), name.to_owned());
-				match self.vars.iter_mut().find(|(k, _)| *k == key) {
-					Some(slot) => slot.1 = definition,
-					None => self.vars.push((key, definition)),
+			if code.len() > LONG_VALUE || is_kept_as_written(&definition) {
+				if self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) {
+					return Err(CasError::ti(180));
 				}
-				return Ok(());
-			}
-			// Mirror into the engine; a value Giac cannot represent stays ours only, and an engine that ended gets
-			// it when the next one starts. Break is the user's. The reply is one number: the value itself came
-			// back coded (seconds for a long string in a program).
-			let lost = self.lost;
-			match self.raw(&format!("size([{code}])")) {
-				Ok(_) | Err(CasError::Unsupported(_) | CasError::Engine(_)) => self.lost = lost,
-				Err(CasError::Ti(e)) if e.code != 180 => {}
-				Err(e) => return Err(e),
+				self.tell(&key, code);
+			} else {
+				// Giac works this one out, which can take long: Break and the time limit are the store's, not the
+				// next entry's. A value Giac cannot represent stays ours only, and an engine that ended gets it when
+				// the next one starts.
+				let lost = self.lost;
+				match self.raw(&format!("size([{code}])")) {
+					Ok(_) | Err(CasError::Unsupported(_) | CasError::Engine(_)) => self.lost = lost,
+					Err(CasError::Ti(e)) if e.code != 180 => {}
+					Err(e) => return Err(e),
+				}
 			}
 		} else if self.process.is_some() {
-			let _ = self.raw(&format!("purge({})", mangle(&key)));
+			self.tell(&key, format!("purge({})", mangle(&key)));
 		}
 		// Only now: a definition that failed leaves the variable as it was.
 		self.access.remove(&key);
@@ -4737,11 +4744,7 @@ impl Cas for GiacCas {
 		self.spelling.remove(&key);
 		self.access.remove(&key);
 		if self.process.is_some() {
-			let lost = self.lost;
-			match self.raw(&format!("purge({})", mangle(&key))) {
-				Err(CasError::Engine(_)) => self.lost = lost,
-				r => drop(r?),
-			}
+			self.tell(&key, format!("purge({})", mangle(&key)));
 		}
 		Ok(self.vars.len() != before)
 	}
@@ -5067,6 +5070,22 @@ fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<S
 		}
 		Definition::Program { .. } => None,
 	}
+}
+
+/// Whether Giac stores a definition without work: a formula or function, which it gets quoted, or a plain value.
+fn is_kept_as_written(def: &Definition) -> bool {
+	let Definition::Value(v) = def else { return true };
+	let mut plain = true;
+	visit(v, &mut |c| {
+		use BinaryOp::{Add, Div, Mul, Sub};
+		plain &= match c {
+			MathNode::Number(_) | MathNode::Constant(_) | MathNode::Str(_) | MathNode::Unit(_) | MathNode::Void => true,
+			MathNode::List(_) | MathNode::Matrix(_) | MathNode::Prefix { op: PrefixOp::Neg, .. } => true,
+			MathNode::Binary { op, .. } => matches!(op, Add | Sub | Mul | Div),
+			_ => false,
+		}
+	});
+	plain || !free_names(v).is_empty()
 }
 
 pub(crate) fn is_relation(op: BinaryOp) -> bool {
@@ -7007,6 +7026,112 @@ fn parted(n: MathNode) -> MathNode {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Runs entries in turn and compares each answer (`""`: any).
+	fn session(cas: &mut GiacCas, s: &DisplaySettings, entries: &[(&str, &str)]) {
+		for (entry, answer) in entries {
+			let got = cas.evaluate(&nspire_math::parse(entry).unwrap(), s);
+			let got = got.map_or_else(|e| e.display(), |o| nspire_math::to_linear(&o.display));
+			assert!(answer.is_empty() || got == *answer, "{entry}: {got}");
+		}
+	}
+
+	/// Stores do not start the engine, and what they queue does not grow; the first entry that needs Giac has all.
+	#[test]
+	fn stores_reach_the_engine_with_the_next_request() {
+		if locate_giac().is_none() {
+			eprintln!("skipped: giac is not installed");
+			return;
+		}
+		let s = DisplaySettings::default();
+		let mut cas = GiacCas::new();
+		for k in 0..200 {
+			let value = Definition::Value(MathNode::int(k));
+			cas.define("k", value, &s).unwrap();
+		}
+		let stores = [
+			("g(t):=h(t)+k", "Done"),
+			("h(t):=t^2", "Done"),
+			("l:={1,2.5,-3}", ""),
+			("w:=7", "7"),
+			("DelVar w", "Done"),
+		];
+		session(&mut cas, &s, &stores);
+		assert!(!cas.engine_running());
+		assert_eq!(cas.unsent.len(), 4);
+		let uses = [
+			// c names x before x has a value.
+			("c:=x+1", "x+1"),
+			("x:=5", "5"),
+			("factor(y^2-c^2)", "(y-6)*(y+6)"),
+			("factor(g(y)-k-4)", "(y-2)*(y+2)"),
+			("factor(w^2-1)", "(w-1)*(w+1)"),
+			// Taken free for a while, by a derivative, a condition and a call.
+			("derivative(x^3,x)", "75"),
+			("factor(x*y+x)", "5*(y+1)"),
+			("factor(y^2-x)|x=9", "(y-3)*(y+3)"),
+			("factor(y^2-x+1)", "(y-2)*(y+2)"),
+			("DelVar x", "Done"),
+			("factor(x^2-c)", "x^2-x-1"),
+			("x:=3", "3"),
+			("x:=4", "4"),
+			("factor(y^2-x)", "(y-2)*(y+2)"),
+			("DelVar h", "Done"),
+			("h(t):=t^4", "Done"),
+			("factor(g(y)-k-1)", "(y-1)*(y+1)*(y^2+1)"),
+		];
+		session(&mut cas, &s, &uses);
+	}
+
+	/// A definition that Giac rejects, or that ends it, does not take the others with it.
+	#[test]
+	fn each_definition_stands_alone() {
+		if locate_giac().is_none() {
+			eprintln!("skipped: giac is not installed");
+			return;
+		}
+		let s = DisplaySettings::default();
+		let ends_giac = format!("tZe:={}1", "(".repeat(300_000));
+		for bad in ["tZe:=)", "tZe:=normal(\"a\">0)", "tZe:=diff(x^2,\"a\")", &ends_giac] {
+			let mut cas = GiacCas::new();
+			session(&mut cas, &s, &[("a:=2", "2")]);
+			cas.tell("e", bad.to_owned());
+			let entries = [
+				("b:=3", "3"),
+				("factor(y^2-a^2)", "(y-2)*(y+2)"),
+				("factor(y^2-b^2)", "(y-3)*(y+3)"),
+			];
+			session(&mut cas, &s, &entries);
+			assert!(cas.unsent.is_empty());
+		}
+	}
+
+	/// Break or the time limit while the engine takes the variables: the entry fails, the variables stay.
+	#[test]
+	fn a_break_keeps_what_the_engine_did_not_get() {
+		if locate_giac().is_none() {
+			eprintln!("skipped: giac is not installed");
+			return;
+		}
+		let s = DisplaySettings::default();
+		let mut cas = GiacCas::new();
+		session(
+			&mut cas,
+			&s,
+			&[("factor(y^2-1)", "(y-1)*(y+1)"), ("a:=2", "2"), ("DelVar q", "Done")],
+		);
+		cas.brk.trigger();
+		assert!(matches!(cas.giac("tZa", &s), Err(e) if e.code() == 180));
+		assert!(!cas.engine_running());
+		session(&mut cas, &s, &[("factor(y^2-a^2)", "(y-2)*(y+2)")]);
+		// A value that Giac has to work out is the store's: its time limit too.
+		cas.set_timeout(Duration::from_millis(300));
+		let long = nspire_math::parse("nInt(nInt(@e^(-x*y)/√(x^2-y^2),y,-x,x),x,0,1)").unwrap();
+		let stored = cas.define("z", Definition::Value(long), &s);
+		assert!(matches!(stored, Err(e) if e.code() == 180), "{:?}", cas.find("z"));
+		cas.set_timeout(DEFAULT_TIMEOUT);
+		session(&mut cas, &s, &[("z", "z"), ("factor(z^2-a^2)", "(z-2)*(z+2)")]);
+	}
 
 	/// An engine that the system ends (memory, a crash) costs no answer and no variable.
 	#[test]
