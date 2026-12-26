@@ -181,6 +181,10 @@ impl GiacCas {
 			return r;
 		}
 		// An entry as typed keeps its bound.
+		let open = |r: &MathNode| *r == *body || r == n || *r == unsolved(n);
+		if let Some(better) = self.curves_that_meet(n, Some(&r).filter(|r| !open(r)), s) {
+			return better;
+		}
 		if r == *body {
 			return n.clone();
 		}
@@ -246,6 +250,134 @@ impl GiacCas {
 		(alts.into_iter())
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 			.unwrap_or(MathNode::Constant(Constant::False))
+	}
+
+	/// Another answer to a system with y=f(x) in it when `r` leaves out a point of the curves or has a false one, or is
+	/// none: the engine gives (0,0) alone for y=√(x) and y=x^2-x. The other equation with f(x) for y has x alone. Also
+	/// `r` itself where it rightly says that there is no point.
+	pub(super) fn curves_that_meet(
+		&mut self,
+		n: &MathNode,
+		r: Option<&MathNode>,
+		s: &DisplaySettings,
+	) -> Option<MathNode> {
+		let (body, given) = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				rhs,
+			} => (lhs.as_ref(), Some(rhs.as_ref())),
+			n => (n, None),
+		};
+		let MathNode::Call { name, args } = body else {
+			return None;
+		};
+		let [what, MathNode::List(unknowns)] = args.as_slice() else {
+			return None;
+		};
+		let zeros = name.eq_ignore_ascii_case("zeros");
+		if !zeros && !name.eq_ignore_ascii_case("solve") || s.complex != ComplexFormat::Real {
+			return None;
+		}
+		let equations = systems::equations_of(zeros, what)?;
+		let free = |u: &MathNode| matches!(u, MathNode::Symbol(v) if self.find(v).is_none());
+		let side = |e: &MathNode| matches!(e, MathNode::Binary { lhs, rhs, .. } if systems::rational_in(lhs, unknowns) && systems::rational_in(rhs, unknowns));
+		// Polynomials have a check of their own, and so have sin, cos and tan.
+		if !equations.iter().all(is_equation)
+			|| !unknowns.iter().all(free)
+			|| equations.iter().all(side)
+			|| self.asks_for_angles(body)
+		{
+			return None;
+		}
+		// x=(0<x<3) is no place.
+		let r = r.filter(|r| {
+			!systems::rows_of(r, unknowns)
+				.is_some_and(|rows| rows.iter().flatten().any(|at| calculus::holds(at, &is_comparison)))
+		});
+		let rows = r.map_or(Some(Vec::new()), |r| systems::rows_of(r, unknowns))?;
+		let (f, other, y, x) = self.curve_in(&equations, unknowns, s).ok()??;
+		let (MathNode::Symbol(y), MathNode::Symbol(v)) = (y, x) else {
+			return None;
+		};
+		// x^2=1 beside y=√(x) does not say that √(x) is real.
+		if !free_names(other).contains(&name_key(y)) {
+			return None;
+		}
+		let MathNode::Binary { lhs, rhs, .. } = substitute(other, y, &f) else {
+			return None;
+		};
+		let mut conds = Vec::new();
+		if let Some(given) = given {
+			split_and(given, &mut conds);
+		}
+		let conds: Vec<_> = conds.into_iter().map(|c| substitute(c, y, &f)).collect();
+		let side = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
+		if std::iter::once(&side)
+			.chain(&conds)
+			.flat_map(free_names)
+			.any(|k| k != name_key(v))
+		{
+			return None;
+		}
+		let first = unknowns.first() == Some(x);
+		let places = rows
+			.into_iter()
+			.map(|row| vec![row[usize::from(!first)].clone()])
+			.collect();
+		let mut entry = Entry {
+			f: side.clone(),
+			conds: conds.clone(),
+			letters: Vec::new(),
+			x: v,
+			unequal: false,
+			complex: false,
+			answer: systems::alternatives(places, std::slice::from_ref(x)),
+		};
+		if let Some(r) = r {
+			let lost = self.loses_a_solution(&entry, s);
+			if lost != Some(true) {
+				let none = entry.answer == MathNode::Constant(Constant::False);
+				return (none && lost == Some(false)).then(|| r.clone());
+			}
+		}
+		let zero = MathNode::binary(BinaryOp::Eq, side, MathNode::int(0));
+		let mut alone = MathNode::call("solve", vec![zero, x.clone()]);
+		if let Some(all) = conds.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+			alone = MathNode::binary(BinaryOp::With, alone, all);
+		}
+		let typed = Some(n.clone());
+		let mut places = None;
+		for search in [false, true] {
+			let at = if search {
+				self.searched_between(&alone, s)
+			} else {
+				self.symbolic(&alone, s).ok()
+			};
+			let Some(at) = at else { continue };
+			if let Some(rows) = systems::rows_of(&at, std::slice::from_ref(x)) {
+				entry.answer = at;
+				if self.loses_a_solution(&entry, s) == Some(false) {
+					places = Some(rows);
+					break;
+				}
+			}
+		}
+		let Some(places) = places else { return typed };
+		let mut rows = Vec::new();
+		for at in places.into_iter().flatten() {
+			let Ok(height) = self.symbolic(&substitute(&f, v, &at), s) else {
+				return typed;
+			};
+			rows.push(if first { vec![at, height] } else { vec![height, at] });
+		}
+		Some(if !zeros {
+			systems::alternatives(rows, unknowns)
+		} else if rows.is_empty() {
+			MathNode::List(Vec::new())
+		} else {
+			MathNode::Matrix(rows)
+		})
 	}
 
 	/// The rows `r` with one number for x=2-1.55715.

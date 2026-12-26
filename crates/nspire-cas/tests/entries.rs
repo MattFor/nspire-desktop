@@ -2230,20 +2230,52 @@ fn systems_with_abs_take_the_branch_of_their_bounds() {
 	]);
 }
 
-/// Giac 2.0 finds no solution of x^2-2=√(x), and calls the system false. Giac 2.1 has an error.
+/// Of these the engine leaves out points, has a point where ln(0) has no value, or ends with an error.
 #[test]
-fn a_system_without_an_answer_is_not_false_between_bounds() {
+fn two_curves_meet_in_all_their_points() {
 	auto(&[
 		(
-			"solve({y=√(x),y=x^2-2},{x,y})|x>0",
-			"solve({y=√(x),y=x^2-2},{x,y})|x>0 ∥ Error 40 ∥ x=1.83118 and y=1.35321",
+			"solve({y=√(x),y=x^2-x},{x,y})",
+			"x=0. and y=0. or x=1.75488 and y=1.32472",
+		),
+		("solve({y=√(x),y=x^2-x},{x,y})|x>0", "x=1.75488 and y=1.32472"),
+		("solve({y=√(x),y=x^2-2},{x,y})|x>0", "x=1.83118 and y=1.35321"),
+		("zeros({y-√(x),y-x^2+2},{x,y})|x>0", "[[1.83118,1.35321]]"),
+		("solve({y=√(x),y=x^2-2},{x,y})|x>2", "false"),
+		(
+			"solve({y=2*x^2-3*x,y=√(x+2)},{x,y})",
+			"x=−0.34781 and y=1.28538 or x=2. and y=2.",
 		),
 		(
-			"zeros({y-√(x),y-x^2+2},{x,y})|x>0",
-			"zeros({y-√(x),y-x^2+2},{x,y})|x>0 ∥ Error 40 ∥ [1.83118,1.35321]",
+			"solve({y=3*x^3-3*x^2+3*x-1,y=ln(x+3)},{x,y})",
+			"x=0.878784 and y=1.35552",
 		),
+		(
+			"solve({y=abs(x-2),y=4*x^3-4*x^2+x+4},{x,y})|−2≤x≤3",
+			"x=−0.44062 and y=2.44062",
+		),
+		("solve({s=√(t),s=t^2-2},{s,t})", "s=1.35321 and t=1.83118"),
+		(
+			"solve({y=x^2,y=√(2-x)},{x,y})",
+			"x=−1.35321 and y=1.83118 or x=1. and y=1.",
+		),
+		(
+			"solve({y=x^2+5*x,y=√(x)},{x,y})",
+			"x=0. and y=0. or x=0.039377 and y=0.198437",
+		),
+		(
+			"solve({y=abs(2*x+1),y=1/x^2},{x,y})",
+			"x=−1. and y=1. or x=0.657298 and y=2.3146",
+		),
+		("solve({y=2/x,y=√(3*x+3)},{x,y})", "x=0.849148 and y=2.3553"),
+		// x=0 as 3ᴇ−17
+		("solve({y=2^x,y=ℯ^(−x)},{x,y})|0<x<2", "false"),
+		// A whole range is no point.
+		("solve({y=abs(x),y=x},{x,y})|x<3", "solve({y=abs(x),y=x},{x,y})|x<3"),
 		("solve({y=√(x),y=x^2-1},{x,y})|x>3", "false"),
 		("solve({x+y=1,x-y=1},{x,y})|x>3", "false"),
+		("solve(√(x)=x^2-x,x)", "x=0. or x=1.75488"),
+		("solve(√(x)=x^2-x,x)|x>0", "x=1.75488"),
 	]);
 }
 
@@ -2353,7 +2385,7 @@ fn systems_keep_every_solution() {
 	auto(&[
 		(
 			"solve({y=abs(2*x-1),y=1/x^2},{x,y})",
-			"solve({y=abs(2*x-1),y=1/x^2},{x,y})",
+			"x=−0.657298 and y=2.3146 or x=1. and y=1.",
 		),
 		("solve({y=abs(x),y=1/x^2},{x,y})", "x=−1 and y=1 or x=1 and y=1"),
 		// No solution, and one that ℯ^(−x^2) only comes near.

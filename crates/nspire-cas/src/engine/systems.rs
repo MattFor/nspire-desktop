@@ -45,15 +45,14 @@ fn merged(mut rows: Vec<Row>, k: usize, turn: f64) -> Vec<Row> {
 }
 
 impl GiacCas {
-	/// The rows of y=sin(2*x) and y=cos(x): the solutions of sin(2*x)=cos(x), each with its y. Of the system itself the
-	/// engine leaves out 5*π/6. `None` where no unknown stands alone. `conds` can bound the x.
-	pub(super) fn waves_that_meet(
+	/// `f`, the other equation, y and x of a system with y=f(x) in it.
+	#[allow(clippy::type_complexity)]
+	pub(super) fn curve_in<'a>(
 		&mut self,
-		equations: &[MathNode],
-		unknowns: &[MathNode],
-		conds: &[&MathNode],
+		equations: &'a [MathNode],
+		unknowns: &'a [MathNode],
 		s: &DisplaySettings,
-	) -> Result<Option<Vec<Vec<MathNode>>>, CasError> {
+	) -> Result<Option<(MathNode, &'a MathNode, &'a MathNode, &'a MathNode)>, CasError> {
 		let ([a, b], [u, v]) = (equations, unknowns) else {
 			return Ok(None);
 		};
@@ -84,7 +83,22 @@ impl GiacCas {
 				}
 			}
 		}
-		let Some((f, other, MathNode::Symbol(y), x @ MathNode::Symbol(v))) = found else {
+		Ok(found)
+	}
+
+	/// The rows of y=sin(2*x) and y=cos(x): the solutions of sin(2*x)=cos(x), each with its y. Of the system itself the
+	/// engine leaves out 5*π/6. `None` where no unknown stands alone. `conds` can bound the x.
+	pub(super) fn waves_that_meet(
+		&mut self,
+		equations: &[MathNode],
+		unknowns: &[MathNode],
+		conds: &[&MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<Vec<Vec<MathNode>>>, CasError> {
+		let Some((f, other, y, x)) = self.curve_in(equations, unknowns, s)? else {
+			return Ok(None);
+		};
+		let (MathNode::Symbol(y), MathNode::Symbol(v)) = (y, x) else {
 			return Ok(None);
 		};
 		if free_names(&f).len() > 1 || free_names(other).iter().any(|k| *k != name_key(y) && *k != name_key(v)) {
@@ -158,7 +172,7 @@ impl GiacCas {
 			}
 		}
 		rows.sort_by(|a, b| a.2.total_cmp(&b.2));
-		let first = *x == *u;
+		let first = unknowns.first() == Some(x);
 		let rows = rows
 			.into_iter()
 			.map(|(at, y, ..)| if first { vec![at, y] } else { vec![y, at] });
