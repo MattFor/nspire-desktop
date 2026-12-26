@@ -2214,6 +2214,22 @@ fn inequalities_with_an_end_of_the_domain_that_is_no_decimal() {
 	]);
 }
 
+#[test]
+fn systems_with_abs_take_the_branch_of_their_bounds() {
+	auto(&[
+		("solve({y=abs(x-5),y=x^2-5*x+4},{x,y})|x>6", "false"),
+		("zeros({y-abs(x-5),y-x^2+5*x-4},{x,y})|x>6", "{}"),
+		("solve({y=abs(x+1),y=x+5},{x,y})|−2≤x≤−1", "false"),
+		("solve({y=abs(3*x-3),y=ℯ^(x)},{x,y})|1<x<6", "false"),
+		("solve({y=abs(x-5),y=x/2+4},{x,y})|x>6", "x=18 and y=13"),
+		("solve({y=abs(3*x-3),x+y=5},{x,y})|x<0", "x=−1 and y=6"),
+		(
+			"solve({abs(x-5)+y=a,y=x},{x,y})|x>6",
+			"solve({abs(x-5)+y=a,y=x},{x,y})|x>6",
+		),
+	]);
+}
+
 /// Giac 2.0 finds no solution of x^2-2=√(x), and calls the system false. Giac 2.1 has an error.
 #[test]
 fn a_system_without_an_answer_is_not_false_between_bounds() {

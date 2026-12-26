@@ -628,14 +628,9 @@ impl GiacCas {
 		}
 		for d in sides {
 			for u in unknowns.iter().filter(|u| has(d, u)) {
-				let slope = MathNode::call(nspire_math::DERIVATIVE, vec![d.clone(), u.clone()]);
-				let slope = self.symbolic(&slope, s)?;
-				if solve::value_of(&slope, s).is_none_or(|v| v == 0.0) {
-					continue;
+				if let Some(value) = self.given_by(d, u, s)? {
+					return Ok(Some((u.clone(), value)));
 				}
-				let rest = MathNode::negate(put(d, &[(u.clone(), MathNode::int(0))]));
-				let value = self.symbolic(&MathNode::binary(BinaryOp::Div, rest, slope), s)?;
-				return Ok(Some((u.clone(), value)));
 			}
 		}
 		Ok(None)

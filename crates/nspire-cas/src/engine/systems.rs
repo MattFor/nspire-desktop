@@ -72,18 +72,14 @@ impl GiacCas {
 		// zeros({y-sin(x),…},…)
 		if found.is_none() {
 			for (one, other, y, x) in [(a, b, v, u), (b, a, v, u), (a, b, u, v), (b, a, u, v)] {
-				let (MathNode::Binary { lhs, rhs, .. }, MathNode::Symbol(name)) = (one, y) else {
+				let MathNode::Binary { lhs, rhs, .. } = one else {
 					continue;
 				};
 				let side = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
 				if !of(&side, y) || !of(&side, x) || found.is_some() {
 					continue;
 				}
-				let slope = MathNode::call(nspire_math::DERIVATIVE, vec![side.clone(), y.clone()]);
-				let slope = self.symbolic(&slope, s)?;
-				if solve::value_of(&slope, s).is_some_and(|v| v != 0.0) {
-					let rest = MathNode::negate(substitute(&side, name, &MathNode::int(0)));
-					let f = self.engine_answer(&MathNode::binary(BinaryOp::Div, rest, slope), s)?;
+				if let Some(f) = self.given_by(&side, y, s)? {
 					found = Some((f, other, y, x));
 				}
 			}
@@ -705,6 +701,25 @@ impl GiacCas {
 		Ok(Some(keyed.into_iter().map(|(_, row)| row).collect()))
 	}
 
+	/// The `u` for which `side`, linear in it, is 0.
+	pub(super) fn given_by(
+		&mut self,
+		side: &MathNode,
+		u: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let slope = MathNode::call(nspire_math::DERIVATIVE, vec![side.clone(), u.clone()]);
+		let slope = self.symbolic(&slope, s)?;
+		if solve::value_of(&slope, s).is_none_or(|v| v == 0.0) {
+			return Ok(None);
+		}
+		// Not the side at u=0: with u>6 that is another branch of abs(u-5).
+		let rest = MathNode::binary(BinaryOp::Mul, slope.clone(), u.clone());
+		let rest = MathNode::binary(BinaryOp::Sub, rest, side.clone());
+		let there = self.symbolic(&MathNode::binary(BinaryOp::Div, rest, slope), s)?;
+		Ok(Some(there).filter(|t| !holds(t, &|c| c == u)))
+	}
+
 	/// The solutions of a system with an equation that gives an unknown for all values of the others, as y=ln(x) does
 	/// in x*y=1 and ln(x)=y. `None` for other systems.
 	fn by_substitution(
@@ -723,15 +738,9 @@ impl GiacCas {
 				if !holds(&side, &|c| c == u) {
 					continue;
 				}
-				let slope = self.symbolic(
-					&MathNode::call(nspire_math::DERIVATIVE, vec![side.clone(), u.clone()]),
-					s,
-				)?;
-				if solve::value_of(&slope, s).is_none_or(|v| v == 0.0) {
+				let Some(there) = self.given_by(&side, u, s)? else {
 					continue;
-				}
-				let rest = MathNode::negate(substitute(&side, v, &MathNode::int(0)));
-				let there = self.symbolic(&MathNode::binary(BinaryOp::Div, rest, slope), s)?;
+				};
 				let next: Vec<MathNode> = (equations.iter().enumerate().filter(|(j, _)| *j != i))
 					.map(|(_, e)| substitute(e, v, &there))
 					.collect();

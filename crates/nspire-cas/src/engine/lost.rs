@@ -108,7 +108,8 @@ impl GiacCas {
 		if !asked {
 			return r;
 		}
-		if self.is_false_by_a_bound(n, &r, s) {
+		// An entry as typed keeps its bound.
+		if r == *body || self.is_false_by_a_bound(n, &r, s) {
 			return n.clone();
 		}
 		let mut real = |at: &MathNode| {
