@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::super::lua::cdata;
-use super::{Answer, Choice, MAX_TEXT, Ns, QuestionEdit, r2d_source};
+use super::{Answer, Choice, Looks, MAX_TEXT, Ns, QuestionEdit, r2d_source};
 use crate::apps::datastats::parse_number;
 use crate::xml::Element;
 use crate::{Error, structure};
@@ -171,7 +171,7 @@ fn program(ques: &Element, ns: &Ns) -> Option<(usize, Ns)> {
 }
 
 /// The image question in `qn:ques` and its text. `None` when it has another form, which is then never written.
-pub(super) fn read(ques: &Element, ns: &Ns) -> Option<(ImageQuestion, String)> {
+pub(super) fn read(ques: &Element, ns: &Ns) -> Option<(ImageQuestion, (String, Looks))> {
 	let (i, sc) = program(ques, ns)?;
 	let w = ques.children[i].as_element()?;
 	let state = sc.text(w, "state")?;
@@ -239,6 +239,7 @@ impl ImageQuestion {
 		let choice = |(i, s): (usize, &Spot)| Choice {
 			id: Some((i + 1).to_string()),
 			text: s.name.clone(),
+			looks: Vec::new(),
 			correct: s.correct,
 		};
 		spots.enumerate().map(choice).collect()

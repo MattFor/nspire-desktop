@@ -5,6 +5,8 @@
 //! format runs, saved caret); an edited paragraph is written as one layout line of words, as TI's handheld
 //! accepts it (spec section 8.4).
 
+use std::ops::Range;
+
 use super::check_text;
 use crate::xml::{self, Element, Node, Ns, XmlDoc, escape};
 use crate::{Error, invalid, structure};
@@ -1618,24 +1620,47 @@ fn edit_text(root: &mut Element, edit: NotesEdit) -> Result<(), Error> {
 	Ok(())
 }
 
+/// The parts of a plain text, in bytes, that do not look as TI's default text does.
+pub type Looks = Vec<(Range<usize>, TextFormat)>;
+
 /// The plain text of an r2dtotree held as elements (Question prompts and choices): one line per paragraph.
 pub fn r2d_plain_text(e: &Element) -> String {
-	fn walk(e: &Element, out: &mut Vec<String>) {
+	r2d_styled_text(e).0
+}
+
+/// [`r2d_plain_text`] with the looks of its parts. The font does not count: a question's own text is in TI-Nspire,
+/// which nobody chose there.
+pub(crate) fn r2d_styled_text(e: &Element) -> (String, Looks) {
+	#[derive(Default)]
+	struct Out {
+		text: String,
+		runs: Vec<(Range<usize>, u32)>,
+		begun: bool,
+	}
+	fn walk(e: &Element, out: &mut Out) {
 		for c in e.elements() {
 			if named(c, "node", "1para") {
-				let mut s = String::new();
-				text_of(c, &mut s);
-				out.push(s);
+				if std::mem::replace(&mut out.begun, true) {
+					out.text.push('\n');
+				}
+				text_of(c, out);
 			} else {
 				walk(c, out);
 			}
 		}
 	}
-	fn text_of(e: &Element, out: &mut String) {
+	fn text_of(e: &Element, out: &mut Out) {
 		for c in &e.children {
 			match c {
-				Node::Text(t) => out.push_str(&xml::unescape(t)),
-				Node::CData(t) => out.push_str(t),
+				Node::Text(t) => out.text.push_str(&xml::unescape(t)),
+				Node::CData(t) => out.text.push_str(t),
+				Node::Element(c) if named(c, "leaf", "1word") => {
+					for (format, run) in runs_of(c) {
+						let from = out.text.len();
+						out.text.push_str(&run);
+						out.runs.extend(format.map(|id| (from..out.text.len(), id)));
+					}
+				}
 				Node::Element(c) if !matches!(c.name.as_str(), "mbox" | "formatManager" | "cursor" | "wdgt") => {
 					text_of(c, out)
 				}
@@ -1643,9 +1668,28 @@ pub fn r2d_plain_text(e: &Element) -> String {
 			}
 		}
 	}
-	let mut lines = Vec::new();
-	walk(e, &mut lines);
-	lines.join("\n")
+	let mut out = Out::default();
+	walk(e, &mut out);
+	let tree = e.elements().find(|c| c.name == "r2dtotree").unwrap_or(e);
+	let formats = read_formats(tree);
+	let mut looks = Looks::new();
+	for (at, id) in out.runs.into_iter().filter(|r| !r.0.is_empty()) {
+		let Some(entry) = formats.iter().find(|f| f.id == id) else {
+			continue;
+		};
+		let look = TextFormat {
+			font: Font::default(),
+			..entry.format
+		};
+		if look == TextFormat::default() {
+			continue;
+		}
+		match looks.last_mut() {
+			Some((r, f)) if r.end == at.start && *f == look => r.end = at.end,
+			_ => looks.push((at, look)),
+		}
+	}
+	(out.text, looks)
 }
 
 /// The pictures in an r2dtotree, each with its line of [`r2d_plain_text`].

@@ -42,6 +42,9 @@ pub const CORRECT: &str = "Your current answer is correct.";
 /// The other one.
 pub const INCORRECT: &str = "Your current answer is incorrect.";
 
+/// TI's grey text in an empty box of an open response.
+pub const HINT: &str = "Student: Type response here.";
+
 /// The graph of a Drop Points question goes from this far below zero to this far above it, both ways.
 const SPAN: f64 = 10.0;
 
@@ -259,6 +262,9 @@ impl QuestionView {
 				let single = q.kind == QuestionKind::MultipleChoice;
 				for c in &q.choices {
 					let b = gtk::CheckButton::with_label(&c.text);
+					if let Some(l) = b.last_child().and_downcast::<gtk::Label>() {
+						prompt::dress(&l, c.looks.clone());
+					}
 					if single && let Some(first) = choices.first() {
 						b.set_group(Some(first));
 					}
@@ -273,6 +279,11 @@ impl QuestionView {
 					.build();
 				t.update_property(&[gtk::accessible::Property::Label("Answer")]);
 				super::notes::keep_xml_chars(&t.buffer());
+				let hint = gtk::Label::builder().label(HINT).can_target(false).build();
+				hint.add_css_class("dim-label");
+				t.add_overlay(&hint, 0, 0);
+				t.buffer()
+					.connect_changed(move |b| hint.set_visible(b.char_count() == 0));
 				answer.append(&t);
 				text = Some(t);
 			}

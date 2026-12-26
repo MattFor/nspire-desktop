@@ -1,11 +1,12 @@
 //! The question's text in its grey band, with the teacher's pictures between the lines.
 
-use gtk::graphene;
 use gtk::prelude::*;
-use nspire_doc::apps::Question;
+use gtk::{graphene, pango};
+use nspire_doc::apps::{BLACK, Looks, NO_FILL, Question, TextFormat};
 use nspire_doc::image::Image;
 
 use crate::ui::editor::DocTab;
+use crate::ui::graphs::is_dark;
 use crate::ui::notes::{image_size, texture};
 use crate::ui::zoom::BASE;
 
@@ -39,19 +40,87 @@ fn picture(tab: &DocTab, name: &str, (width, height): (u32, u32)) -> gtk::Widget
 	row.upcast()
 }
 
+/// `looks` as attributes; colours on a dark page are lighter, except on a fill, which keeps the teacher's.
+fn attributes(looks: &Looks, dark: bool) -> pango::AttrList {
+	let all = pango::AttrList::new();
+	let colour = |rgb: u32| [16, 8, 0].map(|shift| ((rgb >> shift & 0xFF) * 0x101) as u16);
+	for (at, f) in looks {
+		let add = |mut a: pango::Attribute| {
+			a.set_start_index(at.start as u32);
+			a.set_end_index(at.end as u32);
+			all.insert(a);
+		};
+		if f.bold {
+			add(pango::AttrInt::new_weight(pango::Weight::Bold).upcast());
+		}
+		if f.italic {
+			add(pango::AttrInt::new_style(pango::Style::Italic).upcast());
+		}
+		if f.underline {
+			add(pango::AttrInt::new_underline(pango::Underline::Single).upcast());
+		}
+		if f.strike {
+			add(pango::AttrInt::new_strikethrough(true).upcast());
+		}
+		let mut scale = f64::from(f.size) / f64::from(TextFormat::default().size);
+		// As on a Notes page.
+		if f.subscript || f.superscript {
+			scale *= 0.75;
+			add(pango::AttrInt::new_rise(if f.subscript { -3 } else { 4 } * pango::SCALE).upcast());
+		}
+		if scale != 1.0 {
+			add(pango::AttrFloat::new_scale(scale).upcast());
+		}
+		let filled = f.fill != NO_FILL;
+		if filled {
+			let [r, g, b] = colour(f.fill);
+			add(pango::AttrColor::new_background(r, g, b).upcast());
+		}
+		if f.color != BLACK || filled {
+			let rgb = if f.color == BLACK { 0 } else { f.color };
+			let [r, g, b] = colour(nspire_plot::page_colour(rgb, dark && !filled));
+			add(pango::AttrColor::new_foreground(r, g, b).upcast());
+		}
+	}
+	all
+}
+
+/// Draws the looks of a label's text.
+pub(super) fn dress(label: &gtk::Label, looks: Looks) {
+	if looks.is_empty() {
+		return;
+	}
+	label.set_attributes(Some(&attributes(&looks, false)));
+	// The theme's colour is known only on the page.
+	label.connect_map(move |l| l.set_attributes(Some(&attributes(&looks, is_dark(&l.color())))));
+}
+
 /// The band, and the label of the text's first part.
 pub(super) fn build(tab: &DocTab, q: &Question) -> (gtk::Box, gtk::Label) {
 	let band = gtk::Box::new(gtk::Orientation::Vertical, 8);
 	band.add_css_class("question-prompt");
-	let text = |lines: &[&str]| {
-		let l = gtk::Label::builder().label(lines.join("\n").trim_matches('\n'));
-		l.wrap(true).xalign(0.0).selectable(true).build()
-	};
 	let lines: Vec<&str> = q.prompt.split('\n').collect();
+	let text = |from: usize, to: usize| {
+		let part = lines.get(from..to).unwrap_or_default().join("\n");
+		let shown = part.trim_matches('\n');
+		let l = gtk::Label::builder().label(shown);
+		let l = l.wrap(true).xalign(0.0).selectable(true).build();
+		let before: usize = lines.iter().take(from).map(|l| l.len() + 1).sum();
+		let start = before + part.len() - part.trim_start_matches('\n').len();
+		let end = start + shown.len();
+		let looks = q.looks.iter().filter(|(at, _)| at.start < end && at.end > start);
+		dress(
+			&l,
+			looks
+				.map(|(at, f)| (at.start.max(start) - start..at.end.min(end) - start, *f))
+				.collect(),
+		);
+		l
+	};
 	let mut first = None;
 	let mut from = 0;
 	let mut add = |to: usize| {
-		let l = text(lines.get(from..to).unwrap_or_default());
+		let l = text(from, to);
 		from = from.max(to);
 		if first.is_none() || !l.label().is_empty() {
 			band.append(&l);
@@ -64,4 +133,34 @@ pub(super) fn build(tab: &DocTab, q: &Question) -> (gtk::Box, gtk::Label) {
 	}
 	add(lines.len());
 	(band, first.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+	use nspire_doc::apps::{NO_FILL, TextFormat};
+
+	use super::attributes;
+
+	/// A mark in the teacher's yellow keeps its black text on a dark page; a blue word gets lighter there.
+	#[test]
+	fn a_text_on_a_fill_keeps_its_colour() {
+		let format = |color: u32, fill: u32| TextFormat {
+			color,
+			fill,
+			..TextFormat::default()
+		};
+		let looks = vec![(0..4, format(0, 0xFF_FF00)), (5..8, format(0xFF, NO_FILL))];
+		let colours = |dark: bool| {
+			let all = attributes(&looks, dark).attributes();
+			let of = |kind| all.iter().filter(move |a| a.type_() == kind);
+			let shown: Vec<String> = of(gtk::pango::AttrType::Foreground)
+				.map(|a| a.downcast_ref::<gtk::pango::AttrColor>().unwrap().color().to_string())
+				.collect();
+			(shown, of(gtk::pango::AttrType::Background).count())
+		};
+		let (light, dark) = (colours(false), colours(true));
+		assert_eq!(light, (vec!["#000000000000".into(), "#00000000ffff".into()], 1));
+		assert_eq!((dark.0[0].as_str(), dark.1), ("#000000000000", 1));
+		assert_ne!(dark.0[1], light.0[1]);
+	}
 }

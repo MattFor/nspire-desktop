@@ -1,7 +1,7 @@
 //! GUI cases for Question, DataQuest, Widget and Lua pages.
 
 use gtk::prelude::*;
-use nspire_desktop::ui::question::{CORRECT, INCORRECT};
+use nspire_desktop::ui::question::{CORRECT, HINT, INCORRECT};
 use nspire_doc::apps::{Answer, App, Question};
 use nspire_doc::{Document, PageId, PaneId};
 
@@ -198,7 +198,10 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 	let v = t.question_view().ok_or("no view on page 3")?;
 	let tv = v.text.clone().ok_or("no text box")?;
 	tv.grab_focus();
+	let hint = || super::find_label(tv.upcast_ref(), HINT).is_some_and(|l| l.is_mapped());
+	check(hint(), || "an empty box says what to do".into())?;
 	tv.buffer().set_text("green \"leaf\"");
+	check(!hint(), || "the hint stays under the answer".into())?;
 	c.h.shot("question-open.png")?;
 	v.flush();
 	let q = stored(&t.doc.borrow(), 2)?;

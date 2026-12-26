@@ -3481,7 +3481,8 @@ Observed 2026-12-12 in 6.3.0.119 on crafted documents (Handheld page size); menu
 
 **Page.** The question text sits in a grey band at the top. Below it is the answer area: round buttons for
 one choice, check boxes for several, a white box with a blue border for typed answers. Tab moves from the
-question to the answer area, Down moves between choices, Enter selects one.
+question to the answer area, Down moves between choices, Enter selects one. The text and the choices keep the colours,
+fills, sizes and styles of the teacher. An empty box of an open response says `Student: Type response here.` in grey.
 
 **Pictures in the text [files].** The question's r2dtotree holds a picture as a Notes page does: `leaf` `1widgetNode`
 with `baseWidth` and `baseHeight`, in a `1para` of its own. The app shows each under its line, not wider than the page.

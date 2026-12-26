@@ -9,7 +9,7 @@
 use nspire_math::eval::{self, NoEnvironment, Value};
 use nspire_math::format::{CalculationMode, DisplaySettings};
 
-use super::notes::{ImageRef, r2d_pictures, r2d_plain_text};
+use super::notes::{ImageRef, Looks, r2d_pictures, r2d_styled_text};
 use crate::sym::{FLAG_HIDDEN, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, structure};
@@ -27,6 +27,8 @@ pub struct Question {
 	pub kind: QuestionKind,
 	/// The question text.
 	pub prompt: String,
+	/// The colours, bold, subscripts … of its parts.
+	pub looks: Looks,
 	/// The pictures in the text, each with its line.
 	pub pictures: Vec<(usize, ImageRef)>,
 	/// The choices of a multiple-choice question.
@@ -115,6 +117,8 @@ pub struct Choice {
 	pub id: Option<String>,
 	/// The answer text.
 	pub text: String,
+	/// [`Question::looks`] of the text.
+	pub looks: Looks,
 	/// `crct="true"`.
 	pub correct: bool,
 }
@@ -453,15 +457,20 @@ fn pictures(e: &Element) -> Vec<(usize, ImageRef)> {
 
 /// The plain text of an r2dtotree held in an element, either as escaped text (as TI writes it) or as elements.
 pub(crate) fn r2d_text(e: &Element) -> String {
+	styled(e).0
+}
+
+/// [`r2d_text`] with the looks of its parts.
+fn styled(e: &Element) -> (String, Looks) {
 	if e.elements().next().is_some() {
-		return r2d_plain_text(e);
+		return r2d_styled_text(e);
 	}
 	r2d_source(&e.text())
 }
 
-fn r2d_source(xml: &str) -> String {
+fn r2d_source(xml: &str) -> (String, Looks) {
 	crate::xml::parse(xml)
-		.map(|d| r2d_plain_text(&d.root))
+		.map(|d| r2d_styled_text(&d.root))
 		.unwrap_or_default()
 }
 
@@ -623,17 +632,23 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 		.and_then(|t| number(calls(&t, "tolerance").first()?));
 	let program = ques.filter(|_| body.is_some_and(|b| ns.is(b, "scrp")));
 	let (image, prompt) = program.and_then(|q| image::read(q, ns)).unzip();
-	let choice = |c: &Element| Choice {
-		id: c.attr("idnt").map(|v| v.into_owned()),
-		text: r2d_text(c),
-		correct: c.attr("crct").as_deref() == Some("true"),
+	let choice = |c: &Element| {
+		let (text, looks) = styled(c);
+		Choice {
+			id: c.attr("idnt").map(|v| v.into_owned()),
+			text,
+			looks,
+			correct: c.attr("crct").as_deref() == Some("true"),
+		}
 	};
+	let (prompt, looks) = prompt
+		.or_else(|| Some(styled(ns.child(body?, "mtxt")?)))
+		.unwrap_or_default();
 	Question {
 		template: ques.and_then(|q| q.attr("tmpl")).map(|t| t.into_owned()),
 		pictures: body.and_then(|b| ns.child(b, "mtxt")).map(pictures).unwrap_or_default(),
-		prompt: prompt
-			.or_else(|| Some(r2d_text(ns.child(body?, "mtxt")?)))
-			.unwrap_or_default(),
+		prompt,
+		looks,
 		choices: match (&image, body) {
 			(Some(image), _) => image.choices(),
 			(None, Some(b)) => ns.children(b, "rlbl").take(MAX_CHOICES).map(choice).collect(),
@@ -984,6 +999,7 @@ fn ensure<'e>(e: &'e mut Element, ns: &Ns, local: &str, after: &[&str]) -> &'e m
 
 #[cfg(test)]
 mod tests {
+	use super::super::notes::BLACK;
 	use super::*;
 
 	const R2D: &str = "&lt;r2dtotree&gt;&lt;node name=&quot;1doc&quot;&gt;&lt;node name=&quot;1para&quot;&gt;&lt;node \
@@ -1011,6 +1027,37 @@ mod tests {
 
 	const PATH: [usize; 2] = [1, 1];
 	const FRESH: &str = "00000000000000000000000ABCDEF012";
+
+	/// `H₂O` with a red word, as a teacher formats a question's text. The font alone is no look.
+	#[test]
+	fn the_text_keeps_its_looks() {
+		let entry = |id: u32, look: &str| {
+			format!(
+				"<formatEntry entryIndex=\"{id}\" entryID=\"{id}\" fc=\"268435199\" fs=\"11\" fn0=\"TI-Nspire Sans\" {look}>\
+				 </formatEntry>"
+			)
+		};
+		let tree = format!(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\">\u{17c} </leaf>\
+			 <leaf name=\"1word\" np=\"3\" pp0=\"1\" id0=\"1\" pp1=\"2\" id1=\"2\" pp2=\"4\" id2=\"1\">H2O </leaf>\
+			 <leaf name=\"1word\" np=\"1\" pp0=\"3\" id0=\"3\">red</leaf></node></node></node><formatManager>{}{}{}\
+			 </formatManager></r2dtotree>",
+			entry(1, "tc=\"0\""),
+			entry(2, "tc=\"0\" fesub=\"1\""),
+			entry(3, "tc=\"16711680\""),
+		);
+		let choice = format!("<qn:rlbl idnt=\"1\">{tree}</qn:rlbl>");
+		let root = problem(&format!("<qn:mltc><qn:mtxt>{tree}</qn:mtxt>{choice}</qn:mltc>"), "");
+		let q = read(root.element(&PATH).unwrap(), &ns());
+		assert_eq!(q.prompt, "\u{17c} H2O red");
+		let looks: Vec<_> = q
+			.looks
+			.iter()
+			.map(|(at, f)| (&q.prompt[at.clone()], f.subscript, f.color))
+			.collect();
+		assert_eq!(looks, [("2", true, BLACK), ("red", false, 0xFF_0000)]);
+		assert_eq!(q.choices[0].looks, q.looks);
+	}
 
 	/// TI 6.3 saved `choice(2)` in `frsp`, a `vinfo` naming `q<GUID 15>.q<8 hex>_mcl`, and `{2}` in that hidden
 	/// list (zzq-a, 2026-12-12); a multiple response `choices({1,3})`, an open response `text("green")` in a string.
