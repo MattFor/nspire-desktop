@@ -1,5 +1,6 @@
 //! General solutions as x=@n1*π: the whole numbers for which the entry has a value there and holds.
 
+use super::calculus::{AngleUse, angle_use};
 use super::periodic::{count_in, equal_to};
 use super::*;
 
@@ -347,6 +348,137 @@ impl GiacCas {
 		Ok(vec![with_counts(equal(at), count, &c)])
 	}
 
+	/// The solutions of cos(x)=cos(a), for which the engine finds none: those of cos(x)=k, and then cos(a) for k. Its
+	/// angle cos⁻¹(k) is any angle with that cosine, so a, when no condition chooses one.
+	pub(super) fn with_named_angles(
+		&mut self,
+		n: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let (body, conds) = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				rhs,
+			} => (lhs.as_ref(), Some(rhs)),
+			n => (n, None),
+		};
+		let MathNode::Call { name, args } = body else {
+			return Ok(None);
+		};
+		let [what, x @ MathNode::Symbol(v)] = args.as_slice() else {
+			return Ok(None);
+		};
+		if !matches!(name.to_lowercase().as_str(), "solve" | "zeros") {
+			return Ok(None);
+		}
+		let mut what = self.with_definitions(what, calculus::DEPTH);
+		let of_letters = |n: &MathNode| {
+			matches!(n, MathNode::Call { name, args } if args.len() == 1
+				&& matches!(angle_use(name), Some(AngleUse::Argument))
+				&& !free_names(n).is_empty()
+				&& !free_names(n).contains(&name_key(v)))
+		};
+		let mut named: Vec<(String, MathNode)> = Vec::new();
+		while let Some(angle) = first_of(&what, &of_letters) {
+			// No typed name holds this character.
+			let k = format!("\u{1}k{}", named.len());
+			what = pieces::replaced(&what, &angle, &MathNode::sym(&k));
+			named.push((k, angle));
+		}
+		if named.is_empty() {
+			return Ok(None);
+		}
+		let mut entry = MathNode::call(name, vec![what, x.clone()]);
+		if let Some(conds) = conds {
+			entry = MathNode::binary(BinaryOp::With, entry, conds.as_ref().clone());
+		}
+		let mut r = self.engine_answer(&entry, s)?;
+		if r == periodic::unsolved(&entry)
+			|| r == MathNode::Constant(Constant::False)
+			|| r == MathNode::List(Vec::new())
+		{
+			return Ok(None);
+		}
+		let inverse = |c: &MathNode| {
+			matches!(c, MathNode::Call { name, .. }
+			if name.ends_with(nspire_math::chars::INVERSE) || name.ends_with("⁻¹"))
+		};
+		let free = conds.is_none()
+			&& self.assumed.is_empty()
+			&& !calculus::holds(&entry, &inverse)
+			&& !calculus::holds(
+				&r,
+				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) || *op == BinaryOp::Ne),
+			);
+		let quarter = MathNode::binary(BinaryOp::Div, calculus::half_turn(s.angle), MathNode::int(2));
+		let mut turned = false;
+		for (k, angle) in &named {
+			let MathNode::Call { name, args } = angle else { continue };
+			let other = |u: &MathNode| MathNode::binary(BinaryOp::Sub, quarter.clone(), u.clone());
+			let inverses = match name.to_lowercase().as_str() {
+				"sin" => [("sin", args[0].clone()), ("cos", other(&args[0]))],
+				"cos" => [("cos", args[0].clone()), ("sin", other(&args[0]))],
+				"tan" => [("tan", args[0].clone()), ("cot", other(&args[0]))],
+				_ => continue,
+			};
+			for (inverse, u) in inverses.iter().filter(|_| free) {
+				let call = MathNode::call(
+					&format!("{inverse}{}", nspire_math::chars::INVERSE),
+					vec![MathNode::sym(k)],
+				);
+				let put = pieces::replaced(&r, &call, u);
+				turned |= put != r;
+				r = put;
+			}
+		}
+		if turned {
+			r = self.simplified_solutions(&r, x, s)?;
+		}
+		r = (named.iter()).fold(r, |r, (k, angle)| pieces::replaced(&r, &MathNode::sym(k), angle));
+		// cos(x)=cos(a)+5 has no solution for any number a.
+		let values = match &r {
+			MathNode::List(l) => l.clone(),
+			r => match periodic::values_of(r, x) {
+				Some(MathNode::List(l)) => l,
+				_ => return Ok(Some(r.clone())),
+			},
+		};
+		let real = values.iter().any(|value| {
+			let first = count_in(value).map_or(value.clone(), |k| substitute(value, &k, &MathNode::int(1)));
+			[0.31, -0.62, 1.73, -2.38].iter().any(|number| {
+				let put = |n: MathNode, k: &String| substitute(&n, k, &commands::float(*number));
+				let at = free_names(&first).iter().fold(first.clone(), put);
+				self.number(&at, s).is_some()
+			})
+		});
+		Ok(real.then_some(r))
+	}
+
+	/// `r` with the value of each solution worked out.
+	fn simplified_solutions(&mut self, r: &MathNode, x: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match r {
+			MathNode::Binary {
+				op: op @ (BinaryOp::And | BinaryOp::Or),
+				lhs,
+				rhs,
+			} => {
+				let lhs = self.simplified_solutions(lhs, x, s)?;
+				Ok(MathNode::binary(*op, lhs, self.simplified_solutions(rhs, x, s)?))
+			}
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} if **lhs == *x => Ok(MathNode::binary(BinaryOp::Eq, x.clone(), self.engine_answer(rhs, s)?)),
+			MathNode::List(l) => {
+				let l: Result<_, _> = l.iter().map(|v| self.engine_answer(v, s)).collect();
+				Ok(MathNode::List(l?))
+			}
+			r => Ok(r.clone()),
+		}
+	}
+
 	/// Of the solutions `r` of an equation, those that meet the bounds: `x=@n1*π and @n1≥1`. A bound that no number
 	/// decides stands beside the solution: `x=sin⁻¹(a)+2*@n1*π and x>0`.
 	pub(super) fn within(
@@ -527,6 +659,17 @@ fn rounded_roots(n: &MathNode) -> MathNode {
 		}
 		n => n,
 	}
+}
+
+/// The first part of `n` that is `wanted`, the outer one before those in it.
+fn first_of(n: &MathNode, wanted: &dyn Fn(&MathNode) -> bool) -> Option<MathNode> {
+	let mut found = None;
+	visit(n, &mut |c| {
+		if found.is_none() && wanted(c) {
+			found = Some(c.clone());
+		}
+	});
+	found
 }
 
 #[cfg(test)]

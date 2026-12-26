@@ -2061,7 +2061,10 @@ impl GiacCas {
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let r = self.whole_answer(n, s)?;
 		let r = self.between_ends(n, &r, s).unwrap_or(r);
-		let r = self.checked_waves(n, &r, s)?.unwrap_or(r);
+		let mut r = self.checked_waves(n, &r, s)?.unwrap_or(r);
+		if r == MathNode::Constant(Constant::False) || r == MathNode::List(Vec::new()) || mentions_call(&r, "floor") {
+			r = self.with_named_angles(n, s)?.unwrap_or(r);
+		}
 		// zeros(x-x,x): any number.
 		if let (MathNode::Call { args, .. }, MathNode::List(l)) = (n, &r)
 			&& l.len() == 1

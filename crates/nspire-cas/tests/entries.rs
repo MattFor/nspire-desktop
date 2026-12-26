@@ -1873,6 +1873,7 @@ fn periodic_solutions_start_where_the_entry_has_a_value() {
 		&[
 			("solve(sin(x)/x=0,x)", "x=180*@n1 and @n1≠0"),
 			("solve(sin(x)*√(400-x)=0,x)", "x=400 or x=180*@n1 and @n1≤2"),
+			("solve(cos(x)=cos(a),x)", "x=a+360*@n1 or x=360*@n1-a"),
 		],
 	);
 }
@@ -1894,6 +1895,22 @@ fn periodic_solutions_beside_bounds() {
 				"x=sin⁻¹(a)+2*@n1*π and x>0 or x=−sin⁻¹(a)+2*@n1*π+π and x>0",
 			),
 			("fMax(sin(x),x)", "x=2*@n1*π+π/2"),
+		],
+	);
+}
+
+#[test]
+fn equal_sines_of_a_letter() {
+	families(
+		&DisplaySettings::default(),
+		&[
+			("solve(cos(x)=cos(a),x)", "x=a+2*@n1*π or x=2*@n1*π-a"),
+			("solve(sin(x)-sin(a)=0,x)", "x=a+2*@n1*π or x=−a+2*@n1*π+π"),
+			("solve(tan(x)=tan(a),x)", "x=a+@n1*π"),
+			("solve(cos(2*x)=cos(a),x)", "x=(a+2*@n1*π)/2 or x=−(a-2*@n1*π)/2"),
+			("solve(sin(x)=cos(a),x)", "x=−a+2*@n1*π+π/2 or x=a+2*@n1*π+π/2"),
+			("zeros(cos(x)-cos(a),x)", "{a+2*@n1*π,2*@n1*π-a}"),
+			("solve(cos(x)=cos(a)+5,x)", "false"),
 		],
 	);
 }
