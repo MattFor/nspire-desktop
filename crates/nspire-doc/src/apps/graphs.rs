@@ -182,7 +182,7 @@ pub struct ScatterPlot {
 }
 
 /// A relation `rel1(x,y)` such as `x^2+y^2=9` or the inequality `y>x^2`: an `expression` in `x,y` and the
-/// `graph_r` drawn from it (s8, K).
+/// `graph_r` drawn from it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Relation {
 	/// `rel1`.
@@ -466,7 +466,7 @@ pub enum GraphsEdit {
 	DeleteAll,
 	/// Ties the page to the split-screen table beside it: the graph takes the table's `variant`, as TI writes the
 	/// pair when it splits a page. Without it TI takes the table for a foreign one: its menu offers Switch to Lists
-	/// & Spreadsheet, and Ctrl+T on the graph adds a second table (s8, J and K).
+	/// & Spreadsheet, and Ctrl+T on the graph adds a second table.
 	LinkTable,
 }
 
@@ -1978,7 +1978,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let objs = objs_mut(w, ns)?;
 			let grid = child_mut(objs, ns, "grid").ok_or_else(|| structure("Graphs page without gg:grid"))?;
-			// TI: No Grid agst 0, asho 0, stat 16; Dot Grid agst 1, Lined Grid agst 2, both asho 1, stat 0 (s7, I).
+			// TI: No Grid agst 0, asho 0, stat 16; Dot Grid agst 1, Lined Grid agst 2, both asho 1, stat 0.
 			set_text(grid, ns, "agst", &style.to_string());
 			set_text(grid, ns, "asho", if style == 0 { "0" } else { "1" });
 			set_text(grid, ns, "stat", if style == 0 { "16" } else { "0" });
@@ -1996,7 +1996,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let names = variables_of(w, ns);
 			let objs = objs_mut(w, ns)?;
-			// A new page's objects are 1 to 21; TI keeps those, its grid and window too (s7, I).
+			// A new page's objects are 1 to 21; TI keeps those, its grid and window too.
 			objs.children
 				.retain(|n| n.as_element().is_none_or(|e| id_of(e, ns).is_some_and(|id| id <= 21)));
 			set_axes_view(objs, ns, None, Some(true));
@@ -2020,7 +2020,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 }
 
 /// The axes' `asho` and `aalh` with the texts of their end values (`axisval`) and tick steps (`axistic`): Hide Axes
-/// hides all of them (`asho` 0), Hide Axes End Values sets `aalh` 1 and the end values' `stat` 16 (s7, I).
+/// hides all of them (`asho` 0), Hide Axes End Values sets `aalh` 1 and the end values' `stat` 16.
 fn set_axes_view(objs: &mut Element, ns: &Ns, axes: Option<bool>, ends: Option<bool>) {
 	let of_kind = |kind: &str| -> Vec<u32> {
 		objs.elements()
@@ -2124,7 +2124,7 @@ pub fn is_relation(relation: &MathNode, variables: &[Variable]) -> bool {
 	})
 }
 
-/// [`GraphsEdit::SetRelation`]: a new relation in TI's form (s8, K) or new text for an existing one.
+/// [`GraphsEdit::SetRelation`]: a new relation in TI's form or new text for an existing one.
 fn set_relation(
 	root: &mut Element,
 	path: [usize; 2],
@@ -2881,7 +2881,7 @@ mod tests {
 	/// whose systexpression lacks a list is skipped.
 	#[test]
 	fn tis_relations_are_read() {
-		// TI's forms of `x^2+y^2=9` and the inequality `y>x^2` (s8, K), trimmed to the fields read.
+		// TI's forms of `x^2+y^2=9` and the inequality `y>x^2`, trimmed to the fields read.
 		let rel = |eid: u32, gid: u32, name: &str, typed: &str, stored: &str, colour: u32, shown: u8| {
 			format!(
 				"<gg:expression><gg:id>{eid}</gg:id><gg:r_expr></gg:r_expr><gg:expr>{typed}</gg:expr><gg:prms>x,y</gg:prms>\
@@ -2953,7 +2953,7 @@ mod tests {
 
 	#[test]
 	fn a_relation_ti_classified_is_redefined() {
-		// TI's own `y>x^2` (s8, K): solved for y, a parabola.
+		// TI's own `y>x^2`: solved for y, a parabola.
 		let objects = "<gg:expression><gg:id>33</gg:id><gg:expr>y&gt;x^2</gg:expr><gg:prms>x,y</gg:prms><gg:xtpe>3</gg:xtpe>\
 			<gg:acol>16646144</gg:acol><gg:relv>x^(2)</gg:relv><gg:lbl>rel2</gg:lbl></gg:expression><gg:graph_r><gg:id>34</gg:id>\
 			<gg:par>1 33 </gg:par><gg:graph_rg><gg:step>0.1</gg:step><gg:nmpt>49</gg:nmpt></gg:graph_rg><gg:rllb>rel2</gg:rllb>\

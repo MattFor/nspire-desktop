@@ -124,7 +124,7 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(90, "Argument must be a list"),
 	(100, "Argument must be a matrix"),
 	(130, "Argument must be a string"),
-	// TI's history shows this one with its period (oracle session X).
+	// TI's history shows this one with its period.
 	(140, "Argument must be a variable name."),
 	(160, "Argument must be an expression"),
 	(165, "Batteries too low for sending or receiving"),

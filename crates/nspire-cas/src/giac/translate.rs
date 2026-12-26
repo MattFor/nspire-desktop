@@ -153,7 +153,7 @@ impl<'a> Translator<'a> {
 						}
 						None => format!("(({a})!)"),
 					},
-					// Exact, as TI: x% is x/100 (oracle session W).
+					// Exact, as TI: x% is x/100.
 					PostfixOp::Percent => format!("(({a})/100)"),
 					PostfixOp::Degree => self.angle_from(&a, AngleMode::Degree),
 					PostfixOp::Radian => self.angle_from(&a, AngleMode::Radian),
@@ -862,7 +862,7 @@ impl<'a> Translator<'a> {
 			// Without a variable TI factors over the rationals: x^2-3 stays (collect does not bring in √3).
 			"factor" if n == 1 && crate::engine::free_names(&args[0]).is_empty() => format!("fi__({},co__)", a[0]),
 			"factor" if n == 1 => format!("co__({})", a[0]),
-			// With a variable TI splits each factor at its real roots (oracle sessions R and W): a quadratic over
+			// With a variable TI splits each factor at its real roots: a quadratic over
 			// √ of its discriminant when that is a positive number or monomial (`(2*x+√(5)+1)*(2*x-√(5)+1)/4`,
 			// `(x+√(a))*(x-√(a))`), x^3-c and x^4-c at their radical roots, degree 5 and up at decimal roots.
 			// Other factors keep Giac's own factor (prelude fq__).

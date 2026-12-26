@@ -4425,7 +4425,7 @@ impl GiacCas {
 	}
 
 	/// Stored variables that a command in `n` takes free, with their values and whether the result gets the value
-	/// back. TI 6.3 (oracle session W), after x:=3: d(), tangentLine, normalLine, the indefinite ∫, series and
+	/// back. TI 6.3, after x:=3: d(), tangentLine, normalLine, the indefinite ∫, series and
 	/// taylor put it back (∫(x^2,x) is 9); zeros, polyRoots, arcLen and nInt do not (zeros(x^2-4,x) is {−2,2}).
 	/// dominantTerm has its own path in `symbolic` and puts it back too (TI: 3).
 	fn held_variables(&self, n: &MathNode) -> Vec<(String, MathNode, bool)> {
@@ -5048,7 +5048,7 @@ impl Host for EngineHost<'_> {
 				(
 					self.cas.spelling.get(k).cloned().unwrap_or_else(|| k.clone()),
 					commands::type_of_definition(Some(d)),
-					// TI's own spelling, with its space (session Y).
+					// TI's own spelling, with its space.
 					match self.cas.access.get(k) {
 						Some(nspire_math::LibraryAccess::Public) => "LibPub ",
 						Some(nspire_math::LibraryAccess::Private) => "LibPriv ",
@@ -6694,7 +6694,7 @@ fn string_for_variable(n: &MathNode) -> bool {
 		let MathNode::Call { name, args } = c else { return };
 		let lower = name.to_lowercase();
 		let vars = variable_arguments(name);
-		// A number too in the solvers; TI leaves d(9,3) as it is (program session S3).
+		// A number too in the solvers; TI leaves d(9,3) as it is.
 		let solver = matches!(
 			lower.as_str(),
 			"solve" | "csolve" | "zeros" | "czeros" | "nsolve" | "linsolve"
@@ -6901,7 +6901,7 @@ fn converts(n: &MathNode) -> bool {
 }
 
 /// A list or matrix with a list or matrix inside: TI has none (equal lists already made a matrix), it refuses
-/// `{1,{2,3}}` (session Y of 2026-12-12) and a matrix element that is a matrix (Reference Guide, getVarInfo).
+/// `{1,{2,3}}` and a matrix element that is a matrix (Reference Guide, getVarInfo).
 fn nested_list(n: &MathNode) -> bool {
 	let mut found = false;
 	visit(n, &mut |c| {

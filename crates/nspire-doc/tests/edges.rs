@@ -268,7 +268,7 @@ fn hostile_numbers_format_without_panic() {
 	assert!(bad.is_empty(), "format_float panics on {bad:?}");
 }
 
-/// TI's own split-screen tables (`_study` graphs s5 and s7): a Graphs edit that leaves the graphs as they are, here
+/// TI's own split-screen tables: a Graphs edit that leaves the graphs as they are, here
 /// the grid set to what it is, leaves the table's XML as TI wrote it.
 #[test]
 fn ti_tables_survive_an_edit_that_keeps_the_graphs() {

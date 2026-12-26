@@ -65,8 +65,8 @@ pub struct Search {
 	pub all: bool,
 }
 
-/// Find (`replace` is `None`) or Replace, filled with `last`; `None` on Cancel. Find's form is TI's **[TI session
-/// r2]**; Replace's adds `Replace:` and Replace All **[inferred: pged 47, 48]**.
+/// Find (`replace` is `None`) or Replace, filled with `last`; `None` on Cancel. Find's form is TI's **[TI]**; Replace's
+/// adds `Replace:` and Replace All **[inferred: pged 47, 48]**.
 pub async fn search(parent: &impl IsA<gtk::Window>, last: &Search) -> Option<Search> {
 	let entry = |text: &str| {
 		gtk::Entry::builder()
@@ -175,7 +175,7 @@ pub fn show_line(view: &gtk::TextView, line: i32) {
 	view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
 }
 
-/// Go to Line: TI's form, a `Line Number:` spin button from 1 to `lines`, at `current` **[TI session r2]**.
+/// Go to Line: TI's form, a `Line Number:` spin button from 1 to `lines`, at `current` **[TI]**.
 pub async fn line_number(parent: &impl IsA<gtk::Window>, current: u32, lines: u32) -> Option<u32> {
 	let spin = gtk::SpinButton::with_range(1.0, f64::from(lines.max(1)), 1.0);
 	spin.set_value(f64::from(current));

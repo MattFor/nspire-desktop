@@ -52,7 +52,7 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 	})
 	.map_err(|e| format!("{e}; {:?}", rows()))?;
 	let first = || x_of(&row(2));
-	// Up on the first row: the rows above the start come in, x = −1 at the top as in TI (s8, j07).
+	// Up on the first row: the rows above the start come in, x = −1 at the top as in TI.
 	t.set_active(1);
 	table().ok_or("no table")?.grid.grab_focus();
 	focus_main(c)?;
@@ -73,7 +73,7 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 		format!("steps of 1: {shown:?}")
 	})?;
 	// Edit Table Settings from the table's own menu: TI's fields and messages, the x at the top of the view as the
-	// start (s8, k06), then a start of −2 in steps of 0.5.
+	// start, then a start of −2 in steps of 0.5.
 	let top = first().ok_or("no table")?;
 	gtk::prelude::WidgetExt::activate_action(&w.win, "win.lists-menu", Some(&"table-settings".to_variant()))
 		.map_err(|e| e.to_string())?;

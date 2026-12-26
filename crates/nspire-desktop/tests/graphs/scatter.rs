@@ -73,7 +73,7 @@ pub fn editor_graphs_scatter(c: &Ctx) -> Result<(), String> {
 		|| format!("{:?}", g.scatters),
 	)?;
 	check(!v.entry_shown(), || "Enter hides the entry line".into())?;
-	// TI's own entry shows the label at the third dot (s8, j11).
+	// TI's own entry shows the label at the third dot.
 	c.wait("s1's label", || v.scatter_label("s1").as_deref() == Some("(xs,ys)"))?;
 	c.h.pump(150);
 	c.h.shot("graphs-scatter.png")?;

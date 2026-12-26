@@ -1,5 +1,5 @@
 //! Utilities ▸ Symbols: TI 6.3's character grid in TI's order. The code points come from a character table
-//! read out of TI's `phoenix.dll`; screenshots of the grid (sessions U2 and U3) gave the order and the cells
+//! read out of TI's `phoenix.dll`; screenshots of the grid gave the order and the cells
 //! that table lacks. TI's own UI icons (U+F100 and up: a wrench, a book, …) are left out.
 
 /// The grid, 7 to a row as TI shows it. TI's private-use characters are the codes TI stores in documents.

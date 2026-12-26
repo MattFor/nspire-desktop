@@ -452,7 +452,7 @@ mod tests {
 			(6935, 9500, 5000, 5000)
 		);
 		assert_eq!(hw(with(Layout::FOUR, Split::Main, 3571)), (3571, 3571, 5000, 5000));
-		// The third run: clay 3's main divider, both dividers of clay 4 and 6 (out/zzobs-frame-split3.tns).
+		// The third run: clay 3's main divider, both dividers of clay 4 and 6.
 		assert_eq!(hw(with(Layout::WIDE_TOP, Split::Main, 3248)), (3248, 3248, 9500, 5000));
 		assert_eq!(
 			hw(with(Layout::WIDE_BOTTOM, Split::Band(0), 2500)),

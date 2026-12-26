@@ -8,7 +8,7 @@ const PANE: PaneId = PaneId {
 	pane: 0,
 };
 
-/// TI's `x^2+y^2=9` and `y>x^2` (s8, K), trimmed to the fields read; ids clear of a new page's.
+/// TI's `x^2+y^2=9` and `y>x^2`, trimmed to the fields read; ids clear of a new page's.
 const RELATIONS: &str = "<gg:expression><gg:id>90</gg:id><gg:r_expr></gg:r_expr><gg:expr>x^2+y^2=9</gg:expr>\
 	<gg:prms>x,y</gg:prms><gg:xtpe>4</gg:xtpe><gg:acol>65791</gg:acol><gg:relv>x^(2)+y^(2)=9</gg:relv><gg:lbl>rel1</gg:lbl>\
 	<gg:stat>8208</gg:stat></gg:expression><gg:graph_r><gg:id>91</gg:id><gg:par>1 90 </gg:par><gg:rllb>rel1</gg:rllb>\

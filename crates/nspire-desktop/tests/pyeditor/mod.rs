@@ -180,7 +180,7 @@ pub fn fill_form(c: &Ctx, title: &str, texts: &[&str], checks: &[&str]) -> Resul
 }
 
 /// Edit ▸ Find, Replace, Go to Line, Insert Line Above and Paste Line Below, and Tab to the next snippet field, as
-/// in TI's editor (session r2); Actions ▸ Rename... and Create Copy...; the Shell's Run..., dir(), From PROGRAM
+/// in TI's editor; Actions ▸ Rename... and Create Copy...; the Shell's Run..., dir(), From PROGRAM
 /// import *... and Go to Python Editor.
 fn editor_python_search(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;

@@ -120,7 +120,7 @@ fn width_of(c: &Element) -> u32 {
 
 fn column_of(c: &Element) -> Option<TableColumn> {
 	let formula = field(c, "formula")?;
-	// TI's later saves write `=f1(x):=sin(x)` (session H, out-rt).
+	// TI's later saves write `=f1(x):=sin(x)`.
 	let (head, body) = formula.trim().strip_prefix('=').unwrap_or(&formula).split_once(":=")?;
 	let (name, var) = head
 		.trim()
@@ -259,7 +259,7 @@ fn columns_element(ns: &Ns, table: &FunctionTable) -> Element {
 	all.child_with(base(DEPENDENT, DEFAULT_WIDTH, "0"))
 }
 
-/// A table setting as TI writes it: `13.` for a whole number (s8, J). Very small and very large ones have the form
+/// A table setting as TI writes it: `13.` for a whole number. Very small and very large ones have the form
 /// of a variable's value (`1.<U+F000>−7`).
 fn table_number(v: f64) -> String {
 	let ordinary = v == 0.0 || (1e-3..1e14).contains(&v.abs());

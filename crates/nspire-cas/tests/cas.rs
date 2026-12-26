@@ -531,7 +531,7 @@ fn forms_confirmed_by_the_oracle() {
 	);
 }
 
-/// deSolve of a separable equation in TI's forms, the constants numbered on (TI 6.3 session X, in its order).
+/// deSolve of a separable equation in TI's forms, the constants numbered on (TI 6.3, in its order).
 #[test]
 fn separable_equations_in_ti_forms() {
 	if !giac() {
@@ -559,7 +559,7 @@ fn separable_equations_in_ti_forms() {
 }
 
 /// Conditions joined by `and` keep each `≠` (the engine takes x≠−3 as true), and a solve() among them has the
-/// others solved for its variable (TI 6.3 session W).
+/// others solved for its variable (TI 6.3).
 #[test]
 fn conditions_with_unequal_and_solve() {
 	if !giac() {
@@ -1549,7 +1549,7 @@ fn strings_where_a_variable_belongs() {
 	if !giac() {
 		return;
 	}
-	// TI oracle (session X): a string as the variable is an error; elsewhere a string stays as it is, and a
+	// TI oracle: a string as the variable is an error; elsewhere a string stays as it is, and a
 	// substituted when() shows as piecewise. Each answers at once (Giac's own error once stalled for 30 s).
 	let start = std::time::Instant::now();
 	session(
@@ -1587,7 +1587,7 @@ fn strings_where_a_variable_belongs() {
 	);
 }
 
-/// TI has no list of lists: a list of equal lists is a matrix, entered or computed (TI 6.3, session X;
+/// TI has no list of lists: a list of equal lists is a matrix, entered or computed (TI 6.3;
 /// `numtheory\divisors` builds `{base,ex}` and takes its `colDim`).
 #[test]
 fn equal_lists_make_a_matrix() {
@@ -1608,7 +1608,7 @@ fn equal_lists_make_a_matrix() {
 		let out = cas.evaluate(&nspire_math::parse(input).unwrap(), &s).unwrap();
 		assert_eq!(nspire_math::to_linear(&out.display), want, "{input}");
 	}
-	// TI refuses a list with a list inside (session Y); nothing is stored.
+	// TI refuses a list with a list inside; nothing is stored.
 	for input in ["{1,{2,3}}", "{c,{3,4}}", "{{1,2},{3}}", "l:={1,{2,3}}", "[1,{2,3}]"] {
 		let got = cas.evaluate(&nspire_math::parse(input).unwrap(), &s).map(|o| o.display);
 		assert_eq!(got.map_err(|e| e.code()), Err(510), "{input}");
@@ -1617,7 +1617,7 @@ fn equal_lists_make_a_matrix() {
 	assert_eq!(nspire_math::to_linear(&l.display), "l");
 }
 
-/// TI 6.3, oracle session W: after x:=3 the calculus commands take x free; d(), the indefinite ∫, series and
+/// TI 6.3: after x:=3 the calculus commands take x free; d(), the indefinite ∫, series and
 /// taylor put 3 back into their result, zeros and arcLen do not. `%` stays exact.
 #[test]
 fn stored_variable_and_percent_as_ti() {
@@ -1926,7 +1926,7 @@ fn integrals_without_elementary_antiderivative_stay() {
 	);
 }
 
-/// Powers as TI keeps them (oracle sessions R and W, session Y).
+/// Powers as TI keeps them.
 #[test]
 fn powers_and_factors_as_ti() {
 	session(
@@ -2027,8 +2027,8 @@ fn numeric_engine_evaluates_long_sums() {
 	handle.join().expect("no stack overflow");
 }
 
-/// Terms that share a factor ℯ^u are collected, tCollect answers over one denominator and sin("a") stays (oracle
-/// sessions D and X, guide tCollect()). format past 12 digits is an argument error, not a panic.
+/// Terms that share a factor ℯ^u are collected, tCollect answers over one denominator and sin("a") stays (guide
+/// tCollect()). format past 12 digits is an argument error, not a panic.
 #[test]
 fn shared_exponentials_and_tcollect_as_ti() {
 	session(

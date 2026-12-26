@@ -3121,7 +3121,7 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 	check(editor_item.is_sensitive(), || {
 		"Go to Python Editor is insensitive".into()
 	})?;
-	// TI greys it in the Shell too (session r2).
+	// TI greys it in the Shell too.
 	let install = find_label(root, "8:Install as Python module").ok_or("no Install")?;
 	check(!install.is_sensitive(), || "Install is sensitive".into())?;
 	activate_with(c, "python-menu", "len(\u{E007})")?;

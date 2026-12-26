@@ -1694,7 +1694,7 @@ impl GraphsView {
 		}
 	}
 
-	/// Actions ▸ Delete all, after TI's question (s7, session I: `Delete all`, Yes is the default).
+	/// Actions ▸ Delete all, after TI's question (`Delete all`, Yes is the default).
 	fn delete_all(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
@@ -2141,7 +2141,7 @@ impl GraphsView {
 		}
 		pen(cr, 0, 0, false);
 		// The trace point: a circle crossed by an X, in the curve's colour; Trace All has one per function and a
-		// dotted line at x (TI, session I).
+		// dotted line at x (TI).
 		let all = self.traced_all();
 		if let Some(&(_, x, _)) = all.first() {
 			let (px, _) = vp.to_px(x, 0.0);
@@ -2399,7 +2399,7 @@ impl GraphsView {
 				.for_each(|(_, l)| l.set_visible(false));
 		}
 		drop((points, measures));
-		// A scatter plot's label: left edge at its dot, as TI hangs it (s8, j11).
+		// A scatter plot's label: left edge at its dot, as TI hangs it.
 		for s in self.scatters.borrow().iter() {
 			let Some((t, l)) = &s.label else {
 				continue;
@@ -3183,7 +3183,7 @@ impl GraphsView {
 					}
 					// shortcut: TI's behaviour past tmin or tmax was not seen; the point stops there.
 					(_, Some([t0, t1, _])) => self.trace_to(target, to.clamp(t0, t1), None),
-					// Trace All steps by the trace step only (TI, session I: 0 to 0.3).
+					// Trace All steps by the trace step only (TI: 0 to 0.3).
 					(Target::Function(_), None) if self.trace_all.get() => self.trace_to(target, to, None),
 					// A zero or extremum on the way stops the step there.
 					(Target::Function(i), None) => match self.interest(i, x, to) {
@@ -3781,7 +3781,7 @@ impl GraphsView {
 	}
 
 	/// Enter on a relation entry: define it, then hide the line. Anything but a relation in x and y gets TI's
-	/// `Invalid Input` (s8, J).
+	/// `Invalid Input`.
 	fn enter_relation(&self, text: &str) {
 		let name = format!("rel{}", self.slot.get());
 		let relation = match nspire_math::parse(text) {

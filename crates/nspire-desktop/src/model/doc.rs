@@ -726,7 +726,7 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 				}
 				.with_active(*active),
 			)),
-			// An empty one too: TI keeps it as a self-closed leaf (TI session r2).
+			// An empty one too: TI keeps it as a self-closed leaf.
 			Piece::Shape { kind, runs, original } => {
 				// The leaf of a page without formats names none, whatever other text on the page has now.
 				let loaded = original.as_ref().and_then(shape_runs).map(|(_, r)| r);
@@ -1457,7 +1457,7 @@ mod tests {
 		let mut more = Vec::new();
 		paragraph_of(&[piece], &own, &mut more, true);
 		assert_eq!(more, [(5, TextFormat { bold: true, ..red })]);
-		// An empty Triangle is kept, as TI keeps it (session r2).
+		// An empty Triangle is kept, as TI keeps it.
 		let empty = [Piece::Shape {
 			kind: 1,
 			runs: Vec::new(),

@@ -64,6 +64,8 @@
   `solve(abs(sin(x))=1,x)` was `false`.
 - Systems of equations with `sin`, `cos` and `tan` give all solutions between bounds, and conditions with `or` count.
   A warning comes with each list of decimal solutions that can be incomplete.
+- Equations and systems keep all their solutions: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`. A bound
+  joined with `and`, as in `solve(x^3=abs(x+2) and x>0,x)`, counts like a bound after `|`; this one was `false`.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
@@ -71,6 +73,8 @@
 - Decimals reach from 10^−999 to 10^1000: `ℯ^(1000.)` was 0.
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)`.
 - `isPrime` and `factor` answer for primes of more than 151 digits: `isPrime(2^521-1)` gave an internal error.
+- Decimal powers with a fraction as exponent are right to the last digit: `floor(64^(1/3))` was 3.
+- One-Variable Statistics takes several lists. `MedMed` keeps points with the same x value in one group.
 
 #### Pages
 
@@ -91,14 +95,19 @@
 - The Program Editor keeps the first lines of a program in sight while the page has room for them.
 - Print and PDF hold the graphs and drawings of pages that were not shown yet, and show the labels of graphs in their
   colours.
-- The Python Shell wraps a long line. Before, the end of an error message was out of sight.
+- The Python Shell wraps a long line. Before, the end of an error message was out of sight. The empty fields of a menu
+  command show their hint words there too.
+- In a spreadsheet, a number before a cell multiplies it, as in `=2a1`.
+- A graph window of very small numbers stays after a change; its ends became 0.
+- Empty check boxes and option buttons show with every theme.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
 
 #### Speed and stability
 
 - Programs, sliders and pastes that store many values are much faster. So are programs that read a long list, cells that
   read a long range, and graphs with many intersection points. Large relations use several processors.
-- Slow scripts, slow graphs and long function tables no longer block the window.
+- Slow scripts, slow graphs and long function tables no longer block the window. A busy computer no longer stops a script
+  too early.
 - Large expressions, and typing on a page just before a click, no longer close or stop the app.
 - Calculations, Python programs and Lua scripts end with the app, also when it is ended from outside.
 

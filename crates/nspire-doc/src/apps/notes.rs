@@ -2239,7 +2239,7 @@ mod tests {
 
 	#[test]
 	fn colours_fonts_sizes() {
-		// TI 6.3's entries (zzobs-notes-1, -2): Light Gray text, Yellow fill, 9 pt, the math font; an older `tc="0"`.
+		// TI 6.3's entries: Light Gray text, Yellow fill, 9 pt, the math font; an older `tc="0"`.
 		let entry = |i: u32, tc: u32, fc: u32, fs: u16, fname: &str, cc: u32| {
 			format!(
 				"<formatEntry entryIndex=\"{i}\" entryID=\"{i}\" entryRefCnt=\"2\" tc=\"{tc}\" fc=\"{fc}\" fs=\"{fs}\" \
@@ -2559,7 +2559,7 @@ mod tests {
 			"<leaf name=\"1vector\" np=\"1\" id0=\"2\" pp0=\"2\">in</leaf>"
 		);
 		assert_eq!(new(3, None), "<leaf name=\"1line\">in</leaf>");
-		// TI's empty Triangle (session r2): self-closed, `pp0` 0.
+		// TI's empty Triangle: self-closed, `pp0` 0.
 		let Inline::Other(e) = shape(None, 1, &one(Some(0), "")) else {
 			panic!()
 		};

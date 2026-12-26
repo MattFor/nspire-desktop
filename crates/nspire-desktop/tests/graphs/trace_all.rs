@@ -12,7 +12,7 @@ const PANE: PaneId = PaneId {
 	pane: 0,
 };
 
-/// f1 = sin(x) and f2 = 0.5; Trace All puts a point on both at one x and lists both, as TI (session I): Right
+/// f1 = sin(x) and f2 = 0.5; Trace All puts a point on both at one x and lists both, as TI: Right
 /// gives `f1: ( 0.3 , 0.2955 )` over `f2: ( 0.3 , 0.5 )`; Escape ends it.
 pub fn editor_graphs_trace_all(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;

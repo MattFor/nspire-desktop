@@ -471,7 +471,7 @@ fn entry_line_is_set_outside_the_undo_journal() {
 	assert_eq!(graphs(&doc).functions.len(), 1);
 }
 
-/// Analyze Graph's points as TI 6.3 wrote them for the same bounds (tns-format, Graphs: `out-analyze`).
+/// Analyze Graph's points as TI 6.3 wrote them for the same bounds (tns-format, Graphs).
 #[test]
 fn analyze_points_are_saved_as_ti_writes_them() {
 	let mut doc = Document::new(NewApp::Graphs);
@@ -548,7 +548,7 @@ fn analyze_points_are_saved_as_ti_writes_them() {
 	);
 }
 
-/// dy/dx, Integral and Bounded Area as TI 6.3 wrote them for the same clicks (tns-format, Graphs: `out-analyze`).
+/// dy/dx, Integral and Bounded Area as TI 6.3 wrote them for the same clicks (tns-format, Graphs).
 #[test]
 fn measures_are_saved_as_ti_writes_them() {
 	let mut doc = Document::new(NewApp::Graphs);
@@ -959,7 +959,7 @@ fn split_screen_table_is_saved_as_ti_writes_it() {
 		.collect();
 	assert_eq!(guids.len(), 2, "{guids:?}");
 	assert_ne!(guids[0], guids[1], "the table has a GUID of its own");
-	// TI's pair that ties the table to the page, right after each widget's `value` (s8, K).
+	// TI's pair that ties the table to the page, right after each widget's `value`.
 	let variant = |p: &str| {
 		xml.split(&format!("<{p}:value>"))
 			.nth(1)
@@ -1160,7 +1160,7 @@ fn axes_end_values_and_grid_are_saved_as_ti_writes_them() {
 	let g = graphs(&doc);
 	assert!(g.axes && g.end_values && g.grid == 0);
 	let view = |doc: &mut Document, edit: GraphsEdit| doc.apply(Edit::Graphs { pane: PANE, edit }).expect("applied");
-	// Session I (s7): Hide Axes hides the axes, their end values and tick steps.
+	// Hide Axes hides the axes, their end values and tick steps.
 	view(&mut doc, GraphsEdit::SetAxes(false));
 	let xml = problem_xml(&doc);
 	assert!(!graphs(&doc).axes);
@@ -1283,7 +1283,7 @@ fn scatter_plots_are_saved_as_ti_writes_them() {
 	);
 	let xml = problem_xml(&doc);
 	// TI 6.3, Getting Started page 3: the lists' expressions, the system `s1`, the plot over it and the axes; the
-	// label shown at the third dot and the entry line's history as TI's own entry writes them (s8, J).
+	// label shown at the third dot and the entry line's history as TI's own entry writes them.
 	for part in [
 		"<gg:expression><gg:id>22</gg:id><gg:r_expr></gg:r_expr><gg:expr>xs</gg:expr><gg:prms></gg:prms><gg:xtpe>0</gg:xtpe>\
 		 <gg:acol>65536</gg:acol><gg:relv>xs</gg:relv><gg:lbl>xs</gg:lbl><gg:stat>73744</gg:stat>",
@@ -1375,7 +1375,7 @@ fn relations_are_saved_as_ti_writes_them() {
 			("rel1".into(), "x^2+y^2=9".into(), COLOURS[0].1, true),
 			("rel2".into(), "y>x^2".into(), COLOURS[1].1, true),
 		],
-		"TI's colours in turn (s8, K)"
+		"TI's colours in turn"
 	);
 	let xml = problem_xml(&doc);
 	for part in [

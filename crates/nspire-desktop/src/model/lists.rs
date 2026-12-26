@@ -2583,7 +2583,7 @@ mod tests {
 		else {
 			panic!("{out:?}");
 		};
-		// TI's saved run 4 (`_study/spreadsheet/decoded/zzls-run4-2`), the same five values.
+		// TI's saved run 4, the same five values.
 		let ti_values = [
 			"\"One-Variable Statistics\"",
 			"3.",

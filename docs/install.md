@@ -180,8 +180,8 @@ cd nspire-desktop
 ```
 
 `./install` builds the app and its two runners, then installs them into `~/.local`, with the launcher, the icon, the
-`.tns` file type and the AppStream data. `--prefix DIR` installs elsewhere, `--bin-dir DIR` takes programs built
-before, `--destdir DIR` stages the files for a package, and `--uninstall` removes them.
+`.tns` file type, the AppStream data and the licences. `--prefix DIR` installs elsewhere, `--bin-dir DIR` takes programs
+built before, `--destdir DIR` stages the files for a package, and `--uninstall` removes them.
 
 To build by hand:
 

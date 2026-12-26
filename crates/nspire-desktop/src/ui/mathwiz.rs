@@ -91,7 +91,7 @@ pub async fn de_solve(parent: &gtk::Window) -> Option<String> {
 	command(&v).ok()
 }
 
-/// Unit Conversions ▸ Conversion Assistant (TI 6.3, sessions U2 and u5): `Category:` (Length at first), `From:` and
+/// Unit Conversions ▸ Conversion Assistant (TI 6.3): `Category:` (Length at first), `From:` and
 /// `To:` (the category's units, `m (meter)` at first). OK gives the two units, `_m` and `_µm`.
 pub async fn conversion_assistant(parent: &gtk::Window) -> Option<(String, String)> {
 	use crate::model::catalog::{conversion_categories, conversion_units};

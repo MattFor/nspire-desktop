@@ -1920,7 +1920,7 @@ fn merge_roots(factors: &mut Vec<MathNode>) {
 }
 
 /// TI writes the factor `(a-b)` before its conjugate `(a+b)`, but `(x+√(3))` before `(x-√(3))` when the
-/// term holds a root (guide and oracle session W: factor(x^2-3,x), cFactor(x^2+3,x), factor(x^2-2*x-1,x)).
+/// term holds a root (guide and TI 6.3: factor(x^2-3,x), cFactor(x^2+3,x), factor(x^2-2*x-1,x)).
 fn order_conjugate_factors(factors: &mut [MathNode]) {
 	for i in 0..factors.len() {
 		for j in i + 1..factors.len() {

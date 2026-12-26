@@ -1560,7 +1560,7 @@ mod tests {
 			keys(&mut e, "Q");
 			assert_eq!(e.text(), want, "{}", p[i].name);
 		}
-		// Filled, TI copies `12°30'15.5''` and `a₁` (session U1, 2026-12-05).
+		// Filled, TI copies `12°30'15.5''` and `a₁`.
 		for (i, typing, want) in [
 			(11, "12⇥30⇥15.5", "12°30'15.5''"),
 			(11, "12⇥⇥10", "12°10''"),

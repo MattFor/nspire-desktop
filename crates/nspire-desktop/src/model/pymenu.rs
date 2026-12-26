@@ -103,7 +103,7 @@ pub fn is_field(c: char) -> bool {
 	('\u{E000}'..='\u{F8FF}').contains(&c)
 }
 
-/// The grey hint word TI draws for an empty field **[TI]** (`_study/rea/facts/python-placeholders.tsv`: phoenix.dll's
+/// The grey hint word TI draws for an empty field **[TI]** (phoenix.dll's
 /// table of field characters and pyed strings).
 pub fn hint(c: char) -> Option<&'static str> {
 	HINTS

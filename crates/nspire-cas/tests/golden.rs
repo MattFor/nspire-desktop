@@ -711,8 +711,9 @@ const MIN_IDENTICAL_PERCENT: f64 = 95.8;
 
 /// The same floor for the oracle set (93 on its first 283 rows; 86 when statistics and unit rows joined it; 95 since
 /// the layer covers those rows; 97 with `stat.stat` and the inverse hyperbolic forms; 96 since the set grew to 476
-/// rows with commands that had no row; 96.5 after round 2's slices; 91 since sessions W and X grew it to 573 rows
+/// rows with commands that had no row; 96.5 after more forms; 91 since it grew to 573 rows
 /// with forms the layer lacks: deSolve's implicit answers, rk23, factor's order, solve with a parameter; 91.8 with
-/// shared ℯ^u collected and tCollect over one denominator; 94.1 with deSolve's separable forms; 98.2 with rk23 and factor's
+/// shared ℯ^u collected and tCollect over one denominator; 94.1 with deSolve's separable forms; 98.2 with rk23 and
+/// factor's
 /// order).
 const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 98.4;

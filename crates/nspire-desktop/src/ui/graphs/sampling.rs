@@ -224,7 +224,7 @@ fn shape(values: &[f64], cols: usize, cell: f64, op: BinaryOp) -> Shape {
 	let segments = nspire_plot::Grid { values, cols, cell }.contour();
 	let line = if matches!(op, Lt | Gt) {
 		// A strict boundary keeps the segments in every other square of a fine checkerboard, which reads as TI's
-		// dotted line in any direction (s8, L).
+		// dotted line in any direction.
 		let square = 1.5 * HANDHELD;
 		let kept = segments.iter().filter(|[(x0, y0), (x1, y1)]| {
 			let (mx, my) = ((x0 + x1) / (2.0 * square), (y0 + y1) / (2.0 * square));

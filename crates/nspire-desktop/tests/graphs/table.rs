@@ -66,7 +66,7 @@ pub fn editor_graphs_table(c: &Ctx) -> Result<(), String> {
 	c.wait("table undone", || t.pane_count() == 1)?;
 	w.activate("redo");
 	c.wait("table redone", || t.pane_count() == 2 && row(3).starts_with("1.|0.84"))?;
-	// The table pane takes TI's table menu (s8, K); Lists commands leave the function table alone.
+	// The table pane takes TI's table menu; Lists commands leave the function table alone.
 	t.set_active(1);
 	c.wait("table pane active", || {
 		t.active_kind() == Some(nspire_doc::AppKind::Lists)

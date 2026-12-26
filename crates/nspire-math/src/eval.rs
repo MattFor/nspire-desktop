@@ -1139,7 +1139,7 @@ impl Evaluator<'_> {
 		};
 		let trig = |f: Trig| {
 			map1(one()?, &|x| {
-				// TI keeps sin("a") as it is (session X).
+				// TI keeps sin("a") as it is.
 				if matches!(x, Value::Str(_)) {
 					return Err(CAS);
 				}

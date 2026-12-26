@@ -195,7 +195,7 @@ pub fn de_solve(equation: &str, independent: &str, dependent: &str, conditions: 
 	Ok(format!("deSolve({eq},{},{})", fields[1].1, fields[2].1))
 }
 
-/// Functions & Programs ▸ Add New Line (TI, session s4): in an entry of several lines (`Func`…`EndFunc`), a new
+/// Functions & Programs ▸ Add New Line (TI): in an entry of several lines (`Func`…`EndFunc`), a new
 /// line `:  ` after the caret's line, the caret on it. A one-line entry is left as it is (`false`).
 pub fn add_new_line(e: &mut Editor) -> bool {
 	let row = e.row();
@@ -239,7 +239,7 @@ mod tests {
 		v.iter().map(|s| (*s).to_owned()).collect()
 	}
 
-	/// TI 6.3's dialog and entry line (`_study/calc-dialogs`, session e).
+	/// TI 6.3's dialog and entry line.
 	#[test]
 	fn roots_as_ti_fills_them() {
 		assert_eq!(roots_header(2), "a₂x² + a₁x + a₀ = 0");
@@ -258,7 +258,7 @@ mod tests {
 		assert_eq!(roots(&texts(&["x", "1"]), false), Err(("Error", NUMERIC.to_owned())));
 	}
 
-	/// TI's entry line after the wizard (`_study/calc-dialogs`, session e2): `solve(system(,),{x,y})`,
+	/// TI's entry line after the wizard: `solve(system(,),{x,y})`,
 	/// `linSolve(system(,,),{x,y,z})`.
 	#[test]
 	fn systems_as_ti_inserts_them() {
@@ -279,7 +279,7 @@ mod tests {
 		assert!(l.text().starts_with("linSolve("), "{}", l.text());
 	}
 
-	/// TI's entry line after the wizard (`_study/calc-dialogs`, session e3): d/dx(▮)|x=2, copied as `(,x)|x=2`.
+	/// TI's entry line after the wizard: d/dx(▮)|x=2, copied as `(,x)|x=2`.
 	#[test]
 	fn derivative_at_as_ti_inserts_it() {
 		let mut e = Editor::new();
@@ -303,7 +303,7 @@ mod tests {
 		);
 	}
 
-	/// TI's entry line after the wizard (`_study/calc-dialogs`, session e4).
+	/// TI's entry line after the wizard.
 	#[test]
 	fn de_solve_as_ti_pastes_it() {
 		let cond = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();

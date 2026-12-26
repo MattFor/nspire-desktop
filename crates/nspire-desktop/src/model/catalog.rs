@@ -56,7 +56,7 @@ pub fn catalog() -> Vec<Row> {
 	tab("All")
 }
 
-/// The Unit Conversion Assistant's categories and the unit each starts on (TI 6.3, session Y of 2026-12-12). TI
+/// The Unit Conversion Assistant's categories and the unit each starts on (TI 6.3). TI
 /// offers no Constants, Luminous Intensity, Amount of Substance or category after Pressure.
 const ASSISTANT: [(&str, &str); 11] = [
 	("Length", "_m"),
@@ -99,7 +99,7 @@ pub fn conversion_units(category: &str) -> (Vec<(String, String)>, usize) {
 	(units, at)
 }
 
-/// What the Assistant's OK inserts (TI 6.3, session u5): `_m▶_µm` after `Ans ` on an empty line, else after a
+/// What the Assistant's OK inserts (TI 6.3): `_m▶_µm` after `Ans ` on an empty line, else after a
 /// space (`3 _m▶_µm`); [`crate::model::calcmenu::apply`] drops the `Ans`.
 pub fn conversion_text(from: &str, to: &str) -> String {
 	format!("Ans {from}▶{to}")
@@ -164,7 +164,7 @@ pub fn library_rows(objects: &[nspire_doc::sym::LibraryObject]) -> Vec<Row> {
 mod tests {
 	use super::*;
 
-	/// TI 6.3, session u5: Length starts on `m (meter)`; OK with To `µm` gives `Ans _m▶_µm`, `3 _m▶_µm` after a 3.
+	/// TI 6.3: Length starts on `m (meter)`; OK with To `µm` gives `Ans _m▶_µm`, `3 _m▶_µm` after a 3.
 	#[test]
 	fn conversion_assistant_as_ti() {
 		use crate::model::calcmenu::{apply, catalog_spec};
@@ -173,7 +173,7 @@ mod tests {
 		assert!(!categories.iter().any(|c| c == "Constants"));
 		let (units, start) = conversion_units("Length");
 		assert_eq!(units[start].1, "m (meter)");
-		// Session Y: eleven categories, each with TI's start unit.
+		// Eleven categories, each with TI's start unit.
 		let starts: Vec<String> = categories
 			.iter()
 			.map(|c| {

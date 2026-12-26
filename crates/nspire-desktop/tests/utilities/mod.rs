@@ -74,7 +74,7 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 		paned.position() == sidebar
 	})?;
 	r?;
-	// dd°mm'ss.ss'' and subscript fill as TI copies them and give TI's results (session U1).
+	// dd°mm'ss.ss'' and subscript fill as TI copies them and give TI's results.
 	let v = t.calc_view().ok_or("calculator")?;
 	let cas = giac("utilities_math_templates");
 	for (n, (i, keys, want, result)) in [
@@ -422,7 +422,7 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	insert.emit_clicked();
 	check(v.entry.text() == "▶", || v.entry.text())?;
-	// The Conversion Assistant (TI, session u5): Length, m to µm; OK puts `Ans _m▶_µm` on an empty line.
+	// The Conversion Assistant (TI): Length, m to µm; OK puts `Ans _m▶_µm` on an empty line.
 	v.entry.set_text("");
 	open_button
 		.downcast::<gtk::Button>()
@@ -560,7 +560,7 @@ pub fn utilities_template_fields(c: &Ctx) -> Result<(), String> {
 }
 
 /// Libraries: `Refresh Libraries`, then one closed category per library in MyLib with its `LibPub` objects by name;
-/// a double-click inserts `library\name()` as TI does (session u4), the box shows the object's help.
+/// a double-click inserts `library\name()` as TI does, the box shows the object's help.
 pub fn utilities_libraries(c: &Ctx) -> Result<(), String> {
 	use nspire_doc::sym::{FLAG_LIB_PRIVATE, FLAG_LIB_PUBLIC, VarKind, Variable};
 	use nspire_doc::{Document, Edit};
@@ -599,7 +599,7 @@ pub fn utilities_libraries(c: &Ctx) -> Result<(), String> {
 			.ok_or_else(|| format!("no row {name}"))
 	};
 	check(find_named(root, "libs-hidden").is_none(), || "LibPriv listed".into())?;
-	// Current Problem comes first, closed; opened, TI's grey line for a problem without LibPub objects (session Y).
+	// Current Problem comes first, closed; opened, TI's grey line for a problem without LibPub objects.
 	let none = row("libs-No public library variables defined")?;
 	check(!none.is_child_visible(), || "Current Problem open at first".into())?;
 	let current = find_label(root, "Current Problem")

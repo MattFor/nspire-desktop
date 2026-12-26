@@ -500,8 +500,8 @@ fn programs(tab: &DocTab) -> Vec<String> {
 	stems
 }
 
-/// Tools ▸ Run... and From PROGRAM import *...: TI lists the document's programs at the input line **[TI
-/// session r2]**; Run runs the one picked, import puts `from NAME import *` in the input line.
+/// Tools ▸ Run... and From PROGRAM import *...: TI lists the document's programs at the input line **[TI]**; Run runs
+/// the one picked, import puts `from NAME import *` in the input line.
 fn pick_program(tab: &DocTab, shell: &ShellView, run_it: bool) {
 	let pop = program_list(tab, &shell.entry, move |tab, stem| {
 		if run_it {
@@ -1560,7 +1560,7 @@ impl EditorView {
 		v
 	}
 
-	/// Tab selects the next empty snippet field after the caret, as in TI's editor **[TI session r2]**.
+	/// Tab selects the next empty snippet field after the caret, as in TI's editor **[TI]**.
 	fn next_field(&self) -> bool {
 		let b = &self.buffer;
 		let mut at = b
@@ -1736,7 +1736,7 @@ impl EditorView {
 
 	/// Edit ▸ Indent, Dedent and Comment/Uncomment on the lines of the selection, else the caret's line; Go to Next
 	/// Line: a new line under the caret's, at its indent; Insert Line Above: an empty line over the caret's
-	/// **[TI session r2]**; Enter (`new-line`), which indents. One undo step each.
+	/// **[TI]**; Enter (`new-line`), which indents. One undo step each.
 	pub fn edit(&self, what: &str) -> bool {
 		if !self.view.is_editable() {
 			return false;

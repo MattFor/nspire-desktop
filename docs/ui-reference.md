@@ -1439,7 +1439,7 @@ does not have the keyboard.
 
 #### 12.9.2 The other Utilities sections
 
-Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
+Observed 2026-12-05 in 6.3 **[TI]** (1500 × 950 window).
 
 - **Accordion.** One section is open at a time. The bars of the sections above it stay at the top, the bars
   below it go to the bottom. Every section has the checkbox `Wizards On` and, under it, a box that shows the
@@ -1456,16 +1456,16 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   (`_c`, `_Cc`, …); the description shows in the box. `Open` shows `Unit Conversion Assistant`: `Category:`
   (`Length`), `From:` and `To:` (`m (meter)`; the list reads `Å (angstrom)`, `au (astronomical unit)`, `cm
   (centimeter)`, … in the Catalog's order), `OK`, `Cancel`. With To `µm`, OK puts `Ans _m▶_µm` on an empty
-  Calculator line and `3 _m▶_µm` after a `3` (session u5 of 2026-12-12). `Category:` has 11 entries: `Length`,
+  Calculator line and `3 _m▶_µm` after a `3` (observed 2026-12-12). `Category:` has 11 entries: `Length`,
   `Area`, `Volume`, `Time`, `Velocity`, `Temperature`, `Mass`, `Force`, `Energy`, `Power`, `Pressure`. Each starts
   From and To on `m (meter)`, `m²`, `m³`, `s (second)`, `m/s`, `°C (Celsius)`, `kg (kilogram)`, `N (newton)`,
-  `J (joule)`, `W (watt)`, `Pa (pascal)` (session Y of 2026-12-12).
+  `J (joule)`, `W (watt)`, `Pa (pascal)` (observed 2026-12-12).
 - **Libraries.** `Refresh Libraries` at the top, then one collapsed button per library: `Current Problem`, then
-  the libraries in MyLib (`linalgcas`, `numtheory` on this install). Opened (session u4 of 2026-12-12),
+  the libraries in MyLib (`linalgcas`, `numtheory` on this install). Opened (observed 2026-12-12),
   `numtheory` lists its `LibPub` objects by name (`bezout`, `contfrac2real`, `divisors`, … `sort_desc`); a click
   shows the object's help comment in the box (`contfrac2real(list): contfrac▶num`), a double-click pastes
   `numtheory\contfrac2real()`. `Current Problem` is library 0 of TI's engine **[TI]** (`CatalogLibraryGadget`):
-  its `LibPub` objects, or the grey line `No public library variables defined`. In session Y of 2026-12-12 it
+  its `LibPub` objects, or the grey line `No public library variables defined`. On 2026-12-12 it
   showed the grey line after `Define LibPub f(x)=x^2` on a Calculator page of that problem.
 - **Symbols.** A grid of 543 cells, 7 to a row: 535 characters and 8 of TI's own icons (U+F100 and up). It
   starts with the most used math characters (`π`, `ℯ`, `𝒊`, the EE mark, `∞`, `θ`, `→`, `_`, `▶`, `°`, the
@@ -2812,7 +2812,7 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
   its number), `ANOVA {5,3,1.2},{6,4,1.5},1: stat.results` (`1` for Stats input),
   `LinRegtIntervals a,d,1,0,0.95: CopyVar stat.RegEqn,f9: stat.results` (the interval kind from the first
   dialog follows the frequency), `LogisticD a,d,64,1: …`, `SinReg a,d,8: …`. Checked: all 20 distributions, all
-  20 Stat Tests forms, 21 Stat Calculations and Confidence Intervals forms. Session s4 (2026-12-12) added
+  20 Stat Tests forms, 21 Stat Calculations and Confidence Intervals forms. A session on 2026-12-12 added
   `TwoVar a,d,1: stat.results`, `CubicReg a,d,1: CopyVar stat.RegEqn,f1: stat.results` (`ExpReg`, `LinRegBx`
   alike), `LinRegtIntervals a,d,1,1,3,0.95: …` for `Response` with `X Value:` 3, and `Alternate Hyp:`
   `Ha: μ < μ0` as `−1` (U+2212), `Ha: μ > μ0` as `1`. Empty optional fields at the end are left out.
@@ -2846,11 +2846,11 @@ empty matrix of the size asked: 2 rows, 3 columns copy as `[[,,][,,]]`.
 replaced by its result, which is left selected. The box keeps no result (`<out><err>0</err></out>`): `2+3` becomes
 `5`, `1+2·3` with `2·3` selected becomes `1+6`.
 
-**Add New Line** **[TI]** (`Functions & Programs`, session s4 of 2026-12-12): in an entry of several lines it adds
+**Add New Line** **[TI]** (`Functions & Programs`, observed 2026-12-12): in an entry of several lines it adds
 a line `:  ` after the caret's line and puts the caret on it: `Func`, `a`, Add New Line, `b` copies as
 `Func⏎:  a⏎:  b⏎:EndFunc`. On a one-line entry it does nothing.
 
-**A list of equal lists** **[TI]** (oracle session X): TI stores `{{1,2},{3,4}}` as the matrix `[[1,2][3,4]]`, so
+**A list of equal lists** **[TI]**: TI stores `{{1,2},{3,4}}` as the matrix `[[1,2][3,4]]`, so
 `colDim`, `dim` and indexing treat it as one (`mm[2]` is `[[3,4]]`). `{{1,2},{3}}` is refused at entry. Nspire
 Desktop also makes a computed list of equal lists a matrix (`{base,ex}` in `numtheory\factorsmatrix`, so
 `numtheory\divisors(12)` is `{1,2,3,4,6,12}`; `seq({k,k^2},k,1,3)`); TI was not asked about those yet.
@@ -3077,16 +3077,16 @@ the program under the new name and deletes the old variable. Its refusals: `"Ren
 
 **Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of its
 own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or `Text`
-(`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1 (session S3); an entry that mixes
+(`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1; an entry that mixes
 echoes with `Disp` lines keeps them right-aligned in the app (TI's rule not observed). The lines are saved with the
 entry, so the history shows them again when the document opens; the app writes them in TI's form, fractions and lists
-as TI's `0fraction` and `0list` templates (session S3). An error in a program or function opens a dialog `Error` over
+as TI's `0fraction` and `0list` templates. An error in a program or function opens a dialog `Error` over
 the page with the message and `View`, `Edit`, `Cancel`; the entry has its row already, and a drawing screen is closed.
 An error of the entry itself (`Goto a`, `zzcoa()+1`) has TI's explanation and `OK`. In the app `View` and `Edit` show
 the line where the innermost definition stopped; `Edit` is not there for a library object. The app shows the dialog
 after a Break too: the guide says that the caret then goes to the command where the break occurred.
 
-**Session S4 (TI 6.3, 2026-12-12, a handheld-size document) [TI].** Run (Ctrl+R) in the editor of `zzsq(x)`, on a
+**Observed in TI 6.3 on 2026-12-12, in a handheld-size document [TI].** Run (Ctrl+R) in the editor of `zzsq(x)`, on a
 page without a Calculator, inserts a new Calculator page right after it, although a Calculator page follows later,
 and pastes `zzsq()` with the caret between the brackets. Not observed: a Calculator on the editor's own page, Run of
 an unstored program. `getKey()` on an entry line gives `""`. With no TI-Innovator Hub, `Send`, `Get`, `GetStr` and

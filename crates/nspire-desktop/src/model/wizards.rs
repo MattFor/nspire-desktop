@@ -163,7 +163,7 @@ pub fn free_function(taken: &[String]) -> String {
 		.unwrap_or_default()
 }
 
-/// A choice's value as TI writes it in the command: `−1` with TI's minus (session s4).
+/// A choice's value as TI writes it in the command: `−1` with TI's minus.
 pub fn choice_value(v: i32) -> String {
 	if v < 0 {
 		format!("−{}", v.unsigned_abs())
@@ -1137,8 +1137,7 @@ pub(crate) mod tests {
 		assert_eq!(b.command(&[], &values(&["4", "0.5", ""])).unwrap(), "binomPdf(4,0.5)");
 	}
 
-	/// Each distribution with the values typed in TI and the defaults left alone, and the entry TI stored
-	/// (`_study/calc-dialogs`, session b).
+	/// Each distribution with the values typed in TI and the defaults left alone, and the entry TI stored.
 	#[test]
 	fn distributions_as_ti_stores_them() {
 		for (id, typed, want) in [
@@ -1191,11 +1190,11 @@ pub(crate) mod tests {
 			.collect()
 	}
 
-	/// Every Stat Tests dialog as TI 6.3 stored its entry (`_study/calc-dialogs`, session d3; choices left on
+	/// Every Stat Tests dialog as TI 6.3 stored its entry (choices left on
 	/// their first item).
 	#[test]
 	fn stat_tests_as_ti_stores_them() {
-		// Session s4: `Ha: μ < μ0` is −1, `Ha: μ > μ0` is 1.
+		// `Ha: μ < μ0` is −1, `Ha: μ > μ0` is 1.
 		let z = find("zTest").unwrap().shown(&[0]);
 		let Some(Kind::Choice(c)) = z.iter().find(|f| f.label == "Alternate Hyp:").map(|f| f.kind) else {
 			panic!("no Alternate Hyp");
@@ -1217,7 +1216,7 @@ pub(crate) mod tests {
 				&[("μ0:", "3"), ("σ:", "1"), ("\u{F003}:", "2.5"), ("n:", "20"), hyp],
 				"zTest 3,1,2.5,20,0: stat.results",
 			),
-			// Session s4: the second and third choices (TI writes −1 with its own minus).
+			// The second and third choices (TI writes −1 with its own minus).
 			(
 				"zTest",
 				&[0],
@@ -1374,14 +1373,13 @@ pub(crate) mod tests {
 		}
 	}
 
-	/// Stat Calculations and Confidence Intervals as TI 6.3 stored them (`_study/calc-dialogs`, session c4; TI
+	/// Stat Calculations and Confidence Intervals as TI 6.3 stored them (TI
 	/// offers the next free function for RegEqn).
 	#[test]
 	fn calculations_and_intervals_as_ti_stores_them() {
 		let xy = [("X List:", "a"), ("Y List:", "d")];
 		let reg = |f: &'static str| [("X List:", "a"), ("Y List:", "d"), ("Save RegEqn to:", f)];
 		for (id, stages, typed, want) in [
-			// Session s4 (2026-12-12).
 			("TwoVar", &[][..], &xy[..], "TwoVar a,d,1: stat.results"),
 			(
 				"CubicReg",
@@ -1563,7 +1561,7 @@ pub(crate) mod tests {
 		}
 	}
 
-	/// The entries TI 6.3 stored for these dialogs (`_study/calc-dialogs`, pilot 2).
+	/// The entries TI 6.3 stored for these dialogs.
 	#[test]
 	fn commands_as_ti_stores_them() {
 		let p = find("normPdf").unwrap();
