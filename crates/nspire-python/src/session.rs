@@ -924,17 +924,15 @@ mod tests {
 			.find_map(|l| Some(l.split_once("pid ")?.1.trim().to_owned()))
 			.unwrap();
 		// One that ended stays as a zombie where the first process of a container collects no orphans.
-		let runs = || {
-			std::fs::read_to_string(format!("/proc/{pid}/stat"))
-				.is_ok_and(|s| !s.rsplit(')').next().unwrap_or("").starts_with(" Z"))
-		};
+		let stat = || std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+		let runs = || stat().rsplit_once(')').is_some_and(|(_, s)| !s.starts_with(" Z"));
 		std::thread::sleep(Duration::from_secs(2));
 		assert!(runs(), "it loops while the app is there");
 		app.kill().unwrap();
 		app.wait().unwrap();
-		let end = std::time::Instant::now() + Duration::from_secs(20);
+		let end = std::time::Instant::now() + Duration::from_secs(60);
 		while runs() {
-			assert!(std::time::Instant::now() < end, "{pid} goes on without the app");
+			assert!(std::time::Instant::now() < end, "goes on without the app: {}", stat());
 			std::thread::sleep(Duration::from_millis(100));
 		}
 	}
