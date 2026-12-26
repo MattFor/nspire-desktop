@@ -4,6 +4,7 @@
 use super::calculus::{DEPTH, holds};
 use super::periodic::{compared, count_in, equal_to, truth, unsolved};
 use super::*;
+use num_traits::Signed;
 
 /// Giac 2.1 does not finish a few inequalities of fractions, (1-5*x)/(x^3+x+1)≤2. The parts of the line have the answer
 /// then.
@@ -514,8 +515,9 @@ impl GiacCas {
 								Some(true) => r.poles.push(value),
 								None => {}
 							}
-							if !all.iter().any(|(_, o)| same(*o, value)) {
-								all.push((at, value));
+							let found = (at, value);
+							if !all.iter().any(|o| self.is_same_root(o, &found, s)) {
+								all.push(found);
 							}
 						}
 					}
@@ -557,12 +559,12 @@ impl GiacCas {
 						return Ok(None);
 					};
 					if pole { &mut r.poles } else { &mut r.zeros }.push(value);
-					let at = self.decimal_ends(&at, s)?;
-					match all.iter_mut().find(|(_, o)| same(*o, value)) {
+					let found = (self.decimal_ends(&at, s)?, value);
+					match all.iter_mut().find(|o| self.is_same_root(o, &found, s)) {
 						// An exact form is better than decimals.
-						Some(known) if contains_float(&known.0) && !contains_float(&at) => known.0 = at,
+						Some(known) if contains_float(&known.0) && !contains_float(&found.0) => known.0 = found.0,
 						Some(_) => {}
-						None => all.push((at, value)),
+						None => all.push(found),
 					}
 				}
 			}
@@ -610,18 +612,41 @@ impl GiacCas {
 			.iter()
 			.map(|r| nspire_math::eval::compile(&families::in_range(&r.side, x, &env), x, &env, s.angle).ok())
 			.collect::<Option<Vec<_>>>()?;
-		let holds = |t: f64| {
+		let whole = (relations.iter())
+			.map(|r| r.fraction.then(|| fractions(&r.side)).flatten())
+			.collect::<Vec<_>>();
+		// The terms of x^2-200000001*x+10000000100000000 leave no digit of their sum between its zeros.
+		let unsure = std::cell::Cell::new(false);
+		let value_at = |k: usize, t: f64, at_root: bool| {
+			let exact = whole[k].as_ref().zip(exactly(t));
+			if let Some(v) = exact.and_then(|(f, t)| self.exact_number(&substitute(f, x, &t), s)) {
+				return f64::from(i8::from(v.is_positive()) - i8::from(v.is_negative()));
+			}
+			let value = sides[k].eval(t);
+			let sign = |v: f64| if v.is_finite() { v.partial_cmp(&0.0) } else { None };
+			let beside = [-8.0, -4.0, 4.0, 8.0].map(|d| sides[k].eval(t + d * f64::EPSILON * t.abs()));
+			// At a root √(x-2) has no value to its left.
+			unsure.set(unsure.get() || !at_root && beside.into_iter().any(|v| sign(v) != sign(value)));
+			value
+		};
+		let holds = |t: f64, root: Option<usize>| {
+			// Of two roots beside each other, a place belongs to the nearer one.
+			let among = |places: &[f64]| {
+				let far = |k: usize, z: f64| (roots[k].1 - z).abs();
+				let nearest = |z: f64| (0..roots.len()).min_by(|a, b| far(*a, z).total_cmp(&far(*b, z)));
+				root.is_some() && places.iter().any(|z| same(*z, t) && nearest(*z) == root)
+			};
 			shape.holds(&|k| {
 				let r = &relations[k];
-				let zero = r.zeros.iter().any(|z| same(*z, t));
+				let zero = among(&r.zeros);
 				// All that does not solve the equation, as TI does: √(x)≠2 is x≠4, also where √(x) is not real.
 				if r.op == BinaryOp::Ne {
-					return !zero && sides[k].eval(t) != 0.0;
+					return !zero && value_at(k, t, root.is_some()) != 0.0;
 				}
-				if r.poles.iter().any(|p| same(*p, t)) {
+				if among(&r.poles) {
 					return false;
 				}
-				let value = if zero { 0.0 } else { sides[k].eval(t) };
+				let value = if zero { 0.0 } else { value_at(k, t, root.is_some()) };
 				if !value.is_finite() {
 					return false;
 				}
@@ -636,12 +661,27 @@ impl GiacCas {
 		};
 		let mut out = Vec::new();
 		for k in 0..=roots.len() {
-			out.push(holds(between(roots, k)));
+			out.push(holds(between(roots, k), None));
 			if let Some(r) = roots.get(k) {
-				out.push(holds(r.1));
+				out.push(holds(r.1, Some(k)));
 			}
 		}
-		Some(out)
+		(!unsure.get()).then_some(out)
+	}
+
+	/// The number that `n` is without rounding.
+	fn exact_number(&self, n: &MathNode, s: &DisplaySettings) -> Option<num_rational::BigRational> {
+		let mut auto = *s;
+		auto.calculation = CalculationMode::Auto;
+		match evaluate(n, &self.env(), &auto) {
+			Ok(Value::Number(Num::Exact(v))) => Some(v),
+			_ => None,
+		}
+	}
+
+	/// Whether two roots with their values are one; 10^12 and 10^12+1 are two.
+	fn is_same_root(&self, a: &(MathNode, f64), b: &(MathNode, f64), s: &DisplaySettings) -> bool {
+		same(a.1, b.1) && (self.exact_number(&a.0, s).zip(self.exact_number(&b.0, s))).is_none_or(|(a, b)| a == b)
 	}
 
 	/// `r` with one number for each end that has a decimal in it: `0.158594-2` is `−1.84141`.
@@ -825,6 +865,14 @@ fn is_rough(entry: &MathNode, r: &MathNode, x: &str) -> bool {
 fn same(a: f64, b: f64) -> bool {
 	let (gap, size) = ((a - b).abs(), a.abs().max(b.abs()));
 	gap <= 1e-12 * size || size > 1e-17 && gap <= 1e-15
+}
+
+/// `t` as a fraction of whole numbers, all its digits.
+fn exactly(t: f64) -> Option<MathNode> {
+	let r = num_rational::BigRational::from_float(t)?;
+	let int = |v: &num_bigint::BigInt| MathNode::Number(nspire_math::Number::Integer(v.magnitude().clone()));
+	let size = MathNode::binary(BinaryOp::Div, int(r.numer()), int(r.denom()));
+	Some(if t < 0.0 { MathNode::negate(size) } else { size })
 }
 
 /// A point of the part before root `k`.

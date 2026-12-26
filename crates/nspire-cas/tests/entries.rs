@@ -2834,3 +2834,22 @@ fn a_solution_with_a_letter_stays_where_bounds_are_far_from_zero() {
 	};
 	session(&exact, &entries[..4]);
 }
+
+/// The sum of the terms has no digit left between the roots.
+#[test]
+fn inequalities_with_large_roots_beside_each_other() {
+	auto(&[
+		("solve(x^2-200000001*x+10000000100000000<0,x)", "100000000<x<100000001"),
+		("solve(x^2-200000001*x+10000000100000000≤0,x)", "100000000≤x≤100000001"),
+		(
+			"solve(x^2-200000001*x+10000000100000000>0,x)",
+			"x<100000000 or x>100000001",
+		),
+		(
+			"solve(x^2-200000001*x+10000000100000000≥0,x)",
+			"x≤100000000 or x≥100000001",
+		),
+		("solve((x-10^12)*(x-10^12-1)<0,x)", "1000000000000<x<1000000000001"),
+		("solve(x^2-2*10^8*x+10^16-2<0,x)", "−(√(2)-100000000)<x<√(2)+100000000"),
+	]);
+}
