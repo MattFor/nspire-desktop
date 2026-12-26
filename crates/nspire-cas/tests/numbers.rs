@@ -321,6 +321,26 @@ fn a_minimum_keeps_to_one_bound() {
 
 /// `nDerivative` has every digit, as in TI (6 for x² at 3, π/180 for sin at 0°), also without a formula.
 #[test]
+fn temperatures_have_every_digit() {
+	let rows = [
+		("tmpCnv({29,95}*_°F,_°C)", "{-1.6666666666667*_°C,35.*_°C}"),
+		("tmpCnv(26*_°F,_°K)", "269.81666666667*_°K"),
+		("tmpCnv(273*_°K,_°C)", "-0.15*_°C"),
+		("ΔtmpCnv(29*_°F,_°C)", "16.111111111111*_°C"),
+		("a:=51", "51"),
+		("tmpCnv(a*_°F,_°C)", "10.555555555556*_°C"),
+		("a*_°F▶_°C", "10.555555555556*_°C"),
+		("tmpCnv(x*_°C,_°F)", "(1.8*x+32.)*_°F"),
+	];
+	session(CalculationMode::Auto, &rows);
+	let rows = [
+		("tmpCnv(95*_°F,_°C)", "35.*_°C"),
+		("tmpCnv(109*_°F,_°C)", "42.777777777778*_°C"),
+	];
+	session(CalculationMode::Approximate, &rows);
+}
+
+#[test]
 fn numeric_derivatives_have_every_digit() {
 	session(
 		CalculationMode::Auto,

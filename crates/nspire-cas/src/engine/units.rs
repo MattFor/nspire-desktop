@@ -768,6 +768,10 @@ impl GiacCas {
 		Ok(List(items))
 	}
 
+	fn has_open_name(&self, n: &MathNode) -> bool {
+		free_names(n).iter().any(|k| self.find(k).is_none())
+	}
+
 	fn count_call(&mut self, name: &str, args: &[MathNode], s: &DisplaySettings) -> Result<Quantity, Stop> {
 		use Quantity::One;
 		let lower = name.to_lowercase();
@@ -782,7 +786,10 @@ impl GiacCas {
 			};
 			let difference = lower.starts_with('δ');
 			return each(q, &mut |v, d| match temperature(&d) {
-				Some(from) => Ok((degrees(v, from, to, difference), single(&unit_key(to.name)))),
+				Some(from) => {
+					let open = self.has_open_name(&v);
+					Ok((degrees(v, from, to, difference, open), single(&unit_key(to.name))))
+				}
 				None => Err(Stop::Error(CasError::ti(345))),
 			});
 		}
@@ -968,7 +975,10 @@ impl GiacCas {
 			}
 			Some(t) => {
 				let v = match (temperature(d), temperature(&t.dims)) {
-					(Some(from), Some(to)) => degrees(v, from, to, false),
+					(Some(from), Some(to)) => {
+						let open = self.has_open_name(&v);
+						degrees(v, from, to, false, open)
+					}
 					_ if *d == t.dims => over(v, t.size.clone()),
 					_ => return Err(CasError::ti(345)),
 				};
@@ -1209,25 +1219,37 @@ fn with_units(v: MathNode, names: &[(String, f64)]) -> MathNode {
 	}
 }
 
-/// A temperature (or a difference of two) on another scale.
-fn degrees(v: MathNode, from: &units::Unit, to: &units::Unit, difference: bool) -> MathNode {
+/// A temperature (or a difference of two) on another scale. `open`: `v` has a name without a value, and TI writes
+/// 1.8*x+32.
+fn degrees(v: MathNode, from: &units::Unit, to: &units::Unit, difference: bool, open: bool) -> MathNode {
 	if from.name == to.name {
 		return v;
 	}
-	// In fractions, so that 32*_°F is 0 °C.
-	let exact = |text: &str| nspire_math::parse(text).unwrap_or(MathNode::int(1));
-	let zero = |u: &units::Unit| match u.name {
-		"°F" => exact("45967/180"),
-		"°C" => exact("5463/20"),
-		_ => MathNode::int(0),
+	// A degree and the zero of its scale in 180ths of a kelvin, which are whole numbers. The one division comes last:
+	// 29*5/9-160/9 at 14 digits is −1.666666666667.
+	let scale = |u: &units::Unit| match u.name {
+		"°F" => (100, 45967),
+		"°R" => (100, 0),
+		"°C" => (180, 49167),
+		_ => (180, 0),
 	};
-	let size = |u: &units::Unit| exact(if u.exact.is_empty() { "1" } else { u.exact });
-	let v = MathNode::binary(BinaryOp::Mul, over(size(from), size(to)), v);
-	if difference {
-		return v;
-	}
-	let shift = MathNode::binary(BinaryOp::Sub, zero(from), zero(to));
-	MathNode::binary(BinaryOp::Add, v, over(shift, size(to)))
+	let ((a, zero), (b, other)) = (scale(from), scale(to));
+	let (size, b) = (MathNode::int(a), MathNode::int(b));
+	let shift = MathNode::binary(BinaryOp::Sub, MathNode::int(zero), MathNode::int(other));
+	let (size, shift, last) = if open {
+		(over(size, b.clone()), over(shift, b), MathNode::int(1))
+	} else {
+		(size, shift, b)
+	};
+	let v = MathNode::binary(BinaryOp::Mul, size, v);
+	over(
+		if difference {
+			v
+		} else {
+			MathNode::binary(BinaryOp::Add, v, shift)
+		},
+		last,
+	)
 }
 
 /// The unit all of them share.
