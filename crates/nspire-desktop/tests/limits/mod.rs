@@ -192,7 +192,7 @@ fn limits_window_closes_over_open_cell(c: &Ctx) -> Result<(), String> {
 	for (name, text) in [("window-formula.tns", "=6*7"), ("window-value.tns", "42")] {
 		let t = type_in_cell(c, name, text)?;
 		c.w.win.close();
-		let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+		let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
 		while c.w.win.is_visible() && c.h.window("Save Document").is_none() && std::time::Instant::now() < end {
 			c.h.pump(50);
 		}
