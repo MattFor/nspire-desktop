@@ -1291,6 +1291,8 @@ impl DataStatsView {
 			cr.rectangle(left, 0.0, right - left, bottom);
 			cr.clip();
 		}
+		let curve = s.page.as_ref().and_then(|p| p.plots.first()?.curves.first());
+		let tested = curve.is_some_and(nspire_doc::apps::StatCurve::is_test);
 		for (at, area) in s.scene.areas.iter().enumerate() {
 			cr.new_path();
 			for (i, &(x, y)) in area.iter().enumerate() {
@@ -1301,8 +1303,8 @@ impl DataStatsView {
 				}
 			}
 			cr.close_path();
-			// TI's grey as a shade of the text colour, so it reads on a dark theme too.
-			ink(0.3);
+			// TI's grey as a shade of the text colour, so it reads on a dark theme too; a test's p-value is darker.
+			ink(if tested { 0.62 } else { 0.3 });
 			if let Some(rgb) = s.region_colour(at) {
 				fill(rgb);
 			}
