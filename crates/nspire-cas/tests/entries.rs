@@ -2189,6 +2189,8 @@ fn a_condition_leaves_out_a_solution_with_a_letter() {
 		("solve(√(x)=a,x)|x<0", "false"),
 		("solve(x^2=a,x)|x>1000", "x=√(a) and a≥0"),
 		("solve(x^2=ln(x)+a and x≠2,x)", "x^2=ln(x)+a and x≠2"),
+		// a=0 is not all: x=1.2876 for each other a.
+		("solve(a*(√(x)-x^3+1)=0,x)", "a*(√(x)-x^3+1)=0"),
 	]);
 }
 
