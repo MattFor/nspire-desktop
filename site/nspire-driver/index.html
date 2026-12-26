@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en-GB">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Nspire Driver: connect a TI-Nspire calculator to Linux</title>
+        <meta
+            name="description"
+            content="Plug-and-play Linux support for TI-Nspire calculators: automount as a drive, the nspire command, screenshots, OS updates and a Wine bridge for TI's software."
+        />
+        <link rel="canonical" href="https://nspire.mattfor.com/nspire-driver/" />
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
+        <link rel="stylesheet" href="/style.css" />
+        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="nspire.mattfor.com" />
+        <meta property="og:title" content="Nspire Driver: connect a TI-Nspire calculator to Linux" />
+        <meta
+            property="og:description"
+            content="Plug-and-play Linux support for TI-Nspire calculators: automount as a drive, the nspire command, screenshots, OS updates and a Wine bridge for TI's software."
+        />
+        <meta property="og:url" content="https://nspire.mattfor.com/nspire-driver/" />
+        <meta property="og:image" content="https://nspire.mattfor.com/images/share-nspire-driver.png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content="The nspire command sends Python programs and notes to a calculator" />
+        <meta name="twitter:card" content="summary_large_image" />
+    </head>
+    <body>
+        <a class="skip" href="#main">Skip to the content</a>
+        <header>
+            <nav aria-label="Pages">
+                <ul>
+                    <li><a href="/">Mathematics</a></li>
+                    <li><a href="/nspire-desktop/">Nspire Desktop</a></li>
+                    <li><a href="/nspire-driver/" aria-current="page">Nspire Driver</a></li>
+                    <li><a href="/nspire-mcp/">Nspire MCP</a></li>
+                    <li><a href="/nspire-compute/">Nspire Compute</a></li>
+                </ul>
+            </nav>
+        </header>
+        <main id="main">
+            <h1>Nspire Driver</h1>
+            <p class="lead">Plug-and-play Linux support for TI-Nspire calculators: automount as a drive, CLI, screenshots, OS updates and a Wine bridge for TI's software.</p>
+            <p>Version 1.1.0 for Linux, under the MIT licence.</p>
+            <ul class="links">
+                <li><a class="main" href="#install">Install</a></li>
+                <li><a href="#commands">Commands</a></li>
+                <li><a href="#libraries">Libraries and specifications</a></li>
+                <li><a href="/nspire-desktop/#handhelds">Handhelds</a></li>
+                <li><a href="https://github.com/MattFor/nspire-driver">GitHub</a></li>
+                <li><a href="https://codeberg.org/MattFor/nspire-driver">Codeberg</a></li>
+            </ul>
+            <figure>
+                <div class="root">
+                    <pre><code><i>$</i> <b>nspire put roots.py primes.py wave.py /Maths</b>
+sent roots.py -&gt; /Maths/roots.tns (as a Python program)
+sent primes.py -&gt; /Maths/primes.tns (as a Python program)
+sent wave.py -&gt; /Maths/wave.tns (as a Python program)
+
+<i>$</i> <b>nspire put --as notes swing.txt /Physics</b>
+sent swing.txt -&gt; /Physics/swing.tns (as a Notes document)
+
+<i>$</i> <b>nspire tree</b>
+/
+├── Maths/
+│   ├── primes.tns  (1.0 KiB)
+│   ├── roots.tns  (1.0 KiB)
+│   └── wave.tns  (1.1 KiB)
+└── Physics/
+    └── swing.tns  (979 B)
+
+2 folders, 4 documents, 4.1 KiB</code></pre>
+                </div>
+                <figcaption>Python programs and notes sent to a simulated TI-Nspire CX II CAS</figcaption>
+            </figure>
+
+            <section class="row" id="features" aria-labelledby="features-title">
+                <h2 id="features-title">What it does</h2>
+                <div>
+                    <ul>
+                        <li>A calculator that is plugged in appears in the file manager as a drive, with a notification. Unplugging unmounts it.</li>
+                        <li>One daemon, <code>nspired</code>, owns the USB link, so the file manager, the <code>nspire</code> command and other programs share it.</li>
+                        <li><code>nspire</code>: files, document previews, screenshots, key presses, backups, OS installs and updates, <code>--json</code> output.</li>
+                        <li>Python, Notes and Lua documents made from plain <code>.py</code>, <code>.txt</code> and <code>.lua</code> files.</li>
+                        <li>A bridge that lets TI's own Windows software, running under Wine, reach the calculator.</li>
+                        <li>Every TI-Nspire with a USB link, from the original Clickpad to the CX II family: <a href="/nspire-desktop/#handhelds">the list of models</a>.</li>
+                    </ul>
+                    <figure>
+                        <img
+                            class="framed"
+                            src="/images/file-manager.webp"
+                            width="765"
+                            height="486"
+                            alt="A file manager shows the folder Maths of a TI-Nspire CX II CAS with primes.tns, roots.tns and wave.tns"
+                            loading="lazy"
+                        />
+                        <figcaption>The same folder in a file manager</figcaption>
+                    </figure>
+                </div>
+            </section>
+            <section class="row" id="limits" aria-labelledby="limits-title">
+                <h2 id="limits-title">What does not work yet</h2>
+                <div>
+                    <ul>
+                        <li>Only the CX II-T CAS has been tested on hardware. The other models, and the waits for a slow calculator, have run against the simulator only.</li>
+                        <li>TI's software under Wine connects and shows the calculator, but transfers through its window are untested. One calculator only.</li>
+                        <li>KDE's Dolphin shows the calculator as a plain folder, not under Devices.</li>
+                        <li>
+                            Once TI's software is installed, Wine adds a second <code>.tns</code> type, and file managers without GIO (KDE's Dolphin) can then download every document of a calculator
+                            folder they show. <a href="https://github.com/MattFor/nspire-driver/blob/master/docs/install.md#the-installer">The install page</a> says how to remove it.
+                        </li>
+                    </ul>
+                </div>
+            </section>
+            <section class="row" id="install" aria-labelledby="install-title">
+                <h2 id="install-title">Install</h2>
+                <div>
+                    <p>
+                        The packages bring <code>nspire</code>, <code>nspired</code>, the udev rule, shell completions and man pages. The files are on the page of the
+                        <a href="https://github.com/MattFor/nspire-driver/releases/latest">newest release</a>, for x86_64 and aarch64.
+                    </p>
+                    <dl>
+                        <div>
+                            <dt>Any distribution, from source</dt>
+                            <dd>
+                                <pre><code>git clone <span>https://github.com/MattFor/nspire-driver</span>
+cd nspire-driver
+<span>./install</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Debian, Ubuntu and their relatives</dt>
+                            <dd>
+                                <pre><code>sudo apt install <span>./nspire-driver_*_amd64.deb</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Fedora</dt>
+                            <dd>
+                                <pre><code>sudo dnf install <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>openSUSE</dt>
+                            <dd>
+                                <pre><code>sudo zypper install <span>--allow-unsigned-rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Nix</dt>
+                            <dd>
+                                <pre><code>nix profile install github:MattFor/nspire-driver</code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Rust users</dt>
+                            <dd>
+                                <pre><code>cargo binstall nspire-cli nspired</code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Arch, Alpine, Void</dt>
+                            <dd>
+                                <p>Built from <a href="https://github.com/MattFor/nspire-driver/blob/master/docs/install.md#packages">the files in the repository</a>.</p>
+                            </dd>
+                        </div>
+                    </dl>
+                    <p>It needs <code>fuse3</code>, <code>shared-mime-info</code> and a notification daemon. A build from source also needs Rust 1.88 or newer.</p>
+                </div>
+            </section>
+            <section class="row" id="commands" aria-labelledby="commands-title">
+                <h2 id="commands-title">Commands</h2>
+                <div>
+                    <p>
+                        The calculator is mounted at <code>$XDG_RUNTIME_DIR/nspire/&lt;name&gt;</code>, or at <code>~/nspire/&lt;name&gt;</code> without gvfs. The same files are open to
+                        <code>nspire</code>:
+                    </p>
+                    <dl class="history">
+                        <div>
+                            <dt>nspire info</dt>
+                            <dd class="say">Model, ID, OS, storage, battery</dd>
+                        </div>
+                        <div>
+                            <dt>nspire put homework.tns notes.py /School</dt>
+                            <dd class="say">notes.py becomes a Python document</dd>
+                        </div>
+                        <div>
+                            <dt>nspire get -r /School ~/school-copy</dt>
+                            <dd class="say">A folder with everything inside</dd>
+                        </div>
+                        <div>
+                            <dt>nspire cat /School/notes.tns</dt>
+                            <dd class="say">Preview without opening it</dd>
+                        </div>
+                        <div>
+                            <dt>nspire shot screen.png</dt>
+                            <dd class="say">The screen as a picture</dd>
+                        </div>
+                        <div>
+                            <dt>nspire backup ~/nspire-backup</dt>
+                            <dd class="say">Run it again to resume or refresh</dd>
+                        </div>
+                        <div>
+                            <dt>nspire os-update --check</dt>
+                            <dd class="say">Is a newer OS out?</dd>
+                        </div>
+                    </dl>
+                    <p>
+                        Every command and option is in the <a href="https://github.com/MattFor/nspire-driver/blob/master/crates/nspire-cli/README.md">CLI README</a>. The daemon and TI's software under
+                        Wine are in <a href="https://github.com/MattFor/nspire-driver/blob/master/docs/usage.md">the usage page</a>.
+                    </p>
+                </div>
+            </section>
+            <section class="row" id="exam" aria-labelledby="exam-title">
+                <h2 id="exam-title">Exam mode</h2>
+                <div>
+                    <p>
+                        These tools have no Press-to-Test features: they cannot put a calculator into Press-to-Test and have no command to take it out. They refuse to write a document named
+                        <code>Exit Test Mode.tns</code> in any spelling. <code>nspire os-install</code> and <code>nspire os-update</code> ask before installing.
+                    </p>
+                    <p>A calculator in an exam should never be plugged into a computer, whatever the software.</p>
+                </div>
+            </section>
+            <section class="row" id="libraries" aria-labelledby="libraries-title">
+                <h2 id="libraries-title">Libraries and specifications</h2>
+                <div>
+                    <p>Everything is pure Rust, and the link protocol is an independent implementation. The crates can be used on their own.</p>
+                    <dl>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-driver/blob/master/crates/nspire-link">nspire-link</a></dt>
+                            <dd>The USB link protocol</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-driver/blob/master/crates/nspire-tns">nspire-tns</a></dt>
+                            <dd>Reads, previews and writes <code>.tns</code> documents</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-driver/blob/master/crates/nspire-fs">nspire-fs</a></dt>
+                            <dd>A FUSE filesystem over a calculator</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-driver/blob/master/crates/nspire-sim">nspire-sim</a></dt>
+                            <dd>A simulator of every model, for tests without hardware</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-driver/blob/master/docs/protocol.md">USB protocol</a></dt>
+                            <dd>The specification, with the source of each fact</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-driver/blob/master/docs/tns-format.md">.tns format</a></dt>
+                            <dd>The document container and its XML, checked against files of OS 3.2 to 5.3.2 and of TI's software 3.6 to 6.3</dd>
+                        </div>
+                    </dl>
+                </div>
+            </section>
+        </main>
+        <footer>
+            <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none of TI's artwork, fonts or prose.</p>
+            <p>
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-driver">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-driver">Codeberg</a>.
+            </p>
+        </footer>
+    </body>
+</html>

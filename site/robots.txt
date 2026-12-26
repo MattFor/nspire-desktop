@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nspire.mattfor.com/sitemap.xml

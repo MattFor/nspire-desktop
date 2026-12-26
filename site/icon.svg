@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Nspire Desktop app icon: a square-root sign over an empty slot, the root template of 2D math entry. Original artwork, no TI elements. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Nspire Desktop</title>
+  <path fill="#217a6b" fill-rule="evenodd" d="M32 8H96A24 24 0 0 1 120 32V96A24 24 0 0 1 96 120H32A24 24 0 0 1 8 96V32A24 24 0 0 1 32 8Z
+    M24.21 68L47.73 108.73L66.14 40H104V24H53.86L42.27 67.27L38.07 60Z
+    M72 56H104V88H72Z M80 64V80H96V64Z"/>
+</svg>

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en-GB">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Nspire MCP: a TI-Nspire calculator for AI agents</title>
+        <meta name="description" content="MCP server that lets AI agents use a TI-Nspire calculator: files, documents, Python programs, screenshots and key presses." />
+        <link rel="canonical" href="https://nspire.mattfor.com/nspire-mcp/" />
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
+        <link rel="stylesheet" href="/style.css" />
+        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="nspire.mattfor.com" />
+        <meta property="og:title" content="Nspire MCP: a TI-Nspire calculator for AI agents" />
+        <meta property="og:description" content="MCP server that lets AI agents use a TI-Nspire calculator: files, documents, Python programs, screenshots and key presses." />
+        <meta property="og:url" content="https://nspire.mattfor.com/nspire-mcp/" />
+        <meta property="og:image" content="https://nspire.mattfor.com/images/share-nspire-mcp.png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content="A call of the tool write_python_program with a Python program, and its reply" />
+        <meta name="twitter:card" content="summary_large_image" />
+    </head>
+    <body>
+        <a class="skip" href="#main">Skip to the content</a>
+        <header>
+            <nav aria-label="Pages">
+                <ul>
+                    <li><a href="/">Mathematics</a></li>
+                    <li><a href="/nspire-desktop/">Nspire Desktop</a></li>
+                    <li><a href="/nspire-driver/">Nspire Driver</a></li>
+                    <li><a href="/nspire-mcp/" aria-current="page">Nspire MCP</a></li>
+                    <li><a href="/nspire-compute/">Nspire Compute</a></li>
+                </ul>
+            </nav>
+        </header>
+        <main id="main">
+            <h1>Nspire MCP</h1>
+            <p class="lead">MCP server that lets AI agents use a TI-Nspire calculator: files, documents, Python programs, screenshots and key presses.</p>
+            <p>Version 1.1.0 for Linux, under the MIT licence.</p>
+            <ul class="links">
+                <li><a class="main" href="#install">Install</a></li>
+                <li><a href="#tools">Tools</a></li>
+                <li><a href="#safety">Safety</a></li>
+                <li><a href="/nspire-desktop/#handhelds">Handhelds</a></li>
+                <li><a href="https://github.com/MattFor/nspire-mcp">GitHub</a></li>
+                <li><a href="https://codeberg.org/MattFor/nspire-mcp">Codeberg</a></li>
+            </ul>
+            <div class="pair">
+                <figure>
+                    <div class="root">
+                        <pre><code><i>write_python_program</i>
+  <b>folder</b>  /Maths
+  <b>name</b>    readme_plot
+  <b>source</b>
+  import ti_plotlib as plt
+  from math import sin, exp
+
+  xs = [i / 20 for i in range(241)]
+  ys = [exp(-x / 5) * sin(2 * x) for x in xs]
+
+  plt.cls()
+  plt.window(-1, 13, -1.2, 1.2)
+  plt.grid(2, 0.5, "dotted")
+  plt.axes("on")
+  plt.color(0, 90, 200)
+  plt.plot(xs, ys, ".")
+  plt.show_plot()
+
+{
+  "path": "/Maths/readme_plot.tns",
+  "replaced": false,
+  "size": 1132
+}</code></pre>
+                    </div>
+                    <figcaption>One call of an agent, and the reply</figcaption>
+                </figure>
+                <figure>
+                    <img class="framed" src="/images/wave.webp" width="892" height="604" alt="A damped sine wave in blue on dotted grid lines" />
+                    <figcaption>What the program draws, here in Nspire Desktop</figcaption>
+                </figure>
+            </div>
+
+            <section class="row" id="features" aria-labelledby="features-title">
+                <h2 id="features-title">What it does</h2>
+                <div>
+                    <ul>
+                        <li>Files on the calculator: list, download, upload, create and delete folders, rename, copy, delete.</li>
+                        <li>Documents read page by page: Notes, Python, Lua and TI-Basic source, Calculator history, spreadsheet cells, variables.</li>
+                        <li>Python programs (and <code>/PyLib</code> modules) and Notes documents written from plain text.</li>
+                        <li>Screenshots returned as images the agent can see, plus key presses and typing on the handheld.</li>
+                    </ul>
+                </div>
+            </section>
+            <section class="row" id="limits" aria-labelledby="limits-title">
+                <h2 id="limits-title">What does not work yet</h2>
+                <div>
+                    <ul>
+                        <li>Only a CX II-T CAS has been tested on hardware. Other models, the time limits and transfer progress have run against nspire-driver's simulator only.</li>
+                        <li>A program that draws and then waits (<code>show_plot()</code>, <code>get_key()</code>) can block USB until a key is pressed on the handheld.</li>
+                    </ul>
+                </div>
+            </section>
+            <section class="row" id="install" aria-labelledby="install-title">
+                <h2 id="install-title">Install</h2>
+                <div>
+                    <pre><code>cargo install <span>--locked</span> nspire-mcp</code></pre>
+                    <p>
+                        The <a href="https://github.com/MattFor/nspire-mcp/releases/latest">newest release</a> also has a static program for x86_64 and aarch64:
+                        <a href="https://github.com/MattFor/nspire-mcp/blob/master/docs/install.md">how to install it</a>.
+                    </p>
+                    <p>It needs Linux, the udev rule of <a href="/nspire-driver/">Nspire Driver</a>, and a TI-Nspire with a USB link. Python needs a CX II. A build needs Rust 1.88 or newer.</p>
+                    <h3>Claude Code</h3>
+                    <pre><code>claude mcp add nspire -- nspire-mcp</code></pre>
+                    <h3>Other MCP clients</h3>
+                    <pre><code>{
+  "mcpServers": {
+    "nspire": {
+      "command": "nspire-mcp"
+    }
+  }
+}</code></pre>
+                </div>
+            </section>
+            <section class="row" id="tools" aria-labelledby="tools-title">
+                <h2 id="tools-title">Tools</h2>
+                <div>
+                    <table>
+                        <caption>
+                            Every tool of the server
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Tool</th>
+                                <th scope="col">What it does</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row"><code>list_calculators</code></th>
+                                <td>Connected calculators</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>calculator_info</code></th>
+                                <td>Model, OS version, storage, RAM, battery, screen size</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>list_files</code></th>
+                                <td>Documents and folders</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>read_document</code></th>
+                                <td>What a <code>.tns</code> document contains, page by page</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>download_file</code>, <code>upload_file</code></th>
+                                <td>A file from or to the calculator</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>write_python_program</code></th>
+                                <td>Python source as a document or a <code>/PyLib</code> module</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>write_notes</code></th>
+                                <td>Plain text as a Notes document</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>create_folder</code>, <code>delete_folder</code></th>
+                                <td>Create a folder, delete an empty one</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>delete_file</code>, <code>rename</code>, <code>copy_file</code></th>
+                                <td>Delete, move or rename, copy</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>screenshot</code></th>
+                                <td>The screen as a PNG image</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>press_keys</code>, <code>type_text</code>, <code>list_keys</code></th>
+                                <td>Keys and text through the keypad</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p>The limits of each call are in <a href="https://github.com/MattFor/nspire-mcp/blob/master/docs/usage.md">the usage page</a>.</p>
+                </div>
+            </section>
+            <section class="row" id="safety" aria-labelledby="safety-title">
+                <h2 id="safety-title">Safety</h2>
+                <div>
+                    <ul>
+                        <li>No tool installs an operating system.</li>
+                        <li>Existing documents and local files are replaced only with <code>overwrite: true</code>. Folders are deleted only when empty.</li>
+                        <li>No tool writes a document named <code>Exit Test Mode.tns</code>, with which TI's software ends Press-to-Test.</li>
+                        <li>
+                            The server has no allowed folder: an agent can upload or overwrite any local file that the user may read or write. In a client that runs tools without asking,
+                            <code>upload_file</code> and <code>download_file</code> belong on manual approval.
+                        </li>
+                    </ul>
+                </div>
+            </section>
+        </main>
+        <footer>
+            <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none of TI's artwork, fonts or prose.</p>
+            <p>
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-mcp">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-mcp">Codeberg</a>.
+            </p>
+        </footer>
+    </body>
+</html>

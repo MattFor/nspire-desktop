@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en-GB">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Free CAS and graphing software for TI-Nspire on Linux</title>
+        <meta name="description" content="Free, open-source mathematics for TI-Nspire on Linux: exact algebra and calculus, graphs, 3D, geometry and Python. Opens .tns files without a calculator." />
+        <link rel="canonical" href="https://nspire.mattfor.com/" />
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
+        <link rel="stylesheet" href="/style.css" />
+        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="nspire.mattfor.com" />
+        <meta property="og:title" content="Free CAS and graphing software for TI-Nspire on Linux" />
+        <meta
+            property="og:description"
+            content="Free, open-source mathematics for TI-Nspire on Linux: exact algebra and calculus, graphs, 3D, geometry and Python. Opens .tns files without a calculator."
+        />
+        <meta property="og:url" content="https://nspire.mattfor.com/" />
+        <meta property="og:image" content="https://nspire.mattfor.com/images/share.png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content="Blue lines that wrap an ellipse inside a circle" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <script src="/film.js" defer></script>
+    </head>
+    <body>
+        <a class="skip" href="#main">Skip to the content</a>
+        <header>
+            <nav aria-label="Pages">
+                <ul>
+                    <li><a href="/" aria-current="page">Mathematics</a></li>
+                    <li><a href="/nspire-desktop/">Nspire Desktop</a></li>
+                    <li><a href="/nspire-driver/">Nspire Driver</a></li>
+                    <li><a href="/nspire-mcp/">Nspire MCP</a></li>
+                    <li><a href="/nspire-compute/">Nspire Compute</a></li>
+                </ul>
+            </nav>
+        </header>
+        <main id="main">
+            <h1>Free mathematics software for <span class="whole">TI-Nspire</span></h1>
+            <p class="lead">Exact algebra and calculus, graphs, geometry, statistics and Python on Linux. It opens TI-Nspire documents and works without a calculator.</p>
+            <p>Open source, version 1.1.0. Three smaller tools connect calculators, scripts and AI agents. This is not a product of Texas Instruments.</p>
+            <ul class="links">
+                <li><a class="main" href="/nspire-desktop/#download">Download</a></li>
+                <li><a href="#mathematics">The mathematics</a></li>
+                <li><a href="#programs">The four programs</a></li>
+                <li><a href="#questions">Questions</a></li>
+                <li><a href="https://github.com/MattFor/nspire-desktop">GitHub</a></li>
+                <li><a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a></li>
+            </ul>
+            <figure>
+                <div class="root film">
+                    <picture>
+                        <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
+                        <img
+                            src="/images/calculator-light.webp"
+                            width="1640"
+                            height="920"
+                            alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
+                            fetchpriority="high"
+                        />
+                    </picture>
+                    <video width="1640" height="920" autoplay muted loop playsinline controls aria-label="Entries are typed and get exact answers, then the slider changes the graph">
+                        <source src="/images/hero-light.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (min-width: 40.01rem)" />
+                        <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (min-width: 40.01rem)" />
+                        <source src="/images/hero-light.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (min-width: 40.01rem)" />
+                        <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (min-width: 40.01rem)" />
+                        <source src="/images/phone-light.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (max-width: 40rem)" />
+                        <source src="/images/phone-dark.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (max-width: 40rem)" />
+                        <source src="/images/phone-light.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (max-width: 40rem)" />
+                        <source src="/images/phone-dark.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (max-width: 40rem)" />
+                    </video>
+                </div>
+                <figcaption>Typed entries with exact answers, then a slider that changes the graph. The screens are real. The film does not show the real speed.</figcaption>
+            </figure>
+
+            <section class="part" id="mathematics" aria-labelledby="mathematics-title">
+                <h2 id="mathematics-title">The mathematics</h2>
+                <p>Every picture is a real screen of Nspire Desktop. The entries below can be pasted into the program as they stand, line by line.</p>
+                <div class="plates">
+                    <figure class="wide">
+                        <div class="film">
+                            <picture
+                                ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
+                                <img
+                                    src="/images/folds-light.webp"
+                                    width="848"
+                                    height="576"
+                                    alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
+                                    loading="lazy"
+                            /></picture>
+                            <video
+                                width="848"
+                                height="576"
+                                preload="none"
+                                muted
+                                loop
+                                playsinline
+                                controls
+                                aria-label="A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola"
+                            >
+                                <source src="/images/folds-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                                <source src="/images/folds-light.mp4" type="video/mp4" />
+                            </video>
+                        </div>
+                        <figcaption>
+                            <h3>Conics from folds</h3>
+                            <p>Each line folds the circle so that its edge meets a fixed point. The folds wrap an ellipse. When the point leaves the circle, the ellipse becomes a hyperbola.</p>
+                            <p class="where">
+                                Geometry page: draw a circle, a point on it and a second point. Construction ▸ Perpendicular Bisector takes the two points. Construction ▸ Locus takes the line, then
+                                the point on the circle.
+                            </p>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <picture
+                            ><source srcset="/images/exact-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img
+                                src="/images/exact-light.webp"
+                                width="1272"
+                                height="864"
+                                alt="A Calculator page: the sum of 1/k² is π²/6, two integrals are √π and π/2, the golden ratio solves x²−x−1=0, and 2 to the 67 minus 1 has two factors"
+                                loading="lazy"
+                        /></picture>
+                        <figcaption>
+                            <h3>Exact answers</h3>
+                            <p>
+                                Euler's sum, the Gaussian integral and the golden ratio, without decimals. The last line is the factorisation of 2<sup>67</sup>&nbsp;−&nbsp;1 that Frank Nelson Cole
+                                gave in 1903.
+                            </p>
+                            <p class="where">Calculator page</p>
+                            <pre><code>Σ(1/k^2,k,1,∞)
+∫(ℯ^(−x^2),x,−∞,∞)
+∫(sin(x)/x,x,0,∞)
+solve(x^2-x-1=0,x)
+factor(2^67-1)</code></pre>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <div class="film">
+                            <picture
+                                ><source srcset="/images/rose-dark.webp" media="(prefers-color-scheme: dark)" />
+                                <img src="/images/rose-light.webp" width="848" height="576" alt="A blue rose curve with 24 petals, and a slider with k = 2.4" loading="lazy"
+                            /></picture>
+                            <video width="848" height="576" preload="none" muted loop playsinline controls aria-label="A slider changes k, and the rose gets more petals or fewer">
+                                <source src="/images/rose-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                                <source src="/images/rose-light.mp4" type="video/mp4" />
+                            </video>
+                        </div>
+                        <figcaption>
+                            <h3>Roses with a slider</h3>
+                            <p>The slider sets k, and k sets the petals: 8 for k&nbsp;=&nbsp;4, and 24 for k&nbsp;=&nbsp;2.4. The program offers a slider for each letter without a value.</p>
+                            <p class="where">Graphs page: Graph Entry/Edit ▸ Polar, θ from 0 to 20·π</p>
+                            <pre><code>6*cos(k*θ)</code></pre>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <div class="film">
+                            <picture
+                                ><source srcset="/images/moebius-dark.webp" media="(prefers-color-scheme: dark)" />
+                                <img src="/images/moebius-light.webp" width="848" height="576" alt="A blue Möbius strip with a net of lines" loading="lazy"
+                            /></picture>
+                            <video width="848" height="576" preload="none" muted loop playsinline controls aria-label="The Möbius strip turns once around its axis">
+                                <source src="/images/moebius-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                                <source src="/images/moebius-light.mp4" type="video/mp4" />
+                            </video>
+                        </div>
+                        <figcaption>
+                            <h3>The Möbius strip</h3>
+                            <p>A strip with a half turn has one side and one edge. The key A sets it turning.</p>
+                            <p class="where">Graphs page: View ▸ 3D Graphing, then 3D Graph Entry/Edit ▸ Parametric. A line for each of x, y and z, u from −1.5 to 1.5.</p>
+                            <pre><code>(3.4+u*cos(t/2))*cos(t)
+(3.4+u*cos(t/2))*sin(t)
+u*sin(t/2)</code></pre>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <picture
+                            ><source srcset="/images/loops-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/loops-light.webp" width="1272" height="864" alt="Two diagonal lines cross wavy rings around the origin" loading="lazy"
+                        /></picture>
+                        <figcaption>
+                            <h3>An implicit curve</h3>
+                            <p>Every point where x·sin(x) equals y·sin(y). The diagonals belong to it, because y&nbsp;=&nbsp;x and y&nbsp;=&nbsp;−x are solutions.</p>
+                            <p class="where">Graphs page: Graph Entry/Edit ▸ Relation, x from −21 to 21</p>
+                            <pre><code>x*sin(x)=y*sin(y)</code></pre>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <picture
+                            ><source srcset="/images/field-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img
+                                src="/images/field-light.webp"
+                                width="1272"
+                                height="864"
+                                alt="A field of grey arrows. A blue curve from the middle and a red curve from the left end on the same closed curve."
+                                loading="lazy"
+                        /></picture>
+                        <figcaption>
+                            <h3>A differential equation and its field</h3>
+                            <p>The Van der Pol oscillator. One solution starts inside and one outside, and both end on the same closed curve.</p>
+                            <p class="where">Graphs page: Graph Entry/Edit ▸ Diff Eq. A line for each of y1' and y2', starts at (0.1, 0) and (−4, 2.6), the axes y1 and y2, a direction field.</p>
+                            <pre><code>y2
+(1-y1^2)*y2-y1</code></pre>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <picture
+                            ><source srcset="/images/planets-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/planets-light.webp" width="1272" height="864" alt="Six points of years against distance on the curve y = 1.00029·x^1.49972" loading="lazy"
+                        /></picture>
+                        <figcaption>
+                            <h3>Kepler's third law</h3>
+                            <p>The six planets that Kepler knew: distance from the Sun, with the Earth at 1, and years for one orbit. The regression finds the exponent 1.49972. The law says 3/2.</p>
+                            <p class="where">Calculator page, then a Data &amp; Statistics page with Analyze ▸ Regression ▸ Show Power</p>
+                            <pre><code>distance:={0.387,0.723,1,1.524,5.203,9.537}
+years:={0.241,0.615,1,1.881,11.862,29.457}</code></pre>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <picture
+                            ><source srcset="/images/collatz-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/collatz-light.webp" width="1272" height="864" alt="Blue dots climb in jumps to a peak near n = 78 and fall to 1" loading="lazy"
+                        /></picture>
+                        <figcaption>
+                            <h3>The Collatz sequence of 27</h3>
+                            <p>An even number is halved, an odd one is tripled and gets 1 more. From 27 the sequence climbs to 9232 and reaches 1 after 111 steps.</p>
+                            <p class="where">Graphs page: Graph Entry/Edit ▸ Sequence, initial term 27, n from 1 to 112</p>
+                            <pre><code>when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)</code></pre>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <img src="/images/pascal.webp" width="1272" height="864" alt="The Sierpinski triangle, drawn with small green bricks" loading="lazy" />
+                        <figcaption>
+                            <h3>A program that draws</h3>
+                            <p>The odd numbers of Pascal's triangle, 64 rows, make the Sierpinski triangle.</p>
+                            <p class="where">Python page, with the whole program pasted at once</p>
+                            <pre><code>from ti_draw import *
+
+set_color(33, 122, 107)
+row = [1]
+for y in range(6, 198, 3):
+  x = 159 - 2 * len(row)
+  for odd in row:
+    if odd:
+      fill_rect(x, y, 3, 2)
+    x += 4
+  row = [(a + b) % 2 for a, b in zip([0]+row, row+[0])]</code></pre>
+                        </figcaption>
+                    </figure>
+                </div>
+            </section>
+
+            <section class="row" id="get" aria-labelledby="get-title">
+                <h2 id="get-title">Get it</h2>
+                <div>
+                    <p>On any Linux distribution with Flatpak:</p>
+                    <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak</span>
+flatpak install <span>--user</span> nspire-desktop-x86_64.flatpak</code></pre>
+                    <p>There are also <a href="/nspire-desktop/#download">packages</a> for Debian, Ubuntu, Linux Mint, Fedora, openSUSE, Arch Linux, Alpine Linux and Nix, and files for aarch64.</p>
+                </div>
+            </section>
+
+            <section class="part" id="programs" aria-labelledby="programs-title">
+                <h2 id="programs-title">The four programs</h2>
+                <div class="plates">
+                    <figure>
+                        <picture
+                            ><source srcset="/images/explorer-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img
+                                src="/images/explorer-light.webp"
+                                width="1700"
+                                height="1120"
+                                alt="The Content Explorer lists the documents of the computer above those of a handheld, next to an open Calculator page"
+                                loading="lazy"
+                        /></picture>
+                        <figcaption>
+                            <h3><a href="/nspire-desktop/">Nspire Desktop</a></h3>
+                            <p>The program in the pictures above. It opens, edits and saves TI-Nspire documents, and manages the files of a connected handheld.</p>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <img src="/images/file-manager.webp" width="765" height="486" alt="A file manager shows the folder Maths of a TI-Nspire CX II CAS" loading="lazy" />
+                        <figcaption>
+                            <h3><a href="/nspire-driver/">Nspire Driver</a></h3>
+                            <p>A plugged-in calculator becomes a drive in the file manager. The command <code>nspire</code> copies files and takes screenshots.</p>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <img src="/images/wave.webp" width="892" height="604" alt="A damped sine wave in blue on dotted grid lines" loading="lazy" />
+                        <figcaption>
+                            <h3><a href="/nspire-mcp/">Nspire MCP</a></h3>
+                            <p>A server that lets AI agents use a TI-Nspire calculator. An agent can write a program such as this plot, start it and look at the screen.</p>
+                        </figcaption>
+                    </figure>
+                    <figure>
+                        <dl class="history">
+                            <div>
+                                <dt>solve(x^2=2,x)</dt>
+                                <dd>x=−√(2) or x=√(2)</dd>
+                            </div>
+                            <div>
+                                <dt>factor(x^4-1)</dt>
+                                <dd>(x-1)*(x+1)*(x^2+1)</dd>
+                            </div>
+                            <div>
+                                <dt>∫(sin(x)^2,x,0,π)</dt>
+                                <dd>π/2</dd>
+                            </div>
+                            <div>
+                                <dt>Σ(1/k^2,k,1,∞)</dt>
+                                <dd>π^2/6</dd>
+                            </div>
+                            <div>
+                                <dt>[[1,2][3,4]]^(-1)</dt>
+                                <dd>[[−2,1][3/2,−1/2]]</dd>
+                            </div>
+                            <div>
+                                <dt>normCdf(-1,1,0,1)</dt>
+                                <dd>0.682689</dd>
+                            </div>
+                        </dl>
+                        <figcaption>
+                            <h3><a href="/nspire-compute/">Nspire Compute</a></h3>
+                            <p>The same exact answers on the command line, for scripts and AI agents.</p>
+                        </figcaption>
+                    </figure>
+                </div>
+            </section>
+
+            <section class="row" id="questions" aria-labelledby="questions-title">
+                <h2 id="questions-title">Questions of teachers and students</h2>
+                <div>
+                    <dl class="questions">
+                        <div>
+                            <dt>Does it need a calculator?</dt>
+                            <dd>No. The program calculates and draws on the computer. A handheld is needed only to exchange files with one.</dd>
+                        </div>
+                        <div>
+                            <dt>Does it open existing .tns files?</dt>
+                            <dd>Yes, documents from TI's software and from handhelds. A document with a password does not open.</dd>
+                        </div>
+                        <div>
+                            <dt>Does it change them?</dt>
+                            <dd>Only when they are saved. The parts without edits are then written back byte for byte.</dd>
+                        </div>
+                        <div>
+                            <dt>What does it cost?</dt>
+                            <dd>
+                                Nothing. All four programs are open source under the MIT licence. The exact answers come from
+                                <a href="https://www-fourier.univ-grenoble-alpes.fr/~parisse/giac.html">Giac</a>, a free CAS under the GPL.
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Is it allowed in an exam?</dt>
+                            <dd>It is software for a computer, and it has no exam mode. The rules of the school or the exam board decide.</dd>
+                        </div>
+                        <div>
+                            <dt>Which data leaves the computer?</dt>
+                            <dd>None on its own: it has no account and no telemetry. <i>Check for OS Updates</i>, when chosen, asks TI's web site for the newest calculator OS.</dd>
+                        </div>
+                        <div>
+                            <dt>Can a class with TI's software use the same files?</dt>
+                            <dd>Yes, both programs work on .tns documents. The <a href="/nspire-desktop/#comparison">comparison</a> counts what works the same.</dd>
+                        </div>
+                    </dl>
+                </div>
+            </section>
+
+            <section class="row" id="limits" aria-labelledby="limits-title">
+                <h2 id="limits-title">What it is not</h2>
+                <div>
+                    <ul>
+                        <li>It runs on Linux only for now.</li>
+                        <li>It is not made or endorsed by Texas Instruments.</li>
+                        <li>
+                            It does not do everything: Nspire Desktop covers about 99&nbsp;% of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and weighted by use. A
+                            <a href="/nspire-desktop/#limits">list of what does not work yet</a> names the largest gaps.
+                        </li>
+                        <li>File transfers ran on one real calculator model, a CX II-T CAS. The other models were <a href="/nspire-desktop/#handhelds">tested with a simulator</a>.</li>
+                    </ul>
+                </div>
+            </section>
+        </main>
+        <footer>
+            <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none of TI's artwork, fonts or prose.</p>
+            <p>
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>.
+            </p>
+        </footer>
+    </body>
+</html>

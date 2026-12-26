@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en-GB">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Nspire Compute: a free command-line CAS with TI-Nspire answers</title>
+        <meta name="description" content="TI-Nspire CX CAS answers for scripts and AI agents: exact algebra, calculus, matrices, statistics and finance from Nspire Desktop's engine." />
+        <link rel="canonical" href="https://nspire.mattfor.com/nspire-compute/" />
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
+        <link rel="stylesheet" href="/style.css" />
+        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="nspire.mattfor.com" />
+        <meta property="og:title" content="Nspire Compute: a free command-line CAS with TI-Nspire answers" />
+        <meta property="og:description" content="TI-Nspire CX CAS answers for scripts and AI agents: exact algebra, calculus, matrices, statistics and finance from Nspire Desktop's engine." />
+        <meta property="og:url" content="https://nspire.mattfor.com/nspire-compute/" />
+        <meta property="og:image" content="https://nspire.mattfor.com/images/share-nspire-compute.png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content="Expressions and their exact answers from nspire-compute" />
+        <meta name="twitter:card" content="summary_large_image" />
+    </head>
+    <body>
+        <a class="skip" href="#main">Skip to the content</a>
+        <header>
+            <nav aria-label="Pages">
+                <ul>
+                    <li><a href="/">Mathematics</a></li>
+                    <li><a href="/nspire-desktop/">Nspire Desktop</a></li>
+                    <li><a href="/nspire-driver/">Nspire Driver</a></li>
+                    <li><a href="/nspire-mcp/">Nspire MCP</a></li>
+                    <li><a href="/nspire-compute/" aria-current="page">Nspire Compute</a></li>
+                </ul>
+            </nav>
+        </header>
+        <main id="main">
+            <h1>Nspire Compute</h1>
+            <p class="lead">TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh.</p>
+            <p>Version 1.1.0 for Linux, under the MIT licence.</p>
+            <ul class="links">
+                <li><a class="main" href="#install">Install</a></li>
+                <li><a href="#commands">Commands</a></li>
+                <li><a href="#agents">AI agents</a></li>
+                <li><a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md">Documentation</a></li>
+                <li><a href="https://github.com/MattFor/nspire-compute">GitHub</a></li>
+                <li><a href="https://codeberg.org/MattFor/nspire-compute">Codeberg</a></li>
+            </ul>
+            <figure>
+                <div class="root">
+                    <dl class="history">
+                        <div>
+                            <dt>solve(x^2=2,x)</dt>
+                            <dd>x=−√(2) or x=√(2)</dd>
+                        </div>
+                        <div>
+                            <dt>solve({x+y=5,x-y=1},{x,y})</dt>
+                            <dd>x=3 and y=2</dd>
+                        </div>
+                        <div>
+                            <dt>factor(x^4-1)</dt>
+                            <dd>(x-1)*(x+1)*(x^2+1)</dd>
+                        </div>
+                        <div>
+                            <dt>d(sin(x)^2,x)</dt>
+                            <dd>2*sin(x)*cos(x)</dd>
+                        </div>
+                        <div>
+                            <dt>∫(sin(x)^2,x,0,π)</dt>
+                            <dd>π/2</dd>
+                        </div>
+                        <div>
+                            <dt>Σ(1/k^2,k,1,∞)</dt>
+                            <dd>π^2/6</dd>
+                        </div>
+                        <div>
+                            <dt>[[1,2][3,4]]^(-1)</dt>
+                            <dd>[[−2,1][3/2,−1/2]]</dd>
+                        </div>
+                        <div>
+                            <dt>normCdf(-1,1,0,1)</dt>
+                            <dd>0.682689</dd>
+                        </div>
+                        <div>
+                            <dt>tvmPmt(360,4.5,-250000,0,12,12)</dt>
+                            <dd>1266.71</dd>
+                        </div>
+                    </dl>
+                </div>
+                <figcaption>Expressions given to <code>nspire-compute eval</code>, and what it prints</figcaption>
+            </figure>
+
+            <section class="row" id="features" aria-labelledby="features-title">
+                <h2 id="features-title">What it does</h2>
+                <div>
+                    <ul>
+                        <li>Exact algebra, calculus, equation solving, matrices, statistics and finance in TI-Nspire forms.</li>
+                        <li>An MCP server with one tool, <code>calculate</code>, for AI agents.</li>
+                        <li>
+                            Mesh placement through <a href="https://github.com/MattFor/shared-compute">shared-compute</a>: calculations go to the best free machine, and run locally when no mesh is
+                            available.
+                        </li>
+                        <li>Angle mode, calculation mode, display digits and a time limit on every call. Each expression passes as one argument, never through a shell or as Giac code.</li>
+                    </ul>
+                </div>
+            </section>
+            <section class="row" id="limits" aria-labelledby="limits-title">
+                <h2 id="limits-title">What does not work yet</h2>
+                <div>
+                    <ul>
+                        <li>
+                            Handheld mode types a checked expression into the Scratchpad of a real TI-Nspire and returns a screen image. It is experimental and off by default. On hardware only
+                            <code>1+1</code>, <code>x^2+1</code> and <code>1/2+3</code> are tested, with a slower build that takes a screenshot after every key.
+                        </li>
+                        <li>Nonlinear systems without a starting guess can give fewer answers than TI.</li>
+                        <li>Each call is a new problem: nothing carries over between calls.</li>
+                        <li>There is no option for the Complex format. <code>cSolve</code> and <code>cZeros</code> give complex answers.</li>
+                    </ul>
+                    <p>The usage page lists <a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md#what-differs-from-ti">what differs from TI</a>.</p>
+                </div>
+            </section>
+            <section class="row" id="install" aria-labelledby="install-title">
+                <h2 id="install-title">Install</h2>
+                <div>
+                    <p>The static archives for x86_64 and aarch64 are on the page of the <a href="https://github.com/MattFor/nspire-compute/releases/latest">newest release</a>.</p>
+                    <pre><code>tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz
+install -Dm755 nspire-compute-x86_64-unknown-linux-musl-v*/nspire-compute <span>~/.local/bin/nspire-compute</span></code></pre>
+                    <p>From source, with Rust 1.92 or newer:</p>
+                    <pre><code>git clone <span>https://github.com/MattFor/nspire-compute</span>
+cargo install <span>--locked</span> <span>--path</span> nspire-compute</code></pre>
+                    <p>It needs <code>giac</code>: <code>apt install xcas</code> on Debian and Ubuntu, <code>xbps-install giac</code> on Void. Giac runs as a separate process and is never linked.</p>
+                </div>
+            </section>
+            <section class="row" id="commands" aria-labelledby="commands-title">
+                <h2 id="commands-title">Commands</h2>
+                <div>
+                    <dl class="history">
+                        <div>
+                            <dt>nspire-compute eval 'solve(x^2=2,x)'</dt>
+                            <dd>x=−√(2) or x=√(2)</dd>
+                        </div>
+                        <div>
+                            <dt>nspire-compute eval --angle degree 'sin(30)'</dt>
+                            <dd>1/2</dd>
+                        </div>
+                        <div>
+                            <dt>nspire-compute eval --mode approx --digits fix3 'π^2/6'</dt>
+                            <dd>1.645</dd>
+                        </div>
+                        <div>
+                            <dt>nspire-compute eval --json 'factor(x^4-1)'</dt>
+                            <dd>a JSON reply</dd>
+                        </div>
+                    </dl>
+                </div>
+            </section>
+            <section class="row" id="agents" aria-labelledby="agents-title">
+                <h2 id="agents-title">AI agents</h2>
+                <div>
+                    <h3>Claude Code</h3>
+                    <pre><code>claude mcp add nspire-compute -- nspire-compute mcp</code></pre>
+                    <h3>Other MCP clients</h3>
+                    <pre><code>{
+  "mcpServers": {
+    "nspire-compute": {
+      "command": "nspire-compute",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+                    <p>Every option, exit code and safety rule is in <a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md">the usage page</a>.</p>
+                </div>
+            </section>
+        </main>
+        <footer>
+            <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none of TI's artwork, fonts or prose.</p>
+            <p>
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-compute">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-compute">Codeberg</a>.
+            </p>
+        </footer>
+    </body>
+</html>

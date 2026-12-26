@@ -1,0 +1,569 @@
+@font-face {
+    font-family: Cantarell;
+    src: url('fonts/cantarell.woff2') format('woff2');
+    font-weight: 100 800;
+    font-display: swap;
+}
+
+:root {
+    color-scheme: light dark;
+    --page: #fff;
+    --text: #17211f;
+    --soft: #4d5b57;
+    --line: #ccd6d3;
+    --teal: #217a6b;
+    --code: #eef3f1;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --page: #141a18;
+        --text: #e6ecea;
+        --soft: #a3b1ad;
+        --line: #35413d;
+        --teal: #4db6a2;
+        --code: #1e2624;
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    max-width: 70rem;
+    margin: 0 auto;
+    padding: 0 clamp(0.75rem, 3vw, 2rem);
+    background: var(--page);
+    color: var(--text);
+    font:
+        1.0625rem/1.55 Cantarell,
+        'Noto Sans',
+        sans-serif;
+    overflow-wrap: break-word;
+}
+
+a {
+    color: var(--teal);
+    text-underline-offset: 0.15em;
+}
+
+a:hover {
+    text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+    outline: 3px solid var(--teal);
+    outline-offset: 3px;
+}
+
+.skip {
+    position: absolute;
+    left: -100vw;
+}
+
+.skip:focus {
+    position: static;
+}
+
+/* The programs, with the bar over the open one, as over the open document in the app */
+nav ul {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    border-bottom: 1px solid var(--line);
+    list-style: none;
+}
+
+nav a {
+    display: block;
+    padding: 0.75rem 1.25rem;
+    border-top: 5px solid transparent;
+    color: inherit;
+    text-decoration: none;
+}
+
+nav a:hover {
+    border-top-color: var(--line);
+}
+
+nav a[aria-current] {
+    border-top-color: var(--teal);
+    font-weight: 700;
+}
+
+h1,
+h2,
+h3 {
+    margin: 0;
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+h1 {
+    margin-top: 2.5rem;
+    font-size: clamp(2.1rem, 6vw, 3.25rem);
+}
+
+.whole {
+    white-space: nowrap;
+}
+
+h2 {
+    font-size: 1.5rem;
+}
+
+h3 {
+    margin: 1.5rem 0 0.5rem;
+    font-size: 1.2rem;
+}
+
+p,
+ul {
+    margin: 0 0 1rem;
+}
+
+.lead {
+    max-width: 42rem;
+    margin: 0.75rem 0;
+    font-size: 1.25rem;
+}
+
+.links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    margin: 1.25rem 0 2rem;
+    padding: 0;
+    list-style: none;
+}
+
+.links a {
+    display: inline-block;
+    padding: 0.35rem 0;
+}
+
+.links .main {
+    padding: 0.6rem 1.1rem;
+    background: var(--teal);
+    color: var(--page);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.links .main:hover {
+    text-decoration: underline;
+}
+
+/* The root sign of the app icon, with the content under its bar */
+.root {
+    --w: 8px;
+    position: relative;
+    margin: 0 0 1rem 26px;
+    padding: 10px 0 0 10px;
+    border: solid var(--teal);
+    border-width: var(--w) 0 0 var(--w);
+}
+
+.root::before {
+    content: '';
+    position: absolute;
+    right: calc(100% + var(--w));
+    bottom: 0;
+    width: 25px;
+    height: 66px;
+    background: var(--teal);
+    clip-path: polygon(100% 65%, 52% 0, 0 15%, 14% 24%, 38% 17%, 92% 100%, 100% 100%);
+}
+
+figure {
+    margin: 0;
+}
+
+main > figure,
+main > .pair {
+    margin-bottom: 2.5rem;
+}
+
+figcaption {
+    margin-top: 0.5rem;
+    color: var(--soft);
+    font-size: 0.95rem;
+}
+
+img,
+video {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+/* The film lies over the still, which stays when it is not loaded */
+.film {
+    display: grid;
+}
+
+.film > * {
+    grid-area: 1 / 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .film video {
+        display: none;
+    }
+}
+
+button {
+    margin-right: 0.75rem;
+    padding: 0.3rem 0.9rem;
+    border: 1px solid var(--soft);
+    border-radius: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    gap: 1rem 2.5rem;
+    padding: 2.25rem 0;
+    border-top: 1px solid var(--line);
+}
+
+.row > div > :first-child {
+    margin-top: 0;
+}
+
+.row > div > :last-child {
+    margin-bottom: 0;
+}
+
+.row ul {
+    padding-left: 1.2rem;
+}
+
+.row li + li {
+    margin-top: 0.4rem;
+}
+
+.part {
+    padding: 2.25rem 0;
+    border-top: 1px solid var(--line);
+}
+
+.part > h2 {
+    margin-bottom: 0.5rem;
+}
+
+/* A picture with its words and the entry that makes it */
+.plates {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3rem 2rem;
+    margin-top: 1.5rem;
+}
+
+.plates > .wide {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: 2fr minmax(0, 1fr);
+    gap: 2rem;
+}
+
+.plates img,
+.plates video,
+.plates .history {
+    border: 1px solid var(--line);
+}
+
+.plates .history {
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+}
+
+.plates figcaption {
+    margin-top: 0.9rem;
+    color: inherit;
+    font-size: inherit;
+}
+
+.plates .wide figcaption {
+    margin-top: 0;
+}
+
+.plates h3 {
+    margin: 0 0 0.35rem;
+}
+
+.plates p {
+    margin-bottom: 0.6rem;
+}
+
+.plates .where {
+    color: var(--soft);
+    font-size: 0.95rem;
+}
+
+.plates pre {
+    margin: 0;
+    font-size: 0.85em;
+}
+
+.plates button {
+    float: right;
+    margin: 0 0 0 1rem;
+    padding: 0.05rem 0.7rem;
+    font-size: 0.95rem;
+}
+
+/* Three pages under one bar */
+.pages {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.25rem;
+    margin: 1rem 0 2.5rem;
+    padding-top: 12px;
+    border-top: 8px solid var(--teal);
+}
+
+table {
+    width: 100%;
+    margin: 0 0 1rem;
+    border-collapse: collapse;
+}
+
+caption {
+    padding-bottom: 0.5rem;
+    color: var(--soft);
+    text-align: left;
+}
+
+th,
+td {
+    padding: 0.4rem 0.75rem 0.4rem 0;
+    border-top: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+}
+
+th:last-child,
+td:last-child {
+    padding-right: 0;
+}
+
+tbody th {
+    font-weight: 400;
+}
+
+.counts {
+    max-width: 34rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.counts :not(:first-child, caption) {
+    text-align: right;
+}
+
+.counts tbody th {
+    text-align: left;
+}
+
+dl {
+    margin: 0 0 1rem;
+}
+
+dl > div {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    gap: 0.25rem 1.5rem;
+    padding: 0.75rem 0;
+    border-top: 1px solid var(--line);
+}
+
+.questions > div {
+    grid-template-columns: 17rem minmax(0, 1fr);
+}
+
+dt {
+    font-weight: 700;
+}
+
+dd {
+    margin: 0;
+}
+
+dd > :last-child {
+    margin-bottom: 0;
+}
+
+code,
+pre,
+.history {
+    font-family: ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+    font-size: 0.9em;
+}
+
+/* The entry on the left, the answer on the right or, when it does not fit, below: as in a Calculator page */
+.root .history {
+    margin: 0;
+}
+
+.history > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 0.6rem 0.5rem;
+}
+
+.history > div:first-child {
+    border-top: 0;
+}
+
+.history dt {
+    min-width: 0;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+
+.history dd {
+    margin-left: auto;
+}
+
+.history .say {
+    font:
+        1rem Cantarell,
+        'Noto Sans',
+        sans-serif;
+}
+
+pre {
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    background: var(--code);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.root pre {
+    margin: 0;
+}
+
+/* A file name or an option moves to the next line whole */
+pre span {
+    display: inline-block;
+}
+
+pre b {
+    font-weight: 700;
+}
+
+pre i {
+    color: var(--teal);
+    font-style: normal;
+    font-weight: 700;
+}
+
+.pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+}
+
+.framed {
+    border: 1px solid var(--line);
+}
+
+footer {
+    padding: 1.5rem 0 3rem;
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: 0.95rem;
+}
+
+/* Without a script nothing starts these films, and their controls would cover the still */
+@media (scripting: none) {
+    .plates video {
+        display: none;
+    }
+}
+
+@media (max-width: 56rem) {
+    nav a {
+        padding-inline: 0.7rem;
+        white-space: nowrap;
+    }
+
+    .row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .pair,
+    .plates > .wide {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .plates > .wide {
+        gap: 0.9rem;
+    }
+}
+
+@media (max-width: 40rem) {
+    nav ul {
+        flex-wrap: wrap;
+    }
+
+    nav li {
+        width: 50%;
+    }
+
+    nav li:first-child {
+        width: 100%;
+    }
+
+    nav a {
+        padding: 0.6rem 0.25rem;
+    }
+
+    h1 {
+        margin-top: 1.75rem;
+    }
+
+    .pages,
+    .plates {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2.25rem;
+    }
+
+    dl > div,
+    .questions > div {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .root {
+        --w: 5px;
+        margin-left: 16px;
+        padding: 6px 0 0 6px;
+    }
+
+    .root::before {
+        width: 16px;
+        height: 42px;
+    }
+
+    /* The whole window would be too small to read: one side of it at a time */
+    .root.film img,
+    .root.film video {
+        aspect-ratio: 816 / 920;
+        object-fit: cover;
+        object-position: left;
+    }
+}

@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en-GB">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Nspire Desktop: open and edit TI-Nspire .tns files on Linux</title>
+        <meta
+            name="description"
+            content="Free desktop software for TI-Nspire on Linux: CAS, graphs, geometry, Python and handheld files, modelled on TI-Nspire Student Software. Flatpak and packages."
+        />
+        <link rel="canonical" href="https://nspire.mattfor.com/nspire-desktop/" />
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
+        <link rel="stylesheet" href="/style.css" />
+        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="nspire.mattfor.com" />
+        <meta property="og:title" content="Nspire Desktop: open and edit TI-Nspire .tns files on Linux" />
+        <meta
+            property="og:description"
+            content="Free desktop software for TI-Nspire on Linux: CAS, graphs, geometry, Python and handheld files, modelled on TI-Nspire Student Software. Flatpak and packages."
+        />
+        <meta property="og:url" content="https://nspire.mattfor.com/nspire-desktop/" />
+        <meta property="og:image" content="https://nspire.mattfor.com/images/share-nspire-desktop.png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content="Nspire Desktop with exact answers on a Calculator page next to a graph with a slider" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <script src="/film.js" defer></script>
+    </head>
+    <body>
+        <a class="skip" href="#main">Skip to the content</a>
+        <header>
+            <nav aria-label="Pages">
+                <ul>
+                    <li><a href="/">Mathematics</a></li>
+                    <li><a href="/nspire-desktop/" aria-current="page">Nspire Desktop</a></li>
+                    <li><a href="/nspire-driver/">Nspire Driver</a></li>
+                    <li><a href="/nspire-mcp/">Nspire MCP</a></li>
+                    <li><a href="/nspire-compute/">Nspire Compute</a></li>
+                </ul>
+            </nav>
+        </header>
+        <main id="main" itemscope itemtype="https://schema.org/SoftwareApplication">
+            <meta itemprop="applicationCategory" content="EducationalApplication" />
+            <meta itemprop="operatingSystem" content="Linux" />
+            <meta itemprop="softwareVersion" content="1.1.0" />
+            <meta itemprop="isAccessibleForFree" content="true" />
+            <link itemprop="license" href="https://github.com/MattFor/nspire-desktop/blob/master/LICENSE" />
+            <link itemprop="url" href="https://nspire.mattfor.com/nspire-desktop/" />
+            <h1 itemprop="name">Nspire Desktop</h1>
+            <p class="lead" itemprop="description">Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-Nspire Student Software.</p>
+            <p>Version 1.1.0 for Linux, under the MIT licence. Documents open without a handheld.</p>
+            <ul class="links">
+                <li><a class="main" href="#download">Download</a></li>
+                <li><a href="#comparison">Compared with TI's software</a></li>
+                <li><a href="#handhelds">Handhelds</a></li>
+                <li><a href="#documentation">Documentation</a></li>
+                <li><a href="https://github.com/MattFor/nspire-desktop">GitHub</a></li>
+                <li><a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a></li>
+            </ul>
+            <figure>
+                <div class="root film">
+                    <picture>
+                        <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
+                        <img
+                            src="/images/calculator-light.webp"
+                            width="1640"
+                            height="920"
+                            alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
+                            fetchpriority="high"
+                        />
+                    </picture>
+                    <video width="1640" height="920" autoplay muted loop playsinline controls aria-label="Entries are typed and get exact answers, then the slider changes the graph">
+                        <source src="/images/hero-light.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (min-width: 40.01rem)" />
+                        <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (min-width: 40.01rem)" />
+                        <source src="/images/hero-light.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (min-width: 40.01rem)" />
+                        <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (min-width: 40.01rem)" />
+                        <source src="/images/phone-light.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (max-width: 40rem)" />
+                        <source src="/images/phone-dark.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (max-width: 40rem)" />
+                        <source src="/images/phone-light.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (max-width: 40rem)" />
+                        <source src="/images/phone-dark.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (max-width: 40rem)" />
+                    </video>
+                </div>
+                <figcaption>Typed entries with exact answers, then a slider that changes the graph. The screens are real. The film does not show the real speed.</figcaption>
+            </figure>
+
+            <section class="row" id="download" aria-labelledby="download-title">
+                <h2 id="download-title">Download</h2>
+                <div>
+                    <h3 id="linux">Linux</h3>
+                    <p>
+                        The files are on the page of the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">newest release</a>, for x86_64 and aarch64, with <code>SHA256SUMS</code>.
+                        The commands use the x86_64 names.
+                    </p>
+                    <dl>
+                        <div>
+                            <dt>Any distribution, as a Flatpak</dt>
+                            <dd>
+                                <p>
+                                    <a href="https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak">nspire-desktop-x86_64.flatpak</a>,
+                                    <a href="https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak">nspire-desktop-aarch64.flatpak</a>. The bundle brings
+                                    Giac.
+                                </p>
+                                <pre><code>flatpak install <span>--user</span> nspire-desktop-x86_64.flatpak</code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Debian 13, Ubuntu 24.04 and newer, Linux Mint 22</dt>
+                            <dd>
+                                <pre><code>sudo apt install <span>./nspire-desktop_*_amd64.deb</span> <span>./nspire-driver_*_amd64.deb</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Fedora</dt>
+                            <dd>
+                                <pre><code>sudo dnf install <span>./nspire-desktop-*.x86_64.rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>openSUSE Tumbleweed</dt>
+                            <dd>
+                                <pre><code>sudo zypper install <span>--allow-unsigned-rpm</span> <span>./nspire-desktop-*.x86_64.rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Arch Linux</dt>
+                            <dd>
+                                <p>The package <code>giac</code> adds exact answers.</p>
+                                <pre><code>sudo pacman -U <span>./nspire-desktop-*-x86_64.pkg.tar.zst</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Alpine Linux edge</dt>
+                            <dd>
+                                <p>Alpine has no Giac package, so results are numeric.</p>
+                                <pre><code>doas apk add <span>--allow-untrusted</span> <span>./nspire-desktop-*.x86_64.apk</span></code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Nix</dt>
+                            <dd>
+                                <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Void Linux</dt>
+                            <dd>
+                                <p>Built from <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#void-linux">the template</a>.</p>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Any other with GTK 4.12 and glibc 2.39 or newer</dt>
+                            <dd>
+                                <p>The tarball installs into <code>~/.local</code>.</p>
+                                <pre><code>tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz
+cd nspire-desktop-x86_64-unknown-linux-gnu-v*/
+<span>./install</span></code></pre>
+                            </dd>
+                        </div>
+                    </dl>
+                    <p>
+                        The files of nspire-driver are on <a href="https://github.com/MattFor/nspire-driver/releases/latest">its own release page</a>. They bring the udev rule that lets the app open a
+                        handheld. The Flatpak and the tarball need that rule once per computer:
+                        <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#calculator-access">calculator access</a>.
+                    </p>
+                </div>
+            </section>
+            <section class="row" id="features" aria-labelledby="features-title">
+                <h2 id="features-title">What it does</h2>
+                <div>
+                    <ul>
+                        <li>Exact answers for algebra and calculus, computed by Giac and shown in TI's forms.</li>
+                        <li>Graphs with sliders, 3D surfaces, geometry, spreadsheets, statistics, notes and TI-Basic, with TI's menus and dialogs.</li>
+                        <li>Python programs that calculate and draw, in a sandboxed MicroPython. Lua pages and widgets, with TI's <code>physics</code> library, in a confined Lua 5.1.</li>
+                        <li>Files, screen captures and OS installation for connected handhelds, with checks before an OS is sent.</li>
+                        <li>Question pages that can be answered, and DataQuest pages with recorded, typed or live data.</li>
+                        <li>Lossless saving: parts of a document without edits are written back byte for byte.</li>
+                    </ul>
+                </div>
+            </section>
+            <div class="pages">
+                <figure>
+                    <picture>
+                        <source srcset="/images/surface-dark.webp" media="(prefers-color-scheme: dark)" />
+                        <img src="/images/surface-light.webp" width="640" height="432" alt="A blue ripple surface in a 3D box with the axes x, y and z" loading="lazy" />
+                    </picture>
+                    <figcaption>Graphs in 3D: z&nbsp;=&nbsp;3·cos(√(x²+y²))</figcaption>
+                </figure>
+                <figure>
+                    <img src="/images/python.webp" width="640" height="432" alt="A sunflower of 200 dots, brown in the middle and yellow at the edge" loading="lazy" />
+                    <figcaption>Python: 200 calls of <code>fill_circle</code> from <code>ti_draw</code></figcaption>
+                </figure>
+                <figure>
+                    <picture>
+                        <source srcset="/images/regression-dark.webp" media="(prefers-color-scheme: dark)" />
+                        <img
+                            src="/images/regression-light.webp"
+                            width="640"
+                            height="432"
+                            alt="A scatter plot of period against length with the curve y = 2.00687·x^0.496692 through the points"
+                            loading="lazy"
+                        />
+                    </picture>
+                    <figcaption>Data &amp; Statistics: sample data of a pendulum with a power regression</figcaption>
+                </figure>
+            </div>
+            <section class="row" id="comparison" aria-labelledby="comparison-title">
+                <h2 id="comparison-title">Compared with TI's software</h2>
+                <div>
+                    <p>Nspire Desktop covers about 99&nbsp;% of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and weighted by use.</p>
+                    <table class="counts">
+                        <caption>
+                            Items of TI's software, and how many work the same
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Application</th>
+                                <th scope="col">TI's items</th>
+                                <th scope="col">Work the same</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Window frame and menus</th>
+                                <td>102</td>
+                                <td>102</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Content Explorer and handheld</th>
+                                <td>38</td>
+                                <td>38</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Calculator</th>
+                                <td>346</td>
+                                <td>346</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Notes</th>
+                                <td>40</td>
+                                <td>40</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Python</th>
+                                <td>367</td>
+                                <td>367</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Utilities and Catalog</th>
+                                <td>1200</td>
+                                <td>1200</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Keypad</th>
+                                <td>74</td>
+                                <td>74</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Graphs</th>
+                                <td>116</td>
+                                <td>116</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Geometry</th>
+                                <td>64</td>
+                                <td>64</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Lists &amp; Spreadsheet</th>
+                                <td>105</td>
+                                <td>105</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Data &amp; Statistics</th>
+                                <td>70</td>
+                                <td>69</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Program Editor</th>
+                                <td>397</td>
+                                <td>397</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">DataQuest</th>
+                                <td>71</td>
+                                <td>71</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Question</th>
+                                <td>19</td>
+                                <td>19</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Widgets and Lua scripts</th>
+                                <td>54</td>
+                                <td>54</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">CAS answers of the Reference Guide</th>
+                                <td>1138</td>
+                                <td>1094</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p>In Data &amp; Statistics, Show Sinusoidal draws another curve than TI's software for some data. Of the other 44 answers of the Reference Guide, 24 match in part.</p>
+                    <p>On 573 answers recorded in TI's own software, 98.6&nbsp;% are identical. The rest have the right value in another form.</p>
+                    <p>
+                        The <a href="https://github.com/MattFor/nspire-desktop/blob/master/crates/nspire-desktop/README.md#parity-with-ti-nspire-cx-cas-student-software-63">parity table</a> lists
+                        every difference. A second list has the <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/ti-bugs.md">known bugs of TI's software</a>: Nspire Desktop gives
+                        the right answer there, and a compatibility mode repeats some of them.
+                    </p>
+                </div>
+            </section>
+            <section class="row" id="limits" aria-labelledby="limits-title">
+                <h2 id="limits-title">What does not work yet</h2>
+                <div>
+                    <ul>
+                        <li>TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.</li>
+                        <li>
+                            DataQuest reads Vernier's Go! sensors only. This is <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#live-sensors">experimental</a>: no real
+                            sensor was tested yet.
+                        </li>
+                        <li>Handheld transfers are tested against nspire-driver's simulator. Only a CX II-T CAS was used on hardware.</li>
+                    </ul>
+                </div>
+            </section>
+            <section class="row" id="handhelds" aria-labelledby="handhelds-title">
+                <h2 id="handhelds-title">Handhelds</h2>
+                <div>
+                    <p>The Content Explorer shows the files of the computer and of a connected handheld. A drag from one list to the other copies them.</p>
+                    <figure>
+                        <picture>
+                            <source srcset="/images/explorer-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img
+                                src="/images/explorer-light.webp"
+                                width="1700"
+                                height="1120"
+                                alt="The Content Explorer lists the documents of the computer above those of a connected TI-Nspire CX II CAS, next to an open Calculator page"
+                                loading="lazy"
+                            />
+                        </picture>
+                        <figcaption>The handheld in this picture is simulated.</figcaption>
+                    </figure>
+                    <h3>Models</h3>
+                    <p>Every TI-Nspire with a USB link is supported. One model ran on hardware, a CX II-T CAS with OS 6.4.0.74, and no other OS version was tested on a CX II.</p>
+                    <table>
+                        <caption>
+                            Models, their OS files, and what each one was tested on
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Model</th>
+                                <th scope="col">OS file</th>
+                                <th scope="col">Tested on</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">TI-Nspire, TI-Nspire CAS (Clickpad, Touchpad)</th>
+                                <td>.tno, .tnc</td>
+                                <td>simulator</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">TI-Nspire CX, CX CAS, CX-C, CX CAS-C</th>
+                                <td>.tco, .tcc</td>
+                                <td>simulator</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">TI-Nspire CM-C, CM-C CAS</th>
+                                <td>.tmo, .tmc</td>
+                                <td>simulator</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">TI-Nspire CX II, CX II CAS, CX II-C CAS</th>
+                                <td>.tco2, .tcc2</td>
+                                <td>simulator</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">TI-Nspire CX II-T</th>
+                                <td>.tct2</td>
+                                <td>simulator</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">TI-Nspire CX II-T CAS</th>
+                                <td>.tcc2</td>
+                                <td><strong>hardware</strong>, OS 6.4, and simulator</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p>Reports from other models are welcome: <a href="https://github.com/MattFor/nspire-driver/issues">open an issue</a> with the output of <code>nspire info --json</code>.</p>
+                </div>
+            </section>
+            <section class="row" id="documentation" aria-labelledby="documentation-title">
+                <h2 id="documentation-title">Documentation</h2>
+                <div>
+                    <dl>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/guide.md">Guide</a></dt>
+                            <dd>The window, documents, handhelds and settings. The app shows it with F1.</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md">Installing</a></dt>
+                            <dd>Every package, calculator access, live sensors, and a build from source.</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-desktop/blob/master/CHANGELOG.md">Changelog</a></dt>
+                            <dd>What changed in each version.</dd>
+                        </div>
+                        <div>
+                            <dt><a href="https://github.com/MattFor/nspire-desktop/blob/master/CONTRIBUTING.md">Contributing</a></dt>
+                            <dd>How to build and test. Bugs go to the <a href="https://github.com/MattFor/nspire-desktop/issues">issues</a>.</dd>
+                        </div>
+                    </dl>
+                </div>
+            </section>
+            <section class="row" id="programs" aria-labelledby="programs-title">
+                <h2 id="programs-title">The other programs</h2>
+                <div>
+                    <dl>
+                        <div>
+                            <dt><a href="/nspire-driver/">Nspire Driver</a></dt>
+                            <dd>The calculator as a drive on Linux, and the command line tool <code>nspire</code>.</dd>
+                        </div>
+                        <div>
+                            <dt><a href="/nspire-mcp/">Nspire MCP</a></dt>
+                            <dd>A server that lets AI agents use a TI-Nspire calculator.</dd>
+                        </div>
+                        <div>
+                            <dt><a href="/nspire-compute/">Nspire Compute</a></dt>
+                            <dd>TI-Nspire CX CAS answers for scripts and AI agents, on the command line.</dd>
+                        </div>
+                    </dl>
+                </div>
+            </section>
+        </main>
+        <footer>
+            <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none of TI's artwork, fonts or prose.</p>
+            <p>
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>.
+            </p>
+        </footer>
+    </body>
+</html>
