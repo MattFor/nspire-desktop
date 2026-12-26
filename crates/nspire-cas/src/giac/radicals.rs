@@ -544,7 +544,9 @@ pub(crate) fn signs_out(t: &Tree) -> Tree {
 	}
 	match t {
 		Tree::Vec(k, items) => Tree::Vec(*k, items.iter().map(signs_out).collect()),
-		Tree::Op(o, args) if ["=", "and", "or"].contains(&o.as_str()) => op(o, args.iter().map(signs_out).collect()),
+		Tree::Op(o, args) if ["=", "<", "<=", ">", ">=", "and", "or"].contains(&o.as_str()) => {
+			op(o, args.iter().map(signs_out).collect())
+		}
 		t => t.clone(),
 	}
 }
