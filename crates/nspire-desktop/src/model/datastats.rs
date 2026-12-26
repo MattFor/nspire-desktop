@@ -1561,16 +1561,21 @@ pub fn layout(
 		Some(page) => page_spec(columns, page),
 		None => spec(columns, None, None, PlotKind::Case),
 	};
+	let kept = |horizontal| {
+		let range = page.and_then(|p| p.range(horizontal));
+		range.filter(|[lo, hi]| lo < hi && (hi - lo).is_finite())
+	};
 	// The page keeps its window; data outside it is cut off.
-	if let (Some(s), Some(page)) = (spec.as_mut(), page) {
-		for (shown, kept) in [(&mut s.x_range, page.range(true)), (&mut s.y_range, page.range(false))] {
-			if let Some([lo, hi]) = kept.filter(|[lo, hi]| lo < hi && (hi - lo).is_finite())
-				&& let Some(shown) = shown
-			{
-				*shown = [lo, hi];
+	if let Some(s) = spec.as_mut() {
+		for (shown, horizontal) in [(&mut s.x_range, true), (&mut s.y_range, false)] {
+			if let (Some(shown), Some(range)) = (shown, kept(horizontal)) {
+				*shown = range;
 			}
 		}
 	}
+	// Lists without a value: only the axes of the page's window.
+	let bare = |c: Option<&Column>| c.is_none_or(|c| c.items.iter().all(|i| *i == Item::Void));
+	let bare = spec.is_none() && x.or(y).is_some() && bare(x) && bare(y);
 	let kind = spec.as_ref().map(|s| s.kind);
 	let residual = kind.is_some_and(PlotKind::two_lists)
 		&& page.and_then(|p| p.plots.first()).is_some_and(|p| p.residual.is_some());
@@ -1609,6 +1614,9 @@ pub fn layout(
 			.and_then(|s| s.y_range)
 			.map_or(BAND, |range| label_band(range, bottom / unit, None)),
 		Some(PlotKind::PieChart) => BAND,
+		_ if bare => y
+			.and(kept(false))
+			.map_or(BAND, |range| label_band(range, bottom / unit, None)),
 		_ if split.is_some() => BAND_SPLIT,
 		_ => BAND,
 	};
@@ -1638,6 +1646,17 @@ pub fn layout(
 				s.notes.push((t, px + r + 2.0 * unit, py));
 			}
 		}
+		return s;
+	}
+	if bare {
+		if let Some(range) = x.and(kept(true)) {
+			horizontal_axis(&mut s, range, left, width, bottom, unit, None);
+		}
+		if let Some(range) = y.and(kept(false)) {
+			vertical_axis(&mut s, range, left, width, [0.0, bottom], unit, None);
+		}
+		s.anchored
+			.push((NO_NUMBERS.into(), (left + width) / 2.0, bottom / 2.0, 0.5, 0.5));
 		return s;
 	}
 	let Some(spec) = spec else {
@@ -2552,6 +2571,9 @@ pub struct Legend {
 	pub radius: f64,
 }
 
+/// What a page says of lists that have no value **[TI]**.
+const NO_NUMBERS: &str = "No numeric data";
+
 /// What a pie and a histogram of sums say when a sum is below zero **[TI]**.
 const INVALID_SUMS: &str = "Invalid Summary Plot data";
 
@@ -2892,6 +2914,38 @@ mod tests {
 		assert_eq!(zeros("a1", None, PlotKind::Histogram), [up]);
 		assert_eq!(zeros("b1", None, PlotKind::NormalProbability), [across]);
 		assert!(zeros("b1", None, PlotKind::Histogram).is_empty());
+	}
+
+	/// TI draws the axes of the page's window for lists without a value, and says that there is none.
+	#[test]
+	fn empty_lists_keep_the_axes() {
+		let cols = columns(&[
+			Variable::new("run1.x", VarKind::List, "{}"),
+			Variable::new("run1.y", VarKind::List, "{}"),
+		]);
+		let axis = |orientation: &str, range| nspire_doc::apps::Axis {
+			orientation: orientation.into(),
+			range,
+		};
+		let shown = |range: Option<[f64; 2]>| {
+			let page = DataStats {
+				x: Some("run1.x".into()),
+				y: Some("run1.y".into()),
+				plots: Vec::new(),
+				nominal: [false; 2],
+				split: None,
+				attributes: Vec::new(),
+				axes: vec![axis("horizontal", range), axis("vertical", range)],
+				images: Vec::new(),
+			};
+			let s = layout(&cols, Some(&page), &[], None, 318.0, 212.0);
+			let said: Vec<String> = s.anchored.iter().map(|t| t.0.clone()).collect();
+			(said, s.axes.len(), s.dots.len())
+		};
+		let (said, lines, points) = shown(Some([0.0, 5.0]));
+		assert_eq!((said, points), (vec![NO_NUMBERS.to_owned()], 0));
+		assert!(lines > shown(None).1, "ticks on both axes");
+		assert_eq!(shown(None).0, [NO_NUMBERS]);
 	}
 
 	/// A page just opened shows the label of what was added last, thin; a selected line takes its place.

@@ -2964,6 +2964,7 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
 - **Force Categorical X** and **Force Categorical Y** read the numbers of a list as names, sorted as text (1, 10, 2).
   The item then reads Force Numeric. Categories on x with numbers on y give a dot plot turned by 90 degrees: the dots
   of a category stand on the left edge of its place and stack to the right.
+- **Lists without a value** leave the axes of the page's window, with the text `No numeric data` in the middle.
 - **Sort** has List Order (as the list first names them), Value Order (most cases first; equal counts by name) and
   Alpha Order. A category keeps its colour.
 - **Graph Trace** starts at the lowest value and moves with Left and Right, on every plot with a variable. The label is
