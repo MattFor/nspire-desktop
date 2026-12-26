@@ -2312,6 +2312,20 @@ fn systems_with_very_small_numbers() {
 }
 
 #[test]
+fn numbers_beyond_the_range_of_doubles_are_equal_only_to_themselves() {
+	auto(&[
+		("ℯ^(1000)=ℯ^(1001)", "false"),
+		("ℯ^(1000)≠ℯ^(1001)", "true"),
+		("ℯ^(1000)*ℯ=ℯ^(1001)", "true"),
+		("ℯ^(−1000)=0", "false"),
+		("sin(ℯ^(−1000))=0", "false"),
+		("√(2)*ℯ^(−1000)=√(8)/2*ℯ^(−1000)", "true"),
+		("ℯ^(−800)*(√(5+2*√(6))-√(2)-√(3))=0", "true"),
+		("ℯ^(10^10)=ℯ^(10^10+1)", "false"),
+	]);
+}
+
+#[test]
 fn sums_of_many_roots() {
 	auto(&[
 		(
