@@ -2283,6 +2283,26 @@ fn two_curves_meet_in_all_their_points() {
 	]);
 }
 
+/// The equation holds from 5 to 10, up to rounding.
+#[test]
+fn a_whole_range_is_not_one_solution() {
+	auto(&[
+		(
+			"solve(√(x+3-4*√(x-1))+√(x+8-6*√(x-1))=1,x)",
+			"solve(√(x+3-4*√(x-1))+√(x+8-6*√(x-1))=1,x)",
+		),
+		(
+			"solve(√(x+3-4*√(x-1))+√(x+8-6*√(x-1))=1,x)|x<7",
+			"√(x+3-4*√(x-1))+√(x+8-6*√(x-1))=1 and x<7",
+		),
+		(
+			"zeros(√(x+3-4*√(x-1))+√(x+8-6*√(x-1))-1,x)",
+			"zeros(√(x+3-4*√(x-1))+√(x+8-6*√(x-1))-1,x)",
+		),
+		("solve(1.6ᴇ−19*(√(x)-cos(x))=0,x)", "x=0.641714"),
+	]);
+}
+
 #[test]
 fn rows_of_a_system_are_real() {
 	auto(&[

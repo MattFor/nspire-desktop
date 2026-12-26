@@ -1433,21 +1433,7 @@ impl GiacCas {
 			return Ok(r);
 		}
 		let answer = match self.approximate(&n, s) {
-			// √(x)=x^2-x has the roots of a cubic, which the engine cannot write.
-			Err(e) if matches!(e.code(), 40 | 800) || matches!(e, CasError::Unsupported(_)) => {
-				let call = match &n {
-					MathNode::Binary {
-						op: BinaryOp::With,
-						lhs,
-						..
-					} => lhs,
-					n => n,
-				};
-				let real = matches!(top_call(call).as_deref(), Some("solve" | "zeros"));
-				let found = self.curves_that_meet(&n, None, s);
-				let found = found.or_else(|| if real { self.searched_between(&n, s) } else { None });
-				return found.ok_or(e);
-			}
+			Err(e) => self.solved_by_numbers(&n, e, s)?,
 			r => r?,
 		};
 		let answer = self.unless_solutions_lost(&n, answer, s);

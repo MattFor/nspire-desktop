@@ -58,6 +58,18 @@ impl GiacCas {
 			}
 			one
 		});
+		// √(x+3-4*√(x-1))+√(x+8-6*√(x-1))=1 holds from 5 to 10, up to rounding.
+		let stretch = |r: f64| {
+			let size = (-8..=8).map(|k| curve.eval(r + f64::from(k)).abs());
+			let small = 1e-12 * size.fold(0.0, f64::max).min(1.0 + r.abs());
+			let zero = |t: f64| self.range.0 <= t && t <= self.range.1 && curve.eval(t).abs() <= small;
+			[-0.03, 0.03]
+				.iter()
+				.any(|d| (1..=3).all(|k| zero(r + d * f64::from(k))))
+		};
+		if roots.iter().any(|r| stretch(*r)) {
+			return None;
+		}
 		// sin(x)/x^2 comes to 0 beside its place without a value, and tan(x)-sin(x) rounded beside 0.
 		let at_zero = |r: f64| r.abs() < 1e-50 || r.abs() < 1e-9 && curve.eval(0.0) == 0.0 && curve.eval(r) != 0.0;
 		roots.iter_mut().filter(|r| at_zero(**r)).for_each(|r| *r = 0.0);

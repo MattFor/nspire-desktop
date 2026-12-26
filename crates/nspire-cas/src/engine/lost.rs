@@ -252,6 +252,34 @@ impl GiacCas {
 			.unwrap_or(MathNode::Constant(Constant::False))
 	}
 
+	/// The solutions of an entry for which the engine has the error `e`: √(x)=x^2-x has the roots of a cubic, which it
+	/// cannot write. A function of its own: a larger frame of `expression` takes depth from functions that call
+	/// themselves.
+	#[inline(never)]
+	pub(super) fn solved_by_numbers(
+		&mut self,
+		n: &MathNode,
+		e: CasError,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		if !matches!(e.code(), 40 | 800) && !matches!(e, CasError::Unsupported(_)) {
+			return Err(e);
+		}
+		let call = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => lhs,
+			n => n,
+		};
+		if !matches!(top_call(call).as_deref(), Some("solve" | "zeros")) {
+			return Err(e);
+		}
+		let found = self.curves_that_meet(n, None, s);
+		found.or_else(|| self.searched_between(n, s)).ok_or(e)
+	}
+
 	/// Another answer to a system with y=f(x) in it when `r` leaves out a point of the curves or has a false one, or is
 	/// none: the engine gives (0,0) alone for y=√(x) and y=x^2-x. The other equation with f(x) for y has x alone. Also
 	/// `r` itself where it rightly says that there is no point.
