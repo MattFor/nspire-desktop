@@ -92,10 +92,25 @@ pub fn editor_lists_clipboard(c: &Ctx) -> Result<(), String> {
 		t.lists_view().is_some_and(|v| v.sheet().columns[0].cells.len() == 2)
 	})?;
 	let v = t.lists_view().ok_or("lists")?;
+	// A file selected beside the sheet takes them only while the Content Explorer has the keyboard last.
+	let name = w
+		.computer
+		.rows()
+		.first()
+		.map(|r| r.entry.name.clone())
+		.ok_or("no files")?;
+	w.computer.view.grab_focus();
+	w.computer.select_names(&[&name]);
+	c.wait("Cut leaves the cells", || !w.action_enabled("cut"))?;
+	v.focus();
+	c.wait("Cut takes the cells", || w.action_enabled("cut"))?;
+	check(w.computer.selected().len() == 1, || {
+		"the file is selected no more".into()
+	})?;
 	// Text of another program: decimals, a minus, a word, an empty field, Windows line ends.
 	w.win.clipboard().set_text("4\t-0.5\r\nword\t\r\n");
 	v.select(Selection::at(Pos::new(6, 1)));
-	v.paste();
+	w.activate("paste");
 	let sheet = || t.lists_view().map(|v| v.sheet());
 	let data = |col: usize, row: u32| {
 		let cell = sheet().and_then(|s| s.columns[col].cell(row).map(|x| x.data.clone()));

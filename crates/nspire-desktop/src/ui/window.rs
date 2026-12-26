@@ -84,6 +84,8 @@ pub struct Inner {
 	app_clip: RefCell<Option<nspire_doc::AppClip>>,
 	/// The Page Sorter had the keyboard last: Edit ▸ Cut, Copy, Paste, Rename and Delete act on pages.
 	sorter_focus: Cell<bool>,
+	/// The Content Explorer had it last: Edit ▸ Cut, Copy and Paste act on its files, not on the cells of a sheet.
+	files_focus: Cell<bool>,
 	notebook: gtk::Notebook,
 	/// The work area: the notebook (`tabs`) or the tiles (`tiles`).
 	work: gtk::Stack,
@@ -837,6 +839,7 @@ impl Window {
 			problem_clip: RefCell::new(None),
 			app_clip: RefCell::new(None),
 			sorter_focus: Cell::new(false),
+			files_focus: Cell::new(false),
 			notebook,
 			work,
 			tiles,
@@ -1955,10 +1958,11 @@ impl Window {
 			let focus = gtk::EventControllerFocus::new();
 			let weak = self.downgrade();
 			focus.connect_enter(move |_| {
-				if let Some(w) = weak.upgrade()
-					&& w.sorter_focus.replace(sorter) != sorter
-				{
-					w.update_actions();
+				if let Some(w) = weak.upgrade() {
+					let files = w.files_focus.replace(false);
+					if w.sorter_focus.replace(sorter) != sorter || files {
+						w.update_actions();
+					}
 				}
 			});
 			widget.add_controller(focus);
@@ -1977,9 +1981,11 @@ impl Window {
 	}
 
 	/// The spreadsheet whose cells Edit ▸ Cut, Copy and Paste act on: the active one, unless files are selected in
-	/// the Content Explorer beside it.
+	/// the Content Explorer beside it, which had the keyboard last.
 	fn cells(&self) -> Option<super::lists::ListsView> {
-		let files = self.toolbox_page().as_deref() == Some("explorer") && !self.active_pane().selected().is_empty();
+		let files = self.files_focus.get()
+			&& self.toolbox_page().as_deref() == Some("explorer")
+			&& !self.active_pane().selected().is_empty();
 		self.current_tab().filter(|_| !files)?.lists_view()
 	}
 
@@ -2267,7 +2273,8 @@ impl Window {
 		let side = pane.side;
 		let activate = move |w: &Window| {
 			let pages = w.sorter_focus.replace(false);
-			if w.active.replace(side) != side || pages {
+			let document = !w.files_focus.replace(true);
+			if w.active.replace(side) != side || pages || document {
 				w.update_actions();
 			}
 		};
