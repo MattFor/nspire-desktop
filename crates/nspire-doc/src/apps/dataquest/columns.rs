@@ -146,17 +146,18 @@ fn derivative(formula: &str, columns: &[DataColumn]) -> Option<(usize, usize, us
 
 /// The slope of `y` over `x` at each row, of order 2 the slope of that slope. As in TI's software it is the mean of the
 /// slopes between the rows at the same distance on both sides, up to `points` rows in all: a nearer pair counts more,
-/// and the first and the last row stand for those beyond them **[TI]**.
+/// and the first and the last row stand for those beyond them **[TI]**. Struck and empty rows are left out: they have
+/// no slope, and the rows around them are neighbours **[TI]**.
 fn slopes(y: &DataColumn, x: &DataColumn, order: usize, points: usize) -> Vec<Option<f64>> {
 	let rows = y.values.len().max(x.values.len()).min(MAX_CELLS);
 	let half = points.clamp(3, 99) / 2;
-	let mut values: Vec<Option<f64>> = (0..rows).map(|r| y.kept(r)).collect();
+	let kept: Vec<(usize, f64)> = (0..rows).filter_map(|r| y.kept(r).and(Some((r, x.kept(r)?)))).collect();
+	let mut values: Vec<Option<f64>> = kept.iter().map(|k| y.kept(k.0)).collect();
 	for _ in 0..order {
-		let at = |r: usize| Some((x.kept(r)?, values[r]?));
-		let slope = |r: usize| {
-			at(r)?;
+		let at = |i: usize| Some((kept.get(i)?.1, values[i]?));
+		let slope = |i: usize| {
 			let pair = |k: usize| {
-				let (a, b) = (at(r.saturating_sub(k))?, at((r + k).min(rows - 1))?);
+				let (a, b) = (at(i.saturating_sub(k))?, at((i + k).min(kept.len() - 1))?);
 				let slope = (b.1 - a.1) / (b.0 - a.0);
 				slope.is_finite().then_some(((half + 1 - k) as f64, slope))
 			};
@@ -165,9 +166,13 @@ fn slopes(y: &DataColumn, x: &DataColumn, order: usize, points: usize) -> Vec<Op
 				.fold((0.0, 0.0), |s, (weight, slope)| (s.0 + weight * slope, s.1 + weight));
 			(weights > 0.0).then(|| sum / weights)
 		};
-		values = (0..rows).map(slope).collect();
+		values = (0..kept.len()).map(slope).collect();
 	}
-	values
+	let mut out = vec![None; rows];
+	for ((r, _), v) in kept.into_iter().zip(values) {
+		out[r] = v;
+	}
+	out
 }
 
 /// The rows an expression gives over the columns of a run; struck and empty cells are void in it. A derivative is taken
@@ -291,8 +296,10 @@ pub(super) fn recalculate(root: &mut Element, angle: AngleMode) -> Result<(), Er
 				continue;
 			};
 			let struck: Vec<bool> = (0..new.len()).map(|r| columns.iter().any(|c| c.is_struck(r))).collect();
+			// TI's software shows no slope in a struck row.
+			let slope = derivative(&formula, &columns).is_some();
 			for (r, v) in new.iter_mut().enumerate() {
-				if struck[r] && v.is_none() {
+				if struck[r] && v.is_none() && !slope {
 					*v = columns[i].values.get(r).copied().flatten();
 				}
 			}

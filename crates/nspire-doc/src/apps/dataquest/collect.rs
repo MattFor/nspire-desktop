@@ -1081,6 +1081,56 @@ mod tests {
 		assert!((first - (1.167 - 0.543) / 1.5).abs() < 1e-9);
 	}
 
+	/// What TI's software gave for this run, whose third and fourth rows are struck.
+	#[test]
+	fn derivatives_leave_struck_rows_out() {
+		let position = [
+			1.242815, 1.26739, 1.285374, 1.296339, 1.3, 1.296273, 1.28526, 1.267214, 1.242596, 1.211998, 1.176179,
+		];
+		let mut root = experiment();
+		edit(&mut root, offline(69)).unwrap();
+		let motion = Recorded {
+			number: 69,
+			..sensor("USB_MD", spec("Position", "Pos", "m", 3), &position.map(Some))
+		};
+		let collect = VernierEdit::Collect(Collection {
+			base: spec("Time", "Time", "s", 1),
+			at: (0..11).map(|i| Some(f64::from(i) / 20.0)).collect(),
+			sensors: vec![motion],
+			span: (0.0, 0.5),
+			..Collection::default()
+		});
+		let (world, _) = edit(&mut root, collect).unwrap();
+		let four = |world: &DataWorld, c: usize| -> Vec<String> {
+			let show = |v: &Option<f64>| v.map_or(String::new(), |v| format!("{v:.4}"));
+			world.runs[1].columns[c].values.iter().map(show).collect()
+		};
+		let whole = (four(&world, 2), four(&world, 3));
+		let strike = |struck| VernierEdit::Strike {
+			run: world.runs[1].id.unwrap(),
+			rows: vec![2, 3],
+			struck,
+		};
+		let (now, _) = edit(&mut root, strike(true)).unwrap();
+		#[rustfmt::skip]
+		let velocity = [
+			"0.4230", "0.2619", "", "", "0.1434", "-0.0985", "-0.2894", "-0.4249", "-0.5499", "-0.6451", "-0.6990",
+		];
+		#[rustfmt::skip]
+		let acceleration = [
+			"-2.6136", "-1.6270", "", "", "-1.9927", "-3.6487", "-3.3317", "-2.6478", "-2.1506", "-1.6029", "-1.2155",
+		];
+		assert_eq!(
+			(four(&now, 2), four(&now, 3)),
+			(
+				velocity.map(str::to_owned).to_vec(),
+				acceleration.map(str::to_owned).to_vec()
+			)
+		);
+		let (back, _) = edit(&mut root, strike(false)).unwrap();
+		assert_eq!((four(&back, 2), four(&back, 3)), whole);
+	}
+
 	/// An offline sensor waits with a column and a meter of its own, as TI stores it. The connected one of its kind
 	/// takes its place, and others stay.
 	#[test]

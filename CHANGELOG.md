@@ -139,6 +139,7 @@
 - Dragging a selection in Notes no longer deletes its math boxes and images.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - A 2-Sample F Test that is drawn with `Ha: σ1 ≠ σ2` shades both tails, each with half of the P value.
+- Velocity and acceleration on a DataQuest page leave struck rows out. Before, some rows beside them were empty.
 - Print and PDF hold the graphs and drawings of pages that were not shown yet.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
 
