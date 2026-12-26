@@ -112,6 +112,11 @@ pub struct GiacCas {
 	lost: bool,
 	/// That work has defined or deleted a variable.
 	stored: bool,
+	/// A part of the entry ended without its answer, at a time limit or with the engine.
+	cut: bool,
+	/// A test lets this request from now on reach its time limit.
+	#[cfg(test)]
+	fails: u32,
 	/// Definitions that ended an engine: a new one goes without them.
 	refused: Vec<String>,
 	timeout: Duration,
@@ -185,6 +190,9 @@ impl GiacCas {
 			brk: BreakHandle::default(),
 			lost: false,
 			stored: false,
+			cut: false,
+			#[cfg(test)]
+			fails: 0,
 			refused: Vec::new(),
 			timeout: DEFAULT_TIMEOUT,
 			started: Instant::now(),
@@ -371,19 +379,21 @@ impl GiacCas {
 	fn lose(&mut self, f: Failure) -> CasError {
 		self.process = None;
 		self.lost |= !matches!(f, Failure::Timeout | Failure::Break);
+		self.cut = true;
 		failure(f)
 	}
 
 	/// `work`, and once more when the engine ended under it. The new engine has the variables, but not what `work`
 	/// had set up in the old one (an assumption, a variable taken free).
 	fn with_engine<T>(&mut self, work: impl Fn(&mut Self) -> Result<T, CasError>) -> Result<T, CasError> {
-		let (place, constants) = (self.random.place(), self.constants);
+		let (place, constants, cut) = (self.random.place(), self.constants, self.cut);
 		let (lost, stored) = (std::mem::take(&mut self.lost), std::mem::take(&mut self.stored));
 		let mut answer = work(self);
 		// Not after a store: `expr("c:=c+1")` would count twice.
 		if self.lost && !self.stored {
 			self.random.back(place);
 			self.constants = constants;
+			self.cut = cut;
 			answer = work(self);
 		}
 		self.lost = lost;
@@ -426,6 +436,13 @@ impl GiacCas {
 	}
 
 	fn request(&mut self, code: &str, timeout: Duration) -> Result<Tree, CasError> {
+		#[cfg(test)]
+		if self.fails > 0 {
+			self.fails -= 1;
+			if self.fails == 0 {
+				return Err(self.lose(Failure::Timeout));
+			}
+		}
 		let brk = self.brk.clone();
 		let process = self.engine()?;
 		match process.request(code, timeout, brk.flag()) {
@@ -4804,6 +4821,7 @@ impl Cas for GiacCas {
 		self.stack = stack_here();
 		self.texts = 0;
 		self.warnings.take();
+		self.cut = false;
 		self.read_decimals(settings);
 		let stores = matches!(
 			entry,
@@ -4825,6 +4843,13 @@ impl Cas for GiacCas {
 			Err(CasError::Unsupported(what)) if what.starts_with("engine result") && !stores => entry.clone(),
 			value => value?,
 		};
+		// After Break each part ends without an answer.
+		if self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) {
+			return Err(CasError::ti(180));
+		}
+		if self.cut && self.asks_for_solutions(entry) {
+			self.env().warn(10007);
+		}
 		if nested_list(&value) {
 			return Err(CasError::ti(INVALID_LIST));
 		}
@@ -4898,9 +4923,9 @@ impl Cas for GiacCas {
 				// Giac works this one out, which can take long: Break and the time limit are the store's, not the
 				// next entry's. A value Giac cannot represent stays ours only, and an engine that ended gets it when
 				// the next one starts.
-				let lost = self.lost;
+				let (lost, cut) = (self.lost, self.cut);
 				match self.raw(&format!("size([{code}])")) {
-					Ok(_) | Err(CasError::Unsupported(_) | CasError::Engine(_)) => self.lost = lost,
+					Ok(_) | Err(CasError::Unsupported(_) | CasError::Engine(_)) => (self.lost, self.cut) = (lost, cut),
 					Err(CasError::Ti(e)) if e.code != 180 => {}
 					Err(e) => return Err(e),
 				}
@@ -7338,6 +7363,37 @@ mod tests {
 			session(&mut cas, &s, &entries);
 			assert!(cas.unsent.is_empty());
 		}
+	}
+
+	/// A solution that a part of the work did not find in its time is not missing without a word.
+	#[test]
+	fn an_answer_cut_short_has_a_warning() {
+		if locate_giac().is_none() {
+			eprintln!("skipped: giac is not installed");
+			return;
+		}
+		let s = DisplaySettings::default();
+		let entry = nspire_math::parse("solve(x*(a-x-y)=0 and y*(b-x-y)=0,{x,y})").unwrap();
+		let mut cas = GiacCas::new();
+		cas.show_warnings(true);
+		let whole = cas.evaluate(&entry, &s).unwrap().value;
+		let mut short = 0;
+		for k in 1.. {
+			(cas.constants, cas.fails) = ((0, 0), k);
+			let r = cas.evaluate(&entry, &s);
+			// The entry has fewer requests than that.
+			if std::mem::take(&mut cas.fails) > 0 {
+				break;
+			}
+			if let Ok(o) = r
+				&& o.value != whole
+			{
+				short += 1;
+				let shown = nspire_math::to_linear(&o.display);
+				assert!(o.warnings.contains(&10007), "request {k}: {shown}");
+			}
+		}
+		assert!(short > 0);
 	}
 
 	/// Break or the time limit while the engine takes the variables: the entry fails, the variables stay.

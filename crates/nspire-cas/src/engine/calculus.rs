@@ -217,6 +217,24 @@ impl GiacCas {
 		self.defined(n, depth, &mut Opened::of(n))
 	}
 
+	/// Whether the answer to `n` lists solutions, of which some can be missing.
+	pub(super) fn asks_for_solutions(&self, n: &MathNode) -> bool {
+		const COMMANDS: [&str; 8] = [
+			"solve",
+			"zeros",
+			"csolve",
+			"czeros",
+			"polyroots",
+			"cpolyroots",
+			"fmin",
+			"fmax",
+		];
+		holds(
+			&self.with_definitions(n, DEPTH),
+			&|c| matches!(c, MathNode::Call { name, .. } if COMMANDS.contains(&name.to_lowercase().as_str())),
+		)
+	}
+
 	/// The same, but for a value of `x`.
 	pub(super) fn with_definitions_but(&self, n: &MathNode, depth: u32, x: &str) -> MathNode {
 		let mut opened = Opened::of(n);
