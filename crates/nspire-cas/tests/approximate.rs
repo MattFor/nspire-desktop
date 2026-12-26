@@ -94,6 +94,48 @@ fn a_matrix_to_a_whole_power_ends() {
 	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// As TI's software 6.3. A value whose bits turn has to be a whole number without a point.
+#[test]
+fn a_count_may_have_a_point() {
+	if locate_giac().is_none() {
+		return;
+	}
+	let mut cas = GiacCas::new();
+	let mut wrong = Vec::new();
+	let (approximate, auto) = (CalculationMode::Approximate, CalculationMode::Auto);
+	for (calculation, entry, right) in [
+		(approximate, "rotate({2,19,−1,0,6},1)", "{19.,−1.,0.,6.,2.}"),
+		(approximate, "rotate({2,19,−1,0,6},−2)", "{0.,6.,2.,19.,−1.}"),
+		(approximate, "shift({2,19,−1,0,6},1)", "{19.,−1.,0.,6.,undef}"),
+		(approximate, "rotate(\"abcd\",1)", "\"bcda\""),
+		(approximate, "shift(\"abcd\",2)", "\"cd  \""),
+		(approximate, "rotate({1,2,3},1.5)", "Error: Domain error"),
+		(approximate, "rotate(256,1)", "Error: Invalid Data type"),
+		(approximate, "mRow(3,[[1,2][3,4]],1)", "[[3.,6.][3.,4.]]"),
+		(approximate, "d(x^3,x,2)", "6.*x"),
+		(auto, "rotate({2,19,−1,0,6},1.)", "{19,−1,0,6,2}"),
+		(auto, "shift({2,19,−1,0,6},−1.)", "{undef,2,19,−1,0}"),
+		(auto, "rotate(\"abcd\",1.)", "\"bcda\""),
+		(auto, "rotate(\"abcd\",1.5)", "Error: Domain error"),
+		(auto, "rotate(\"abcd\",x)", "Error: Domain error"),
+		(auto, "rotate(256,1.)", "512"),
+		(auto, "rotate(256.,1)", "Error: Invalid Data type"),
+		(auto, "shift(0b1011,1.)", "22"),
+	] {
+		let s = DisplaySettings {
+			calculation,
+			..DisplaySettings::default()
+		};
+		let got = cas
+			.evaluate(&parse(entry).unwrap(), &s)
+			.map_or_else(|e| e.display(), |o| to_linear(&o.display));
+		if got != right {
+			wrong.push(format!("{calculation:?} {entry}: {got}, not {right}"));
+		}
+	}
+	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Also beside a name, in a matrix and as a principal value, where the engine works out the power.
 #[test]
 fn a_root_is_right_to_its_last_digit() {

@@ -26,7 +26,11 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			let x = host.evaluate(args.first().ok_or_else(|| CasError::ti(930))?)?;
 			let k = match args.get(1) {
 				Some(a) => super::known(host, a)?
-					.and_then(|v| exact_integer(&v)?.to_i64())
+					.and_then(|v| match v {
+						// Approximate mode makes 1. of a 1.
+						Value::Number(Num::Approx(x)) if x.fract() == 0.0 && x.abs() < 9e15 => Some(x as i64),
+						v => exact_integer(&v)?.to_i64(),
+					})
 					.ok_or_else(|| CasError::ti(260))?,
 				None => -1,
 			};
