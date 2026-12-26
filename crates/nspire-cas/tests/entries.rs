@@ -2133,6 +2133,8 @@ fn systems_of_waves_have_all_points_between_their_bounds() {
 			"solve({x+y=π/2,sin(x)+sin(y)=1},{x,y})|0≤x≤2*π",
 			"x=0 and y=π/2 or x=π/2 and y=0 or x=2*π and y=−3*π/2",
 		),
+		("solve(sin(x)+y=1 and x+y=1,{x,y})", "x=0. and y=1."),
+		("solve(x+1-sin(x)=1,x)", "x=0."),
 		(
 			"solve({y=tan(x),y=cos(x)},{x,y})|0≤x≤2*π",
 			"x=0.666239 and y=0.786151 or x=2.47535 and y=−0.786151",

@@ -49,6 +49,15 @@ impl GiacCas {
 			roots.retain(|r| reached(neat(*r)));
 			roots.iter_mut().filter(|r| !reached(**r)).for_each(|r| *r = neat(*r));
 		}
+		// x+1-sin(x)-1 is 0 up to rounding all around 0.
+		roots.sort_by(f64::total_cmp);
+		roots.dedup_by(|b, a| {
+			let one = !steps && *b - *a < 1e-2 && curve.eval(f64::midpoint(*a, *b)).abs() < 1e-14;
+			if one && b.abs() < a.abs() {
+				*a = *b;
+			}
+			one
+		});
 		// sin(x)/x^2 comes to 0 beside its place without a value.
 		roots.iter_mut().filter(|r| r.abs() < 1e-50).for_each(|r| *r = 0.0);
 		// Nor has cos(x)/tan(x) one at π/2, where it comes to 0 too.
