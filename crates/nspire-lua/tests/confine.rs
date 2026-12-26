@@ -160,6 +160,60 @@ fn a_stuck_c_call_is_killed_at_the_budget() {
 }
 
 #[test]
+fn a_looping_script_ends_with_the_app() {
+	const APP: &str = "NSPIRE_TEST_APP";
+	if std::env::var_os(APP).is_some() {
+		let source = "coroutine.wrap(function() while true do end end)()";
+		let _ = session().request(
+			Request::Start(Start {
+				source,
+				width: 318,
+				height: 212,
+				..Start::default()
+			}),
+			Duration::from_secs(3),
+		);
+		return;
+	}
+	let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+		.args(["--exact", "a_looping_script_ends_with_the_app"])
+		.env(APP, "1")
+		.stdout(std::process::Stdio::null())
+		.spawn()
+		.unwrap();
+	// The state and the parent of a process.
+	let stat = |pid: &str| {
+		let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+		let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+		Some((fields.next()?.to_owned(), fields.next()?.to_owned()))
+	};
+	let app_id = app.id().to_string();
+	let host = || {
+		let all = std::fs::read_dir("/proc").unwrap().flatten();
+		all.map(|e| e.file_name().to_string_lossy().into_owned())
+			.find(|pid| stat(pid).is_some_and(|(_, parent)| parent == app_id))
+	};
+	let end = Instant::now() + Duration::from_secs(20);
+	let pid = loop {
+		if let Some(pid) = host() {
+			break pid;
+		}
+		assert!(Instant::now() < end, "no host");
+	};
+	std::thread::sleep(Duration::from_millis(500));
+	app.kill().unwrap();
+	app.wait().unwrap();
+	// One that ended stays as a zombie where the first process of a container collects no orphans.
+	while stat(&pid).is_some_and(|(state, _)| state != "Z") {
+		assert!(
+			Instant::now() < end + Duration::from_secs(20),
+			"{pid} goes on without the app"
+		);
+		std::thread::sleep(Duration::from_millis(100));
+	}
+}
+
+#[test]
 fn a_memory_bomb_stops_at_the_cap() {
 	let mut s = session();
 	let r = start(

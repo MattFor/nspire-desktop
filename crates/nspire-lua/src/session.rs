@@ -208,6 +208,7 @@ impl Session {
 		budget: Duration,
 		step: &mut dyn FnMut(Step) -> Option<Vec<String>>,
 	) -> Result<Vec<DrawOp>, RunError> {
+		sandbox::renew(self.child.id(), budget);
 		self.write(&match req {
 			Request::Start(s) => {
 				let mut parts = vec![

@@ -4,13 +4,14 @@
 //!   directories and the host binary, nothing else on the file system, no TCP, no signals or abstract sockets outside
 //!   the sandbox (each where the kernel supports it), and `no_new_privs`;
 //! - resource limits before any script is sent: address space, open files, no new processes, no file writes, no core
-//!   dumps.
+//!   dumps; and processor time, renewed for each request, so that a script which loops ends soon after the app.
 //!
 //! ponytail: a copy of nspire-python's spawn; move both into one shared crate when a third runner needs it.
 
 use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use landlock::{
 	ABI, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
@@ -80,6 +81,23 @@ fn restrict_this_thread(program: &Path) -> Option<bool> {
 		Ok(RulesetStatus::FullyEnforced) => Some(true),
 		Ok(RulesetStatus::PartiallyEnforced) => Some(false),
 		Ok(RulesetStatus::NotEnforced) | Err(_) => None,
+	}
+}
+
+/// Lets the host use `budget` more of processor time: only the app stops a script, and the app may be gone.
+pub(crate) fn renew(pid: u32, budget: Duration) {
+	// Fields 14 and 15 of stat, in ticks of 1/100 s; the name before them can hold spaces.
+	let used = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+		.ok()
+		.and_then(|stat| {
+			let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+			let mut ticks = || fields.next()?.parse::<u64>().ok();
+			Some((ticks()? + ticks()?) / 100)
+		});
+	if let (Some(used), Ok(pid)) = (used, i32::try_from(pid)) {
+		let limit = (used + budget.as_secs() + 2, rlimit::INFINITY);
+		// Without the limit the script still runs.
+		let _ = rlimit::prlimit(pid, Resource::CPU, Some(limit), None);
 	}
 }
 
