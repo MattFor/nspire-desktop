@@ -382,7 +382,14 @@ impl GiacCas {
 			Ok(r) if matches!(cmd, "propfrac" | "comdenom" | "taylor" | "series") => {
 				self.decimal_terms(&r, s).map(Some)
 			}
-			Ok(r) => self.decimals(&r, s).map(Some),
+			Ok(r) => {
+				// √(−3/2) of y=√(x) and x^2=9/4 has no real decimals.
+				let r = match s.complex {
+					ComplexFormat::Real => self.real_rows(&exact, r, s),
+					_ => r,
+				};
+				self.decimals(&r, s).map(Some)
+			}
 			Err(e) if e.code() == 180 => Err(e),
 			Err(_) => Ok(None),
 		}

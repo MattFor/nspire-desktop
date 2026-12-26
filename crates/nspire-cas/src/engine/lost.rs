@@ -162,7 +162,7 @@ impl GiacCas {
 	}
 
 	/// The answer `r` to a system without the rows that are not real: y=√(−√(2)).
-	fn real_rows(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
+	pub(super) fn real_rows(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
 		let body = match n {
 			MathNode::Binary {
 				op: BinaryOp::With,

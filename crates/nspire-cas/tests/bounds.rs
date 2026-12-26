@@ -105,3 +105,13 @@ fn an_equation_that_holds_in_places_is_neither_true_nor_false() {
 		("solve(1.6ᴇ-19*x=3.2ᴇ-17,x)", "x=200."),
 	]);
 }
+
+#[test]
+fn a_system_with_a_decimal_leaves_out_the_point_that_is_not_real() {
+	check(&[
+		("solve({y=√(x),x^2=2.25},{x,y})", "x=1.5 and y=1.22474"),
+		("zeros({y-√(x),x^2-2.25},{x,y})", "[1.5,1.22474]"),
+		("solve({y=ln(x),x^2=2.25},{x,y})", "x=1.5 and y=0.405465"),
+		("solve({y=√(x),x=-1.5},{x,y})", "false"),
+	]);
+}
