@@ -2091,7 +2091,7 @@ impl GiacCas {
 			}
 			r => r,
 		};
-		let answer = answer.map(|r| self.with_shared_factors(n, r, s));
+		let answer = answer.map(|r| self.with_shared_factors(n, systems::without_undef(r), s));
 		let answer = answer.and_then(|r| self.with_real_points(n, r, s)).map(|r| match r {
 			// Under y>0 the answer leaves out solutions rightly.
 			r if self.assumed.is_empty() && self.is_not_whole(n, &r, s) => n.clone(),

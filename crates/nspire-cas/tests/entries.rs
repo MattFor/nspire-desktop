@@ -2349,6 +2349,29 @@ fn numbers_beyond_the_range_of_doubles_are_equal_only_to_themselves() {
 }
 
 #[test]
+fn systems_keep_every_solution() {
+	auto(&[
+		(
+			"solve({y=abs(2*x-1),y=1/x^2},{x,y})",
+			"solve({y=abs(2*x-1),y=1/x^2},{x,y})",
+		),
+		("solve({y=abs(x),y=1/x^2},{x,y})", "x=−1 and y=1 or x=1 and y=1"),
+		// No solution, and one that ℯ^(−x^2) only comes near.
+		("solve({y=ℯ^(−x^2)*(x-1),y=0},{x,y})", "x=1 and y=0"),
+		("solve({y=1/2,y=0},{x,y})", "false"),
+		("zeros({y-1/2,y},{x,y})", "{}"),
+	]);
+	let degree = DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(
+		&degree,
+		&[("solve({y=x^3,x^2+y=−3},{x,y})", "x=−1.86371 and y=−6.4734")],
+	);
+}
+
+#[test]
 fn sums_of_many_roots() {
 	auto(&[
 		(

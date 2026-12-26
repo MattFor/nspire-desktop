@@ -464,7 +464,11 @@ impl<'a> Translator<'a> {
 					(Some((p, q)), _) => format!("(surd({l},{q})^({}))", self.expr(p)?),
 					(None, Some(size)) => {
 						let size = self.expr(&size.to_node())?;
-						format!("expand(({size})*(cos(pi*({r}))+sqrt(-1)*sin(pi*({r}))))")
+						let half_turn = match self.settings.angle {
+							AngleMode::Degree => "180",
+							_ => "pi",
+						};
+						format!("expand(({size})*(cos({half_turn}*({r}))+sqrt(-1)*sin({half_turn}*({r}))))")
 					}
 					(None, None) => format!("(({l})^({r}))"),
 				}

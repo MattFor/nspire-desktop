@@ -132,12 +132,13 @@ impl GiacCas {
 		};
 		let system = System::new(sides, unknowns, s);
 		let Some(rows) = rows_of(r, unknowns) else { return false };
+		let mut found = (0..12u32).filter_map(|k| {
+			let start = |j: usize| 3.0 * (1.7 + 2.3 * f64::from(k) + 4.1 * j as f64).sin();
+			let found = system.near((0..unknowns.len()).map(start).collect());
+			found.filter(|p| p.iter().all(|v| v.abs() < 20.0))
+		});
 		if rows.is_empty() {
-			return (0..12u32).any(|k| {
-				let start = |j: usize| 3.0 * (1.7 + 2.3 * f64::from(k) + 4.1 * j as f64).sin();
-				let found = system.near((0..unknowns.len()).map(start).collect());
-				found.is_some_and(|p| p.iter().all(|v| v.abs() < 20.0))
-			});
+			return found.next().is_some();
 		}
 		let arbitrary = |n: &MathNode, kind: char| free_names(n).into_iter().filter(move |v| v.starts_with(kind));
 		let place = |row: &[MathNode], count: i32, letter: f64| -> Option<Vec<f64>> {
@@ -175,6 +176,15 @@ impl GiacCas {
 					points.push(p);
 				}
 			}
+		}
+		// ℯ^(−x^2) comes near 0 at any large x: a solution is where the steps come back to.
+		let back = |p: &Vec<f64>| {
+			let beside = system.near(p.iter().map(|v| v + 0.1).collect());
+			beside.is_some_and(|q| distance(p, &q) < 1e-4)
+		};
+		let single = points.len() == rows.len() && rows.iter().flatten().all(|v| free_names(v).is_empty());
+		if single && found.any(|p| points.iter().all(|q| distance(&p, q) > 1e-2) && back(&p)) {
+			return true;
 		}
 		// On a line there are solutions at each small distance.
 		points.iter().any(|p| {

@@ -934,6 +934,29 @@ pub(super) fn rows_of(r: &MathNode, unknowns: &[MathNode]) -> Option<Vec<Vec<Mat
 	}
 }
 
+/// The answer without x=undef and y=1/2, which the engine gives for y=1/2 and y=0.
+pub(super) fn without_undef(r: MathNode) -> MathNode {
+	let undef = |n: &MathNode| holds(n, &|c| *c == MathNode::Constant(Constant::Undef));
+	match r {
+		MathNode::Matrix(mut rows) if rows.iter().flatten().any(undef) => {
+			rows.retain(|row| !row.iter().any(undef));
+			if rows.is_empty() {
+				MathNode::List(rows.into_iter().flatten().collect())
+			} else {
+				MathNode::Matrix(rows)
+			}
+		}
+		r @ MathNode::Binary { .. } if undef(&r) => {
+			let mut alts = Vec::new();
+			split_or(&r, &mut alts);
+			let left = alts.into_iter().filter(|a| !undef(a));
+			left.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+				.unwrap_or(MathNode::Constant(Constant::False))
+		}
+		r => r,
+	}
+}
+
 /// The values of the unknowns in `x=… and y=…`.
 fn row_of(n: &MathNode, unknowns: &[MathNode]) -> Option<Vec<MathNode>> {
 	let mut parts = Vec::new();
