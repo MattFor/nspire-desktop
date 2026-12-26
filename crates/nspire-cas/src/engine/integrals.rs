@@ -487,12 +487,21 @@ fn odd_root(exponent: &MathNode) -> Option<bool> {
 	}
 }
 
-fn steps(name: &str) -> bool {
+/// Whether the function goes up in steps or starts again at each one.
+pub(super) fn steps(name: &str) -> bool {
 	let name = name.to_lowercase();
 	[
 		"floor", "int", "ipart", "fpart", "ceiling", "round", "mod", "remain", "intdiv",
 	]
 	.contains(&name.as_str())
+}
+
+/// Whether a step function of `x` stands in `n`.
+pub(super) fn steps_in(n: &MathNode, x: &str) -> bool {
+	calculus::holds(
+		n,
+		&|c| matches!(c, MathNode::Call { name, .. } if steps(name) && free_names(c).contains(&name_key(x))),
+	)
 }
 
 /// Whether `n` is a call that runs over the name `x`.

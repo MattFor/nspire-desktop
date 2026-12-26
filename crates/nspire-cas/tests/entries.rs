@@ -1764,3 +1764,23 @@ fn solutions_with_a_letter_between_two_bounds() {
 		("fMax(x^3,x)|x>1", "x=∞"),
 	]);
 }
+
+#[test]
+fn step_functions_list_no_false_solutions() {
+	auto(&[
+		("solve(floor(x)=x,x)", "floor(x)=x"),
+		("solve(round(x,0)=x,x)", "round(x,0)=x"),
+		("solve(mod(x,3)=1,x)", "mod(x,3)=1"),
+		("zeros(x-floor(x),x)", "zeros(x-floor(x),x)"),
+		("solve(round(x,1)=2,x)", "round(x,1)=2"),
+		(
+			"solve(floor(x)=x,x)|−3<x and x<3",
+			"x=−2. or x=−1. or x=0. or x=1. or x=2.",
+		),
+		("solve(mod(x,3)=1,x)|0≤x≤10", "x=1. or x=4. or x=7. or x=10."),
+		// 2 is where floor(x) leaves x/2 behind.
+		("solve(floor(x)=x/2,x)|−5<x<5", "x=0."),
+		("fMax(x-floor(x),x,0,3)", "fMax(x-floor(x),x,0,3)"),
+		("fMin(mod(x,2),x,0,3)", "fMin(mod(x,2),x,0,3)"),
+	]);
+}

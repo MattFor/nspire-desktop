@@ -2566,8 +2566,13 @@ impl GiacCas {
 			}
 			result = sort_solutions(result, s);
 		}
+		// The engine takes a jump of floor(x) for a solution, and leaves solutions out.
+		let nothing = result == MathNode::Constant(Constant::False) || result == MathNode::List(Vec::new());
+		if (nothing || search::decimal_solutions(&result).is_some()) && search::has_steps(n) {
+			result = self.searched(n, s).unwrap_or_else(|| periodic::unsolved(n));
+		}
 		// The engine's own list of decimals ends early: tan(x)=x.
-		if matches!(top.as_deref(), Some("solve" | "zeros"))
+		else if matches!(top.as_deref(), Some("solve" | "zeros"))
 			&& !contains_float(n)
 			&& let Some(count @ 1..) = search::decimal_solutions(&result)
 			&& let Some(all) = self.searched(n, s)

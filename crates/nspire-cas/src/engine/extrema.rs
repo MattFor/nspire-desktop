@@ -106,6 +106,10 @@ impl GiacCas {
 		if !free_names(&search.g).contains(&key) {
 			return Ok(search.between(search.lo.clone(), search.hi.clone()));
 		}
+		// The jumps of floor(x) are not among the corners.
+		if integrals::steps_in(&search.g, &key) {
+			return Ok(entry());
+		}
 		let curve = nspire_math::eval::compile(&search.g, x, &self.env(), s.angle).ok();
 		let curve = curve.filter(|_| ends.is_some());
 		let found = match &curve {

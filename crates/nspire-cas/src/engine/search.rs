@@ -31,7 +31,19 @@ impl GiacCas {
 			AngleMode::Degree => 180.0 / std::f64::consts::PI,
 			AngleMode::Gradian => 200.0 / std::f64::consts::PI,
 		};
-		let mut roots = root::all_roots(&|v| curve.eval(v), waves.then_some(turn), self.range)?;
+		let steps = integrals::steps_in(&f, &x);
+		// shortcut: floor(x)=x can have solutions without end; beyond 100 a solution between two places is missed.
+		if steps && self.range.1 - self.range.0 > 100.0 {
+			return None;
+		}
+		let mut roots = root::all_roots(&|v| curve.eval(v), (waves || steps).then_some(turn), self.range)?;
+		if steps {
+			// x*floor(x)=2 comes near 2 at −1 and does not reach it.
+			let reached = |v: f64| curve.eval(v).abs() <= 1e-9;
+			let neat = |v: f64| format!("{v:.11e}").parse().unwrap_or(v);
+			roots.retain(|r| reached(neat(*r)));
+			roots.iter_mut().filter(|r| !reached(**r)).for_each(|r| *r = neat(*r));
+		}
 		// 0^0 has no value.
 		roots.retain(|r| {
 			let at = substitute(&f, &x, &commands::float(*r));
@@ -111,6 +123,11 @@ fn with_bounds(n: &MathNode) -> Option<(MathNode, Vec<MathNode>)> {
 /// has no way to solve it.
 pub(super) fn has_equation(n: &MathNode) -> bool {
 	equation_of(n).is_some()
+}
+
+/// Whether the entry is such an equation of a step function of its unknown.
+pub(super) fn has_steps(n: &MathNode) -> bool {
+	equation_of(n).is_some_and(|(_, f, x)| integrals::steps_in(&f, &x))
 }
 
 /// Whether `n` asks for the solutions of one inequality.
