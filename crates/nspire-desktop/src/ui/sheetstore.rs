@@ -6,6 +6,7 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::cas::CasWorker;
 use async_channel::{Receiver, TryRecvError};
 use gtk::glib;
 use gtk::prelude::*;
@@ -63,6 +64,8 @@ pub struct Pending {
 	values: Arc<Mutex<Values>>,
 	/// Closes when it has ended.
 	end: Receiver<()>,
+	/// The engine that it runs on.
+	cas: CasWorker,
 }
 
 /// What the runs of the page that are still under way compute for `sheet`: their values, and the cells (row 0: the
@@ -204,7 +207,8 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	let shared = Arc::new(Mutex::new(Values::new()));
 	let done = shared.clone();
 	let (ended, end) = async_channel::bounded::<()>(1);
-	let answer = tab.cas(pane.problem).start(move |c| {
+	let cas = tab.cas(pane.problem);
+	let answer = cas.start(move |c| {
 		let _ended = ended;
 		// A changed variable gives the page another engine, while a run before this one can still wait on the old one.
 		for (found, cells, end) in earlier {
@@ -248,6 +252,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		formulas,
 		values: shared,
 		end,
+		cas,
 	});
 	tab.stores.borrow_mut().push(store.clone());
 	let tab = tab.downgrade();
@@ -355,6 +360,11 @@ fn without_value(sheet: &Spreadsheet) -> Vec<(usize, u32)> {
 		.collect()
 }
 
+/// Whether `formula` gives another value each time: it is computed again only where it has none.
+fn is_random(formula: &str) -> bool {
+	formula.to_lowercase().contains("rand")
+}
+
 /// Whether the page still holds what `edits` stored: Undo or a moved cell may have changed it.
 fn stands(sheet: &Spreadsheet, edits: &[ListsEdit]) -> bool {
 	edits.iter().all(|e| match e {
@@ -376,6 +386,16 @@ impl Pending {
 		view.filter(|v| !v.is_detached())
 	}
 
+	/// Whether each formula that it computes is still in its cell.
+	fn in_place(&self, sheet: &Spreadsheet) -> bool {
+		self.formulas.iter().all(|(c, row, f)| {
+			sheet.columns.get(*c).is_some_and(|col| match row {
+				0 => col.formula.as_ref() == Some(f),
+				_ => col.cell(*row).is_some_and(|x| x.formula == *f),
+			})
+		})
+	}
+
 	fn sheet(&self, tab: &DocTab) -> Option<Spreadsheet> {
 		match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
 			Ok(App::Lists(s)) => Some(s),
@@ -389,8 +409,18 @@ impl Pending {
 		let pane = self.pane;
 		// The page can be gone since.
 		let now = self.sheet(tab)?;
-		if w.stored.as_ref().is_some_and(|stored| !stands(&now, stored)) {
-			let jobs = model::dependents(&now, &without_value(&now));
+		// The cells of a run that went in without its values can have moved, and Undo can have changed what they read.
+		let old = |stored: &Vec<ListsEdit>| {
+			!stands(&now, stored) || !self.in_place(&now) || !tab.is_engine(pane.problem, &self.cas)
+		};
+		if w.stored.as_ref().is_some_and(old) {
+			let empty = without_value(&now);
+			let mut jobs = model::all_formulas(&now);
+			jobs.retain(|j| match j {
+				model::Job::Cell(c, row, f) => !is_random(f) || empty.contains(&(*c, *row)),
+				model::Job::Column(c, f) | model::Job::Follow(c, f) => !is_random(f) || empty.contains(&(*c, 0)),
+				_ => true,
+			});
 			if !jobs.is_empty() {
 				spawn(tab, pane, self.view.clone(), model::Run::new(&now, jobs, Vec::new()));
 			}

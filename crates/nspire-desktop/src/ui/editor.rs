@@ -1655,7 +1655,10 @@ impl DocTab {
 					.flatten()
 					.map_or_else(|| View::Graphs(graphs::GraphsView::new(self, id)), View::Space)
 			}
-			Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s, table)),
+			Ok(App::Lists(mut s)) => {
+				super::sheetstore::add_waiting(self, id, &mut s);
+				View::Lists(lists::ListsView::new(self, id, &s, table))
+			}
 			Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 			Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
 			Ok(App::Question(q)) => View::Question(super::question::QuestionView::new(self, id, &q)),

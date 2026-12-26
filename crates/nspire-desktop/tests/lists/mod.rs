@@ -1,7 +1,7 @@
 //! Lists & Spreadsheet GUI cases (pulled into `gui.rs`).
 
 use super::*;
-use nspire_desktop::model::lists::{FORMULA_ROW, NAME_ROW, Pos, Selection};
+use nspire_desktop::model::lists::{COLUMN_ROW, FORMULA_ROW, NAME_ROW, Pos, Selection};
 use nspire_doc::apps::Spreadsheet;
 use nspire_doc::sym::{VarKind, Variable};
 
@@ -1344,5 +1344,97 @@ pub fn editor_lists_waiting_undo(c: &Ctx) -> Result<(), String> {
 		c.w.activate("redo");
 		c.w.activate("redo");
 		wait_cells(c, t, &[(0, 1, "4"), (0, 2, "5"), (0, 3, "6")])
+	})
+}
+
+/// Frees an engine that [`busy`] holds after the longest wait of a store.
+fn free_late(gate: std::sync::mpsc::Sender<()>) -> std::thread::JoinHandle<()> {
+	std::thread::spawn(move || {
+		std::thread::sleep(Duration::from_millis(6500));
+		drop(gate);
+	})
+}
+
+/// Values come after the longest wait, when the cells that read a changed cell have moved, or Undo took the change back.
+pub fn editor_lists_waiting_late(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		type_at(c, t, 0, 1, "1\r")?;
+		type_at(c, t, 1, 1, "=a1*2\r")?;
+		type_at(c, t, 2, 1, "99\r")?;
+		wait_cells(c, t, &[(0, 1, "1"), (1, 1, "2"), (2, 1, "99")])?;
+		let gate = busy(c, t);
+		type_at(c, t, 0, 1, "5\r")?;
+		let v = t.lists_view().ok_or("lists")?;
+		v.select(Selection::at(Pos::new(0, 1)));
+		let free = free_late(gate);
+		c.w.activate_with("lists-menu", "insert-column");
+		free.join().map_err(|_| "the thread")?;
+		wait_cells(c, t, &[(0, 1, ""), (1, 1, "5"), (2, 1, "10"), (3, 1, "99")])?;
+		let gate = busy(c, t);
+		type_at(c, t, 1, 1, "6\r")?;
+		let v = t.lists_view().ok_or("lists")?;
+		v.select(Selection::at(Pos::new(2, COLUMN_ROW)));
+		let free = free_late(gate);
+		c.w.activate_with("lists-menu", "delete");
+		free.join().map_err(|_| "the thread")?;
+		c.h.pump(1000);
+		wait_cells(c, t, &[(1, 1, "6"), (2, 1, "99"), (3, 1, "")])
+	})?;
+	on_new_sheet(c, |t| {
+		let set = |v: &str| {
+			let variable = Variable::new("n", VarKind::Number, v);
+			t.apply(Edit::SetVariable { problem: 0, variable })
+		};
+		set("1");
+		type_at(c, t, 0, 1, "=n*2\r")?;
+		wait_cells(c, t, &[(0, 1, "2")])?;
+		set("50");
+		// The new engine is busy before the cells follow.
+		let (gate, held) = std::sync::mpsc::channel::<()>();
+		let _wait = t.cas(0).start(move |_| {
+			let _ = held.recv_timeout(Duration::from_secs(20));
+		});
+		c.h.pump(300);
+		let free = free_late(gate);
+		c.w.activate("undo");
+		free.join().map_err(|_| "the thread")?;
+		c.h.pump(1000);
+		wait_cells(c, t, &[(0, 1, "2")])
+	})
+}
+
+/// While a cell computes, the page is left and shown again, or Sort opens: later cells and the sorted ones have values.
+pub fn editor_lists_waiting_view(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		let page = |page: usize| nspire_doc::PageId { problem: 0, page };
+		t.apply(Edit::AddPage {
+			at: page(1),
+			app: Some(NewApp::Notes),
+		});
+		t.go_to(page(0));
+		c.wait("Lists page", || t.lists_view().is_some())?;
+		let gate = busy(c, t);
+		type_at(c, t, 0, 1, "=2+3\r")?;
+		t.go_to(page(1));
+		c.wait("Notes page", || t.notes_view().is_some())?;
+		t.go_to(page(0));
+		c.wait("Lists page", || t.lists_view().is_some())?;
+		type_at(c, t, 1, 1, "=a1+1\r")?;
+		drop(gate);
+		wait_cells(c, t, &[(0, 1, "5"), (1, 1, "6")])?;
+		type_at(c, t, 2, 1, "3\r")?;
+		wait_cells(c, t, &[(2, 1, "3")])?;
+		let gate = busy(c, t);
+		type_at(c, t, 2, 2, "=2+5\r1\r")?;
+		let v = t.lists_view().ok_or("lists")?;
+		v.select(Selection::at(Pos::new(2, COLUMN_ROW)));
+		activate_with(c, "lists-menu", "sort")?;
+		let (dlg, _) = c.h.dialog("Sort", 10)?;
+		// The values come while the dialog is open.
+		drop(gate);
+		wait_cells(c, t, &[(2, 1, "3"), (2, 2, "7"), (2, 3, "1")])?;
+		find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+		c.h.answer("Sort", "OK")?;
+		wait_cells(c, t, &[(2, 1, "1"), (2, 2, "3"), (2, 3, "7")])
 	})
 }

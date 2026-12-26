@@ -570,7 +570,7 @@ pub fn sort(
 				continue;
 			}
 			let text = match cell {
-				Some(x) if computes => x.data.clone(),
+				Some(x) if computes && !x.data.is_empty() => x.data.clone(),
 				Some(x) => edit_text(x),
 				None => String::new(),
 			};

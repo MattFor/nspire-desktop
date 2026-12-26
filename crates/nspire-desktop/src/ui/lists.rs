@@ -1763,6 +1763,12 @@ impl ListsView {
 				return;
 			};
 			let key = v[1].parse().unwrap_or(c0);
+			// Values can have come while the dialog was open, or still come.
+			let Some(view) = weak.upgrade().map(ListsView) else {
+				return;
+			};
+			view.settle();
+			let sheet = view.sheet();
 			let (entries, formulas, overwrites) = model::sort(&sheet, c0..=c1, rows, key, v[2] == "1");
 			if overwrites && !dialogs::proceed(&win, "Sort", SORT_OVERWRITES).await {
 				return;
