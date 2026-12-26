@@ -1133,7 +1133,7 @@ fn without_known_branch(n: &MathNode) -> MathNode {
 /// Sorts what the engine could not compare, when all of it are numbers of units.
 fn ascending(items: &mut [MathNode], side: impl Fn(&MathNode) -> &MathNode) {
 	let value = |i: &MathNode| match at_one(side(i)) {
-		Some(Value::Number(x)) => Some(x.to_f64()),
+		Some(Value::Number(x)) => Some(x.to_f64()).filter(|x| !x.is_nan()),
 		_ => None,
 	};
 	if items.iter().all(|i| value(i).is_some()) {

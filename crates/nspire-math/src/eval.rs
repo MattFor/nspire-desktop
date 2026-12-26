@@ -1875,6 +1875,30 @@ fn combinatorics(op: &str, a: &Value, b: &Value) -> Result<Value, EvalError> {
 	if k < 0 { div(Value::int(1), acc) } else { Ok(acc) }
 }
 
+/// Numbers in their order. One rule for the whole list, as [`compare`] has for two: the exact values, or 14 digits where
+/// a decimal is in it. Two rules in one list are no order, and the standard sort can panic on that.
+fn ascending(mut items: Vec<Value>) -> Vec<Value> {
+	let number = |v: &Value| match v {
+		Value::Number(x) => Some(x.clone()),
+		_ => None,
+	};
+	let numbers = || items.iter().filter_map(number);
+	if numbers().any(|x| matches!(x, Num::Approx(_))) && !numbers().any(|x| x.is_far()) {
+		let key = |v: &Value| number(v).map_or(0.0, |x| round14(x.to_f64()) + 0.0);
+		items.sort_by(|a, b| key(a).total_cmp(&key(b)));
+	} else {
+		items.sort_by_cached_key(|v| {
+			let x = number(v)?;
+			let past = x.to_f64().total_cmp(&0.0);
+			Some(
+				x.rational()
+					.map_or((past, None), |r| (std::cmp::Ordering::Equal, Some(r))),
+			)
+		});
+	}
+	items
+}
+
 fn statistic(op: &str, v: Value) -> Result<Value, EvalError> {
 	let Value::List(items) = v else { return Err(CAS) };
 	let items: Vec<Value> = items.into_iter().filter(|i| *i != Value::Void).collect();
@@ -1892,19 +1916,10 @@ fn statistic(op: &str, v: Value) -> Result<Value, EvalError> {
 			if items.is_empty() {
 				return Err(DIMENSION);
 			}
-			let mut sorted = items;
-			let mut err = None;
-			sorted.sort_by(|a, b| match compare(BinaryOp::Lt, a.clone(), b.clone()) {
-				Ok(Value::Bool(true)) => std::cmp::Ordering::Less,
-				Ok(_) => std::cmp::Ordering::Greater,
-				Err(e) => {
-					err = Some(e);
-					std::cmp::Ordering::Equal
-				}
-			});
-			if let Some(e) = err {
-				return Err(e);
+			for pair in items.windows(2) {
+				compare(BinaryOp::Lt, pair[0].clone(), pair[1].clone())?;
 			}
+			let sorted = ascending(items);
 			let m = sorted.len() / 2;
 			if sorted.len() % 2 == 1 {
 				Ok(sorted[m].clone())
@@ -3959,6 +3974,39 @@ mod tests {
 		assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
 		let f = compile(&parse("a1(x)").expect("valid"), "x", &small, AngleMode::Radian).expect("compiles");
 		assert_eq!(f.eval(2.0), 1024.0);
+	}
+
+	#[test]
+	fn the_median_of_a_long_mixed_list_has_an_answer() {
+		let numbers = |n: usize, one: &str| -> Vec<String> {
+			(0..n)
+				.map(|i| {
+					if i % 7 == 3 {
+						one.to_owned()
+					} else {
+						(i * 37 % 50).to_string()
+					}
+				})
+				.collect()
+		};
+		for n in [2, 9, 40, 300] {
+			for other in ["\"a\"", "true", "undef"] {
+				let all = numbers(n.max(4), other).join(",");
+				assert_eq!(run(&format!("median({{{all}}})")), Err(DATA_TYPE), "{n} {other}");
+			}
+		}
+		// Exact numbers closer than 14 digits, beside a decimal that equals all of them.
+		let close: Vec<String> = (0..60)
+			.map(|i| match i % 3 {
+				0 => "1.".to_owned(),
+				_ => format!("1+{}/10^20", i * 37 % 60),
+			})
+			.collect();
+		ok(&format!("median({{{}}})", close.join(",")), "1.");
+		ok("median({3,1/3,2,5,1/2})", "2");
+		ok("median({3,1.5,2,5})", "5/2");
+		ok("median({10^400,2,10^−400,3,1})", "2");
+		ok("median({−10.^400,2,10.^400})", "2");
 	}
 
 	#[test]

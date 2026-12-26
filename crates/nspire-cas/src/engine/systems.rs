@@ -557,8 +557,14 @@ impl GiacCas {
 				.map(|at| solve::value_of(at, s).unwrap_or(f64::NAN))
 				.collect()
 		};
-		rows.sort_by(|a, b| places(a).partial_cmp(&places(b)).unwrap_or(std::cmp::Ordering::Equal));
-		Ok(Some(rows))
+		// A row with a letter has no place among the others, and the standard sort can panic without an order.
+		let mut keyed: Vec<_> = rows.into_iter().map(|row| (places(&row), row)).collect();
+		for i in 1..keyed.len() {
+			let less = |k: &usize| keyed[i].0.partial_cmp(&keyed[*k].0) == Some(std::cmp::Ordering::Less);
+			let to = (0..i).rev().take_while(less).last();
+			keyed[to.unwrap_or(i)..=i].rotate_right(1);
+		}
+		Ok(Some(keyed.into_iter().map(|(_, row)| row).collect()))
 	}
 
 	/// The solutions of a system with an equation that gives an unknown for all values of the others, as y=ln(x) does
