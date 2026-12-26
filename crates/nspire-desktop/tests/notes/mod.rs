@@ -39,6 +39,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_error_box", defines::editor_notes_error_box),
 	("editor_notes_box_in_sight", defines::editor_notes_box_in_sight),
 	("editor_notes_click_half_box", scroll::editor_notes_click_half_box),
+	(
+		"editor_notes_press_ends_elsewhere",
+		scroll::editor_notes_press_ends_elsewhere,
+	),
 	("editor_notes_reader_comes_back", scroll::editor_notes_reader_comes_back),
 	("editor_notes_tall_box", scroll::editor_notes_tall_box),
 	(

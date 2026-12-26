@@ -13,8 +13,8 @@ fn at_window(c: &Ctx, w: &gtk::Widget, x: f32, y: f32) -> Result<(String, String
 	Ok((p.x().round().to_string(), p.y().round().to_string()))
 }
 
-/// As [`click_half_box`], with a hand that moves a pixel while the button is down.
-pub(super) fn editor_notes_click_half_box(c: &Ctx) -> Result<(), String> {
+/// A new page with 40 lines, each with a box; each fourth one is higher.
+fn full_page(c: &Ctx) -> Result<(DocTab, nspire_desktop::ui::notes::NotesView), String> {
 	focus_main(c)?;
 	let t = c.w.new_document();
 	t.insert_app(NewApp::Notes);
@@ -24,44 +24,166 @@ pub(super) fn editor_notes_click_half_box(c: &Ctx) -> Result<(), String> {
 	b.set_text(&"\n".repeat(40));
 	for line in 0..40 {
 		b.place_cursor(&b.iter_at_line(line).ok_or("no line")?);
+		// The last one is a Chem Box.
+		if line == 39 {
+			v.insert_chem_box().ok_or("no Chem Box")?.set_text("abc def ghi");
+			continue;
+		}
 		let m = v.insert_math_box().ok_or("no box")?;
-		m.set_text(if line == 20 { "[1,2,3;4,5,6;7,8,9]" } else { "1+2" });
+		m.set_text(if line % 4 == 0 { "[1,2,3;4,5,6;7,8,9]" } else { "1+2" });
 	}
 	v.flush();
+	text_view(&v).grab_focus();
 	c.h.pump(800);
+	Ok((t, v))
+}
+
+/// Scrolls until the upper third of `e`, the box of `line`, is in sight at the bottom. Gives the middle of that part.
+fn show_third(c: &Ctx, view: &gtk::TextView, line: i32, e: &gtk::Widget) -> Result<(String, String), String> {
+	let a = view.vadjustment().ok_or("no adjustment")?;
+	let at = view.buffer().iter_at_line(line).ok_or("no line")?;
+	a.set_value(f64::from(view.iter_location(&at).y()) - a.page_size() / 2.0);
+	c.h.pump(500);
+	let r = e.compute_bounds(view).ok_or("no bounds")?;
+	a.set_value(a.value() + f64::from(r.y() + r.height() / 3.0) - f64::from(view.height()));
+	c.h.pump(500);
+	let r = e.compute_bounds(view).ok_or("no bounds")?;
+	at_window(c, view.upcast_ref(), r.x() + r.width() * 0.5, r.y() + r.height() / 6.0)
+}
+
+fn in_sight(view: &gtk::TextView, e: &impl IsA<gtk::Widget>) -> bool {
+	e.compute_bounds(view)
+		.is_some_and(|r| r.y() >= -1.0 && r.y() + r.height() <= view.height() as f32 + 1.0)
+}
+
+/// A click in a box that is half in sight, by a hand that moves a pixel while the button is down: the box keeps its text
+/// and its place, and the first key brings it into sight.
+pub(super) fn editor_notes_click_half_box(c: &Ctx) -> Result<(), String> {
+	let (t, v) = full_page(c)?;
 	let view = text_view(&v);
 	let a = view.vadjustment().ok_or("no adjustment")?;
 	let mut wrong = Vec::new();
-	for hold in [20, 30, 40, 50, 80, 200] {
+	for (i, hold) in [20, 40, 60, 80, 120, 200, 400].into_iter().enumerate() {
 		view.grab_focus();
-		c.h.pump(300);
-		let e = v.math_boxes().into_iter().nth(20).ok_or("no box 20")?;
-		e.set_text("[1,2,3;4,5,6;7,8,9]");
-		a.set_value(a.upper() / 2.0);
-		c.h.pump(500);
-		let r = e.compute_bounds(&view).ok_or("no bounds")?;
-		let page = f64::from(view.height());
-		// A third of the box is in sight at the bottom.
-		a.set_value(a.value() + f64::from(r.y()) - (page - f64::from(r.height()) / 3.0));
-		c.h.pump(500);
-		let r = e.compute_bounds(&view).ok_or("no bounds")?;
-		let (x, y) = at_window(c, view.upcast_ref(), r.x() + r.width() * 0.5, r.y() + 8.0)?;
+		// A box that never had the keyboard: the page does not go to the same one again.
+		let line = 8 + 4 * i;
+		let e = v.math_boxes().into_iter().nth(line).ok_or("no box")?;
+		let (x, y) = show_third(c, &view, line as i32, e.upcast_ref())?;
 		let next = (x.parse::<i32>().unwrap_or(0) + 1).to_string();
+		let before = a.value();
 		c.h.xdotool(&["mousemove", &x, &y])?;
 		c.h.pump(200);
 		c.h.xdotool(&["mousedown", "1"])?;
 		c.h.pump(hold);
 		c.h.xdotool(&["mousemove", &next, &y, "mouseup", "1"])?;
 		c.h.pump(400);
+		let moved = a.value() - before;
 		let picked = e.editor().copy().is_some();
 		let was = e.text();
 		c.h.xdotool(&["type", "5"])?;
 		c.h.pump(400);
-		if picked || e.text().len() <= was.len() {
-			wrong.push(format!("held {hold} ms: {was} is now {}", e.text()));
+		if picked || moved != 0.0 || e.text().len() <= was.len() || !in_sight(&view, &e) {
+			wrong.push(format!(
+				"held {hold} ms: moved {moved}, {was} is now {}, in sight {}",
+				e.text(),
+				in_sight(&view, &e)
+			));
 		}
 	}
-	drop((a, view, b, v, t));
+	// A double-click takes the word below its first press.
+	view.grab_focus();
+	let e = v.chem_boxes().pop().ok_or("no Chem Box")?;
+	let (x, y) = show_third(c, &view, 39, e.upcast_ref())?;
+	let before = a.value();
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	c.h.pump(150);
+	c.h.xdotool(&["click", "1"])?;
+	c.h.pump(400);
+	if e.selection_bounds() != Some((4, 7)) || a.value() != before {
+		wrong.push(format!(
+			"double-click: {:?}, {before} to {}",
+			e.selection_bounds(),
+			a.value()
+		));
+	}
+	drop((e, a, view, v, t));
+	close_documents(c, &[]);
+	check(wrong.is_empty(), || wrong.join("; "))
+}
+
+/// The page goes to the next box that gets the keyboard, however the press before it ended.
+pub(super) fn editor_notes_press_ends_elsewhere(c: &Ctx) -> Result<(), String> {
+	let (t, v) = full_page(c)?;
+	let view = text_view(&v);
+	let a = view.vadjustment().ok_or("no adjustment")?;
+	let mut wrong = Vec::new();
+	for (i, what) in ["outside", "menu", "window", "drag"].into_iter().enumerate() {
+		view.grab_focus();
+		let line = 20 + 4 * i;
+		let e = v.math_boxes().into_iter().nth(line).ok_or("no box")?;
+		let (x, y) = show_third(c, &view, line as i32, e.upcast_ref())?;
+		let before = a.value();
+		c.h.xdotool(&["mousemove", &x, &y])?;
+		c.h.pump(200);
+		match what {
+			"outside" => {
+				c.h.xdotool(&["mousedown", "1"])?;
+				c.h.pump(100);
+				c.h.xdotool(&["mousemove", "2", "2"])?;
+				c.h.pump(100);
+				c.h.xdotool(&["mouseup", "1"])?;
+			}
+			"menu" => {
+				c.h.xdotool(&["click", "3"])?;
+				c.h.pump(500);
+				c.h.shot("notes-press-menu.png")?;
+				c.h.xdotool(&["key", "Escape"])?;
+			}
+			"window" => {
+				c.h.xdotool(&["mousedown", "1"])?;
+				c.h.pump(100);
+				let other = gtk::Window::builder().title("Other").default_width(200).build();
+				other.present();
+				c.wait("the other window", || other.is_mapped())?;
+				c.h.focus(&other)?;
+				c.h.xdotool(&["mousemove", "2", "2", "mouseup", "1"])?;
+				c.h.pump(300);
+				focus_main(c)?;
+				other.destroy();
+			}
+			_ => {
+				// The selected line of text goes to another place on the page.
+				let b = view.buffer();
+				let at = b.iter_at_line(line as i32 - 2).ok_or("no line")?;
+				let mut end = at;
+				end.forward_to_line_end();
+				b.select_range(&at, &end);
+				c.h.pump(100);
+				let r = view.iter_location(&at);
+				let (_, top) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, r.x(), r.y());
+				let (x, y) = at_window(c, view.upcast_ref(), 4.0, top as f32 + r.height() as f32 / 2.0)?;
+				c.h.xdotool(&["mousemove", &x, &y, "mousedown", "1"])?;
+				c.h.pump(100);
+				for by in ["10", "20", "30"] {
+					c.h.xdotool(&["mousemove_relative", by, "0"])?;
+					c.h.pump(50);
+				}
+				c.h.xdotool(&["mouseup", "1"])?;
+			}
+		}
+		c.h.pump(500);
+		if what != "drag" && a.value() != before {
+			wrong.push(format!("{what}: {before} to {}", a.value()));
+		}
+		// Not the same box as in the round before.
+		let far = v.math_boxes().into_iter().nth(i).ok_or("no box")?;
+		check(!in_sight(&view, &far), || format!("{what}: the far box is in sight"))?;
+		far.grab_focus();
+		if c.wait("the far box", || in_sight(&view, &far)).is_err() {
+			wrong.push(format!("{what}: the page did not go to the next box"));
+		}
+	}
+	drop((a, view, v, t));
 	close_documents(c, &[]);
 	check(wrong.is_empty(), || wrong.join("; "))
 }

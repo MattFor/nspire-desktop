@@ -417,6 +417,8 @@ pub struct Inner {
 	follows: Cell<bool>,
 	/// The box that had the keyboard last.
 	entered: RefCell<glib::WeakRef<gtk::Widget>>,
+	/// A mouse button or a finger is down on the page.
+	pressed: Cell<bool>,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
 	/// Ends the runs of Enter.
@@ -1397,6 +1399,7 @@ impl NotesView {
 			loading: Cell::new(false),
 			follows: Cell::default(),
 			entered: RefCell::default(),
+			pressed: Cell::default(),
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
 			asked: Arc::default(),
@@ -1584,8 +1587,46 @@ impl NotesView {
 		});
 	}
 
+	/// Notes a press before the box below it gets the keyboard. The pointer itself still has the state from before it.
+	fn connect_press(&self) {
+		let press = gtk::EventControllerLegacy::new();
+		press.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&self.0);
+		press.connect_event(move |_, e| {
+			use gdk::EventType::{
+				ButtonPress, ButtonRelease, KeyPress, KeyRelease, MotionNotify, TouchBegin, TouchCancel, TouchEnd,
+			};
+			use gdk::ModifierType as M;
+			if let Some(v) = weak.upgrade() {
+				let down = match e.event_type() {
+					ButtonPress | TouchBegin => true,
+					ButtonRelease | TouchEnd | TouchCancel => false,
+					// A drag or a menu keeps the release for itself: what comes next tells.
+					MotionNotify | KeyPress | KeyRelease => {
+						v.pressed.get()
+							&& (e.modifier_state()).intersects(M::BUTTON1_MASK | M::BUTTON2_MASK | M::BUTTON3_MASK)
+					}
+					_ => return glib::Propagation::Proceed,
+				};
+				v.pressed.set(down);
+			}
+			glib::Propagation::Proceed
+		});
+		self.view.add_controller(press);
+		// A menu elsewhere takes the keyboard too.
+		let focus = gtk::EventControllerFocus::new();
+		let weak = Rc::downgrade(&self.0);
+		focus.connect_leave(move |_| {
+			if let Some(v) = weak.upgrade() {
+				v.pressed.set(false);
+			}
+		});
+		self.view.add_controller(focus);
+	}
+
 	fn connect_signals(&self) {
 		self.connect_colours();
+		self.connect_press();
 		self.connect_break();
 		self.connect_arrows();
 		self.connect_fit();
@@ -2113,9 +2154,12 @@ impl NotesView {
 	}
 
 	/// Brings the box in the text that has the keyboard into sight, once the page is laid out: GTK does it for the
-	/// caret of the text only. With `follow`, not for a reader who has scrolled away from it. Nothing moves under a
-	/// mouse button that is down: the click would select what passes.
+	/// caret of the text only. With `follow`, not for a reader who has scrolled away from it. Nothing moves for a click,
+	/// which would select what passes: the first key does it.
 	fn show_box(&self, follow: bool) {
+		if self.pressed.get() {
+			return self.follows.set(false);
+		}
 		if !follow {
 			self.follows.set(true);
 		}
@@ -2125,11 +2169,9 @@ impl NotesView {
 			// Behind the clicks and keys that wait: the button can be up before the app has seen it.
 			glib::idle_add_local_once(move || {
 				let Some(v) = weak.upgrade().map(NotesView) else { return };
-				let pointer = view.display().default_seat().and_then(|s| s.pointer());
-				let held = pointer.is_some_and(|p| p.modifier_state().contains(gdk::ModifierType::BUTTON1_MASK));
 				if let (true, Some(by), Some(a)) = (!follow || v.follows.get(), v.box_off(), view.vadjustment())
 					&& by != 0.0
-					&& !held
+					&& !v.pressed.get()
 				{
 					a.set_value(a.value() + by);
 				}
