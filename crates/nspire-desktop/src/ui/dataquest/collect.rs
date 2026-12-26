@@ -16,7 +16,7 @@ use nspire_doc::apps::{
 use super::dialogs::{check, collection_fault, pick, points};
 use super::events::decimals;
 use super::trigger::Wait;
-use super::{DataQuestView, label, sensors, stored_view};
+use super::{DataQuestView, label, meter_row, sensors, stored_view};
 use crate::ui::HOME_URL;
 use crate::ui::dialogs::ask;
 use crate::ui::editor::WeakTab;
@@ -88,9 +88,9 @@ pub(super) struct Collecting {
 	shown_rows: usize,
 }
 
-/// A column that a collection fills.
+/// A column that a collection fills. TI lets the user type into the one of typed events.
 pub(super) fn is_recorded(c: &DataColumn) -> bool {
-	!c.manual && c.formula.is_none()
+	c.base || !c.manual && c.formula.is_none()
 }
 
 /// Whether a run holds readings.
@@ -486,12 +486,9 @@ impl DataQuestView {
 		let mut meters = Vec::new();
 		for (id, column, sensor) in probes.iter().filter(|p| !hidden(&p.1)) {
 			let reading = label(&self.shown_reading(*id), "dataquest-meter-unit");
-			let name = label(column, "");
-			let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
-			for l in [&reading, &name] {
-				l.set_xalign(1.0);
-				row.append(l);
-			}
+			let recorded = world.runs.last();
+			let recorded = recorded.and_then(|r| r.columns.iter().find(|c| c.name == *column));
+			let row = meter_row(recorded, &reading, column);
 			let button = gtk::Button::builder().child(&row).has_frame(false).build();
 			button.set_tooltip_text(Some(&format!("{sensor}: Set Up Sensors")));
 			let weak = Rc::downgrade(&self.0);

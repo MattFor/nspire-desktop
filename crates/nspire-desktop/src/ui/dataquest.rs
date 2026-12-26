@@ -24,8 +24,8 @@ use std::rc::Rc;
 use gtk::gdk;
 use gtk::prelude::*;
 use nspire_doc::apps::{
-	App, DataWorld, EVENTS_WITH_ENTRY, GRAPH, GraphHelper, HelperKind, METER, NewApp, Run, SELECTED_EVENTS, TABLE,
-	TIME_BASED, Vernier, VernierEdit, data_world,
+	App, DataColumn, DataWorld, EVENTS_WITH_ENTRY, GRAPH, GraphHelper, HelperKind, METER, NewApp, Run, SELECTED_EVENTS,
+	TABLE, TIME_BASED, Vernier, VernierEdit, data_world,
 };
 use nspire_doc::{Document, Edit, PaneId};
 use nspire_math::format::AngleMode;
@@ -128,6 +128,23 @@ fn label(text: &str, class: &str) -> gtk::Label {
 		l.add_css_class(class);
 	}
 	l
+}
+
+/// A meter: the marker of its column, the reading and the name.
+fn meter_row(column: Option<&DataColumn>, reading: &gtk::Label, name: &str) -> gtk::Box {
+	let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	if let Some(c) = column {
+		top.append(&graph::swatch(c, false));
+	}
+	reading.set_xalign(1.0);
+	reading.set_hexpand(true);
+	top.append(reading);
+	let name = label(name, "");
+	name.set_xalign(1.0);
+	let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
+	row.append(&top);
+	row.append(&name);
+	row
 }
 
 /// The titles of analyses, each kind numbered from its second.
@@ -503,17 +520,20 @@ impl DataQuestView {
 				Some(x) => self.value_at(&t, x),
 				None => t.points().last().copied(),
 			};
+			// TI shows the last reading also where the run has no x for it.
+			let last = t.y().values.iter().rev().flatten().next().copied();
+			let reading = |c: &DataColumn, v: Option<f64>| {
+				let v = v.map_or("---".to_owned(), |v| c.show(v).replace('-', "\u{2212}"));
+				format!("{v} {}", c.unit).trim_end().to_owned()
+			};
 			if run != t.run().name {
 				run.clone_from(&t.run().name);
 				add(&run, "dataquest-run");
-				if let Some((x, _)) = at {
-					add(&format!("{} {}", t.x().show(x), t.x().unit), "");
-				}
+				add(&reading(t.x(), at.map(|p| p.0)), "");
 			}
 			let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-			row.append(&graph::swatch(t.y()));
-			let text = at.map_or_else(|| t.y().name.clone(), |p| format!("{} {}", t.y().show(p.1), t.y().unit));
-			row.append(&label(text.trim_end(), ""));
+			row.append(&graph::swatch(t.y(), true));
+			row.append(&label(&reading(t.y(), at.map(|p| p.1).or(last)), ""));
 			row.set_tooltip_text(Some(&t.y().heading()));
 			self.details.append(&row);
 			let ends = self.region.get().filter(|_| self.page().delta);
@@ -1043,14 +1063,10 @@ impl DataQuestView {
 			if !shown {
 				continue;
 			}
-			let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
 			let reading = self.played_reading(&s.name).unwrap_or_default();
 			let unit = label(format!("{reading} {}", s.unit).trim(), "dataquest-meter-unit");
-			unit.set_xalign(1.0);
-			let name = label(&s.name, "");
-			name.set_xalign(1.0);
-			row.append(&unit);
-			row.append(&name);
+			let column = s.column.and_then(|c| world.column(c)).map(|c| c.1);
+			let row = meter_row(column, &unit, &s.name);
 			if waits {
 				b.append(&self.offline_meter(&row, i, s));
 			} else {

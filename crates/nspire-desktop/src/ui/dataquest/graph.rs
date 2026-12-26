@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
-use nspire_doc::apps::{DataColumn, DataWorld, HelperKind, Run, VernierEdit};
+use nspire_doc::apps::{DataColumn, DataWorld, GraphHelper, HelperKind, Run, VernierEdit};
 
 use super::{DataQuestView, analysis};
 use crate::ui::graphs::is_dark;
@@ -183,20 +183,31 @@ fn draw_marker(cr: &cairo::Context, kind: i32, (x, y): (f64, f64), r: f64, fille
 	let _ = if filled { cr.fill() } else { cr.stroke() };
 }
 
-/// The marker and colour of a column, for the details beside the graph.
-pub fn swatch(column: &DataColumn) -> gtk::DrawingArea {
+/// The marker and colour of a column, for the details beside the graph (`filled`) and the meters.
+pub fn swatch(column: &DataColumn, filled: bool) -> gtk::DrawingArea {
 	let area = gtk::DrawingArea::builder().content_width(14).content_height(14).build();
 	let (kind, colour) = (column.marker, column.colour);
 	area.set_draw_func(move |a, cr, w, h| {
 		set_colour(cr, &a.color(), colour, 1.0);
 		cr.set_line_width(1.5);
-		draw_marker(cr, kind, (f64::from(w) / 2.0, f64::from(h) / 2.0), 5.5, true);
+		draw_marker(cr, kind, (f64::from(w) / 2.0, f64::from(h) / 2.0), 5.5, filled);
 	});
 	area
 }
 
-/// The numbers at `ticks`: with the digits of the column, and as many more as the ticks need to differ.
-fn tick_labels(ticks: &[f64], digits: usize) -> Vec<String> {
+/// Whether each of the ticks `at` keeps its number beside the numbers of the two ends: TI leaves one out that would
+/// stand nearer to an end's number than its own size. All are the middle and size of a number along the axis.
+fn clear_of_ends(at: &[(f64, f64)], ends: [(f64, f64); 2]) -> Vec<bool> {
+	let clear = |t: &(f64, f64)| {
+		let gap = |e: &(f64, f64)| (t.0 - e.0).abs() - (t.1 + e.1) / 2.0;
+		ends.iter().all(|e| gap(e) >= t.1)
+	};
+	at.iter().map(clear).collect()
+}
+
+/// The numbers at `ticks` and at the `ends` of the axis: with the digits of the column, and as many more as the ticks
+/// need to differ. Zero has none **[TI]**.
+fn tick_labels(ticks: &[f64], ends: (f64, f64), digits: usize) -> Vec<String> {
 	let step = ticks
 		.windows(2)
 		.map(|t| (t[1] - t[0]).abs())
@@ -209,14 +220,13 @@ fn tick_labels(ticks: &[f64], digits: usize) -> Vec<String> {
 	let d = digits.max(needed.min(12));
 	let label = |t: &f64| {
 		let s = format!("{t:.d$}");
-		// A tick a rounding error under zero.
 		if s.trim_start_matches(['-', '0', '.']).is_empty() {
-			s.replace('-', "")
+			"0".to_owned()
 		} else {
-			s
+			s.replace('-', "\u{2212}")
 		}
 	};
-	ticks.iter().map(label).collect()
+	ticks.iter().chain([&ends.0, &ends.1]).map(label).collect()
 }
 
 /// A polyline; a break where a point has no place.
@@ -237,6 +247,22 @@ fn polyline(cr: &cairo::Context, points: impl Iterator<Item = (f64, f64)>) {
 		pen = true;
 	}
 	let _ = cr.stroke();
+}
+
+/// A prediction with the points it was drawn by, as TI marks them: open at the ends, filled between. The points of a
+/// line drawn in one go lie too close for marks.
+fn draw_prediction(cr: &cairo::Context, points: Vec<(f64, f64)>) {
+	polyline(cr, points.iter().copied());
+	let apart = |a: &(f64, f64), b: &(f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) >= 12.0;
+	for (i, p) in points.iter().enumerate() {
+		let inner = i > 0 && i + 1 < points.len();
+		if inner && !(apart(p, &points[i - 1]) && apart(p, &points[i + 1])) {
+			continue;
+		}
+		cr.new_path();
+		cr.arc(p.0, p.1, 5.0, 0.0, std::f64::consts::TAU);
+		let _ = if inner { cr.fill() } else { cr.stroke() };
+	}
 }
 
 impl DataQuestView {
@@ -413,6 +439,11 @@ impl DataQuestView {
 		let _ = cr.stroke();
 		set(1.0);
 		cr.rectangle(f.left, f.top, f.right - f.left, f.bottom - f.top);
+		if f.y.0 < 0.0 && f.y.1 > 0.0 {
+			let y = f.at((0.0, 0.0)).1;
+			cr.move_to(f.left, y);
+			cr.line_to(f.right, y);
+		}
 		let _ = cr.stroke();
 		self.draw_labels(cr, f, &traces, (&xticks, &yticks));
 		cr.rectangle(f.left, f.top, f.right - f.left, f.bottom - f.top);
@@ -438,15 +469,19 @@ impl DataQuestView {
 			cr.set_line_width(2.5);
 			set(0.55);
 			polyline(cr, g.motion.iter().map(|p| f.at(*p)));
-			set_colour(cr, &fg, 7, 1.0);
+			set(1.0);
+			cr.set_line_width(1.5);
 			for stroke in &g.prediction {
-				polyline(cr, stroke.iter().map(|p| f.at(*p)));
+				draw_prediction(cr, stroke.iter().map(|p| f.at(*p)).collect());
 			}
 		}
 		if self.tool.get() == Tool::Predict(f.graph) {
-			set_colour(cr, &fg, 7, 1.0);
+			set(1.0);
+			cr.set_line_width(1.5);
 			polyline(cr, self.drawn.borrow().iter().map(|p| f.at(*p)));
 		}
+		set(1.0);
+		self.draw_ranges(cr, f, &traces);
 		self.draw_examined(cr, f, &traces, &set);
 		if let Some(text) = self.waiting_text(f.graph) {
 			set(0.6);
@@ -476,17 +511,36 @@ impl DataQuestView {
 		};
 		if page.tick_labels {
 			let digits = |c: Option<&DataColumn>| c.map_or(1, |c| c.precision.min(6));
-			let names = tick_labels(xt, digits(traces.first().map(Trace::x)));
-			for (&t, name) in xt.iter().zip(names).filter(|(t, _)| (f.x.0..=f.x.1).contains(*t)) {
-				text(&name, f.at((t, 0.0)).0, f.bottom + 16.0, true);
+			// The numbers that show and their places: those of the ends, and of the ticks that leave them room.
+			let shown = |ticks: &[f64], ends: (f64, f64), digits: usize, place: &dyn Fn(f64, &str) -> (f64, f64)| {
+				let ticks: Vec<f64> = ticks.iter().copied().filter(|t| *t > ends.0 && *t < ends.1).collect();
+				let mut names = tick_labels(&ticks, ends, digits);
+				let mut at: Vec<(f64, f64)> = ticks.iter().zip(&names).map(|(t, n)| place(*t, n)).collect();
+				let last = names.split_off(ticks.len());
+				let ends = [place(ends.0, &last[0]), place(ends.1, &last[1])];
+				let keep = clear_of_ends(&at, ends);
+				at.extend(ends);
+				names.extend(last);
+				let kept = keep.into_iter().chain([true, true]);
+				let all = names.into_iter().zip(at).zip(kept);
+				all.filter(|(_, k)| *k).map(|((n, p), _)| (n, p.0)).collect::<Vec<_>>()
+			};
+			let place = |v: f64, name: &str| {
+				let width = cr.text_extents(name).map_or(0.0, |e| e.width());
+				(f.at((v, 0.0)).0.min(f.right + 10.0 - width / 2.0), width)
+			};
+			for (name, x) in shown(xt, f.x, digits(traces.first().map(Trace::x)), &place) {
+				text(&name, x, f.bottom + 16.0, true);
 			}
-			let names = tick_labels(yt, digits(traces.first().map(Trace::y)));
-			for (&t, name) in yt.iter().zip(names).filter(|(t, _)| (f.y.0..=f.y.1).contains(*t)) {
-				text(&name, f.left - 6.0, f.at((0.0, t)).1 + 4.0, false);
+			let place = |v: f64, _: &str| (f.at((0.0, v)).1, 9.0);
+			for (name, y) in shown(yt, f.y, digits(traces.first().map(Trace::y)), &place) {
+				text(&name, f.left - 6.0, y + 4.0, false);
 			}
 		}
 		let stored = |l: Option<&String>| l.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
+		// TI's software writes the word `test` into a page that it has not drawn yet.
 		let xlabel = stored(page.x_axis.as_ref().map(|a| &a.label))
+			.filter(|l| l != "test")
 			.or_else(|| traces.first().map(|t| t.x().heading()))
 			.unwrap_or_default();
 		let under = f.bottom + if page.tick_labels { 38.0 } else { 20.0 };
@@ -548,6 +602,39 @@ impl DataQuestView {
 				}
 			}
 		}
+	}
+
+	/// TI's brackets at the ends of each analysis: at the height of its curve, of the mean for Statistics, or at the
+	/// foot of the graph without one.
+	fn draw_ranges(&self, cr: &cairo::Context, f: &Frame, traces: &[Trace]) {
+		let page = self.page();
+		let Some(g) = page.graphs.get(f.graph) else { return };
+		cr.set_line_width(2.0);
+		// TI marks the range of Statistics also with View in graph off.
+		let marked = |h: &&GraphHelper| h.drawn || h.kind == HelperKind::Statistics;
+		for h in g.helpers.iter().filter(marked) {
+			let Some(t) = traces.iter().find(|t| t.y().id == Some(h.trace)) else {
+				continue;
+			};
+			let points = analysis::points(t.x(), t.y(), h.range);
+			let curve = self.curve(&h.kind);
+			let mean = || points.iter().map(|p| p.1).sum::<f64>() / points.len() as f64;
+			let ends = [(h.range.0, points.first(), 1.0), (h.range.1, points.last(), -1.0)];
+			for (x, point, side) in ends.into_iter().filter(|e| (f.x.0..=f.x.1).contains(&e.0)) {
+				let y = match (&h.kind, point) {
+					(HelperKind::Integral, Some(p)) => Some(p.1),
+					(HelperKind::Statistics, Some(_)) => Some(mean()),
+					_ => curve.as_ref().map(|c| c(x)),
+				};
+				let y = y.filter(|y| y.is_finite()).unwrap_or(f.y.0).clamp(f.y.0, f.y.1);
+				let (x, y) = f.at((x, y));
+				cr.move_to(x + 6.0 * side, y - 9.0);
+				cr.line_to(x, y - 9.0);
+				cr.line_to(x, y + 9.0);
+				cr.line_to(x + 6.0 * side, y + 9.0);
+			}
+		}
+		let _ = cr.stroke();
 	}
 
 	/// A fit or a model as a function of x.
@@ -758,7 +845,7 @@ pub fn data_span(points: &[(f64, f64)]) -> Option<((f64, f64), (f64, f64))> {
 
 #[cfg(test)]
 mod tests {
-	use super::{MARKERS, marker, tick_labels};
+	use super::{MARKERS, clear_of_ends, marker, tick_labels};
 
 	#[test]
 	fn every_marker_but_the_circle_and_the_hash_has_an_outline() {
@@ -771,12 +858,26 @@ mod tests {
 	#[test]
 	fn ticks_closer_than_the_digits_of_their_column_get_more() {
 		assert_eq!(
-			tick_labels(&[-1.0, -0.5, 0.0, 0.5, 1.0], 0),
-			["-1.0", "-0.5", "0.0", "0.5", "1.0"]
+			tick_labels(&[-0.5, 0.0, 0.5], (-1.0, 1.0), 0),
+			["\u{2212}0.5", "0", "0.5", "\u{2212}1.0", "1.0"]
 		);
-		assert_eq!(tick_labels(&[0.0, 200.0, 400.0], 0), ["0", "200", "400"]);
-		assert_eq!(tick_labels(&[0.0, 0.1, 0.2], 1), ["0.0", "0.1", "0.2"]);
-		assert_eq!(tick_labels(&[-1e-17, 0.05], 1), ["0.00", "0.05"]);
-		assert_eq!(tick_labels(&[3.0], 2), ["3.00"]);
+		assert_eq!(
+			tick_labels(&[200.0, 400.0], (0.0, 600.0), 0),
+			["200", "400", "0", "600"]
+		);
+		assert_eq!(tick_labels(&[0.1, 0.2], (0.0, 0.3), 1), ["0.1", "0.2", "0", "0.3"]);
+		assert_eq!(
+			tick_labels(&[-1e-17, 0.05], (-1.0, 1.0), 1),
+			["0", "0.05", "\u{2212}1.00", "1.00"]
+		);
+		assert_eq!(tick_labels(&[], (0.0, 3.0), 2), ["0", "3.00"]);
+	}
+
+	/// TI's axis of 0 to 12 has numbers at 0, 5.00 and 12.00, and none at its tick 10.
+	#[test]
+	fn a_number_beside_the_one_of_an_end_goes() {
+		let place = |v: f64| (v * 28.0, 35.0);
+		let kept = clear_of_ends(&[place(5.0), place(10.0)], [place(0.0), place(11.5)]);
+		assert_eq!(kept, [true, false]);
 	}
 }

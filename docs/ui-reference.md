@@ -3547,7 +3547,17 @@ Stored form: the module comment of `crates/nspire-doc/src/apps/dataquest.rs`.
 the details of the view and, at the bottom, the view buttons Meter, Graph and Table. Meter details list `Mode`,
 `Rate` and `Duration`; Graph and Table details list the runs. The Meter view shows each sensor's unit and name.
 The Graph view plots the traced column against time on the stored axes. The Table view shows every run's
-columns under a run header.
+columns under a run header. A column has its full name as its heading where that fits, else its short name. A meter
+has the hollow marker of its column at the left. With Events With Entry, the Meter details list `Event Name`, the name
+of the column that the run is recorded over.
+
+**Graph view [TI].** Each axis has a number at both ends, and at the ticks that leave them room; zero is `0` without
+decimals. A line stands at y = 0. The title of the x axis is the heading of its column where the document stores the
+word `test`, which TI writes into a page that it has not drawn. The details show the x examined, `---` without one, and
+the last reading. Each analysis has brackets at the ends of its range: Statistics at the height of the mean, the others
+on the curve, and all at the foot of the graph where the range holds no reading. A prediction has an open circle at
+both ends and a filled one at each point between. The app marks the points between only where they are clear of each
+other.
 
 **Menu [TI].** Experiment, Data, Graph, Analyze, View, Options, Send To; 71 items (the tree is the `MENU` table of
 `crates/nspire-desktop/src/ui/dataquest/menu.rs`).
