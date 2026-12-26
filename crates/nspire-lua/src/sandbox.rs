@@ -84,18 +84,19 @@ fn restrict_this_thread(program: &Path) -> Option<bool> {
 	}
 }
 
+/// The processor time that the host used up to now.
+pub(crate) fn cpu_time(pid: u32) -> Option<Duration> {
+	// Fields 14 and 15 of stat, in ticks of 1/100 s; the name before them can hold spaces.
+	let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+	let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+	let mut ticks = || fields.next()?.parse::<u64>().ok();
+	Some(Duration::from_millis((ticks()? + ticks()?) * 10))
+}
+
 /// Lets the host use `budget` more of processor time: only the app stops a script, and the app may be gone.
 pub(crate) fn renew(pid: u32, budget: Duration) {
-	// Fields 14 and 15 of stat, in ticks of 1/100 s; the name before them can hold spaces.
-	let used = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-		.ok()
-		.and_then(|stat| {
-			let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
-			let mut ticks = || fields.next()?.parse::<u64>().ok();
-			Some((ticks()? + ticks()?) / 100)
-		});
-	if let (Some(used), Ok(pid)) = (used, i32::try_from(pid)) {
-		let limit = (used + budget.as_secs() + 2, rlimit::INFINITY);
+	if let (Some(used), Ok(pid)) = (cpu_time(pid), i32::try_from(pid)) {
+		let limit = (used.as_secs() + budget.as_secs() + 2, rlimit::INFINITY);
 		// Without the limit the script still runs.
 		let _ = rlimit::prlimit(pid, Resource::CPU, Some(limit), None);
 	}

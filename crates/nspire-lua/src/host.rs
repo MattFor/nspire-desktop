@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
+use rustix::time::{ClockId, clock_gettime};
+
 use mlua::{
 	ChunkMode, Debug, DebugEvent, Error, Function, HookTriggers, IntoLuaMulti, Lua, LuaOptions, MultiValue, StdLib,
 	Table, Value, Variadic, VmState,
@@ -27,7 +29,7 @@ const MAX_EVENTS: usize = 2_000;
 const MAX_EVENT_BYTES: usize = 1 << 20;
 /// Bytes of new images during one request.
 const MAX_IMAGE_BYTES: usize = 16 << 20;
-/// A request that runs longer ends with an error; the app kills the process a little later.
+/// A request that takes more processor time ends with an error; the app kills the process a little later.
 const SOFT_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -41,7 +43,12 @@ struct Out {
 	image_bytes: usize,
 }
 
-struct Deadline(Instant);
+/// The processor time of the process at which the request ends. The clock would stop a script early on a busy machine.
+struct Deadline(Duration);
+
+fn cpu_time() -> Duration {
+	clock_gettime(ClockId::ProcessCPUTime).try_into().unwrap_or_default()
+}
 
 /// The Script Editor's breakpoints, and the step it asked for.
 #[derive(Default)]
@@ -140,7 +147,7 @@ fn cut(mut text: String, max: usize) -> String {
 	text
 }
 
-/// Asks the app and waits for its answer. The script's time stands still, except while the app only measures text.
+/// Asks the app and waits for its answer. The script's time stands still; the app counts its work to measure text.
 fn ask(lua: &Lua, args: Fields) -> mlua::Result<Variadic<String>> {
 	question(lua, args.iter().map(field).collect()).map(Variadic::from_iter)
 }
@@ -155,14 +162,10 @@ fn question(lua: &Lua, mut parts: Vec<String>) -> mlua::Result<Vec<String>> {
 		o.lines.push(protocol::line(&parts));
 	}
 	flush(lua, "").map_err(Error::external)?;
-	let t0 = Instant::now();
 	let mut line = String::new();
 	if !matches!(std::io::stdin().read_line(&mut line), Ok(n) if n > 0) {
 		// The app is gone.
 		std::process::exit(0);
-	}
-	if !measure && let Some(mut d) = lua.app_data_mut::<Deadline>() {
-		d.0 += t0.elapsed();
 	}
 	Ok(protocol::fields(line.trim_end_matches('\n'))
 		.into_iter()
@@ -218,7 +221,7 @@ fn message(e: &Error) -> (String, String) {
 /// An error for a script that runs too long.
 pub(crate) fn in_time(lua: &Lua) -> mlua::Result<()> {
 	match lua.app_data_ref::<Deadline>() {
-		Some(d) if Instant::now() > d.0 => Err(fail(lua, "the script ran too long")),
+		Some(d) if cpu_time() > d.0 => Err(fail(lua, "the script ran too long")),
 		_ => Ok(()),
 	}
 }
@@ -447,7 +450,7 @@ pub fn state() -> mlua::Result<Lua> {
 	let lua = Lua::new_with(StdLib::STRING | StdLib::TABLE | StdLib::MATH, LuaOptions::default())?;
 	lua.set_memory_limit(MEMORY)?;
 	lua.set_app_data(Out::default());
-	lua.set_app_data(Deadline(Instant::now() + SOFT_LIMIT));
+	lua.set_app_data(Deadline(cpu_time() + SOFT_LIMIT));
 	hook(&lua, false)?;
 	let g = lua.globals();
 	for name in ["dofile", "loadfile", "require", "module"] {
@@ -545,7 +548,7 @@ fn api_level(source: &str) -> Option<&str> {
 
 /// Runs one request.
 pub fn handle(lua: &Lua, f: &[String]) -> mlua::Result<()> {
-	lua.set_app_data(Deadline(Instant::now() + SOFT_LIMIT));
+	lua.set_app_data(Deadline(cpu_time() + SOFT_LIMIT));
 	if let Some(mut d) = lua.app_data_mut::<Debugger>() {
 		d.step = None;
 	}

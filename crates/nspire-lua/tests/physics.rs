@@ -1,7 +1,7 @@
 //! TI's `physics` library in the real `nspire-lua-host`.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nspire_lua::{Event, Request, Session, Start};
 
@@ -332,7 +332,6 @@ fn an_error_in_a_callback_names_its_line_and_the_scene_goes_on() {
 
 #[test]
 fn a_scene_cannot_run_or_grow_for_ever() {
-	let start = Instant::now();
 	for work in [
 		// Too many turns of the solver, and a way through too many cells.
 		"local b = p.Body(1, 1) s:addBody(b):setIterations(2e9):step(1)",
@@ -342,7 +341,6 @@ fn a_scene_cannot_run_or_grow_for_ever() {
 		let out = run(&format!("local s = p.Space() {work}"));
 		assert_eq!(out, "error: script:1: the script ran too long", "{work}");
 	}
-	assert!(start.elapsed() < Duration::from_secs(21));
 
 	let full = "error: script:1: memory exhausted, script stopped";
 	for work in [

@@ -6,6 +6,8 @@ use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use rustix::time::{ClockId, clock_gettime};
+
 use crate::protocol::{self, DrawOp};
 use crate::sandbox::{self, SandboxReport};
 
@@ -200,15 +202,19 @@ impl Session {
 		Ok(Reply { ops, events })
 	}
 
-	/// Sends `req` and hands its events and questions to `step` as they come; `None` from it stops the script. The
-	/// time `step` takes to answer is not the script's: `budget` leaves it out. Returns the drawing calls.
+	/// Sends `req` and hands its events and questions to `step` as they come; `None` from it stops the script.
+	/// `budget` is processor time, so that a busy machine stops no script early. The time `step` takes to answer is
+	/// not the script's, except the work to measure text. Returns the drawing calls.
 	pub fn request_with(
 		&mut self,
 		req: Request,
 		budget: Duration,
 		step: &mut dyn FnMut(Step) -> Option<Vec<String>>,
 	) -> Result<Vec<DrawOp>, RunError> {
-		sandbox::renew(self.child.id(), budget);
+		let pid = self.child.id();
+		sandbox::renew(pid, budget);
+		let before = sandbox::cpu_time(pid);
+		let mut measured = Duration::ZERO;
 		self.write(&match req {
 			Request::Start(s) => {
 				let mut parts = vec![
@@ -241,7 +247,7 @@ impl Session {
 					step(Step::Event(e));
 				}
 				Ok(Line::Ask(q)) => {
-					let t0 = Instant::now();
+					let (t0, cpu) = (Instant::now(), clock_gettime(ClockId::ThreadCPUTime));
 					let Some(answer) = step(Step::Ask(&q)) else {
 						self.kill();
 						return Err(RunError::Stopped);
@@ -249,7 +255,12 @@ impl Session {
 					let mut parts = vec!["answer".to_owned()];
 					parts.extend(answer);
 					self.write(&protocol::line(&parts))?;
-					end += t0.elapsed();
+					if q.first().is_some_and(|name| name == "measure") {
+						let work = clock_gettime(ClockId::ThreadCPUTime) - cpu;
+						measured += Duration::try_from(work).unwrap_or_default();
+					} else {
+						end += t0.elapsed();
+					}
 				}
 				Ok(Line::Done) => return Ok(ops),
 				Ok(Line::End) | Err(RecvTimeoutError::Disconnected) => {
@@ -257,6 +268,11 @@ impl Session {
 					return Err(RunError::Stopped);
 				}
 				Err(RecvTimeoutError::Timeout) => {
+					let used = before.zip(sandbox::cpu_time(pid)).map(|(before, now)| now - before + measured);
+					if let Some(left) = used.and_then(|used| budget.checked_sub(used)) {
+						end = Instant::now() + left.max(Duration::from_millis(10));
+						continue;
+					}
 					self.kill();
 					return Err(RunError::TooLong);
 				}

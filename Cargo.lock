@@ -969,6 +969,7 @@ dependencies = [
  "mlua",
  "nspire-physics",
  "rlimit",
+ "rustix",
  "tempfile",
 ]
 
