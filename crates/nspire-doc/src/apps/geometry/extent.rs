@@ -44,10 +44,15 @@ impl Geometry {
 				*part = [part[0].min(t - PAST), part[1].max(t + PAST)];
 			}
 		};
+		// The lines that an intersection point is on are the parents of its sequence.
+		let sequences: HashMap<u32, &[u32]> = (self.objects.iter())
+			.filter(|o| o.class == "sequence")
+			.map(|o| (o.id, &*o.parents))
+			.collect();
 		for o in &self.objects {
 			if o.class == "point" {
-				o.parents
-					.iter()
+				let through = o.parents.iter().filter_map(|p| sequences.get(p)).copied().flatten();
+				(o.parents.iter().chain(through))
 					.filter(|l| growing.contains(l))
 					.for_each(|&l| grow(l, o.id));
 			} else if grows(o) && matches!(o.constructor.as_str(), "line_pp" | "ray_pp" | "line_p" | "ray_p") {

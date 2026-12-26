@@ -4061,6 +4061,23 @@ fn a_line_shows_the_part_that_the_document_gives_and_its_ends_move() {
 }
 
 #[test]
+fn a_line_goes_past_its_intersection_points() {
+	let (mut doc, [a, b, ..]) = triangle();
+	let line = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Line,
+			parents: vec![a, b],
+		},
+	);
+	let centre = edit(&mut doc, GeometryEdit::AddPoint { at: [60.0, 30.0] });
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre, radius: 3.0 });
+	assert_eq!(shown_parts(&doc)[&line], [-6, 10]);
+	edit(&mut doc, GeometryEdit::AddIntersection { a: line, b: circle });
+	assert_eq!(shown_parts(&doc)[&line], [-6, 25]);
+}
+
+#[test]
 fn lines_of_1_0_1_still_cross_the_page() {
 	let old = include_bytes!("geometry/lines-1.0.1.tns");
 	let mut doc = Document::open(old).expect("opens");
