@@ -169,13 +169,15 @@ fn image_question(page: usize, rfmtid: u32) -> String {
 	)
 }
 
-/// Pictures in the question's text stand between its lines, not wider than the page; a missing one shows its name.
+/// Pictures in the question's text stand between its lines at their size, whatever their share of the page
+/// (`ratiow`), and not wider than the page; a missing one shows its name.
 fn question_text_picture(c: &Ctx) -> Result<(), String> {
 	let word = |t: &str| format!("<leaf name=\"1word\">{t}</leaf>");
 	let picture = |name: &str, w: u32, h: u32| {
 		format!(
 			"<leaf name=\"1widgetNode\" widgetType=\"1\" baseWidth=\"{w}\" baseHeight=\"{h}\"><wdgt type=\"Image\">\
-			 <path>C:\\</path><name>{name}</name><width>40</width><height>40</height></wdgt></leaf>"
+			 <path>C:\\</path><name>{name}</name><width>40</width><height>40</height><ratiow>0.162791</ratiow>\
+			 <ratioh>0.250000</ratioh></wdgt></leaf>"
 		)
 	};
 	let lines = [

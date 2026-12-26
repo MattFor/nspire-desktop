@@ -895,10 +895,16 @@ impl ImageRef {
 		)
 	}
 
-	/// The size a text area `area` handheld pixels wide shows the image at: a resized image keeps its share of the
-	/// width (`ratiow`) in every pane, and its shape.
+	/// The size a text area `area` handheld pixels wide of a Notes page shows the image at: a resized image keeps
+	/// its share of the width (`ratiow`) in every pane, and its shape. The text of a question has no shares:
+	/// [`ImageRef::shown_size`].
 	pub fn size_in(&self, area: f64) -> (u32, u32) {
+		/// TI writes the share of a smaller image as if it were as wide as this, and shows it at its size.
+		const LEAST: u32 = 20;
 		let (width, height) = self.shown_size();
+		if width < LEAST {
+			return (width, height);
+		}
 		let ratio = |k: &str| -> Option<f64> {
 			let w = self.element.as_ref()?.child("wdgt")?;
 			w.child(k)?.text().trim().parse().ok()
@@ -2089,6 +2095,11 @@ mod tests {
 		assert_eq!([305.0, 145.0].map(|w| r.size_in(w)), [(81, 60), (39, 29)]);
 		assert_eq!([305.0, 145.0].map(|w| i.size_in(w)), [(64, 48); 2]);
 		assert_eq!(i.with_size(136, 92, 145.0).size_in(145.0), (136, 92));
+		// As TI saves one of 5 × 3: the share of 20.
+		let small = r#"<leaf baseWidth="5" baseHeight="3"><wdgt type="Image"><width>5</width><height>3</height>
+			<ratiow>0.065574</ratiow><ratioh>0.094340</ratioh></wdgt></leaf>"#;
+		let small = ImageRef::read(&crate::xml::parse(small).expect("parses").root);
+		assert_eq!([305.0, 145.0].map(|w| small.size_in(w)), [(5, 3); 2]);
 		let xml = r.write().to_xml();
 		for part in [
 			"baseWidth=\"81\"",
