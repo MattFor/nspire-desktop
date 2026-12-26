@@ -2146,6 +2146,15 @@ fn systems_of_waves_have_all_points_between_their_bounds() {
 			"solve({y=tan(x),y=cos(x)},{x,y})|0≤x≤2*π",
 			"x=0.666239 and y=0.786151 or x=2.47535 and y=−0.786151",
 		),
+		// The curve has its x more than once.
+		(
+			"solve({y=sin(x)*(1-cos(x)),y=sin(x)},{x,y})|0≤x≤2*π",
+			"x=0 and y=0 or x=π/2 and y=1 or x=π and y=0 or x=3*π/2 and y=−1 or x=2*π and y=0",
+		),
+		(
+			"solve({y=(sin(x)+cos(x))*cos(x),y=cos(2*x)},{x,y})|0≤x≤2*π",
+			"x=0 and y=1 or x=3*π/4 and y=0 or x=π and y=1 or x=7*π/4 and y=0 or x=2*π and y=1",
+		),
 	]);
 	families(
 		&DisplaySettings::default(),
@@ -2157,6 +2166,10 @@ fn systems_of_waves_have_all_points_between_their_bounds() {
 			(
 				"solve({y=cos(2*x),y=sin(x)},{x,y})",
 				"x=2*@n1*π-π/2 and y=−1 or x=2*@n1*π+π/6 and y=1/2 or x=2*@n1*π+5*π/6 and y=1/2",
+			),
+			(
+				"solve({y=(1-2*cos(x))*sin(x),y=sin(x)},{x,y})",
+				"x=2*@n1*π-π/2 and y=−1 or x=@n1*π and y=0 or x=2*@n1*π+π/2 and y=1",
 			),
 		],
 	);

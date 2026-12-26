@@ -6937,12 +6937,17 @@ fn has_definite_integral(n: &MathNode) -> bool {
 	found
 }
 
-/// Free variable names of a result (integration variables excluded).
+/// Free variable names of a result (integration variables excluded), each once.
 pub(crate) fn free_names(n: &MathNode) -> Vec<String> {
 	let mut names = Vec::new();
 	let mut bound = Vec::new();
 	visit(n, &mut |c| match c {
-		MathNode::Symbol(s) => names.push(name_key(s)),
+		MathNode::Symbol(s) => {
+			let key = name_key(s);
+			if !names.contains(&key) {
+				names.push(key);
+			}
+		}
 		MathNode::Call { name, args }
 			if (name == nspire_math::INTEGRAL || name.eq_ignore_ascii_case("nInt")) && args.len() == 4 =>
 		{
