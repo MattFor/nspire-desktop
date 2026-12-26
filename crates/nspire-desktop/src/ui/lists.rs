@@ -485,9 +485,10 @@ impl ListsView {
 			}
 		});
 		let weak = self.weak();
-		drag.connect_drag_end(move |_, dx, _| {
+		drag.connect_drag_end(move |g, dx, _| {
 			let Some(v) = weak.upgrade().map(ListsView) else { return };
-			if let Some((c, w)) = v.resizing.take() {
+			// Without a start the page was drawn again below the pointer (Undo).
+			if let Some((c, w)) = v.resizing.take().filter(|_| g.start_point().is_some()) {
 				let k = v.metrics().k;
 				let width = (f64::from(w) + dx / k).round().clamp(8.0, f64::from(MAX_WIDTH)) as u32;
 				if width != w {

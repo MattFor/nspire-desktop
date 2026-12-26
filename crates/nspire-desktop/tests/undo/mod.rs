@@ -309,6 +309,7 @@ fn undo_shows_the_pane(c: &Ctx) -> Result<(), String> {
 
 /// Undo and Redo in the Program Editor put the caret where the text changed, not before the first line.
 fn undo_puts_the_caret_in_a_program(c: &Ctx) -> Result<(), String> {
+	focus_main(c)?;
 	let t = c.w.new_document();
 	t.insert_app(NewApp::Program {
 		name: "p".into(),
