@@ -13,6 +13,9 @@ use super::DataQuestView;
 /// shows, and a hostile file may hold thousands of columns.
 const MAX_TABLE_COLUMNS: usize = 512;
 
+/// Columns added before the window takes its turn.
+const COLUMNS_AT_ONCE: usize = 4;
+
 /// What the theme keeps free left and right of a heading, together.
 const HEAD_PADDING: i32 = 14;
 
@@ -34,6 +37,8 @@ pub struct Table {
 	alone: Cell<bool>,
 	/// Set while cells are filled: their text is not typed then.
 	filling: Cell<bool>,
+	/// More columns are on their way.
+	growing: Cell<bool>,
 }
 
 /// A column the table shows: its run and its width.
@@ -77,13 +82,15 @@ impl Table {
 			bound: RefCell::default(),
 			alone: Cell::new(false),
 			filling: Cell::new(false),
+			growing: Cell::new(false),
 		});
 		t.refresh(world, owner);
 		t
 	}
 
-	/// Adds the columns of `world` from the one at `first` on.
-	fn add_columns(self: &Rc<Self>, world: &DataWorld, first: usize, owner: &DataQuestView) {
+	/// Adds the columns that are missing, a few at a time: GTK builds some 200 cells for each at once.
+	fn add_columns(self: &Rc<Self>, world: &DataWorld, owner: &DataQuestView) {
+		let first = self.view.columns().n_items() as usize;
 		let layout = self.view.create_pango_layout(None);
 		let bold = pango::AttrList::new();
 		bold.insert(pango::AttrInt::new_weight(pango::Weight::Bold));
@@ -100,13 +107,23 @@ impl Table {
 		};
 		let page = owner.page();
 		let alone = world.runs.len() == 1;
-		for (i, (r, c, width)) in shown(world, &page).enumerate().skip(first) {
+		for (i, (r, c, width)) in shown(world, &page).enumerate().skip(first).take(COLUMNS_AT_ONCE) {
 			let head = head(c, width);
 			// The name of the only run stands over the table.
 			let title = if alone { head } else { format!("{}\n{head}", r.name) };
 			let col = gtk::ColumnViewColumn::new(Some(&title), Some(self.factory(i, c.manual, owner)));
 			col.set_fixed_width(width);
 			self.view.append_column(&col);
+		}
+		if (self.view.columns().n_items() as usize) < self.columns.borrow().len() && !self.growing.replace(true) {
+			let (table, owner) = (Rc::downgrade(self), Rc::downgrade(&owner.0));
+			// After the frame that shows the ones above.
+			glib::idle_add_local_once(move || {
+				if let (Some(t), Some(owner)) = (table.upgrade(), owner.upgrade()) {
+					t.growing.set(false);
+					DataQuestView(owner).fill_table();
+				}
+			});
 		}
 	}
 
@@ -122,27 +139,35 @@ impl Table {
 		}
 	}
 
-	/// Shows `world` in the same cells and adds the columns that come after them; `false` when others changed.
+	/// Shows `world` in the same cells, without the columns from the first one that changed on, and adds the others;
+	/// `false` when the headings change.
 	pub fn refresh(self: &Rc<Self>, world: &DataWorld, owner: &DataQuestView) -> bool {
 		let new: Vec<DataColumn> = shown(world, &owner.page()).map(|(_, c, _)| c.clone()).collect();
 		let shape = |c: &DataColumn| (c.id, c.name.clone(), c.short.clone(), c.manual);
-		let had = self.columns.borrow().len();
-		if self.alone.replace(world.runs.len() == 1) != (world.runs.len() == 1) && had > 0
-			|| new.len() < had
-			|| !new
-				.iter()
-				.map(shape)
-				.zip(self.columns.borrow().iter().map(shape))
-				.all(|(a, b)| a == b)
-		{
+		let old = self.columns.borrow();
+		if self.alone.replace(world.runs.len() == 1) != (world.runs.len() == 1) && !old.is_empty() {
 			return false;
+		}
+		let same = new
+			.iter()
+			.zip(old.iter())
+			.take_while(|(a, b)| shape(a) == shape(b))
+			.count();
+		drop(old);
+		let columns = self.view.columns();
+		while columns.n_items() as usize > same
+			&& let Some(last) = columns
+				.item(columns.n_items() - 1)
+				.and_downcast::<gtk::ColumnViewColumn>()
+		{
+			self.view.remove_column(&last);
 		}
 		self.columns.replace(new);
 		self.fit_rows();
 		for b in self.bound.borrow().iter() {
 			self.fill(b);
 		}
-		self.add_columns(world, had, owner);
+		self.add_columns(world, owner);
 		true
 	}
 

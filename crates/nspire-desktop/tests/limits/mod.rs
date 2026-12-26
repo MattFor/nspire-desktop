@@ -247,7 +247,7 @@ const PANE: PaneId = PaneId {
 };
 
 /// CPU time of this thread, which other programs on the machine do not change.
-fn cpu() -> Duration {
+pub fn cpu() -> Duration {
 	let ns = std::fs::read_to_string("/proc/thread-self/schedstat")
 		.ok()
 		.and_then(|s| s.split_whitespace().next()?.parse().ok())
@@ -256,7 +256,7 @@ fn cpu() -> Duration {
 }
 
 /// Runs the main loop for `ms` and returns the most CPU time one turn of it took.
-fn longest_turn(ms: u64) -> Duration {
+pub fn longest_turn(ms: u64) -> Duration {
 	let ctx = glib::MainContext::default();
 	let end = std::time::Instant::now() + Duration::from_millis(ms);
 	let mut longest = Duration::ZERO;

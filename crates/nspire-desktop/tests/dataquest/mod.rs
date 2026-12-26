@@ -4,12 +4,15 @@ pub mod events;
 pub mod sensors;
 pub mod setup;
 
+use std::time::{Duration, Instant};
+
 use gtk::prelude::*;
 use nspire_desktop::ui::dataquest::DataQuestView;
 use nspire_doc::apps::{App, DataWorld, HelperKind, METER, Vernier, VernierEdit, data_world};
 use nspire_doc::{Document, PaneId};
 
 use super::apps::dataquest_doc;
+use super::limits::{cpu, longest_turn};
 use super::{Ctx, Test, check, close_documents, find_entry, find_named, focus_main, tab};
 
 pub const TESTS: &[(&str, Test)] = &[
@@ -17,6 +20,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("dataquest_graph", dataquest_graph),
 	("dataquest_analyze", dataquest_analyze),
 	("dataquest_columns", dataquest_columns),
+	("dataquest_long_table", dataquest_long_table),
 	("dataquest_cell_left", dataquest_cell_left),
 	("dataquest_replay", dataquest_replay),
 	("dataquest_send", dataquest_send),
@@ -366,6 +370,48 @@ fn set_fields(c: &Ctx, title: &str, values: &[(&str, &str)]) -> Result<(), Strin
 	}
 	drop(d);
 	c.h.answer(title, "OK").map(|_| ())
+}
+
+/// A table of many long columns comes in steps, and Undo takes away only what it must.
+fn dataquest_long_table(c: &Ctx) -> Result<(), String> {
+	on_graph(c, "zzdataquest-long.tns", 10, |t, v| {
+		let w = &c.w;
+		let run = |command: &str| w.activate_with("dataquest-menu", command);
+		let columns = || v.table().map_or(0, |t| t.columns().n_items());
+		for (i, name) in ["Mass", "Load", "Volume"].into_iter().enumerate() {
+			run("new-manual");
+			let end = ("End:", "2500");
+			set_fields(c, "Column Options", &[("Name:", name), ("Generate Values", ""), end])?;
+			c.wait("2500 readings", || {
+				let w = world(&t.doc.borrow());
+				w.runs[9].columns.get(i + 2).is_some_and(|c| c.values.len() == 2500)
+			})?;
+		}
+		// The action itself, and then the longest turn of the window's loop.
+		let step = |command: &str, want: u32| {
+			let before = cpu();
+			match command {
+				"undo" => w.activate(command),
+				_ => run(command),
+			}
+			let mut longest = cpu() - before;
+			let until = Instant::now() + Duration::from_secs(60);
+			while columns() != want && Instant::now() < until {
+				longest = longest.max(longest_turn(20));
+			}
+			longest = longest.max(longest_turn(200));
+			check(columns() == want, || format!("{command}: {} columns", columns()))?;
+			Ok::<_, String>(longest)
+		};
+		let table = step("table", 50)?;
+		let cells = v.table();
+		let (stored, undone) = (step("store", 55)?, step("undo", 50)?);
+		println!("longest turn: Table {table:?}, Store {stored:?}, Undo {undone:?}");
+		check(v.table() == cells, || "Undo builds the table again".into())?;
+		check(table.max(stored).max(undone) < Duration::from_secs(1), || {
+			format!("{table:?} {stored:?} {undone:?}")
+		})
+	})
 }
 
 /// Data ▸ New Manual Column with generated values, New Calculated Column, typed cells, Column Options and Store Data

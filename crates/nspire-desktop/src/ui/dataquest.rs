@@ -1106,16 +1106,20 @@ impl DataQuestView {
 		self.run_name.set_label(alone.map_or("", |r| &r.name));
 		self.run_name.set_visible(alone.is_some());
 		let old = self.cells.borrow().clone();
-		if old.as_ref().is_some_and(|t| t.refresh(&world, self)) {
-			return;
-		}
-		let t = Table::new(&world, self);
-		if old.is_some_and(|old| old.view.columns().n_items() > t.view.columns().n_items()) {
+		let had = old.as_ref().map_or(0, |t| t.view.columns().n_items());
+		let t = match old.filter(|t| t.refresh(&world, self)) {
+			Some(t) => t,
+			None => {
+				let t = Table::new(&world, self);
+				self.table.set_child(Some(&t.view));
+				self.cells.replace(Some(t.clone()));
+				t
+			}
+		};
+		if had > t.view.columns().n_items() {
 			// GTK keeps the old scroll position, which can lie past the last column.
 			self.table.hadjustment().set_value(0.0);
 		}
-		self.table.set_child(Some(&t.view));
-		self.cells.replace(Some(t));
 	}
 }
 

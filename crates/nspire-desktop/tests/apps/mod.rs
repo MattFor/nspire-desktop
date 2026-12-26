@@ -440,9 +440,9 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	c.wait("DataQuest page", || t.dataquest_view().is_some())?;
 	let v = t.dataquest_view().ok_or("no DataQuest view")?;
 	w.activate_with("dataquest-menu", "table");
-	c.wait("Table", || v.view() == TABLE)?;
-	let n = v.table().ok_or("no table")?.columns().n_items();
-	check(n == 80, || format!("{n} columns"))?;
+	c.wait("80 columns", || {
+		v.table().is_some_and(|t| t.columns().n_items() == 80) && v.view() == TABLE
+	})?;
 	drop((v, t));
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
