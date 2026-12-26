@@ -812,7 +812,7 @@ reverse-engineering TI's code.
   - MicroPython: MIT.
   - Lua: MIT.
   - Chipmunk: MIT.
-  - All are named in About.
+  - All are named in About. `LICENSE-THIRD-PARTY` has the texts for the code that the packages hold.
 - **Trademarks.** Never "TI-SmartView™" for the preview or the keypad. The app, the README and the packages say that the
   project is not affiliated with Texas Instruments.
 

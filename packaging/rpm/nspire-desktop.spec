@@ -49,7 +49,7 @@ cd nspire-desktop
 ./install --destdir %{buildroot} --prefix %{_prefix} --bin-dir "${CARGO_TARGET_DIR:-target}/release"
 
 %files
-%license nspire-desktop/LICENSE
+%license nspire-desktop/LICENSE nspire-desktop/LICENSE-THIRD-PARTY
 %doc nspire-desktop/README.md
 %{_bindir}/nspire-desktop
 %{_libexecdir}/nspire-desktop/

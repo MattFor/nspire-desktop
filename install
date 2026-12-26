@@ -8,8 +8,8 @@ Usage: ./install [--bin-dir DIR] [--prefix DIR] [--destdir DIR]
        ./install --uninstall
 
 Installs Nspire Desktop into ~/.local (or --prefix): the app, the Lua and Python runners it starts,
-the launcher, the icon, the .tns file type and the AppStream data. Uses the programs in DIR, else in
-bin/ next to this script (a release tarball), else builds them with cargo and
+the launcher, the icon, the .tns file type, the AppStream data and the licences. Uses the programs
+in DIR, else in bin/ next to this script (a release tarball), else builds them with cargo and
 crates/nspire-python/micropython/build.sh.
 
   --bin-dir DIR   take nspire-desktop, nspire-lua-host and nspire-micropython from DIR
@@ -83,7 +83,7 @@ if [ "$action" = uninstall ]; then
         rm -f -- "$f"
     done <"$manifest"
     rm -f "$manifest"
-    rmdir "$(dirname "$manifest")" "$root/libexec/nspire-desktop" 2>/dev/null || true
+    rmdir "$(dirname "$manifest")" "$root/libexec/nspire-desktop" "$root/share/licenses/nspire-desktop" 2>/dev/null || true
     refresh_caches
     echo "Uninstalled."
     exit 0
@@ -116,6 +116,8 @@ put 644 "$data/$id.desktop" "share/applications/$id.desktop"
 put 644 "$data/$id.metainfo.xml" "share/metainfo/$id.metainfo.xml"
 put 644 "$data/$id.svg" "share/icons/hicolor/scalable/apps/$id.svg"
 put 644 "$data/$id.mime.xml" "share/mime/packages/$id.xml"
+put 644 LICENSE share/licenses/nspire-desktop/LICENSE
+put 644 LICENSE-THIRD-PARTY share/licenses/nspire-desktop/LICENSE-THIRD-PARTY
 
 if [ -n "$destdir" ]; then
     exit 0

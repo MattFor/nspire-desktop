@@ -85,4 +85,4 @@ Bug reports and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## License
 
-MIT, see [LICENSE](LICENSE). By [MattFor](https://github.com/MattFor).
+MIT, see [LICENSE](LICENSE). By [MattFor](https://github.com/MattFor). Bundled code: [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY).

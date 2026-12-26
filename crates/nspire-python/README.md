@@ -59,12 +59,12 @@ The tests use `micropython/out/nspire-micropython`. They fail with a hint if it 
   the binary. Whoever packages the app runs the script and installs the binary into one of the places above.
 - **Flatpak.** Add the same tarball as an `archive`/`file` source with the pinned `sha256`. Then run
   `NSPIRE_MICROPYTHON_TARBALL=... build.sh --offline --install /app/libexec/nspire-desktop`.
-- **Licence.** MicroPython's MIT licence (`micropython/src/micropython-1.29.0/LICENSE`) must be shipped with the
-  binary and named in About.
+- **Licence.** The licences of MicroPython and of the re1.5 code in it must be shipped with the binary. Their texts are
+  in `LICENSE-THIRD-PARTY` at the repository root, which `./install` puts in every package. About names MicroPython.
 
 **Upgrading MicroPython:**
 
-1. Change `VERSION` and `SHA256` in `build.sh`.
+1. Change `VERSION` and `SHA256` in `build.sh`, and the version and years in `LICENSE-THIRD-PARTY`.
 2. Apply the patches again, and refresh their context if needed.
 3. Re-check the module list below with `env -i out/nspire-micropython -c "import X"`.
 4. Run the tests.
