@@ -821,8 +821,10 @@ fn is_rough(entry: &MathNode, r: &MathNode, x: &str) -> bool {
 	contains_float(r) && !contains_float(entry) && integrals::steps_in(entry, x)
 }
 
+/// Whether two ends are one: what is left of numbers that cancel is above 1e-17, and 1.6e-19 is a number.
 fn same(a: f64, b: f64) -> bool {
-	(a - b).abs() <= 1e-9 * (1.0 + a.abs())
+	let (gap, size) = ((a - b).abs(), a.abs().max(b.abs()));
+	gap <= 1e-12 * size || size > 1e-17 && gap <= 1e-15
 }
 
 /// A point of the part before root `k`.

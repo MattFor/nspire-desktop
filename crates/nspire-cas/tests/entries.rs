@@ -2312,6 +2312,29 @@ fn systems_with_very_small_numbers() {
 }
 
 #[test]
+fn inequalities_with_ends_that_are_close_together() {
+	auto(&[
+		("solve(x*(x-10^(−9))<0,x)", "0<x<1/1000000000"),
+		("solve(x^2<10^(−26),x)", "−1/10000000000000<x<1/10000000000000"),
+		("solve((x-10^9)*(x-10^9-1)<0,x)", "1000000000<x<1000000001"),
+		("solve(x*(x-1.6ᴇ−19)<0,x)", "0.<x<1.6ᴇ−19"),
+		("solve(x/(x-10^(−10))<0,x)", "0<x<1/10000000000"),
+	]);
+}
+
+#[test]
+fn inequalities_with_a_power_of_the_base() {
+	auto(&[
+		("solve(2^x≥8,x)", "x≥3"),
+		("solve(3^x<27,x)", "x<3"),
+		("solve(10^x>1000,x)", "x>3"),
+		("solve(4^x>8,x)", "x>3/2"),
+		("solve(3^x<27 and x>0,x)", "0<x<3"),
+		("solve(2^x>7,x)", "x>log(7,2)"),
+	]);
+}
+
+#[test]
 fn numbers_beyond_the_range_of_doubles_are_equal_only_to_themselves() {
 	auto(&[
 		("ℯ^(1000)=ℯ^(1001)", "false"),

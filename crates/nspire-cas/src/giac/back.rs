@@ -806,10 +806,17 @@ impl Back<'_> {
 			den.remove(j);
 			let base = b.into_iter().next().unwrap_or_else(|| MathNode::int(10));
 			let mut log_args = a;
-			if base != MathNode::int(10) {
-				log_args.push(base);
+			if log_args.first() == Some(&base) {
+				num.remove(k);
+				if num.is_empty() {
+					num.push(MathNode::int(1));
+				}
+			} else {
+				if base != MathNode::int(10) {
+					log_args.push(base);
+				}
+				num[k] = MathNode::call("log", log_args);
 			}
-			num[k] = MathNode::call("log", log_args);
 		}
 		let mut out = match (chain(BinaryOp::Mul, num.clone()), chain(BinaryOp::Mul, den.clone())) {
 			(Some(n), None) => n,
