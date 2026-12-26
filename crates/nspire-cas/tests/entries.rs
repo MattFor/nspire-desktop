@@ -2057,6 +2057,40 @@ fn step_functions_have_all_solutions_or_stay() {
 }
 
 #[test]
+fn integrals_of_steps_and_with_letters() {
+	auto(&[
+		("∫(iPart(x),x,−2,5)", "9"),
+		("∫(a*x*iPart(x),x,−2,2)", "3*a"),
+		("∫(remain(x,3),x,−2,5)", "9/2"),
+		("∫(intDiv(x,2),x,−2,5)", "4"),
+		// How many jumps there are is open.
+		("∫(floor(x),x,0,a)", "∫(floor(x),x,0,a)"),
+		("∫(floor(a*x),x,0,3)", "∫(floor(a*x),x,0,3)"),
+		("∫(a*floor(x),x,0,3)", "3*a"),
+		// a>5 lies outside of the bounds.
+		("∫(x/(x-a),x,−2,4)|a>5", "a*ln(a-4)-a*ln(a+2)+6"),
+		("∫(1/x,x,−a,a)", "undef"),
+		// The antiderivative jumps at √(a).
+		("∫(abs(x^2-a),x,0,3)", "∫(abs(x^2-a),x,0,3)"),
+		("∫(sign(x-a),x,0,3)", "a*sign(a-3)-3*sign(a-3)-a*sign(a)"),
+		// Not real between −1 and 1.
+		("∫(2*x*√(x^2-1),x,−3,4)", "Error 800"),
+	]);
+}
+
+#[test]
+fn an_extremum_that_a_letter_decides() {
+	auto(&[
+		("fMin(x^3-a*x-1/(x+2),x,−1,3)", "fMin(x^3-a*x-1/(x+2),x,−1,3)"),
+		(
+			"fMin(x^2-a+piecewise(x,x<−1,2-x,x≥−1),x,−2,3)",
+			"fMin(x^2-a+piecewise(x,x<−1,2-x,x≥−1),x,−2,3)",
+		),
+		("fMin(abs(x-a),x)", "x=a"),
+	]);
+}
+
+#[test]
 fn sums_of_many_roots() {
 	auto(&[
 		(

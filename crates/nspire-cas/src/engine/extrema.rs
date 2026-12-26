@@ -147,7 +147,7 @@ impl GiacCas {
 		}
 		let mut corners: Vec<MathNode> = search.lo.iter().chain(&search.hi).cloned().collect();
 		for zero_of in corners_of(&search.g, search.x) {
-			corners.extend(self.zeros_within(search, zero_of, s)?);
+			corners.extend(self.zeros_within(search, zero_of, s)?.unwrap_or_default());
 		}
 		for at in corners {
 			// The poles of tan(x), one for each integer.
@@ -178,7 +178,7 @@ impl GiacCas {
 			}
 		}
 		let slope = MathNode::call(DERIVATIVE, vec![search.g.clone(), search.variable()]);
-		for at in self.zeros_within(search, slope, s)? {
+		for at in self.zeros_within(search, slope, s)?.unwrap_or_default() {
 			if let Some(x) = self.number(&at, s).filter(|v| search.within(*v)) {
 				let value = curve.eval(x);
 				if !value.is_nan() {
@@ -239,6 +239,13 @@ impl GiacCas {
 	/// The answer for a function with letters: the one flat place, or the best bound where the letters fall out of the
 	/// difference.
 	fn greatest_in_letters(&mut self, search: &Search, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		// Beside the place where two pieces meet it can be greater than at it.
+		if holds(
+			&search.g,
+			&|c| matches!(c, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("piecewise")),
+		) {
+			return Ok(None);
+		}
 		let mut far = Vec::new();
 		for (end, right) in [(&search.lo, false), (&search.hi, true)] {
 			if end.is_none() && self.limit_at(search, &far_end(right), None, s)? == Some(f64::INFINITY) {
@@ -249,10 +256,20 @@ impl GiacCas {
 			return Ok(Some(far));
 		}
 		let slope = MathNode::call(DERIVATIVE, vec![search.g.clone(), search.variable()]);
-		let mut places = self.zeros_within(search, slope, s)?;
+		let slope = match self.expression(&slope, s) {
+			Err(CasError::Timeout) => return Err(CasError::Timeout),
+			Err(_) => return Ok(None),
+			Ok(slope) => slope,
+		};
+		let Some(mut places) = self.zeros_within(search, slope, s)? else {
+			return Ok(None);
+		};
 		let flat = !places.is_empty();
 		for zero_of in corners_of(&search.g, search.x) {
-			places.extend(self.zeros_within(search, zero_of, s)?);
+			let Some(corners) = self.zeros_within(search, zero_of, s)? else {
+				return Ok(None);
+			};
+			places.extend(corners);
 		}
 		let bounds = [&search.lo, &search.hi].into_iter().flatten().cloned();
 		places.extend(bounds);
@@ -385,8 +402,13 @@ impl GiacCas {
 		}
 	}
 
-	/// The zeros of `u` between the bounds.
-	fn zeros_within(&mut self, search: &Search, u: MathNode, s: &DisplaySettings) -> Result<Vec<MathNode>, CasError> {
+	/// The zeros of `u` between the bounds; `None` where the engine does not find them.
+	fn zeros_within(
+		&mut self,
+		search: &Search,
+		u: MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<Vec<MathNode>>, CasError> {
 		let mut ask = MathNode::call("zeros", vec![u, search.variable()]);
 		if let (Some(a), Some(b)) = (&search.lo, &search.hi) {
 			let from = MathNode::binary(BinaryOp::Ge, search.variable(), a.clone());
@@ -394,10 +416,9 @@ impl GiacCas {
 			ask = MathNode::binary(BinaryOp::With, ask, MathNode::binary(BinaryOp::And, from, to));
 		}
 		match self.expression(&ask, s) {
-			Ok(MathNode::List(items)) => Ok(items),
-			Ok(_) => Ok(Vec::new()),
+			Ok(MathNode::List(items)) => Ok(Some(items)),
 			Err(CasError::Timeout) => Err(CasError::Timeout),
-			Err(_) => Ok(Vec::new()),
+			_ => Ok(None),
 		}
 	}
 }

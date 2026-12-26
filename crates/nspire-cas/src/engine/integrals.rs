@@ -87,6 +87,36 @@ impl GiacCas {
 			) {
 			return MathNode::call(&format!("{}{HELD}", nspire_math::INTEGRAL), args.clone());
 		}
+		// Nor does it know where floor(a*x) jumps, or how many jumps there are up to x=a.
+		if let MathNode::Call { name, args } = n
+			&& is_integral(name)
+			&& let [f, MathNode::Symbol(x), a, b] = args.as_slice()
+			&& steps_in(f, x)
+		{
+			let letter = |n: &MathNode, but: &str| free_names(n).iter().any(|k| k != but && self.find(k).is_none());
+			let key = name_key(x);
+			if [a, b].into_iter().any(|n| letter(n, ""))
+				|| holds(
+					f,
+					&|c| matches!(c, MathNode::Call { name, .. } if steps(name) && steps_in(c, x) && letter(c, &key)),
+				) {
+				return held(n);
+			}
+			let g = with_floors(f);
+			if g != *f {
+				let args = vec![g, MathNode::sym(x), a.clone(), b.clone()];
+				return self
+					.expression(&MathNode::call(name, args), s)
+					.unwrap_or_else(|_| held(n));
+			}
+		}
+		if self.is_partly_not_real(n, s) {
+			// It ends in TI's error for such a number, as ∫(√(x),x,−1,1) does.
+			return MathNode::call(nspire_math::SQRT, vec![MathNode::negate(MathNode::int(1))]);
+		}
+		if self.is_misvalued(n, s) {
+			return held(n);
+		}
 		// The engine needs the integral itself for the slope of 2*∫(t^t,t).
 		let open = |c: &MathNode| {
 			matches!(c, MathNode::Call { name, args } if name == nspire_math::INTEGRAL
@@ -96,6 +126,80 @@ impl GiacCas {
 			return n.clone();
 		}
 		map_children(n, |c| Ok(self.checked_integrals(c, s))).unwrap_or_else(|_| n.clone())
+	}
+
+	/// Whether the function of a definite integral is not real on a stretch: 2*x*√(x^2-1) between −1 and 1. The engine
+	/// has a value for it all the same.
+	fn is_partly_not_real(&self, n: &MathNode, s: &DisplaySettings) -> bool {
+		let MathNode::Call { name, args } = n else { return false };
+		let [f, MathNode::Symbol(x), a, b] = args.as_slice() else {
+			return false;
+		};
+		// A place without a value is another thing.
+		let undef = |c: &MathNode| match c {
+			MathNode::Constant(Constant::Undef) => true,
+			MathNode::Call { name, .. } => ["when", "piecewise"].contains(&name.to_lowercase().as_str()),
+			_ => false,
+		};
+		if !is_integral(name)
+			|| s.complex != ComplexFormat::Real
+			|| holds(&self.with_definitions(f, calculus::DEPTH), &undef)
+		{
+			return false;
+		}
+		let (Some(a), Some(b), Some(g)) = (self.number(a, s), self.number(b, s), self.sampled(f, x, s)) else {
+			return false;
+		};
+		let nothing = |k: i32| g.eval(a + (b - a) * (f64::from(k) + 0.5) / 32.0).is_nan();
+		(b - a).is_finite() && (0..31).any(|k| nothing(k) && nothing(k + 1))
+	}
+
+	/// Whether the engine has a wrong value for a definite integral with a letter: it lets the antiderivative of
+	/// abs(x^2-a) jump at √(a).
+	fn is_misvalued(&mut self, n: &MathNode, s: &DisplaySettings) -> bool {
+		let MathNode::Call { name, args } = n else { return false };
+		let [f, MathNode::Symbol(x), a, b] = args.as_slice() else {
+			return false;
+		};
+		let mut names: Vec<String> = [f, a, b].into_iter().flat_map(free_names).collect();
+		names.sort();
+		names.dedup();
+		names.retain(|v| *v != name_key(x) && self.find(v).is_none());
+		if !is_integral(name) || names.is_empty() {
+			return false;
+		}
+		let of_both = |c: &MathNode| {
+			let own = free_names(c);
+			own.contains(&name_key(x)) && names.iter().any(|v| own.contains(v))
+		};
+		if !holds(
+			f,
+			&|c| matches!(c, MathNode::Call { name, .. } if ["abs", "sign"].contains(&name.to_lowercase().as_str()) && of_both(c)),
+		) {
+			return false;
+		}
+		let Ok(r) = self.engine_answer_unchecked(n, s) else {
+			return false;
+		};
+		let bounds = self.number(a, s).zip(self.number(b, s));
+		let (low, high) = bounds.filter(|(a, b)| (b - a).is_finite()).unwrap_or((-2.0, 2.0));
+		let before = self.warnings.borrow().clone();
+		let wrong = [0.21, 0.47, 0.83, 1.31, -0.58].into_iter().any(|part| {
+			let put = |n: &MathNode| {
+				(names.iter().zip(0..)).fold(n.clone(), |n, (v, k)| {
+					let at = low + (high - low) * part * (1.0 + 0.37 * f64::from(k));
+					substitute(&n, v, &commands::float(at))
+				})
+			};
+			let args = vec![put(f), args[1].clone(), put(a), put(b)];
+			let sum = match evaluate(&MathNode::call("nInt", args), &self.env(), s) {
+				Ok(v @ Value::Number(_)) => self.number(&v.to_node(), s),
+				_ => None,
+			};
+			(sum.zip(self.number(&put(&r), s))).is_some_and(|(v, r)| (v - r).abs() > 1e-4 * (1.0 + v.abs()))
+		});
+		self.warnings.replace(before);
+		wrong
 	}
 
 	/// ∫(a*x,x,0,1) in Approximate mode: the engine would add up samples with the letter in them. The decimals of the
@@ -310,7 +414,8 @@ impl GiacCas {
 		b: &MathNode,
 		s: &DisplaySettings,
 	) -> Option<MathNode> {
-		const NUMBERS: [f64; 5] = [0.73, -1.31, 2.17, -0.58, 1.94];
+		// The last ones: ∫(1/(x-a),x,−2,4) has a value for them.
+		const NUMBERS: [f64; 7] = [0.73, -1.31, 2.17, -0.58, 1.94, 57.3, -83.1];
 		let mut names: Vec<String> = [f, a, b].into_iter().flat_map(free_names).collect();
 		names.sort();
 		names.dedup();
@@ -484,6 +589,31 @@ fn odd_root(exponent: &MathNode) -> Option<bool> {
 			(q % 2 == 1 && q > 1 && p % q != 0).then_some(p % 2 == 1)
 		}
 		_ => None,
+	}
+}
+
+/// `n` with iPart(u) as floor(u) for u≥0 and ceiling(u) below: the engine has no integral across the 0 of iPart.
+fn with_floors(n: &MathNode) -> MathNode {
+	let n = map_children(n, |c| Ok(with_floors(c))).unwrap_or_else(|_| n.clone());
+	let MathNode::Call { name, args } = &n else { return n };
+	let whole = |u: MathNode| {
+		let up = MathNode::binary(BinaryOp::Ge, u.clone(), MathNode::int(0));
+		let args = vec![
+			up,
+			MathNode::call("floor", vec![u.clone()]),
+			MathNode::call("ceiling", vec![u]),
+		];
+		MathNode::call("when", args)
+	};
+	match (name.to_lowercase().as_str(), args.as_slice()) {
+		("ipart", [u]) => whole(u.clone()),
+		("intdiv", [a, b]) => whole(MathNode::binary(BinaryOp::Div, a.clone(), b.clone())),
+		("remain", [a, b]) => {
+			let times = whole(MathNode::binary(BinaryOp::Div, a.clone(), b.clone()));
+			let taken = MathNode::binary(BinaryOp::Mul, b.clone(), times);
+			MathNode::binary(BinaryOp::Sub, a.clone(), taken)
+		}
+		_ => n,
 	}
 }
 
