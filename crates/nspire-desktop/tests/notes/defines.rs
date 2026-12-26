@@ -990,6 +990,42 @@ pub(super) fn editor_notes_answer_defines(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// On a full page the box that is typed in stays in sight: a new one after Enter, one that grows, and one that a
+/// result above it moves.
+pub(super) fn editor_notes_box_in_sight(c: &Ctx) -> Result<(), String> {
+	focus_main(c)?;
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.insert_math_box().ok_or("no box")?;
+	let mut hidden = Vec::new();
+	let mut look = |what: String| -> Result<(), String> {
+		c.wait("settled", || t.settled())?;
+		c.h.pump(400);
+		let entry = v.math_boxes().pop().ok_or("no box")?;
+		check(entry.has_focus(), || {
+			format!("{what}: the last box has not the keyboard")
+		})?;
+		let b = entry.compute_bounds(&v.root).ok_or("no place")?;
+		if b.y() < 0.0 || b.y() + b.height() > v.root.height() as f32 {
+			hidden.push((what, b.y(), b.height(), v.root.height()));
+		}
+		Ok(())
+	};
+	for i in 1..=18 {
+		let last = || v.math_boxes().pop().ok_or("no box");
+		last()?.set_text(if i % 6 == 0 { "1/(1+1/(1+1/3))" } else { "1/7+10" });
+		look(format!("box {i}"))?;
+		last()?.emit_activate();
+		look(format!("after {i}"))?;
+	}
+	c.h.shot("notes-full.png")?;
+	drop((v, t));
+	focus::close(c)?;
+	check(hidden.is_empty(), || format!("{} hidden: {hidden:?}", hidden.len()))
+}
+
 /// A box that shows an error runs again after its variable changes.
 pub(super) fn editor_notes_error_box(c: &Ctx) -> Result<(), String> {
 	let open = c.w.document_titles().len();

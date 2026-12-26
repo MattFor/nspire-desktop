@@ -34,6 +34,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 		defines::editor_notes_answer_of_older_text,
 	),
 	("editor_notes_error_box", defines::editor_notes_error_box),
+	("editor_notes_box_in_sight", defines::editor_notes_box_in_sight),
 	(
 		"editor_notes_box_without_enter",
 		defines::editor_notes_box_without_enter,

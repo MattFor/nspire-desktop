@@ -1553,8 +1553,10 @@ impl NotesView {
 			});
 			let weak = Rc::downgrade(&self.0);
 			a.connect_changed(move |_| {
-				if let Some(v) = weak.upgrade() {
-					NotesView(v).build_soon();
+				if let Some(v) = weak.upgrade().map(NotesView) {
+					v.build_soon();
+					// A result above it moves the box that is typed in.
+					v.show_box(true);
 				}
 			});
 		}
@@ -1999,6 +2001,29 @@ impl NotesView {
 		});
 	}
 
+	/// Brings the box in the text that has the keyboard into sight, once the page is laid out: GTK does it for the
+	/// caret of the text only. With `near`, not for a reader who has scrolled away from it by half a page or more.
+	fn show_box(&self, near: bool) {
+		let focus = self.view.root().and_then(|r| r.focus());
+		let Some(entry) = focus.filter(|w| w.is_ancestor(&self.view)) else {
+			return;
+		};
+		super::program::laid_out(&self.view, move |view| {
+			// With its result beside it.
+			let boxed = std::iter::successors(Some(entry.clone()), |w| w.parent())
+				.find(|w| w.parent().is_some_and(|p| p == *view));
+			let (Some(b), Some(a)) = (boxed.and_then(|w| w.compute_bounds(view)), view.vadjustment()) else {
+				return;
+			};
+			let (top, page) = (f64::from(b.y()), a.page_size());
+			let below = top + f64::from(b.height()) - page;
+			let by = if top < 0.0 { top } else { below.clamp(0.0, top) };
+			if by != 0.0 && (!near || by.abs() < page / 2.0) {
+				a.set_value(a.value() + by);
+			}
+		});
+	}
+
 	/// The next boxes of a page that is not whole yet; its text, the caret and the document stay as they are.
 	fn build_more(&self) {
 		let Some(mut start) = self.rest() else { return };
@@ -2297,8 +2322,9 @@ impl NotesView {
 		let focus = gtk::EventControllerFocus::new();
 		let weak = Rc::downgrade(&self.0);
 		focus.connect_enter(move |_| {
-			if let Some(v) = weak.upgrade() {
-				NotesView(v).set_in_box(true);
+			if let Some(v) = weak.upgrade().map(NotesView) {
+				v.set_in_box(true);
+				v.show_box(false);
 			}
 		});
 		if iomode == Some("2") {
@@ -2386,6 +2412,7 @@ impl NotesView {
 						mark.set_visible(false);
 					}
 				}
+				v.show_box(false);
 				v.schedule_flush();
 			}
 		});
@@ -3036,6 +3063,14 @@ impl NotesView {
 		keep_xml_chars_in(&entry);
 		self.view.add_child_at_anchor(&entry, &anchor);
 		let weak = Rc::downgrade(&self.0);
+		let focus = gtk::EventControllerFocus::new();
+		focus.connect_enter(move |_| {
+			if let Some(v) = weak.upgrade() {
+				NotesView(v).show_box(false);
+			}
+		});
+		entry.add_controller(focus);
+		let weak = Rc::downgrade(&self.0);
 		entry.connect_changed(move |e| {
 			fit(e);
 			let Some(v) = weak.upgrade().map(NotesView) else { return };
@@ -3043,6 +3078,7 @@ impl NotesView {
 				return;
 			}
 			subscript_typing(e);
+			v.show_box(false);
 			v.schedule_flush();
 		});
 		self.anchors.borrow_mut().push((
@@ -3154,6 +3190,7 @@ impl NotesView {
 				});
 				v.in_shape.replace(own);
 				v.sync();
+				v.show_box(false);
 			}
 		};
 		let weak = Rc::downgrade(&self.0);

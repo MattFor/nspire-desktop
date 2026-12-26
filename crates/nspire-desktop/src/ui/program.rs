@@ -504,7 +504,7 @@ fn keep_first_lines(scroll: &gtk::ScrolledWindow) {
 }
 
 /// Calls `f` when `w` has the height of its new text: GTK measures the text, then lays out, in the next frames.
-fn laid_out<W: IsA<gtk::Widget>>(w: &W, f: impl Fn(&W) + 'static) {
+pub(super) fn laid_out<W: IsA<gtk::Widget>>(w: &W, f: impl Fn(&W) + 'static) {
 	let frames = Cell::new(0);
 	w.add_tick_callback(move |w, _| {
 		frames.set(frames.get() + 1);
