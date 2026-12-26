@@ -53,6 +53,11 @@ pub(super) fn collection_fault(interval: Option<f64>, duration: Option<f64>) -> 
 	})
 }
 
+/// [`collection_fault`] of the typed rate, interval and duration: a wrong rate leaves the interval as it was.
+fn typed_fault([rate, interval, duration]: [Option<f64>; 3]) -> Option<String> {
+	collection_fault(rate.and_then(|r| if r > 0.0 { interval } else { rate }), duration)
+}
+
 /// The points of a collection, which starts with a reading at 0.
 pub(super) fn points(interval: f64, duration: f64) -> usize {
 	// A little more than 0 for the 3.9999999 of 2 / 0.5. A document can hold any number.
@@ -297,8 +302,10 @@ impl DataQuestView {
 				check("Use Recommended Sensor Settings", before),
 				check("Strip Chart", v.recorded().strip),
 			];
-			let checked =
-				|t: &[String]| collection_fault(number(&t[1]), number(&t[2])).map_or(Ok(()), |text| Err((TITLE, text)));
+			let checked = |t: &[String]| {
+				let typed = [0, 1, 2].map(|i| number(&t[i]));
+				typed_fault(typed).map_or(Ok(()), |text| Err((TITLE, text)))
+			};
 			let Some(got) = form(&win, TITLE, rows, checked).await else {
 				return;
 			};
@@ -552,6 +559,18 @@ mod tests {
 			assert!(
 				collection_fault(interval, duration).is_some(),
 				"{interval:?} {duration:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn a_wrong_rate_gets_the_message_of_a_wrong_interval() {
+		assert_eq!(typed_fault([Some(5.0), Some(0.2), Some(10.0)]), None);
+		for wrong in [None, Some(-5.0), Some(0.0)] {
+			let fault = typed_fault([wrong, Some(0.2), Some(10.0)]);
+			assert!(
+				fault.is_some() && fault == typed_fault([Some(5.0), wrong, Some(10.0)]),
+				"{wrong:?}"
 			);
 		}
 	}
