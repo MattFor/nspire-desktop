@@ -482,7 +482,6 @@ fn calculator_long_entry(c: &Ctx) -> Result<(), String> {
 	c.wait("Break", || stop.is_mapped())?;
 	c.h.shot("calculator-long-entry.png")?;
 	v.entry.set_text("12+30");
-	v.entry.emit_activate();
 	gate.send(()).map_err(|e| e.to_string())?;
 	c.wait("the result", || v.rows() == [("123+4".to_owned(), "127".to_owned())])?;
 	check(!stop.is_mapped() && v.entry.text() == "12+30", || v.entry.text())?;
