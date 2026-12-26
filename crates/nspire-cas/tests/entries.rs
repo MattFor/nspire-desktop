@@ -2111,6 +2111,66 @@ fn powers_beyond_the_numbers_of_a_machine() {
 }
 
 #[test]
+fn systems_of_waves_have_all_points_between_their_bounds() {
+	auto(&[
+		(
+			"solve({y=sin(x),y=cos(x)},{x,y})|0≤x≤2*π",
+			"x=π/4 and y=√(2)/2 or x=5*π/4 and y=−√(2)/2",
+		),
+		(
+			"solve(y=sin(x) and y=cos(x) and x≥0 and x≤2*π,{x,y})",
+			"x=π/4 and y=√(2)/2 or x=5*π/4 and y=−√(2)/2",
+		),
+		(
+			"solve({y=sin(2*x),y=cos(x)},{x,y})|0≤x≤2*π",
+			"x=π/6 and y=√(3)/2 or x=π/2 and y=0 or x=5*π/6 and y=−√(3)/2 or x=3*π/2 and y=0",
+		),
+		(
+			"zeros({y-sin(x),y-cos(x)},{x,y})|0≤x≤2*π",
+			"[[π/4,√(2)/2][5*π/4,−√(2)/2]]",
+		),
+		(
+			"solve({x+y=π/2,sin(x)+sin(y)=1},{x,y})|0≤x≤2*π",
+			"x=0 and y=π/2 or x=π/2 and y=0 or x=2*π and y=−3*π/2",
+		),
+		(
+			"solve({y=tan(x),y=cos(x)},{x,y})|0≤x≤2*π",
+			"x=0.666239 and y=0.786151 or x=2.47535 and y=−0.786151",
+		),
+	]);
+	families(
+		&DisplaySettings::default(),
+		&[
+			(
+				"solve({y=sin(x),y=1/2},{x,y})|x>0",
+				"x=2*@n1*π+π/6 and y=1/2 and @n1≥0 or x=2*@n1*π+5*π/6 and y=1/2 and @n1≥0",
+			),
+			(
+				"solve({y=cos(2*x),y=sin(x)},{x,y})",
+				"x=2*@n1*π-π/2 and y=−1 or x=2*@n1*π+π/6 and y=1/2 or x=2*@n1*π+5*π/6 and y=1/2",
+			),
+		],
+	);
+	let degree = DisplaySettings {
+		angle: AngleMode::Degree,
+		..Default::default()
+	};
+	families(
+		&degree,
+		&[
+			(
+				"solve({y=sin(x),y=1/2},{x,y})|0≤x≤360",
+				"x=30 and y=1/2 or x=150 and y=1/2",
+			),
+			(
+				"solve({y=sin(x),y=cos(x)},{x,y})|0≤x≤360",
+				"x=45 and y=√(2)/2 or x=225 and y=−√(2)/2",
+			),
+		],
+	);
+}
+
+#[test]
 fn integrals_of_steps_and_with_letters() {
 	auto(&[
 		("∫(iPart(x),x,−2,5)", "9"),

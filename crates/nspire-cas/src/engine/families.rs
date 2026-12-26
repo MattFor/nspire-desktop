@@ -1,7 +1,7 @@
 //! General solutions as x=@n1*π: the whole numbers for which the entry has a value there and holds.
 
-use super::calculus::{AngleUse, angle_use};
-use super::periodic::{count_in, equal_to};
+use super::calculus::{AngleUse, angle_use, holds};
+use super::periodic::{Truth, compared, count_in, equal_to};
 use super::*;
 
 /// The members on each side of 0 that are looked at one by one, and some far ones.
@@ -510,6 +510,193 @@ impl GiacCas {
 			}
 			r => Ok(r.clone()),
 		}
+	}
+
+	/// The answer to a system of periodic equations with conditions on its unknowns; `None` for another entry.
+	pub(super) fn system_between(
+		&mut self,
+		name: &str,
+		what: &MathNode,
+		unknowns: &[MathNode],
+		conds: &[&MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let zeros = name.eq_ignore_ascii_case("zeros");
+		let of_unknowns = |n: &MathNode| holds(n, &|c| unknowns.contains(c));
+		let turns = |c: &MathNode| {
+			matches!(c, MathNode::Call { name, args } if matches!(angle_use(name), Some(AngleUse::Argument))
+				&& args.iter().any(of_unknowns))
+		};
+		if !zeros && !name.eq_ignore_ascii_case("solve")
+			|| !holds(&self.with_definitions(what, calculus::DEPTH), &turns)
+		{
+			return Ok(None);
+		}
+		let meet = match systems::equations_of(zeros, what) {
+			Some(equations) => self.waves_that_meet(&equations, unknowns, conds, s)?,
+			None => None,
+		};
+		let r = if let Some(rows) = meet {
+			systems::alternatives(rows, unknowns)
+		} else {
+			let r = match self.trigonometric_system(name, what, unknowns, s)? {
+				Some(r) => r,
+				None => {
+					let body = MathNode::call(name, vec![what.clone(), MathNode::List(unknowns.to_vec())]);
+					self.engine_answer(&body, s)?
+				}
+			};
+			if !periodic::counted(&r) {
+				return Ok(None);
+			}
+			r
+		};
+		let mut call = MathNode::call(name, vec![what.clone(), MathNode::List(unknowns.to_vec())]);
+		if let Some(all) = (conds.iter().map(|c| (*c).clone())).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+			call = MathNode::binary(BinaryOp::With, call, all);
+		}
+		let typed = Ok(Some(call));
+		// The values of the unknowns, and what else holds.
+		let mut rows: Vec<(Vec<MathNode>, Vec<MathNode>)> = Vec::new();
+		match &r {
+			MathNode::Constant(Constant::False) => {}
+			MathNode::Matrix(all) => rows.extend(all.iter().map(|row| (row.clone(), Vec::new()))),
+			r => {
+				let mut alts = Vec::new();
+				split_or(r, &mut alts);
+				for a in alts {
+					let mut parts = Vec::new();
+					split_and(&a, &mut parts);
+					let mut parts: Vec<_> = parts.into_iter().cloned().collect();
+					let mut row = Vec::new();
+					for u in unknowns {
+						let Some(k) = parts.iter().position(|p| equal_to(p.clone(), u).is_some()) else {
+							return typed;
+						};
+						row.extend(equal_to(parts.remove(k), u));
+					}
+					rows.push((row, parts));
+				}
+			}
+		}
+		let env = self.env();
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs().max(b.abs()));
+		let mut kept: Vec<(Vec<MathNode>, Vec<MathNode>)> = Vec::new();
+		for (row, own) in rows {
+			let mut asked: Vec<(String, Vec<Truth>)> = Vec::new();
+			for v in row.iter().filter_map(count_in) {
+				if !asked.iter().any(|(k, _)| *k == v) {
+					asked.push((v, Vec::new()));
+				}
+			}
+			let (mut beside, mut meets) = (Vec::new(), true);
+			let given = conds.iter().map(|c| ((*c).clone(), true));
+			for (c, bound) in own.into_iter().map(|c| (c, false)).chain(given) {
+				let put = (unknowns.iter().zip(&row)).fold(c.clone(), |c, (u, at)| match u {
+					MathNode::Symbol(u) => substitute(&c, u, at),
+					_ => c,
+				});
+				let mut counts = free_names(&put);
+				counts.retain(|k| asked.iter().any(|(c, _)| name_key(c) == *k));
+				let letters = free_names(&put).len() > counts.len();
+				match counts.as_slice() {
+					_ if letters => beside.push(c),
+					[] => {
+						let holds = compared(&put, "\u{1}", &env, s.angle, near);
+						match holds {
+							Some(holds) => meets &= holds(0.0),
+							None if bound => return typed,
+							None => beside.push(c),
+						}
+					}
+					[k] => {
+						let Some(holds) = compared(&put, k, &env, s.angle, near) else {
+							return typed;
+						};
+						let of_k = asked.iter_mut().find(|(c, _)| name_key(c) == *k);
+						if let Some((_, all)) = of_k {
+							all.push(holds);
+						}
+					}
+					_ => return typed,
+				}
+			}
+			if !meets {
+				continue;
+			}
+			let mut these = vec![(row, beside)];
+			for (count, holds) in asked.iter().filter(|(_, holds)| !holds.is_empty()) {
+				let far = FAR.iter().flat_map(|k| [-k, *k]);
+				let mut all: Vec<i64> = (-NEAR..=NEAR).chain(far).collect();
+				all.sort_unstable();
+				let known: Vec<_> = all
+					.into_iter()
+					.map(|k| (k, holds.iter().all(|h| h(k as f64))))
+					.collect();
+				let Some(members) = pattern(&known) else { return typed };
+				let mut next = Vec::new();
+				for (row, beside) in &these {
+					for m in &members {
+						let nth = |k: MathNode| {
+							let steps = MathNode::binary(BinaryOp::Mul, integer(m.step), k);
+							let k = MathNode::binary(BinaryOp::Add, steps, integer(m.first));
+							row.iter().map(|at| substitute(at, count, &k)).collect::<Vec<_>>()
+						};
+						if let (Some(from), Some(to)) = (m.counts.from, m.counts.to)
+							&& to - from < LISTED + m.counts.without.len() as i64
+						{
+							let each = (from..=to).filter(|k| !m.counts.without.contains(k));
+							next.extend(each.map(|k| (nth(integer(k)), beside.clone())));
+							continue;
+						}
+						let mut beside = beside.clone();
+						let mut parts = Vec::new();
+						let counted = with_counts(MathNode::int(0), count, &m.counts);
+						split_and(&counted, &mut parts);
+						beside.extend(parts.into_iter().skip(1).cloned());
+						let row = if m.step == 1 {
+							row.clone()
+						} else {
+							nth(MathNode::sym(count))
+						};
+						next.push((row, beside));
+					}
+				}
+				these = next;
+			}
+			kept.extend(these);
+		}
+		let mut solved = Vec::new();
+		for (row, beside) in kept {
+			let row = row
+				.iter()
+				.map(|at| self.engine_answer(at, s))
+				.collect::<Result<Vec<_>, _>>()?;
+			solved.push((row, beside));
+		}
+		if zeros {
+			// A matrix has no place for a condition.
+			if solved.iter().any(|(_, beside)| !beside.is_empty()) {
+				return typed;
+			}
+			let mut rows: Vec<_> = solved.into_iter().map(|(row, _)| row).collect();
+			let at = |row: &[MathNode]| self.number(&row[0], s).unwrap_or(f64::NAN);
+			rows.sort_by(|a, b| at(a).total_cmp(&at(b)));
+			return Ok(Some(if rows.is_empty() {
+				MathNode::List(Vec::new())
+			} else {
+				MathNode::Matrix(rows)
+			}));
+		}
+		let alts = solved.into_iter().filter_map(|(row, beside)| {
+			let equal = |(u, at): (&MathNode, MathNode)| MathNode::binary(BinaryOp::Eq, u.clone(), at);
+			let parts = unknowns.iter().zip(row).map(equal).chain(beside);
+			parts.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+		});
+		let all = alts.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+		Ok(Some(
+			all.map_or(MathNode::Constant(Constant::False), |r| sort_solutions(r, s)),
+		))
 	}
 
 	/// Of the solutions `r` of an equation, those that meet the bounds: `x=@n1*π and @n1≥1`. A bound that no number

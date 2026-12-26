@@ -80,11 +80,19 @@ impl GiacCas {
 			return Ok(None);
 		};
 		if let [what, MathNode::List(unknowns)] = args.as_slice() {
-			return if conds.is_empty() {
-				self.trigonometric_system(name, what, unknowns, s)
-			} else {
-				Ok(None)
+			let mut inner = Vec::new();
+			split_and(what, &mut inner);
+			let (equations, beside): (Vec<_>, Vec<_>) =
+				inner.into_iter().partition(|p| !is_comparison(p) || is_equation(p));
+			if beside.is_empty() && conds.is_empty() {
+				return self.trigonometric_system(name, what, unknowns, s);
+			}
+			let equations = equations.into_iter().cloned();
+			let Some(what) = equations.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) else {
+				return Ok(None);
 			};
+			let conds: Vec<_> = conds.into_iter().chain(beside).collect();
+			return self.system_between(name, &what, unknowns, &conds, s);
 		}
 		let [what, x @ MathNode::Symbol(v)] = args.as_slice() else {
 			return Ok(None);
@@ -1461,7 +1469,7 @@ pub(super) fn count_in(n: &MathNode) -> Option<String> {
 	count
 }
 
-type Truth = Box<dyn Fn(f64) -> bool>;
+pub(super) type Truth = Box<dyn Fn(f64) -> bool>;
 
 /// A combination of relations as a function of `x`; false where a side has no real value.
 pub(super) fn truth(n: &MathNode, x: &str, env: &Env<'_>, angle: AngleMode) -> Option<Truth> {

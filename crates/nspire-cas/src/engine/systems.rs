@@ -45,6 +45,130 @@ fn merged(mut rows: Vec<Row>, k: usize, turn: f64) -> Vec<Row> {
 }
 
 impl GiacCas {
+	/// The rows of y=sin(2*x) and y=cos(x): the solutions of sin(2*x)=cos(x), each with its y. Of the system itself the
+	/// engine leaves out 5*π/6. `None` where no unknown stands alone. `conds` can bound the x.
+	pub(super) fn waves_that_meet(
+		&mut self,
+		equations: &[MathNode],
+		unknowns: &[MathNode],
+		conds: &[&MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<Vec<Vec<MathNode>>>, CasError> {
+		let ([a, b], [u, v]) = (equations, unknowns) else {
+			return Ok(None);
+		};
+		let of = |n: &MathNode, x: &MathNode| holds(n, &|c| c == x);
+		let mut found = None;
+		for (one, other, y, x) in [(a, b, v, u), (b, a, v, u), (a, b, u, v), (b, a, u, v)] {
+			let MathNode::Binary { lhs, rhs, .. } = one else {
+				continue;
+			};
+			for (alone, f) in [(lhs, rhs), (rhs, lhs)] {
+				if **alone == *y && !of(f, y) && of(f, x) && found.is_none() {
+					found = Some((f.as_ref().clone(), other, y, x));
+				}
+			}
+		}
+		// zeros({y-sin(x),…},…)
+		if found.is_none() {
+			for (one, other, y, x) in [(a, b, v, u), (b, a, v, u), (a, b, u, v), (b, a, u, v)] {
+				let (MathNode::Binary { lhs, rhs, .. }, MathNode::Symbol(name)) = (one, y) else {
+					continue;
+				};
+				let side = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
+				if !of(&side, y) || !of(&side, x) || found.is_some() {
+					continue;
+				}
+				let slope = MathNode::call(nspire_math::DERIVATIVE, vec![side.clone(), y.clone()]);
+				let slope = self.symbolic(&slope, s)?;
+				if solve::value_of(&slope, s).is_some_and(|v| v != 0.0) {
+					let rest = MathNode::negate(substitute(&side, name, &MathNode::int(0)));
+					let f = self.engine_answer(&MathNode::binary(BinaryOp::Div, rest, slope), s)?;
+					found = Some((f, other, y, x));
+				}
+			}
+		}
+		let Some((f, other, MathNode::Symbol(y), x @ MathNode::Symbol(v))) = found else {
+			return Ok(None);
+		};
+		if free_names(&f).len() > 1 || free_names(other).iter().any(|k| *k != name_key(y) && *k != name_key(v)) {
+			return Ok(None);
+		}
+		let equation = substitute(other, y, &f);
+		let entry = MathNode::call("solve", vec![equation, x.clone()]);
+		let mut r = self.engine_answer(&entry, s)?;
+		// Decimals end somewhere, but for those between bounds.
+		let own = |c: &&&MathNode| free_names(c) == [name_key(v)];
+		if !periodic::counted(&r)
+			&& let Some(all) =
+				(conds.iter().filter(own).map(|c| (**c).clone())).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+		{
+			r = self.engine_answer(&MathNode::binary(BinaryOp::With, entry, all), s)?;
+		}
+		let count = periodic::count_in(&r).unwrap_or_default();
+		let mut alts = Vec::new();
+		split_or(&r, &mut alts);
+		alts.retain(|a| *a != MathNode::Constant(Constant::False));
+		let env = self.env();
+		let Ok(height) = nspire_math::eval::compile(&f, v, &env, s.angle) else {
+			return Ok(None);
+		};
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs());
+		// Each x with its y, where it is, and after how much it comes again.
+		let mut rows: Vec<(MathNode, MathNode, f64, f64)> = Vec::new();
+		for a in alts {
+			let Some(at) = equal_to(a, x) else { return Ok(None) };
+			let own = periodic::count_in(&at);
+			let nth = |k: i32| match &own {
+				Some(c) if k < 0 => substitute(&at, c, &MathNode::negate(MathNode::int(u64::from(k.unsigned_abs())))),
+				Some(c) => substitute(&at, c, &MathNode::int(u64::from(k.unsigned_abs()))),
+				None => at.clone(),
+			};
+			let Some(places) = (-24..=24).map(|k| self.number(&nth(k), s)).collect::<Option<Vec<_>>>() else {
+				return Ok(None);
+			};
+			let place = |k: i32| places[(k + 24) as usize];
+			let step = place(1) - place(0);
+			let heights: Vec<f64> = places.iter().map(|t| height.eval(*t)).collect();
+			let again = |n: &usize| (0..heights.len() - n).all(|k| near(heights[k], heights[k + n]));
+			let even = (-23..=24).all(|k| near(place(k) - place(k - 1), step));
+			let Some(n) = (1..=12).find(again).filter(|_| even) else {
+				return Ok(None);
+			};
+			let n = n as i32;
+			let turn = step.abs() * f64::from(n);
+			for r in 0..if own.is_some() { n } else { 1 } {
+				let Some(k) = (-2..=2).map(|k| r + k * n).filter(|k| k.abs() <= 24).min_by(|a, b| {
+					(place(*a).abs() - 1e-9 * place(*a)).total_cmp(&(place(*b).abs() - 1e-9 * place(*b)))
+				}) else {
+					return Ok(None);
+				};
+				let known = |o: &(MathNode, MathNode, f64, f64)| {
+					let apart = (o.2 - place(k)) / turn;
+					near(o.3, turn) && (turn == 0.0 && near(o.2, place(k)) || near(apart, apart.round()))
+				};
+				if rows.iter().any(known) {
+					continue;
+				}
+				let mut one = self.engine_answer(&nth(k), s)?;
+				let y = self.engine_answer(&substitute(&f, v, &one), s)?;
+				if own.is_some() {
+					let ends = if step > 0.0 { (nth(n), nth(0)) } else { (nth(0), nth(n)) };
+					let period = self.engine_answer(&MathNode::binary(BinaryOp::Sub, ends.0, ends.1), s)?;
+					let turns = MathNode::binary(BinaryOp::Mul, period, MathNode::sym(&count));
+					one = self.engine_answer(&MathNode::binary(BinaryOp::Add, turns, one), s)?;
+				}
+				rows.push((one, y, place(k), turn));
+			}
+		}
+		rows.sort_by(|a, b| a.2.total_cmp(&b.2));
+		let first = *x == *u;
+		let rows = rows
+			.into_iter()
+			.map(|(at, y, ..)| if first { vec![at, y] } else { vec![y, at] });
+		Ok(Some(rows.collect()))
+	}
+
 	/// The answer to solve({…},{x,y}) and zeros({…},{x,y}) of periodic equations; `None` for other entries.
 	pub(super) fn trigonometric_system(
 		&mut self,
@@ -102,6 +226,20 @@ impl GiacCas {
 			} else {
 				Some(MathNode::Matrix(rows))
 			});
+		}
+		let numbered = self.constants;
+		let rows = self.waves_that_meet(&equations, unknowns, &[], s)?;
+		if rows.is_none() {
+			self.constants = numbered;
+		}
+		if let Some(rows) = rows {
+			return Ok(Some(if zeros && rows.is_empty() {
+				MathNode::List(Vec::new())
+			} else if zeros {
+				MathNode::Matrix(rows)
+			} else {
+				alternatives(rows, unknowns)
+			}));
 		}
 		let system = MathNode::List(equations);
 		let mut radian = *s;
