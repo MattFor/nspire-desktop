@@ -51,7 +51,7 @@ impl GeometryView {
 			},
 		};
 		let mut found = self.hits_fitting(x, y, want);
-		if found.is_empty() && matches!(want, Takes::Segment | Takes::Straight) {
+		if found.is_empty() && matches!(want, Takes::Segment | Takes::Straight | Takes::Direction) {
 			found.extend(self.side_at(x, y).map(|(of, _)| of));
 		}
 		// A step that takes a point makes one on a path; so does Point On.

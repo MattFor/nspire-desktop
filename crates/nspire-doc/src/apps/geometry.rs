@@ -1476,6 +1476,8 @@ pub enum Takes {
 	Point,
 	/// A line, segment, ray or vector.
 	Straight,
+	/// The same or an axis: what Perpendicular and Parallel go by.
+	Direction,
 	/// A segment.
 	Segment,
 	/// A circle.
@@ -1510,6 +1512,7 @@ impl Takes {
 		match self {
 			Takes::Point => class == "point",
 			Takes::Straight => matches!(class, "line" | "segment" | "ray" | "vector"),
+			Takes::Direction => class == "axis" || Takes::Straight.fits(class),
 			Takes::Segment => class == "segment",
 			Takes::Circle => class == "circle",
 			Takes::Crossed => {
@@ -1625,7 +1628,7 @@ impl Construct {
 			| Construct::Hyperbola => &[P, P, P],
 			Construct::Conic5 => &[P, P, P, P, P],
 			Construct::Compass => &[P, S],
-			Construct::Perpendicular | Construct::Parallel => &[L, P],
+			Construct::Perpendicular | Construct::Parallel => &[Takes::Direction, P],
 			Construct::PerpBisector | Construct::Midpoint => &[S],
 		}
 	}
@@ -2708,7 +2711,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::AddIntersection { a, b } => {
-			let straight = |id: u32| class_of(id).is_some_and(|c| c == "axis" || Takes::Straight.fits(c));
+			let straight = |id: u32| class_of(id).is_some_and(|c| Takes::Direction.fits(c));
 			let circle = |id: u32| class_of(id) == Some("circle");
 			let conic = |id: u32| class_of(id).is_some_and(is_conic);
 			let at = |id: u32| ti.iter().position(|&t| t == id);

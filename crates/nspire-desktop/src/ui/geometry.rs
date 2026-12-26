@@ -1973,7 +1973,7 @@ impl GeometryView {
 		if let Some(want) = want.filter(|w| *w != Takes::Point) {
 			let either = matches!(tool, Tool::Midpoint | Tool::PerpBisector);
 			let point = either.then(|| self.hit(x, y, true)).flatten();
-			let straight = matches!(want, Takes::Segment | Takes::Straight);
+			let straight = matches!(want, Takes::Segment | Takes::Straight | Takes::Direction);
 			let side = || {
 				let (of, index) = self.side_at(x, y).filter(|_| straight)?;
 				self.apply("Side", GeometryEdit::AddSide { of, index })
@@ -2225,7 +2225,7 @@ impl GeometryView {
 			return &[Takes::Point, Takes::Point];
 		}
 		if tool == Tool::Perpendicular && first.is_some_and(|id| self.class(id).as_deref() == Some("point")) {
-			return &[Takes::Point, Takes::Straight];
+			return &[Takes::Point, Takes::Direction];
 		}
 		tool.takes()
 	}

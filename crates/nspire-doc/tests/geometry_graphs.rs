@@ -860,6 +860,48 @@ fn a_page_switches_between_graphing_and_plane_geometry() {
 	assert_eq!(page(&doc).of_plane().len(), 2);
 }
 
+/// Perpendicular and Parallel go by an axis as by a line, in TI's form (`perpline_lp` on the axis and the point), and
+/// follow the window.
+#[test]
+fn an_axis_gives_a_perpendicular_and_a_parallel() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let to = at(&doc, 3.0, 2.0);
+	let p = edit(&mut doc, GeometryEdit::AddPoint { at: to });
+	let axis = |doc: &Document, ctor: &str| {
+		let g = page(doc);
+		g.objects.iter().find(|o| o.constructor == ctor).expect("an axis").id
+	};
+	for (ctor, upright) in [("xaxis", [true, false]), ("yaxis", [false, true])] {
+		for (kind, upright) in [Construct::Perpendicular, Construct::Parallel].into_iter().zip(upright) {
+			let parents = vec![axis(&doc, ctor), p];
+			let line = edit(
+				&mut doc,
+				GeometryEdit::Add {
+					kind,
+					parents: parents.clone(),
+				},
+			);
+			assert_eq!(object(&doc, line).parents, parents);
+			window(&mut doc, if upright { CLOSE } else { Window::STANDARD });
+			let g = page(&doc);
+			let (fig, ti) = g.figure();
+			let of = |id: u32| fig.shapes()[ti.iter().position(|t| *t == id).expect("drawn")].clone();
+			let (Some(Shape::Line(a, b)), Some(Shape::Point(at))) = (of(line), of(p)) else {
+				panic!("no line through the point");
+			};
+			let same = if upright {
+				[a.x - at.x, b.x - at.x]
+			} else {
+				[a.y - at.y, b.y - at.y]
+			};
+			assert!(
+				same.iter().all(|d| d.abs() < 1e-9),
+				"{kind:?} to {ctor}: {a:?} {b:?} {at:?}"
+			);
+		}
+	}
+}
+
 /// The green dot on the first term is one with the sequence, which the Graphs view draws, and its place in the file
 /// goes with the window.
 #[test]

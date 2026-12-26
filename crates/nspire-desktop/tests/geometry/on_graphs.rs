@@ -188,6 +188,27 @@ pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("no second line", || count("line_p") == 1 && x_of() == x)?;
 
+	// Perpendicular takes an axis before or after the point, Parallel before it, and neither makes a point.
+	let points = || objects().iter().filter(|o| o.class == "point").count();
+	let had = points();
+	pick("perpendicular");
+	click_at(8.0, 0.0)?;
+	click_at(x, 5.0)?;
+	c.wait("a perpendicular to the x axis", || count("perpline_lp") == 1)?;
+	click_at(x, 5.0)?;
+	click_at(0.0, -5.5)?;
+	c.wait("a perpendicular to the y axis", || count("perpline_lp") == 2)?;
+	pick("parallel");
+	click_at(0.0, -5.5)?;
+	click_at(x, 5.0)?;
+	c.wait("a parallel to the y axis", || count("paraline_lp") == 1)?;
+	check(points() == had, || format!("{} points, not {had}", points()))?;
+	c.h.shot("graphs-geometry-axis-lines.png")?;
+	for _ in 0..3 {
+		w.activate("undo");
+	}
+	c.wait("no such lines", || count("perpline_lp") + count("paraline_lp") == 0)?;
+
 	// Redefine puts P on the graph.
 	pick("redefine");
 	click_at(x, 5.0)?;
