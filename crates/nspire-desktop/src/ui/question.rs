@@ -725,7 +725,15 @@ impl QuestionView {
 		let v = self.clone();
 		let parent = win.win.clone();
 		glib::spawn_future_local(async move {
-			let right = match v.verdict().await {
+			// An answer that changed meanwhile has a verdict of its own.
+			let verdict = loop {
+				let asked = v.answer();
+				let verdict = v.verdict().await;
+				if v.answer() == asked {
+					break verdict;
+				}
+			};
+			let right = match verdict {
 				Ok(Some(right)) => right,
 				Ok(None) => return v.show_correct(),
 				Err(e) => {

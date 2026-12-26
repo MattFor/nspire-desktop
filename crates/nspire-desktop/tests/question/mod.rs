@@ -365,6 +365,15 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 		})?;
 		c.h.shot("question-expression.png")?;
 		is(0, "expression(36)")?;
+		// The verdict is on what the box holds by the time it comes.
+		w.activate_with("question-menu", "check");
+		c.h.pump(0);
+		v.fields[0].set_text("(x+1)*(x+1)");
+		let (_, text) = c.h.dialog("Check Answer", 60)?;
+		check(text.contains(CORRECT), || format!("{text}, not {CORRECT}"))?;
+		c.h.answer("Check Answer", "OK")?;
+		v.fields[0].set_text("36");
+		v.flush();
 		// Half an expression stays on the page and out of the document.
 		v.fields[0].set_text("2*(x");
 		v.flush();

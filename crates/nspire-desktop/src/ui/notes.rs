@@ -3341,7 +3341,12 @@ impl NotesView {
 		}
 		let cas = tab.cas(self.pane.problem);
 		glib::spawn_future_local(async move {
-			match cas.call(move |c| c.evaluate(&node, &settings)).await {
+			let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
+			// Something else was typed or selected meanwhile.
+			if entry.editor().copy().as_ref() != Some(&text) {
+				return;
+			}
+			match out {
 				Some(Ok(o)) => {
 					let start = entry
 						.editor()
@@ -3482,16 +3487,19 @@ impl NotesView {
 			if !asked && weak.upgrade().is_some_and(|v| v.refreshed.get() != refreshed) {
 				return;
 			}
-			let w: gtk::Widget = match &out {
-				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
-				_ if keep && !weak.upgrade().is_some_and(|v| NotesView(v).outdated(&m)) => return,
-				Some(Err(e)) => error_label(&model::error_text(e)),
-				None => error_label("Error: Internal error"),
-			};
-			r.set_widget_name("evaluated");
-			show(&r, Some(w));
-			if let Some(v) = weak.upgrade() {
-				NotesView(v).update_actions();
+			// The box can hold another text by now, which this is no answer for.
+			if e.text() == text {
+				let w: gtk::Widget = match &out {
+					Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
+					_ if keep && !weak.upgrade().is_some_and(|v| NotesView(v).outdated(&m)) => return,
+					Some(Err(e)) => error_label(&model::error_text(e)),
+					None => error_label("Error: Internal error"),
+				};
+				r.set_widget_name("evaluated");
+				show(&r, Some(w));
+				if let Some(v) = weak.upgrade() {
+					NotesView(v).update_actions();
+				}
 			}
 			let (Some(approx), Some(tab)) = (store, tab.upgrade()) else {
 				return;

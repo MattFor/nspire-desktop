@@ -28,6 +28,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_clipboard", clipboard::editor_notes_clipboard),
 	("editor_notes_box_defines", defines::editor_notes_box_defines),
 	("editor_notes_box_and_graph", defines::editor_notes_box_and_graph),
+	(
+		"editor_notes_answer_of_older_text",
+		defines::editor_notes_answer_of_older_text,
+	),
 	("editor_notes_box_keys", defines::editor_notes_box_keys),
 	("editor_notes_endless_box", defines::editor_notes_endless_box),
 	("editor_notes_slow_box", defines::editor_notes_slow_box),

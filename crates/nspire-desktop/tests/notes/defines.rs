@@ -218,6 +218,70 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	c.wait("closed again", || w.document_titles().len() == open)
 }
 
+/// Boxes `b:=5`, `b+1` and `b:=6`: the first keeps only the name and shows the new value. An answer that comes after
+/// the text of its box changed shows nowhere, whether Enter or a changed variable asked for it.
+pub(super) fn editor_notes_answer_of_older_text(c: &Ctx) -> Result<(), String> {
+	if !giac("editor_notes_answer_of_older_text") {
+		return Ok(());
+	}
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	focus_main(c)?;
+	let v = t.notes_view().ok_or("notes")?;
+	for (n, text) in ["b:=5", "b+1", "b:=6"].into_iter().enumerate() {
+		let b = v.buffer();
+		b.place_cursor(&b.end_iter());
+		let m = v.insert_math_box().ok_or("no math box")?;
+		m.set_text(text);
+		text_behind(&v);
+		m.grab_focus();
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("result", || v.results().len() == n + 1)
+			.map_err(|e| format!("{text}: {e}"))?;
+	}
+	let first = v.math_boxes().first().cloned().ok_or("no box")?;
+	c.wait("the first box keeps the name", || first.text() == "b")?;
+	c.wait("every answer", || t.settled())?;
+	c.h.pump(300);
+	c.h.shot("notes-older-answer.png")?;
+	check(v.results() == ["6", "7", "6"], || format!("{:?}", v.results()))?;
+	let hold = || {
+		let (gate, held) = mpsc::channel::<()>();
+		let engine = t.cas(0);
+		glib::spawn_future_local(async move {
+			let wait = move |_: &mut nspire_cas::GiacCas| held.recv_timeout(Duration::from_secs(20)).is_ok();
+			engine.call(wait).await
+		});
+		gate
+	};
+	let second = v.math_boxes().get(1).cloned().ok_or("no second box")?;
+	for enter in [false, true] {
+		second.set_text("b+1");
+		v.flush();
+		let gate = hold();
+		if enter {
+			second.grab_focus();
+			c.h.xdotool(&["key", "Return"])?;
+			c.h.pump(100);
+		} else {
+			v.evaluate_all();
+		}
+		second.edit(|e| {
+			e.end();
+			e.type_char('0');
+		});
+		gate.send(()).map_err(|e| e.to_string())?;
+		c.wait("the engine", || t.settled())?;
+		c.h.pump(300);
+		check(v.results() == ["6", "6"], || {
+			format!("Enter {enter}: {:?} for {:?}", v.results(), second.text())
+		})?;
+	}
+	drop((first, second, v, t));
+	focus::close(c)
+}
+
 /// One value per name: the graph of a function from a math box, its tangent and the Calculator agree after a new
 /// value, Undo, Redo and a reopen. Where a box and the stored variable disagree, or none is stored, the box wins as
 /// the document opens, as in TI's software, and that is nothing to save.
