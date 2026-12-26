@@ -7,7 +7,6 @@ use nspire_doc::apps::{
 use super::DataQuestView;
 use super::dialogs::{check, number, pick, plain_entry};
 use super::graph::{COLOURS, MARKERS};
-use crate::ui::dialogs::ask;
 use crate::ui::wizards::{Input, form};
 
 /// The boxes' title.
@@ -210,17 +209,13 @@ impl DataQuestView {
 		if self.detached.get() {
 			return true;
 		}
-		let value = if text.trim().is_empty() { None } else { number(text) };
-		if value.is_none() && !text.trim().is_empty() {
-			self.with_window(|_, win| async move {
-				ask(&win, "Table", "Value must be a number.  Please re-type.", &["OK"], 0).await;
-			});
-			return false;
-		}
-		self.edit(VernierEdit::SetCells {
-			column,
-			row,
-			values: vec![value],
+		let value = number(text);
+		let words = text.trim().to_owned();
+		self.edit(if value.is_none() && !words.is_empty() {
+			VernierEdit::SetWords { column, row, words }
+		} else {
+			let values = vec![value];
+			VernierEdit::SetCells { column, row, values }
 		})
 	}
 }

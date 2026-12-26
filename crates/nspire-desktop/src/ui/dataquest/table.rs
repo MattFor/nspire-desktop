@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, glib, pango};
 use nspire_doc::apps::{DataColumn, DataWorld, MAX_DATA_ROWS, Run, Vernier};
 
 use super::DataQuestView;
@@ -12,6 +12,9 @@ use super::DataQuestView;
 /// Columns shown over all runs, far above what a handheld records: GTK builds a cell for each column of every row it
 /// shows, and a hostile file may hold thousands of columns.
 const MAX_TABLE_COLUMNS: usize = 512;
+
+/// What the theme keeps free left and right of a heading, together.
+const HEAD_PADDING: i32 = 14;
 
 /// A cell that shows now: its widget, and the place of its column and its row.
 struct Bound {
@@ -27,6 +30,8 @@ pub struct Table {
 	rows: gtk::StringList,
 	columns: RefCell<Vec<DataColumn>>,
 	bound: RefCell<Vec<Bound>>,
+	/// The columns are headed for the only run, without its name.
+	alone: Cell<bool>,
 	/// Set while cells are filled: their text is not typed then.
 	filling: Cell<bool>,
 }
@@ -70,6 +75,7 @@ impl Table {
 			rows,
 			columns: RefCell::default(),
 			bound: RefCell::default(),
+			alone: Cell::new(false),
 			filling: Cell::new(false),
 		});
 		t.refresh(world, owner);
@@ -78,21 +84,27 @@ impl Table {
 
 	/// Adds the columns of `world` from the one at `first` on.
 	fn add_columns(self: &Rc<Self>, world: &DataWorld, first: usize, owner: &DataQuestView) {
-		let short = |c: &DataColumn| {
+		let layout = self.view.create_pango_layout(None);
+		let bold = pango::AttrList::new();
+		bold.insert(pango::AttrInt::new_weight(pango::Weight::Bold));
+		layout.set_attributes(Some(&bold));
+		// The name, or the short one where the column is too narrow for it, as TI does.
+		let head = |c: &DataColumn, width: i32| {
+			layout.set_text(&c.name);
 			let sensor = world.sensors.iter().find(|s| s.column.is_some() && s.column == c.id);
 			let names = [sensor.map(|s| s.short.clone()), Some(c.short.clone())];
-			names
-				.into_iter()
-				.flatten()
-				.find(|n| !n.is_empty())
+			let short = names.into_iter().flatten().find(|n| !n.is_empty());
+			short
+				.filter(|_| layout.pixel_size().0 + HEAD_PADDING > width)
 				.unwrap_or_else(|| c.name.clone())
 		};
 		let page = owner.page();
+		let alone = world.runs.len() == 1;
 		for (i, (r, c, width)) in shown(world, &page).enumerate().skip(first) {
-			let col = gtk::ColumnViewColumn::new(
-				Some(&format!("{}\n{}", r.name, short(c))),
-				Some(self.factory(i, c.manual, owner)),
-			);
+			let head = head(c, width);
+			// The name of the only run stands over the table.
+			let title = if alone { head } else { format!("{}\n{head}", r.name) };
+			let col = gtk::ColumnViewColumn::new(Some(&title), Some(self.factory(i, c.manual, owner)));
 			col.set_fixed_width(width);
 			self.view.append_column(&col);
 		}
@@ -115,7 +127,8 @@ impl Table {
 		let new: Vec<DataColumn> = shown(world, &owner.page()).map(|(_, c, _)| c.clone()).collect();
 		let shape = |c: &DataColumn| (c.id, c.name.clone(), c.short.clone(), c.manual);
 		let had = self.columns.borrow().len();
-		if new.len() < had
+		if self.alone.replace(world.runs.len() == 1) != (world.runs.len() == 1) && had > 0
+			|| new.len() < had
 			|| !new
 				.iter()
 				.map(shape)

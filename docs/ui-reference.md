@@ -3608,7 +3608,8 @@ counts Dodger Blue, Black, Blue, Brown, Dark Gray, Gray, Light Gray, Green, Mage
 Purple, Yellow, White from 0. `vst:PPType` counts Pentagon, Square, Pennant, Rectangle, Rotated Diamond, Inverted
 Triangle, Tilted Square, Circle, Rotated Rectangle, Triangle, Pointer, Diamond, Double Hash from 0; −1 is a Circle. The
 graph shows hollow markers, the details beside it filled ones. Cells of a
-manual column take typed numbers. New Data Set starts an empty `runN` with the same columns, each in the next colour
+manual column take typed numbers and words. A cell of words leaves graphs and analysis. The list of its column holds
+the word as a variable (`{1.*undef,1.5,fast}`), without DataQuest's flag. New Data Set starts an empty `runN` with the same columns, each in the next colour
 and marker; the sensors and meters go over to it. Store Data Set does so only when the newest run holds data. A data
 set holds at most 2500 rows. The list of a column is `run1.temperature`; a name that starts with a digit gets `var_`
 (`run1.var_2dist`).

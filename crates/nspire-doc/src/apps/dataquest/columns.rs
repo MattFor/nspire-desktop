@@ -1,6 +1,6 @@
 //! Data sets and columns: New Data Set, New Manual Column, New Calculated Column, Column Options and typed cells.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use nspire_math::eval::{self, Environment, Num, Value};
@@ -9,7 +9,7 @@ use nspire_math::format::{AngleMode, CalculationMode, DisplaySettings};
 use super::edit::{child_mut, controller_mut, decimal, edit_run, last_stamp, object, push, set_text, store_lists};
 use super::{DataColumn, MAX_CELLS, MAX_COLUMNS, MAX_RUNS, Run, data_world, stamp, variable_name};
 use crate::sym::{VarKind, Variable};
-use crate::xml::{Element, Node, Ns};
+use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
 
 /// The longest column name **[TI]**.
@@ -18,6 +18,8 @@ pub const MAX_COLUMN_NAME: usize = 30;
 pub const MAX_DATA_ROWS: usize = 2500;
 /// The longest expression calculated, in bytes: a hostile file must not stop the window at each edit.
 const MAX_FORMULA: usize = 2000;
+/// The longest words of a cell; TI's limit is not known.
+const MAX_WORDS: usize = 255;
 /// What the units of Velocity and Acceleration add to that of Position.
 pub(super) const MOTION_UNITS: [&str; 2] = ["/s", "/s²"];
 /// The markers of a column, numbered from 0 **[TI]**.
@@ -250,13 +252,17 @@ pub fn check_formula(run: &Run, column: Option<usize>, formula: &str, angle: Ang
 		.ok_or(FormulaFault::NoList)
 }
 
-/// `vst:cels` of a column.
-pub(super) fn stored_cells(values: &[Option<f64>], struck: impl Fn(usize) -> bool) -> String {
+/// `vst:cels` of a column; `texts` are the cells that hold words.
+pub(super) fn stored_cells(
+	values: &[Option<f64>],
+	texts: &BTreeMap<usize, String>,
+	struck: impl Fn(usize) -> bool,
+) -> String {
 	values
 		.iter()
 		.enumerate()
 		.map(|(i, v)| {
-			let text = v.map(decimal).unwrap_or_default();
+			let text = v.map(decimal).or_else(|| texts.get(&i).cloned()).unwrap_or_default();
 			format!("{}-1;\"{text}\",", u8::from(struck(i)))
 		})
 		.collect()
@@ -310,7 +316,7 @@ pub(super) fn recalculate(root: &mut Element, angle: AngleMode) -> Result<(), Er
 			for &i in &changed {
 				let c = &columns[i];
 				let Some(id) = c.id else { continue };
-				let text = stored_cells(&c.values, |r| c.is_struck(r));
+				let text = stored_cells(&c.values, &BTreeMap::new(), |r| c.is_struck(r));
 				child_mut(column_mut(set, ns, id)?, ns, "cels")?.set_text(&text);
 			}
 			Ok(())
@@ -389,7 +395,7 @@ pub(super) fn add_column(root: &mut Element, spec: &ColumnSpec, values: &[Option
 		added.push((run.columns.last().and_then(|c| c.id), stamps));
 		let manual = spec.formula.is_none();
 		let cels = if newest == Some(id) {
-			stored_cells(values, |_| false)
+			stored_cells(values, &BTreeMap::new(), |_| false)
 		} else {
 			String::new()
 		};
@@ -661,8 +667,14 @@ fn relabel(e: &mut Element, old: &str, new: &str) {
 	}
 }
 
-/// Types `values` into a manual column from `row` on.
-pub(super) fn set_cells(root: &mut Element, column: u32, row: usize, values: &[Option<f64>]) -> Result<(), Error> {
+/// Types `values` into a manual column from `row` on, or `words` into the cell at `row`.
+pub(super) fn set_cells(
+	root: &mut Element,
+	column: u32,
+	row: usize,
+	values: &[Option<f64>],
+	words: Option<&str>,
+) -> Result<(), Error> {
 	let world = data_world(root);
 	let Some((run, c)) = world.column(column) else {
 		return Err(invalid(format!("no column {column}")));
@@ -677,10 +689,25 @@ pub(super) fn set_cells(root: &mut Element, column: u32, row: usize, values: &[O
 	let mut new = c.values.clone();
 	new.resize(new.len().max(row + values.len()), None);
 	new[row..row + values.len()].copy_from_slice(values);
-	while new.last() == Some(&None) {
+	let mut texts = c.texts.clone();
+	texts.retain(|r, _| !(row..row + values.len()).contains(r));
+	// Quotes end a cell in `vst:cels`.
+	let words = words.map(|w| {
+		w.chars()
+			.filter(|&c| c != '"' && xml::is_xml_char(c))
+			.take(MAX_WORDS)
+			.collect()
+	});
+	texts.extend(
+		words
+			.filter(|w: &String| !w.trim().is_empty())
+			.map(|w| (row, w.trim().to_owned())),
+	);
+	let last = texts.last_key_value().map(|t| *t.0);
+	while new.last() == Some(&None) && last.is_none_or(|r| r + 1 < new.len()) {
 		new.pop();
 	}
-	let text = stored_cells(&new, |r| run.columns.iter().any(|c| c.is_struck(r)));
+	let text = stored_cells(&new, &texts, |r| run.columns.iter().any(|c| c.is_struck(r)));
 	edit_run(root, id, |set, ns| {
 		child_mut(column_mut(set, ns, column)?, ns, "cels")?.set_text(&text);
 		Ok(())
@@ -866,6 +893,54 @@ mod tests {
 			root.to_xml()
 				.contains("<vst:tableinfo>431 1 65 0 0</vst:tableinfo><vst:tableinfo>432 1 65 0 0")
 		);
+	}
+
+	/// The cells of TI's activities hold words. They stay when another cell is typed or struck.
+	#[test]
+	fn cells_hold_words() {
+		let mut root = crate::xml::parse(PROBLEM).unwrap().root;
+		let condition = VernierEdit::AddColumn {
+			spec: spec("Condition", None),
+			values: vec![Some(5.0)],
+		};
+		let id = edit(&mut root, condition).unwrap().columns[1].id.unwrap();
+		let words = |row: usize, words: &str| VernierEdit::SetWords {
+			column: id,
+			row,
+			words: words.into(),
+		};
+		let typed = |row: usize, value: Option<f64>| VernierEdit::SetCells {
+			column: id,
+			row,
+			values: vec![value],
+		};
+		let shown = |run: &Run| {
+			(0..run.columns[1].values.len())
+				.map(|r| run.columns[1].cell(r))
+				.collect::<Vec<_>>()
+		};
+		edit(&mut root, words(3, " Recline, \"then\" Stand;\u{1} ")).unwrap();
+		edit(&mut root, words(1, "Water")).unwrap();
+		let run = edit(&mut root, typed(0, Some(1.5))).unwrap();
+		assert_eq!(shown(&run), ["1.50", "Water", "", "Recline, then Stand;"]);
+		assert!(root.to_xml().contains(
+			"<vst:cels>0-1;&quot;1.500000000&quot;,0-1;&quot;Water&quot;,0-1;&quot;&quot;,0-1;&quot;Recline, then \
+			 Stand;&quot;,</vst:cels>"
+		));
+		assert_eq!(
+			list(&root, "run1.condition").as_deref(),
+			Some("{1.5,water,1.*undef,1.*undef}")
+		);
+		let strike = VernierEdit::Strike {
+			run: 237,
+			rows: vec![1],
+			struck: true,
+		};
+		assert_eq!(shown(&edit(&mut root, strike).unwrap())[1], "Water");
+		let run = edit(&mut root, typed(3, None)).unwrap();
+		assert_eq!(shown(&run), ["1.50", "Water"]);
+		let run = edit(&mut root, typed(1, Some(2.0))).unwrap();
+		assert!(run.columns[1].texts.is_empty() && run.columns[1].values == [Some(1.5), Some(2.0)]);
 	}
 
 	/// A name that is no variable name still has its list; two names that shorten to one have one list.

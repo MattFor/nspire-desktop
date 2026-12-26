@@ -1,5 +1,7 @@
 //! A collection: the readings of sensors go into a run, as TI stores them.
 
+use std::collections::BTreeMap;
+
 use nspire_math::format::AngleMode;
 
 use super::columns::{
@@ -77,9 +79,9 @@ pub fn same_sensor(names: &[&str], others: &[&str], at: usize) -> Option<usize> 
 	names.iter().position(|n| n == name).filter(|_| only)
 }
 
-/// A column that a collection writes.
+/// A column that a collection writes. TI lets the user type into the one of typed events.
 fn is_recorded(c: &DataColumn) -> bool {
-	!c.manual && c.formula.is_none()
+	c.base || !c.manual && c.formula.is_none()
 }
 
 /// The names of the columns that the sensors at the places `sensors` record into.
@@ -552,7 +554,7 @@ pub(super) fn collect(
 				("rmax", decimal(range.1)),
 				("unit", spec.unit.clone()),
 				("shnm", spec.short.clone()),
-				("cels", stored_cells(&cells, struck)),
+				("cels", stored_cells(&cells, &BTreeMap::new(), struck)),
 			] {
 				set_text(column, ns, name, &text)?;
 			}
@@ -817,6 +819,14 @@ mod tests {
 		}
 		let run = &world.runs[1];
 		assert!(run.columns[0].base && !run.columns[1].base && !run.columns[1].manual);
+		// TI's column of typed events: the user may type into it, and the run is still recorded over it.
+		let typed = root.to_xml().replacen("\"386\"", "\"388\"", 1).replacen(
+			"<vst:edit>0</vst:edit>",
+			"<vst:edit>1</vst:edit>",
+			1,
+		);
+		let events = data_world(&crate::xml::parse(&typed).unwrap().root).runs[0].columns[0].clone();
+		assert!(events.base && events.manual && is_recorded(&events));
 		assert_eq!(
 			(page.base, page.graphs[0].traces.clone()),
 			(run.columns[0].id, vec![run.columns[1].id.unwrap()])

@@ -143,6 +143,15 @@ pub enum VernierEdit {
 		/// The values; `None` empties a cell.
 		values: Vec<Option<f64>>,
 	},
+	/// Words typed into a cell of a manual column.
+	SetWords {
+		/// The column, by stamp.
+		column: u32,
+		/// The row, from 0.
+		row: usize,
+		/// The words.
+		words: String,
+	},
 }
 
 impl VernierEdit {
@@ -169,7 +178,7 @@ impl VernierEdit {
 			VernierEdit::AddColumn { spec, .. } if spec.formula.is_some() => "New Calculated Column",
 			VernierEdit::AddColumn { .. } => "New Manual Column",
 			VernierEdit::SetColumns { .. } => "Column Options",
-			VernierEdit::SetCells { .. } => "Edit Cell",
+			VernierEdit::SetCells { .. } | VernierEdit::SetWords { .. } => "Edit Cell",
 		}
 	}
 }
@@ -541,7 +550,11 @@ pub(crate) fn apply(
 			columns::recalculate(root, angle)?;
 		}
 		VernierEdit::SetCells { column, row, values } => {
-			columns::set_cells(root, column, row, &values)?;
+			columns::set_cells(root, column, row, &values, None)?;
+			columns::recalculate(root, angle)?;
+		}
+		VernierEdit::SetWords { column, row, words } => {
+			columns::set_cells(root, column, row, &[None], Some(&words))?;
 			columns::recalculate(root, angle)?;
 		}
 	}
@@ -607,7 +620,11 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 		let items: Vec<String> = (0..c.values.len())
 			.map(|i| match (c.kept(i), had.get(i)) {
 				(None, _) if c.is_struck(i) => "_".into(),
-				(None, _) => "1.*undef".into(),
+				// TI writes words as an expression: one that is a name is that variable.
+				(None, _) => match c.texts.get(&i).map(|t| t.to_lowercase()) {
+					Some(name) if crate::sym::valid_name(&name) => name,
+					_ => "1.*undef".into(),
+				},
 				(Some(v), Some(t)) if number_of(t).is_some_and(|h| (h - v).abs() <= 5e-10) => t.trim().to_owned(),
 				(Some(v), _) => list_number(v),
 			})
@@ -620,8 +637,8 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 			return Err(invalid(format!("{name} is locked")));
 		}
 		let mut var = Variable::new(&name, VarKind::List, &value);
-		// TI drops the flag of a list with a struck element **[TI]**.
-		if !(0..c.values.len()).any(|i| c.is_struck(i)) {
+		// TI drops the flag of a list with a struck element or words **[TI]**.
+		if c.texts.is_empty() && !(0..c.values.len()).any(|i| c.is_struck(i)) {
 			var.flags = FLAG_DATAQUEST;
 		}
 		crate::sym::set(root, &var)?;

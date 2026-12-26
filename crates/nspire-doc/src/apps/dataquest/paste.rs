@@ -281,7 +281,7 @@ fn is_same(held: &Run, new: &Run) -> bool {
 	let (names, held_names) = (names_of(new), names_of(held));
 	new.columns.iter().enumerate().all(|(i, c)| {
 		let h = place(&names, i, &held_names).map(|j| &held.columns[j]);
-		h.is_some_and(|h| h.values == c.values && h.struck == c.struck)
+		h.is_some_and(|h| h.values == c.values && h.texts == c.texts && h.struck == c.struck)
 	}) && (same_name(&held.name, &new.name) || new.columns.iter().any(|c| !c.values.is_empty()))
 }
 

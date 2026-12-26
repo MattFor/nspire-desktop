@@ -425,10 +425,12 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 		c.h.shot("dataquest-columns.png")?;
 		c.h.xdotool(&["type", "x"])?;
 		c.h.xdotool(&["key", "Return"])?;
-		let (_, text) = c.h.dialog("Table", 20)?;
-		check(text.contains("must be a number"), || text.clone())?;
-		c.h.answer("Table", "OK")?;
-		check(values(1, "Mass").len() == 7, || "no text in the column".into())?;
+		c.wait("a word in the next row", || {
+			let mass = now().runs[1].columns[2].clone();
+			mass.texts.get(&7).is_some_and(|t| t == "x") && mass.values[..7] == values(1, "Mass")[..7]
+		})?;
+		w.activate("undo");
+		c.wait("no word", || now().runs[1].columns[2].texts.is_empty())?;
 		let mass = v.listed_columns().into_iter().find(|(n, _)| n == "run2.Mass");
 		run(&format!("column:{}", mass.ok_or("Column Options lists no Mass")?.1));
 		c.h.dialog("Column Options", 20)?;
@@ -576,12 +578,11 @@ fn dataquest_cell_left(c: &Ctx) -> Result<(), String> {
 		check(focused(&cell(1)?), || "the other cell keeps the keyboard".into())?;
 
 		type_and_click("x", cell(2)?.upcast_ref())?;
-		let (_, text) = c.h.dialog("Table", 20)?;
-		check(text.contains("must be a number"), || text.clone())?;
-		c.h.answer("Table", "OK")?;
-		check(cell(1)?.text().is_empty() && mass() == Some(vec![9.0]), || {
-			format!("{:?} {:?}", cell(1).map(|e| e.text()), mass())
+		c.wait("a word stays in its cell", || {
+			cell(1).is_ok_and(|e| e.text() == "x") && mass() == Some(vec![9.0])
 		})?;
+		w.activate("undo");
+		c.wait("the word undone", || cell(1).is_ok_and(|e| e.text().is_empty()))?;
 
 		// Another page and another document take the table away in the same click.
 		let here = t.page();

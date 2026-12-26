@@ -349,7 +349,9 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 		.filter_map(|i| columns.item(i).and_downcast::<gtk::ColumnViewColumn>()?.title())
 		.map(String::from)
 		.collect();
-	check(heads == ["run1\nTime", "run1\nTemp"], || format!("{heads:?}"))?;
+	check(heads == ["Time", "Temp"] && v.run_name.label() == "run1", || {
+		format!("{heads:?}")
+	})?;
 	c.h.shot("dataquest-table.png")?;
 
 	// Statistics over the axis range 0..20: all 20 readings, sample deviation.

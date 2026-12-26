@@ -70,6 +70,8 @@ pub struct Inner {
 	pub area: gtk::DrawingArea,
 	/// The table's scroller.
 	table: gtk::ScrolledWindow,
+	/// The name of the only run, over the table.
+	pub run_name: gtk::Label,
 	/// The table, made again when the columns change.
 	cells: RefCell<Option<Rc<Table>>>,
 	/// The data changed while another view showed.
@@ -196,8 +198,13 @@ impl DataQuestView {
 		let area = gtk::DrawingArea::new();
 		area.update_property(&[gtk::accessible::Property::Label("Graph")]);
 		stack.add_named(&area, Some("graph"));
-		let table = gtk::ScrolledWindow::new();
-		stack.add_named(&table, Some("table"));
+		let table = gtk::ScrolledWindow::builder().vexpand(true).build();
+		let run_name = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
+		run_name.add_css_class("dataquest-run");
+		let named = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		named.append(&run_name);
+		named.append(&table);
+		stack.add_named(&named, Some("table"));
 
 		let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 		root.append(&side);
@@ -215,6 +222,7 @@ impl DataQuestView {
 			details,
 			area,
 			table,
+			run_name,
 			cells: RefCell::default(),
 			table_waits: Cell::new(false),
 			detached: Cell::new(false),
@@ -1078,6 +1086,9 @@ impl DataQuestView {
 			return;
 		}
 		let world = self.world();
+		let alone = world.runs.first().filter(|_| world.runs.len() == 1);
+		self.run_name.set_label(alone.map_or("", |r| &r.name));
+		self.run_name.set_visible(alone.is_some());
 		let old = self.cells.borrow().clone();
 		if old.as_ref().is_some_and(|t| t.refresh(&world, self)) {
 			return;

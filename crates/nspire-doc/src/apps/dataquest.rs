@@ -14,6 +14,8 @@ pub(crate) use edit::apply;
 pub use edit::{VernierEdit, autoscale};
 pub use offline::{KNOWN_SENSORS, KnownSensor, timing_texts};
 
+use std::collections::BTreeMap;
+
 use crate::xml::{Element, Ns};
 
 pub(super) mod new;
@@ -314,7 +316,8 @@ pub struct DataColumn {
 	pub marker: i32,
 	/// `vst:edit`: its cells can be typed over.
 	pub manual: bool,
-	/// Whether the run was recorded over it, as over Time: bit 2 of `dataColumnFlags` **[TI]**.
+	/// Whether the run was recorded over it: bit 2 of `dataColumnFlags`, as Time has, or bit 4, as a column of typed
+	/// events has **[TI]**.
 	pub base: bool,
 	/// Velocity or Acceleration, which a motion sensor brings beside its Position: bit 14 of `dataColumnFlags` **[TI]**.
 	pub motion: bool,
@@ -324,6 +327,8 @@ pub struct DataColumn {
 	pub significant: bool,
 	/// `vst:cels`: the cells; `None` for an empty one.
 	pub values: Vec<Option<f64>>,
+	/// The cells that hold words, by row; `values` has `None` there.
+	pub texts: BTreeMap<usize, String>,
 	/// The rows Data ▸ Strike Data took out: they stay in the table and leave graphs, analysis and lists.
 	pub struck: Vec<bool>,
 }
@@ -352,7 +357,7 @@ impl DataColumn {
 	pub fn cell(&self, row: usize) -> String {
 		match self.values.get(row).copied().flatten() {
 			Some(v) => self.show(v),
-			None => String::new(),
+			None => self.texts.get(&row).cloned().unwrap_or_default(),
 		}
 	}
 
@@ -594,15 +599,28 @@ fn raw_cells(text: &str) -> impl Iterator<Item = &str> {
 	.take(MAX_CELLS)
 }
 
-/// The values of `vst:cels` and which of them are struck.
-fn cells(text: &str) -> (Vec<Option<f64>>, Vec<bool>) {
-	raw_cells(text)
-		.map(|c| {
-			let (flags, v) = c.split_once(';').unwrap_or(("", c));
-			let v = v.trim().trim_matches('"').parse().ok().filter(|v: &f64| v.is_finite());
-			(v, flags.starts_with('1'))
-		})
-		.unzip()
+/// The cells of a column as `vst:cels` holds them.
+#[derive(Default)]
+struct Cells {
+	values: Vec<Option<f64>>,
+	texts: BTreeMap<usize, String>,
+	struck: Vec<bool>,
+}
+
+fn cells(text: &str) -> Cells {
+	let mut out = Cells::default();
+	for (row, c) in raw_cells(text).enumerate() {
+		let (flags, v) = c.split_once(';').unwrap_or(("", c));
+		let v = v.trim().trim_matches('"');
+		let number = v.parse::<f64>().ok().filter(|v| v.is_finite());
+		// `nan` is a reading that a sensor could not take.
+		if number.is_none() && !v.is_empty() && v != "nan" {
+			out.texts.insert(row, v.to_owned());
+		}
+		out.values.push(number);
+		out.struck.push(flags.starts_with('1'));
+	}
+	out
 }
 
 /// The recorded runs of a problem (its root element `prob`); empty without DataQuest data.
@@ -691,7 +709,7 @@ pub fn data_world(problem: &Element) -> DataWorld {
 				if ns.is(c, "dataColumnPrettyName") {
 					col_name = c.text();
 				} else if ns.is(c, "dataColumn") && columns.len() < MAX_COLUMNS {
-					let (values, struck) = ns.text(c, "cels").map(|t| cells(&t)).unwrap_or_default();
+					let Cells { values, texts, struck } = ns.text(c, "cels").map(|t| cells(&t)).unwrap_or_default();
 					let flags = c.attr("dataColumnFlags").and_then(|f| f.trim().parse::<u32>().ok());
 					let flags = flags.unwrap_or(0);
 					columns.push(DataColumn {
@@ -704,11 +722,12 @@ pub fn data_world(problem: &Element) -> DataWorld {
 						colour: signed(c, &ns, "color").unwrap_or(1),
 						marker: signed(c, &ns, "PPType").unwrap_or(0),
 						manual: whole(c, &ns, "edit").is_some_and(|v| v != 0),
-						base: flags & 2 != 0,
+						base: flags & 6 != 0,
 						motion: flags & 0x4000 != 0,
 						range: number(c, &ns, "rmin").zip(number(c, &ns, "rmax")).filter(|r| r.0 < r.1),
 						significant: whole(c, &ns, "usf").is_some_and(|v| v != 0),
 						values,
+						texts,
 						struck,
 					});
 				}
@@ -764,6 +783,6 @@ mod tests {
 			w.column(428).map(|(r, c)| (r.name.as_str(), c.name.as_str())),
 			Some(("run2", "Temperature"))
 		);
-		assert_eq!(cells(&"0-1;\"1\",".repeat(MAX_CELLS + 5)).0.len(), MAX_CELLS);
+		assert_eq!(cells(&"0-1;\"1\",".repeat(MAX_CELLS + 5)).values.len(), MAX_CELLS);
 	}
 }
