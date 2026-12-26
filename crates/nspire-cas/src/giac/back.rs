@@ -507,11 +507,11 @@ impl Back<'_> {
 				// The primes of a large whole number, each with its exponent; -1 comes first.
 				[Tree::Ident(f), Tree::Vec(1, items)] if f == "pw__" => {
 					let negative = items.first() == Some(&Tree::Int(-BigInt::one()));
-					let power = |p: &[Tree]| match &p[1] {
-						Tree::Int(e) if e.is_one() => conv(&p[0]),
-						e => Ok(MathNode::binary(BinaryOp::Pow, conv(&p[0])?, conv(e)?)),
+					let power = |[prime, exponent]: &[Tree; 2]| match exponent {
+						Tree::Int(e) if e.is_one() => conv(prime),
+						e => Ok(MathNode::binary(BinaryOp::Pow, conv(prime)?, conv(e)?)),
 					};
-					let powers = items[if negative { 2 } else { 0 }..].chunks_exact(2).map(power);
+					let powers = items[if negative { 2 } else { 0 }..].as_chunks().0.iter().map(power);
 					let powers = powers.collect::<Result<Vec<_>, _>>()?.into_iter();
 					let product = powers.reduce(|a, b| MathNode::binary(BinaryOp::Mul, a, b));
 					let product = product.ok_or_else(|| odd(name))?;
