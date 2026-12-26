@@ -7,6 +7,7 @@ mod defines;
 pub mod focus;
 mod long;
 mod older_text;
+mod scroll;
 mod undo;
 mod wrap;
 
@@ -37,6 +38,9 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	),
 	("editor_notes_error_box", defines::editor_notes_error_box),
 	("editor_notes_box_in_sight", defines::editor_notes_box_in_sight),
+	("editor_notes_click_half_box", scroll::editor_notes_click_half_box),
+	("editor_notes_reader_comes_back", scroll::editor_notes_reader_comes_back),
+	("editor_notes_tall_box", scroll::editor_notes_tall_box),
 	(
 		"editor_notes_box_without_enter",
 		defines::editor_notes_box_without_enter,

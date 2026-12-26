@@ -415,6 +415,8 @@ pub struct Inner {
 	loading: Cell<bool>,
 	/// The page follows the box with the keyboard: a reader has not scrolled away from it.
 	follows: Cell<bool>,
+	/// The box that had the keyboard last.
+	entered: RefCell<glib::WeakRef<gtk::Widget>>,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
 	/// Ends the runs of Enter.
@@ -1394,6 +1396,7 @@ impl NotesView {
 			inserted: Cell::new(None),
 			loading: Cell::new(false),
 			follows: Cell::default(),
+			entered: RefCell::default(),
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
 			asked: Arc::default(),
@@ -2093,23 +2096,44 @@ impl NotesView {
 		let (_, top) = (self.view).buffer_to_window_coords(gtk::TextWindowType::Widget, at.x(), at.y());
 		let top = f64::from(top);
 		let below = top + f64::from(at.height()) - self.view.vadjustment()?.page_size();
-		Some(if top < 0.0 { top } else { below.clamp(0.0, top) })
+		// One higher than the page stays where it covers the page: its caret can be in each row.
+		Some(if top < 0.0 {
+			top.max(below).min(0.0)
+		} else {
+			below.clamp(0.0, top)
+		})
+	}
+
+	/// The box `w` has the keyboard. GTK says so too when a menu closes and when the window is in front again; the page
+	/// stays where the reader is then.
+	fn enter_box(&self, w: Option<gtk::Widget>) {
+		let Some(w) = w else { return };
+		let again = self.entered.replace(w.downgrade()).upgrade() == Some(w);
+		self.show_box(again);
 	}
 
 	/// Brings the box in the text that has the keyboard into sight, once the page is laid out: GTK does it for the
-	/// caret of the text only. With `follow`, not for a reader who has scrolled away from it.
+	/// caret of the text only. With `follow`, not for a reader who has scrolled away from it. Nothing moves under a
+	/// mouse button that is down: the click would select what passes.
 	fn show_box(&self, follow: bool) {
 		if !follow {
 			self.follows.set(true);
 		}
 		let weak = Rc::downgrade(&self.0);
 		super::program::laid_out(&self.view, move |view| {
-			let Some(v) = weak.upgrade().map(NotesView) else { return };
-			if let (true, Some(by), Some(a)) = (!follow || v.follows.get(), v.box_off(), view.vadjustment())
-				&& by != 0.0
-			{
-				a.set_value(a.value() + by);
-			}
+			let (view, weak) = (view.clone(), weak.clone());
+			// Behind the clicks and keys that wait: the button can be up before the app has seen it.
+			glib::idle_add_local_once(move || {
+				let Some(v) = weak.upgrade().map(NotesView) else { return };
+				let pointer = view.display().default_seat().and_then(|s| s.pointer());
+				let held = pointer.is_some_and(|p| p.modifier_state().contains(gdk::ModifierType::BUTTON1_MASK));
+				if let (true, Some(by), Some(a)) = (!follow || v.follows.get(), v.box_off(), view.vadjustment())
+					&& by != 0.0
+					&& !held
+				{
+					a.set_value(a.value() + by);
+				}
+			});
 		});
 	}
 
@@ -2410,10 +2434,10 @@ impl NotesView {
 		result.set_visible(iomode != Some("3"));
 		let focus = gtk::EventControllerFocus::new();
 		let weak = Rc::downgrade(&self.0);
-		focus.connect_enter(move |_| {
+		focus.connect_enter(move |f| {
 			if let Some(v) = weak.upgrade().map(NotesView) {
 				v.set_in_box(true);
-				v.show_box(false);
+				v.enter_box(f.widget());
 			}
 		});
 		if iomode == Some("2") {
@@ -3153,9 +3177,9 @@ impl NotesView {
 		self.view.add_child_at_anchor(&entry, &anchor);
 		let weak = Rc::downgrade(&self.0);
 		let focus = gtk::EventControllerFocus::new();
-		focus.connect_enter(move |_| {
+		focus.connect_enter(move |f| {
 			if let Some(v) = weak.upgrade() {
-				NotesView(v).show_box(false);
+				NotesView(v).enter_box(f.widget());
 			}
 		});
 		entry.add_controller(focus);
@@ -3279,13 +3303,18 @@ impl NotesView {
 				});
 				v.in_shape.replace(own);
 				v.sync();
-				v.show_box(false);
+				v.enter_box(Some(e.clone().upcast()));
 			}
 		};
 		let weak = Rc::downgrade(&self.0);
 		entry.connect_has_focus_notify(move |e| show(&weak, e));
 		let weak = Rc::downgrade(&self.0);
-		entry.connect_cursor_position_notify(move |e| show(&weak, e));
+		entry.connect_cursor_position_notify(move |e| {
+			show(&weak, e);
+			if let Some(v) = weak.upgrade().filter(|_| e.has_focus()) {
+				NotesView(v).show_box(false);
+			}
+		});
 		let weak = Rc::downgrade(&self.0);
 		entry.connect_selection_bound_notify(move |e| show(&weak, e));
 		let weak = Rc::downgrade(&self.0);
