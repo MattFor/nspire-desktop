@@ -36,6 +36,7 @@ mod store;
 use std::collections::{HashMap, HashSet};
 
 use super::graphs::{Page, child_mut, pin, set_window};
+use super::parse_number as number;
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
@@ -246,10 +247,6 @@ pub const POINTS: [&str; 10] = [
 
 /// The objects every Graphs & Geometry page holds for its analytic window.
 pub const ANALYTIC: [&str; 6] = ["axes_system", "axis", "grid", "axes_3d", "camera3d", "ztrace3d"];
-
-pub(crate) fn number(s: &str) -> Option<f64> {
-	s.trim().replace('\u{2212}', "-").parse().ok()
-}
 
 impl Geometry {
 	/// A coordinate as the page shows it.

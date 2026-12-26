@@ -298,7 +298,8 @@ pub(crate) fn is_behind(w: &Element, ns: &Ns, var: &Variable) -> bool {
 /// more digits than the text shows.
 fn typed_text(o: &FigObject, var: &Variable, to: f64) -> String {
 	let digits = var.value.chars().filter(char::is_ascii_digit).count();
-	let value = if number(&var.value).is_some() && digits <= 9 {
+	let written = number(&var.value).is_some() && !var.value.contains('\u{F000}');
+	let value = if written && digits <= 9 {
 		var.value.clone()
 	} else {
 		float(to, DisplayDigits::FloatN(o.precision.filter(|d| *d > 0).unwrap_or(9)))

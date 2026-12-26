@@ -399,8 +399,12 @@ impl DataWorld {
 	}
 }
 
+fn finite(text: &str) -> Option<f64> {
+	super::parse_number(text).filter(|v| v.is_finite())
+}
+
 fn number(e: &Element, ns: &Ns, local: &str) -> Option<f64> {
-	ns.text(e, local)?.trim().parse().ok().filter(|v: &f64| v.is_finite())
+	finite(&ns.text(e, local)?)
 }
 
 fn whole(e: &Element, ns: &Ns, local: &str) -> Option<u32> {
@@ -422,7 +426,7 @@ fn axis(e: &Element, ns: &Ns) -> VernierAxis {
 		ticks: ns
 			.children(e, "tick")
 			.take(64)
-			.filter_map(|t| t.text().trim().parse().ok().filter(|v: &f64| v.is_finite()))
+			.filter_map(|t| finite(&t.text()))
 			.collect(),
 	}
 }
@@ -437,7 +441,7 @@ fn point(e: &Element) -> Option<(f64, f64)> {
 	let mut n = text
 		.split(|c: char| c.is_whitespace() || ",;()".contains(c))
 		.filter(|t| !t.is_empty())
-		.map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite()));
+		.map(finite);
 	Some((n.next()??, n.next()??))
 }
 
@@ -612,7 +616,7 @@ fn cells(text: &str) -> Cells {
 	for (row, c) in raw_cells(text).enumerate() {
 		let (flags, v) = c.split_once(';').unwrap_or(("", c));
 		let v = v.trim().trim_matches('"');
-		let number = v.parse::<f64>().ok().filter(|v| v.is_finite());
+		let number = finite(v);
 		// `nan` is a reading that a sensor could not take.
 		if number.is_none() && !v.is_empty() && v != "nan" {
 			out.texts.insert(row, v.to_owned());

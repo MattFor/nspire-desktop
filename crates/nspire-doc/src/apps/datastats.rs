@@ -13,9 +13,9 @@ pub use texts::{UserText, new_text_id};
 
 use nspire_math::format::{DisplayDigits, DisplaySettings};
 
-use super::check_text;
 use super::graphs::{self, PageImage, object_colour};
 use super::readonly::all_named;
+use super::{check_text, parse_number};
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
 
@@ -832,11 +832,6 @@ impl NormalPdf {
 /// TI's colours of categories, in their order (run 4); numeric lists take the first.
 // TI's colour of an eighth category is not observed; the colours repeat here.
 pub const CATEGORY_COLOURS: [u32; 7] = [0x1E91FF, 0xFF9A33, 0x008100, 0xFF0100, 0xFFFE00, 0xFF01FF, 0x0001FF];
-
-/// A DataGrapher number: `0.00000`, `1.000000000000000E+00000`, minus as `-` or U+2212.
-pub fn parse_number(s: &str) -> Option<f64> {
-	s.trim().replace('\u{2212}', "-").parse().ok()
-}
 
 /// A number as DataGrapher writes it: `%.15E` with five exponent digits, zero as `0.00000`.
 pub fn dg_number(v: f64) -> String {

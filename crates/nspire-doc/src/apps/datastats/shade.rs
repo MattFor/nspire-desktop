@@ -45,8 +45,8 @@ pub(super) fn read(plot: &Element, ns: &Ns) -> Vec<(ShadeTarget, [f64; 2])> {
 			let edge = |local: &str| {
 				let text = ns.text(region, local)?;
 				let endless = ENDLESS.iter().find(|(t, _)| *t == text.trim());
-				let v = endless.map_or_else(|| text.trim().parse().ok(), |e| Some(e.1))?;
-				Some(v).filter(|v: &f64| !v.is_nan())
+				let v = endless.map_or_else(|| parse_number(&text), |e| Some(e.1))?;
+				Some(v).filter(|v| !v.is_nan())
 			};
 			let (a, b) = (edge("RegionEdge1")?, edge("RegionEdge2")?);
 			Some((target, [a.min(b), a.max(b)]))

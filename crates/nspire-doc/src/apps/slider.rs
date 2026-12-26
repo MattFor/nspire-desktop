@@ -4,6 +4,7 @@
 
 use super::graphs::ti_number;
 use super::notes::parse_inner;
+use super::parse_number;
 use crate::xml::{Element, Node};
 use crate::{Error, invalid};
 
@@ -88,7 +89,7 @@ impl Slider {
 				.map(|c| c.text().trim().chars().take(255).collect::<String>())
 		};
 		let flag = |local: &str, default: bool| text(local).map_or(default, |t| t != "0");
-		let int = |local: &str| text(local).and_then(|t| number(&t));
+		let int = |local: &str| text(local).and_then(|t| slider_number(&t));
 		let new = Slider::new(&text("SliderName")?);
 		let kind = int("SliderDisplayDigits").unwrap_or(1.0);
 		let digits = int("SliderNumberDigits").unwrap_or(3.0).clamp(0.0, 12.0) as u8;
@@ -192,7 +193,7 @@ impl Slider {
 		if old.as_ref().is_none_or(|o| o != self) {
 			let height = if self.minimized { self.track } else { self.track + BOX };
 			let style = if self.minimized { 2 } else { u8::from(self.vertical) };
-			let automatic = number(&self.step).is_some_and(|s| s <= 0.0);
+			let automatic = slider_number(&self.step).is_some_and(|s| s <= 0.0);
 			let decimals = match self.digits {
 				0 => -1,
 				n @ 1..=13 => i32::from(n) - 1,
@@ -208,14 +209,9 @@ impl Slider {
 	}
 }
 
-/// A number of a slider: digits with U+2212 or `-` for minus, `e` or U+F000 before an exponent.
+/// A number of a slider.
 pub fn slider_number(text: &str) -> Option<f64> {
-	number(text)
-}
-
-fn number(text: &str) -> Option<f64> {
-	let t = text.trim().replace('\u{2212}', "-").replace('\u{F000}', "e");
-	t.parse().ok().filter(|v: &f64| v.is_finite())
+	parse_number(text).filter(|v| v.is_finite())
 }
 
 /// The sliders of a Graphs, Geometry or Data & Statistics `wdgt`, in document order.

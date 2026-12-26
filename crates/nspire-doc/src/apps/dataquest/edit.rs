@@ -6,7 +6,7 @@ use nspire_math::format::AngleMode;
 
 use super::{
 	CONTROLLER, Collection, ColumnSpec, DataColumn, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE,
-	Trigger, collect, columns, data_world, new, offline, raw_cells, stamp,
+	Trigger, collect, columns, data_world, finite, new, offline, raw_cells, stamp,
 };
 use crate::sym::{FLAG_DATAQUEST, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -625,7 +625,7 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 					Some(name) if crate::sym::free_name(&name) => name,
 					_ => "1.*undef".into(),
 				},
-				(Some(v), Some(t)) if number_of(t).is_some_and(|h| (h - v).abs() <= 5e-10) => t.trim().to_owned(),
+				(Some(v), Some(t)) if finite(t).is_some_and(|h| (h - v).abs() <= 5e-10) => t.trim().to_owned(),
 				(Some(v), _) => list_number(v),
 			})
 			.collect();
@@ -654,11 +654,6 @@ pub(super) fn list_number(v: f64) -> String {
 	} else {
 		format!("{s}.")
 	}
-}
-
-fn number_of(s: &str) -> Option<f64> {
-	let s = s.trim().replace('\u{2212}', "-").replace('\u{F000}', "e");
-	s.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 #[cfg(test)]

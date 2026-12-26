@@ -22,7 +22,7 @@ const FIRST: u32 = 4063;
 pub(super) fn read(plot: &Element, ns: &Ns) -> Vec<UserText> {
 	ns.children(plot, "UserText")
 		.filter_map(|t| {
-			let number = |e: &Element, local: &str| ns.text(e, local)?.trim().parse::<f64>().ok();
+			let number = |e: &Element, local: &str| parse_number(&ns.text(e, local)?);
 			let at = ns.child(t, "TextDisplay")?;
 			let [left, top, right, bottom] =
 				["TextLeft", "TextTop", "TextRight", "TextBottom"].map(|local| number(at, local));
@@ -67,7 +67,7 @@ pub(super) fn set(w: &mut Element, ns: &Ns, id: u32, text: Option<&UserText>) ->
 		Some(f) if r2d_text(f) == t.text => f.text(),
 		_ => tree(&t.text),
 	};
-	let edge = |local: &str| ns.text(plot, local).and_then(|v| v.trim().parse::<f64>().ok());
+	let edge = |local: &str| ns.text(plot, local).and_then(|v| parse_number(&v));
 	let left = edge("left").unwrap_or(0.0);
 	let (width, height) = (edge("right").unwrap_or(318.0) - left, edge("bottom").unwrap_or(170.0));
 	let share = |v: f64, of: f64| dg_number(if of > 0.0 { v / of } else { 0.0 });

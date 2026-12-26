@@ -1,6 +1,7 @@
 //! The Calculator's math wizards (ui-reference 12.17): what their fields put in the entry line. TI pastes the
 //! command and leaves it there unevaluated; the widgets are `ui::mathwiz`.
 
+use nspire_doc::apps::parse_number as number;
 use nspire_math::edit::{Caret, Editor, Elem, Kind, Row, Tpl, Wizard};
 
 /// A TI error box: its title and its text.
@@ -88,11 +89,6 @@ pub fn roots_header(degree: usize) -> String {
 /// The coefficient fields, highest power first: `a₂=`, `a₁=`, `a₀=`.
 pub fn coefficient_labels(degree: usize) -> Vec<String> {
 	(0..=degree).rev().map(|k| format!("a{}=", subscript(k))).collect()
-}
-
-/// A coefficient as a number, TI's `−` read as `-`.
-fn number(text: &str) -> Option<f64> {
-	text.trim().replace('\u{2212}', "-").parse().ok()
 }
 
 /// Roots of a Polynomial's OK: `polyRoots(x^2+3*x+2,x)` (`cPolyRoots` for complex roots) from the coefficients,

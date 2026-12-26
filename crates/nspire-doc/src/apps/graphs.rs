@@ -503,13 +503,11 @@ pub fn ti_number(v: f64) -> String {
 	nspire_plot::number(v, 13)
 }
 
-/// A number as TI writes it: U+2212 for minus, U+F000 (TI's EE) before an exponent (`−1.9984014443253`
-/// U+F000 `−13`).
+/// [`super::parse_number`], and one that lost its exponent sign (`1.9984014443253−13`).
 pub(super) fn parse_number(s: &str) -> Option<f64> {
-	let s = s.trim().replace('\u{2212}', "-").replace('\u{F000}', "e");
-	s.parse().ok().or_else(|| {
-		let at = s.rfind(['-', '+']).filter(|&i| i > 0)?;
-		format!("{}e{}", &s[..at], &s[at..]).parse().ok()
+	super::parse_number(s).or_else(|| {
+		let at = s.rfind(['-', '+', '\u{2212}']).filter(|&i| i > 0)?;
+		super::parse_number(&format!("{}e{}", &s[..at], &s[at..]))
 	})
 }
 

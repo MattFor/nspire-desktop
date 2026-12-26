@@ -94,6 +94,13 @@ use crate::xml::{Element, Ns};
 use crate::{Error, structure};
 use nspire_math::BlockKind;
 
+/// A number as TI's files have it, on any page: U+2212 or `-` for minus, U+F000 (TI's EE), `e` or `E` before an
+/// exponent (`−1.9984014443253` U+F000 `−13`).
+pub fn parse_number(text: &str) -> Option<f64> {
+	let text = text.trim().replace('\u{2212}', "-").replace('\u{F000}', "e");
+	text.parse().ok()
+}
+
 /// Which application a pane holds, from its `wdgt type` (spec section 6.4).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AppKind {

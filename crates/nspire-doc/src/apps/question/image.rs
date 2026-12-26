@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use super::super::lua::cdata;
 use super::{Answer, Choice, Looks, MAX_TEXT, Ns, QuestionEdit, r2d_source};
-use crate::apps::datastats::parse_number;
+use crate::apps::parse_number;
 use crate::xml::Element;
 use crate::{Error, structure};
 

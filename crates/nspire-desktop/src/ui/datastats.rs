@@ -560,7 +560,7 @@ enum Home {
 /// Whether a formula gives the cell its value: `=a1^2`, not `=2.5` or `="a"`.
 fn computed(cell: &apps::Cell) -> bool {
 	let text = cell.formula.trim_start_matches('=').trim();
-	let constant = text.replace('−', "-").parse::<f64>().is_ok() || text.starts_with('"') || text == cell.data.trim();
+	let constant = apps::parse_number(text).is_some() || text.starts_with('"') || text == cell.data.trim();
 	!(constant || text.is_empty())
 }
 
