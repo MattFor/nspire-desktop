@@ -2184,6 +2184,16 @@ fn a_condition_leaves_out_a_solution_with_a_letter() {
 }
 
 #[test]
+fn rows_of_a_system_are_real() {
+	auto(&[
+		("solve({y=√(x),x^2+y^2=1},{x,y})", "x=(√(5)-1)/2 and y=√((√(5)-1)/2)"),
+		("solve({y=ln(x),x^2-2=0},{x,y})", "x=√(2) and y=ln(2)/2"),
+		("solve({y=√(x-2),x^2-2=0},{x,y})", "false"),
+		("zeros({y-√(x),x^2+y^2-1},{x,y})", "[[(√(5)-1)/2,√((√(5)-1)/2)]]"),
+	]);
+}
+
+#[test]
 fn integrals_of_steps_and_with_letters() {
 	auto(&[
 		("∫(iPart(x),x,−2,5)", "9"),

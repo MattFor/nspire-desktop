@@ -47,7 +47,11 @@ impl GiacCas {
 	/// The answer `r` of solve or zeros without places that are not real, or the entry as typed where `r` is wrong.
 	pub(super) fn unless_solutions_lost(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
 		let Some(mut entry) = self.entry_of(n, &r, s) else {
-			return r;
+			return if s.complex == ComplexFormat::Real {
+				self.real_rows(n, r, s)
+			} else {
+				r
+			};
 		};
 		if !entry.complex && !entry.unequal && s.complex == ComplexFormat::Real {
 			entry.answer = self.real_places(&entry, s);
@@ -87,6 +91,56 @@ impl GiacCas {
 		let alone = entry.letters.is_empty() && !integrals::steps_in(&entry.f, &name_key(entry.x));
 		let found = if alone { self.searched_between(n, s) } else { None };
 		found.unwrap_or_else(|| unsolved(n))
+	}
+
+	/// The answer `r` to a system without the rows that are not real: y=√(−√(2)).
+	fn real_rows(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
+		let body = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => lhs,
+			n => n,
+		};
+		let asked = matches!(body, MathNode::Call { name, args }
+			if ["solve", "zeros"].contains(&name.to_lowercase().as_str()) && matches!(args.get(1), Some(MathNode::List(_))));
+		if !asked {
+			return r;
+		}
+		let mut real = |at: &MathNode| {
+			!has_root(at)
+				|| !free_names(at).is_empty()
+				|| self.number(at, s).is_some()
+				|| !matches!(self.expression(&MathNode::call("approx", vec![at.clone()]), s), Err(e) if e.code() == 800)
+		};
+		if let MathNode::Matrix(mut rows) = r {
+			rows.retain(|row| row.iter().all(&mut real));
+			return if rows.is_empty() {
+				MathNode::List(Vec::new())
+			} else {
+				MathNode::Matrix(rows)
+			};
+		}
+		if !matches!(
+			r,
+			MathNode::Binary {
+				op: BinaryOp::Or | BinaryOp::And | BinaryOp::Eq,
+				..
+			}
+		) {
+			return r;
+		}
+		let mut alts = Vec::new();
+		split_or(&r, &mut alts);
+		alts.retain(|a| {
+			let mut parts = Vec::new();
+			split_and(a, &mut parts);
+			(parts.into_iter()).all(|p| !matches!(p, MathNode::Binary { op: BinaryOp::Eq, rhs, .. } if !real(rhs)))
+		});
+		(alts.into_iter())
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+			.unwrap_or(MathNode::Constant(Constant::False))
 	}
 
 	/// The answer without the solutions that meet the conditions for no letter: x=−a and a≥0 with x>0.
