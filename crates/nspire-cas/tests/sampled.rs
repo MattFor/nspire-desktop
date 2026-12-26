@@ -1088,6 +1088,21 @@ fn check_area(f: &str, (lo, hi): (i64, i64), letter: bool, answer: &MathNode) ->
 	if read { Verdict::Right } else { Verdict::Open }
 }
 
+/// Giac 2.0 has rows with a sign that is right for a<0 alone, Giac 1.9 has all four points.
+#[test]
+fn a_circle_and_a_hyperbola_meet_in_points_or_stay_as_typed() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let mut cas = GiacCas::new();
+	cas.set_timeout(std::time::Duration::from_secs(300));
+	let entry = parse("solve(x^2+y^2=1 and x*y=a,{x,y})").unwrap();
+	let answer = cas.evaluate(&entry, &DisplaySettings::default()).unwrap().value;
+	let verdict = check_system(&["x^2+y^2=1".into(), "x*y=a".into()], true, &answer);
+	assert!(!matches!(verdict, Verdict::Wrong(_)), "{}", to_linear(&answer));
+}
+
 #[test]
 fn answers_agree_with_their_entries_at_many_places() {
 	if locate_giac().is_none() {
