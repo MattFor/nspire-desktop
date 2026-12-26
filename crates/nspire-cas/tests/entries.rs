@@ -1900,6 +1900,29 @@ fn periodic_solutions_beside_bounds() {
 }
 
 #[test]
+fn an_equation_with_a_letter_is_not_false_without_proof() {
+	auto(&[
+		("solve(a*x^2=√(x+3),x)", "a*x^2=√(x+3)"),
+		("solve(sin(x)=cos(a)*x,x)", "sin(x)=cos(a)*x"),
+		("solve(a*x=sin(x),x)|0≤x≤3", "a*x=sin(x) and (0≤x and x≤3)"),
+		("zeros(a/(x+3)+ln(x),x)", "zeros(a/(x+3)+ln(x),x)"),
+		// Only a large a has a solution between the bounds.
+		(
+			"solve(x^2-a*x+ℯ^(x)=1/(x+3),x)|1≤x≤3",
+			"x^2-a*x+ℯ^(x)=1/(x+3) and (1≤x and x≤3)",
+		),
+		("solve(a*abs(x-2)≠3,x)", "a*abs(x-2)≠3"),
+		// One of two solutions is not the answer.
+		("solve(3*x^2-a=abs(x-3),x)", "3*x^2-a=abs(x-3)"),
+		("cSolve(ℯ^(x)=a*x,x)", "ℯ^(x)=a*x"),
+		("solve(abs(x)=a,x)", "x=−a and a≥0 or x=a and a≥0"),
+		("solve(x^2/(x+a)=x,x)", "x=0 or a=0"),
+		("solve(x^2=a and x>0,x)", "x=√(a)"),
+		("solve(√(x+a)=x,x)", "x=(√(4*a+1)+1)/2 or x=−(√(4*a+1)-1)/2"),
+	]);
+}
+
+#[test]
 fn sums_of_many_roots() {
 	auto(&[
 		(

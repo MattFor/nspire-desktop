@@ -46,6 +46,7 @@ mod integrals;
 mod inverse;
 mod letters;
 mod limits;
+mod lost;
 mod ode;
 mod periodic;
 mod pieces;
@@ -1420,6 +1421,7 @@ impl GiacCas {
 			return Ok(r);
 		}
 		let answer = self.approximate(&n, s)?;
+		let answer = self.unless_solutions_lost(&n, answer, s);
 		if commands::has_waited(&answer) {
 			return self.expression(&answer, s);
 		}

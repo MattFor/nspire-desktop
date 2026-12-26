@@ -23,28 +23,39 @@ pub(super) struct Test {
 }
 
 impl Test {
+	pub(super) fn difference(&self, t: f64) -> f64 {
+		self.left.eval(t) - self.right.eval(t)
+	}
+
 	/// `near`: a distance that is small beside that to the next solution.
-	fn holds(&self, t: f64, near: f64) -> Option<bool> {
-		let zero = |f: &dyn Fn(f64) -> f64| {
-			let (at, beside) = (f(t).abs(), f(t - near).abs().max(f(t + near).abs()));
-			match (at.is_finite(), beside) {
-				(false, b) if b.is_infinite() => None,
-				(false, _) => Some(false),
-				// √(cos(x)-1) has a value at its zeros alone.
-				(true, b) if b.is_nan() => Some(at < 1e-9),
-				(true, b) if b == 0.0 || b.is_infinite() => None,
-				(true, b) if at < 1e-6 * b => Some(true),
-				(true, b) if at > 1e-2 * b => Some(false),
-				_ => None,
-			}
-		};
-		if self.never_zero.iter().any(|f| zero(&|t| f.eval(t)) == Some(true)) {
+	pub(super) fn holds(&self, t: f64, near: f64) -> Option<bool> {
+		if self.is_hole(t, near) {
 			return Some(false);
 		}
 		if self.complex {
 			return Some(true);
 		}
-		zero(&|t| self.left.eval(t) - self.right.eval(t))
+		Test::zero(&|t| self.difference(t), t, near)
+	}
+
+	/// Whether the entry has no value at `t`: cos(x)/tan(x) at π/2.
+	pub(super) fn is_hole(&self, t: f64, near: f64) -> bool {
+		(self.never_zero.iter()).any(|f| Test::zero(&|t| f.eval(t), t, near) == Some(true))
+	}
+
+	/// Whether `f` is 0 at `t`, as its values at the distance `near` tell.
+	fn zero(f: &dyn Fn(f64) -> f64, t: f64, near: f64) -> Option<bool> {
+		let (at, beside) = (f(t).abs(), f(t - near).abs().max(f(t + near).abs()));
+		match (at.is_finite(), beside) {
+			(false, b) if b.is_infinite() => None,
+			(false, _) => Some(false),
+			// √(cos(x)-1) has a value at its zeros alone.
+			(true, b) if b.is_nan() => Some(at < 1e-9),
+			(true, b) if b == 0.0 || b.is_infinite() => None,
+			(true, b) if at < 1e-6 * b => Some(true),
+			(true, b) if at > 1e-2 * b => Some(false),
+			_ => None,
+		}
 	}
 }
 
@@ -192,7 +203,7 @@ fn pattern(known: &[(i64, bool)]) -> Option<Vec<Members>> {
 
 impl GiacCas {
 	/// The equation `what` as a test of numbers for `x`.
-	fn test_of(&self, what: &MathNode, x: &str, complex: bool, s: &DisplaySettings) -> Option<Test> {
+	pub(super) fn test_of(&self, what: &MathNode, x: &str, complex: bool, s: &DisplaySettings) -> Option<Test> {
 		let MathNode::Binary {
 			op: BinaryOp::Eq,
 			lhs,
