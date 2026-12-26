@@ -1,15 +1,12 @@
 # Editor design: the Documents workspace
 
-Architecture and staged plan for giving Nspire Desktop the functionality of TI-Nspire™ CX CAS Student Software
-6.3: documents with problems and pages, every application (Calculator with CAS, Graphs, Geometry, Lists &
-Spreadsheet, Data & Statistics, Notes, Vernier DataQuest™, Widgets, Program Editor, Python), the page sorter,
-handheld and computer views, a handheld view, problem-scoped variables, libraries, and `.tns` files that TI's
-handhelds and software open. The connectivity workspace is specified in `ui-reference.md`; this document builds
-on it and on the driver's `docs/tns-format.md`.
+This is the design study of November 2026, from before the document editor was written: how to give Nspire Desktop the
+functionality of TI-Nspire™ CX CAS Student Software 6.3. The editor follows its decisions. The measurements and the
+estimates are of that time. What the app does today is in the [app's README](../crates/nspire-desktop/README.md); the
+README of each crate describes its code. The Content Explorer and the window frame are in `ui-reference.md`, and the file
+format is in the driver's `docs/tns-format.md`.
 
-Several agents will implement this over many phases, so every section ends in decisions, interfaces or work
-packages. The measurements behind it were taken on 2026-11-17/18; scripts and full result tables are listed in
-section 13.
+The measurements were taken on 2026-11-17 and 2026-11-18. Section 13 lists the scripts and the result tables.
 
 | Marker         | Meaning                                                                                                          |
 |----------------|------------------------------------------------------------------------------------------------------------------|
@@ -21,34 +18,31 @@ section 13.
 
 ## Contents
 
-0. [Decisions at a glance](#0-decisions-at-a-glance)
-1. [Scope](#1-scope)
-2. [CAS fidelity](#2-cas-fidelity)
-3. [Engine boundary](#3-engine-boundary)
-4. [Math model, rendering and input](#4-math-model-rendering-and-input)
-5. [TI-Basic](#5-ti-basic)
-6. [Python](#6-python)
-7. [Applications](#7-applications)
-8. [Architecture](#8-architecture)
-9. [Testing](#9-testing)
-10. [Staged plan](#10-staged-plan)
-11. [Legal and branding](#11-legal-and-branding)
-12. [Risks and open questions](#12-risks-and-open-questions)
-13. [Evidence](#13-evidence)
+- [0. Decisions at a glance](#0-decisions-at-a-glance)
+- [1. Scope](#1-scope)
+- [2. CAS fidelity](#2-cas-fidelity)
+- [3. Engine boundary](#3-engine-boundary)
+- [4. Math model, rendering and input](#4-math-model-rendering-and-input)
+- [5. TI-Basic](#5-ti-basic)
+- [6. Python](#6-python)
+- [7. Applications](#7-applications)
+- [8. Architecture](#8-architecture)
+- [9. Testing](#9-testing)
+- [11. Legal and branding](#11-legal-and-branding)
+- [13. Evidence](#13-evidence)
 
 ## 0. Decisions at a glance
 
-| Topic           | Decision                                                                                                                                                                                                                                                                          | Why (section)                                                                                                                                           |
-|-----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| CAS engine      | Giac 2.0 (distro packages `giac`, `libgiac`; GPL-3) in a **separate process**, used in its TI-89 dialect (`maple_mode(3)`) **behind our own translation layer**. TI text never reaches Giac verbatim and Giac's printed output is never shown.                                    | In the TI dialect, Giac has 1-based indices and TI function names. Its TI parser and printer are TI-89, not Nspire, and they emit non-UTF-8 bytes (2.3) |
-| CAS fidelity    | Prototype (one day of work): 36 % of the reference guide's example rows display identically, 52 % give the right value. Estimate once the layer is complete: 70-80 % identical, 90-95 % right value. The rest is TI's own simplifier normal form, which no open engine reproduces | 2.2, 2.6                                                                                                                                                |
-| Engine boundary | The app talks to engine child processes through pipes. Phase 1 drives the stock `giac` CLI with a serializer prelude written in Giac's language. Phase 2 (optional) is a small GPL-3 C++ driver linked to libgiac, still a separate process. The MIT app links no GPL code        | 3                                                                                                                                                       |
-| TI-Basic        | **Our own interpreter** (Rust). Expressions go to the CAS layer, with a native fast path for concrete numbers, strings and lists. Single-expression `Func`s are also defined in the Giac session so CAS commands can call them                                                    | Giac runs only toy programs (5.1); 1.2-2.4 ms per Giac statement (3.4)                                                                                  |
-| Python          | **MicroPython** (MIT): our own build of the unix port, with no `os`/file/socket/ffi and f-strings off, run as a child process. `ti_system`, `ti_draw`, `ti_image` and `time` are host-backed shims. `ti_plotlib` is our own Python on top of `ti_draw`, as TI's is                | 6                                                                                                                                                       |
-| Math            | Our own expression tree (`MathNode`), 2D layout and structural editor, drawn with Pango and GSK paths. It has codecs for TI linear text, the r2dtotree `0el` XML and the CAS                                                                                                      | 4                                                                                                                                                       |
-| Persistence     | A **lossless** DOM per page widget, with typed views per app. Untouched widgets are written back byte for byte. Layers sit on `nspire-tns` (container, crypto, TIXC); the header key comes from a user-supplied file                                                              | 8.2                                                                                                                                                     |
-| Golden tests    | TI's own software on Xvfb is the oracle. Paste inputs into a Calculator page, save, and decode `sp:entr`/`sp:disp`/`sp:full`: machine-readable truth. Proven in this study                                                                                                        | 9                                                                                                                                                       |
-| Effort          | 80-100 engineer-weeks for all of it. Milestone 1 (connectivity, document open/preview, Notes, Python, Calculator with CAS) is 28-35                                                                                                                                               | 10                                                                                                                                                      |
+| Topic           | Decision                                                                                                                                                                                                                                                                   | Why (section)                                                                                                                                           |
+|-----------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| CAS engine      | Giac 2.0 (distro packages `giac`, `libgiac`; GPL-3) in a **separate process**, used in its TI-89 dialect (`maple_mode(3)`) **behind our own translation layer**. TI text never reaches Giac verbatim and Giac's printed output is never shown.                             | In the TI dialect, Giac has 1-based indices and TI function names. Its TI parser and printer are TI-89, not Nspire, and they emit non-UTF-8 bytes (2.3) |
+| CAS fidelity    | Prototype (one day of work): 36 % of the reference guide's example rows display identically, 52 % give the right value. Estimate for the complete layer: 70-80 % identical, 90-95 % right value. What it reached is in the README of `nspire-cas`                          | 2.2, 2.6                                                                                                                                                |
+| Engine boundary | The app talks to engine child processes through pipes. Phase 1 drives the stock `giac` CLI with a serializer prelude written in Giac's language. Phase 2 (optional) is a small GPL-3 C++ driver linked to libgiac, still a separate process. The MIT app links no GPL code | 3                                                                                                                                                       |
+| TI-Basic        | **Our own interpreter** (Rust). Expressions go to the CAS layer, with a native fast path for concrete numbers, strings and lists. Single-expression `Func`s are also defined in the Giac session so CAS commands can call them                                             | Giac runs only toy programs (5.1); 1.2-2.4 ms per Giac statement (3.4)                                                                                  |
+| Python          | **MicroPython** (MIT): our own build of the unix port, with no `os`/file/socket/ffi and f-strings off, run as a child process. `ti_system`, `ti_draw`, `ti_image` and `time` are host-backed shims. `ti_plotlib` is our own Python on top of `ti_draw`, as TI's is         | 6                                                                                                                                                       |
+| Math            | Our own expression tree (`MathNode`), 2D layout and structural editor, drawn with Pango and GSK paths. It has codecs for TI linear text, the r2dtotree `0el` XML and the CAS                                                                                               | 4                                                                                                                                                       |
+| Persistence     | A **lossless** DOM per page widget, with typed views per app. Untouched widgets are written back byte for byte. Layers sit on `nspire-tns` (container, crypto, TIXC)                                                                                                       | 8.2                                                                                                                                                     |
+| Golden tests    | TI's own software on Xvfb is the oracle. Paste inputs into a Calculator page, save, and decode `sp:entr`/`sp:disp`/`sp:full`: machine-readable truth. Proven in this study                                                                                                 | 9                                                                                                                                                       |
 
 ## 1. Scope
 
@@ -69,12 +63,12 @@ section 13.
 | Data & Statistics                           | 1:1                                                                                  | Including drag-back into lists                                                                                                                                     |                          |
 | Notes                                       | 1:1                                                                                  | Rich text, live math boxes, chem boxes, Q&A/Proof templates, images                                                                                                |                          |
 | Vernier DataQuest                           | **offline scope only**                                                               | Manual and calculated columns, data sets, all analysis, replay, Send To. Go! sensors on USB: experimental (7.8)                                                    |                          |
-| Widgets                                     | 1:1 insertion; running Lua widgets needs our Lua runtime (7.9)                       |                                                                                                                                                                    |                          |
+| Widgets                                     | 1:1 insertion; Lua widgets run in our Lua runtime (7.9)                              |                                                                                                                                                                    |                          |
 | Program Editor + TI-Basic                   | 1:1                                                                                  | Including libraries and the CX II error messages `[guide RG p.259-260]`                                                                                            |                          |
 | Python editor + shell                       | 1:1 except TI-Innovator hardware (stubbed)                                           | Section 6                                                                                                                                                          |                          |
-| Script Editor (Lua)                         | later, with Widgets                                                                  | Not in the user's list, but every widget seen is Lua `[tns §7.11]`                                                                                                 |                          |
+| Script Editor (Lua)                         | 1:1                                                                                  | Every widget seen is Lua `[tns §7.11]`                                                                                                                             |                          |
 | Question pages                              | answer and display only                                                              | Authoring is Teacher Software `[guide SS p.16]`                                                                                                                    |                          |
-| Handheld view                               | live mirror of a connected handheld plus our own keypad; not an OS emulator (8.5)    |                                                                                                                                                                    |                          |
+| Handheld view                               | a preview at the handheld's page size plus our own keypad; not an OS emulator (8.5)  |                                                                                                                                                                    |                          |
 | Left out                                    | Test Mode/Press-to-Test, Quick Poll/Navigator, lesson bundles, TI account, telemetry | Same list as `ui-reference.md` §13.3                                                                                                                               |                          |
 
 ### 1.2 Limits to hard-code
@@ -268,10 +262,10 @@ oracle showed `sp:ctxt ang="1" cplx="1" comp="1"` for the defaults Radian / Real
 - **Same value, 16 %:** the formatter can turn perhaps half into identical display (term order, `1/(tan(x))`
   forms, parentheses).
 
-**Estimate:** 70-80 % identical and 90-95 % right value on the reference-guide set, after about 6-8 engineer-weeks
-on the layer. Arbitrary symbolic input will score lower on display identity, because TI's simplifier normal form is
-TI's own. Present the result as "TI-compatible", track per-command status from the golden suite (9.2), and never
-claim exact identity for symbolic output.
+**Estimate:** 70-80 % identical and 90-95 % right value on the reference-guide set. Arbitrary symbolic input will
+score lower on display identity, because TI's simplifier normal form is TI's own. Present the result as
+"TI-compatible", track per-command status from the golden suite (9.2), and never claim exact identity for symbolic
+output.
 
 **Not workable:** using Giac as is. Run A, TI text into Giac's TI mode, gets only 17 % identical, 26 % errors and
 non-UTF-8 output. The translation layer and formatter are the product, and Giac is the algebra kernel underneath.
@@ -315,21 +309,20 @@ memory blow-ups and crashes, and for the sandbox build (section 6).
 
 **Over the stock CLI:**
 
-- Each statement is followed by a sentinel string literal, and the supervisor reads lines up to the echo of the
-  sentinel.
+- A sentinel string literal after a statement ends the wait when Giac gives no reply of its own.
 - The prompt lines (`N>> `) and `// …` diagnostics are dropped.
 - This framing held for 600 round trips in one session **[measured]**.
 
 **Cancellation (TI's Break):** SIGINT **kills** the `giac` CLI **[measured]**. So Break means: kill the child,
 restart it (86 ms **[measured]**), and replay the problem's definitions from our symbol table.
 
-**Timeouts:** the same restart path, with a per-evaluation timeout the user can change.
+**Timeouts:** the same restart path.
 
 ### 3.3 State and variables
 
 - **One Giac process per problem.** Problems are variable scopes `[tns §6.1]`, so a process per problem
   reproduces TI's isolation exactly.
-  - Started lazily; stopped after idle time; restarted on crash.
+  - Started lazily; restarted on crash.
 - **Authoritative state is our symbol table** (the document's `sym`).
   - The engine session is a cache, rebuilt by replaying definitions.
   - Library objects (MyLib problem 1, `LibPub` flag `0x10000`, `LibPriv` `0x30000` `[tns §6.2]`) are defined in
@@ -530,21 +523,21 @@ different end statement`, `Missing If..Then`, … `[guide RG p.259-260]`), and `
 
 ### 7.1 Summary
 
-Difficulty: S < 2 weeks, M 2-5, L 5-10, XL > 10 engineer-weeks, including tests.
+The column on the XML gives what was known in November 2026. The driver's `docs/tns-format.md` has today's state.
 
-| App                 | Functional scope `[guide]`                                                                                                                                     | TNS XML status `[tns]` and corpus                                                                                                                                                                                                                                                          | Rendering                                     | Difficulty                   |
-|---------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------|------------------------------|
-| Calculator          | Entry line and history, templates, wizards, Catalog, units, Define, Finance Solver, Math Actions (SS p.81-102)                                                 | Fully known: `sp:erow` with `entr`/`exct`/`rslt{disp,full,warn}`/`ctxt`/`intr`; `auth` is the entry line. `full` is absent for `Done`; errors are stored as `"Error: …"` in `disp` **[TI]**                                                                                                | `MathNode` widget rows                        | M (app) + XL (CAS layer, §2) |
-| Notes               | Rich text, live math boxes, chem boxes, Q&A/Proof templates, comments, shapes, images (SS p.345-366)                                                           | Known: r2dtotree in `np:fmtxt`; math box `mbox` + `0el`. **Unknown:** how an _evaluated_ box stores its result (every corpus `out` is `<err>0</err>`)                                                                                                                                      | Text layout with Pango, embedded math widgets | M-L                          |
-| Graphs              | Function/parametric/polar/scatter/sequence/relation/conic/diff-eq, Analyze Graph, Trace, Window/Zoom, Table, attributes, sliders, animation, 3D (SS p.117-203) | Partly decoded: `gg:fig/objs` is a Cabri-like dependency graph (`id`, `par`, constructor, fields), `axes_system` gives the window and coordinate mapping. Many classes are unseen (circles, polygons, conics, parametric/polar/sequence, sliders, 3D plots); colour byte order unconfirmed | Native sampler + Cairo/GSK on a canvas        | XL                           |
-| Geometry            | Points/lines, shapes, measurement, construction, transformation, trace, Calculate, MathDraw (SS p.204-247)                                                     | Same `gg:` model, `mode` 2; measurements = fig distance / `geos` in unit `geou` (checked)                                                                                                                                                                                                  | Shared canvas with Graphs                     | L-XL                         |
-| Lists & Spreadsheet | Cells, refs, column formulas, list binding, Generate Sequence, data capture, statistics wizards, function table, quick graph (SS p.248-297)                    | Mostly known: 26 `tb:column`s, `globalName` ↔ `sym` list, cell `formula`/`data`, `functiontable`. **Unknown:** `color` blobs                                                                                                                                                               | Virtual-scrolling grid widget                 | L                            |
-| Data & Statistics   | 9 plot types, plot properties, movable line, regressions, residuals, Plot Value/Function, shading, drag-back into lists (SS p.298-344)                         | Partly: `DG_GRAPH`/`DG_PLOT`/`DG_AXIS` names are self-describing. Only scatter and empty plots are in the corpus                                                                                                                                                                           | Canvas                                        | L                            |
-| Vernier DataQuest   | Offline: manual and calculated columns, data sets, analysis, replay, Send To (SS p.367-421)                                                                    | `vst` app with `run1.time` lists in `sym` (`f=0x40000`); otherwise **not decoded**, no decoded sample                                                                                                                                                                                      | Meter/graph/table views                       | L (offline)                  |
-| Widgets             | Insert the first page of a MyWidgets document (SS p.422-424)                                                                                                   | Ordinary document; the Stopwatch is a `TI.ScriptApp` Lua page                                                                                                                                                                                                                              | Needs the Lua runtime                         | S (insert) + XL (Lua API)    |
-| Program Editor      | §5                                                                                                                                                             | Known: `pe:data`, `pe:laststoredexpr`, `pe:editor` r2dtotree with `readonly` frame                                                                                                                                                                                                         | Code editor with 2D templates                 | L (with interpreter)         |
-| Python              | §6                                                                                                                                                             | Known `[tns §7.3]`                                                                                                                                                                                                                                                                         | GtkSourceView + shell + canvas                | M-L                          |
-| Question            | Answering only (SS p.77-80)                                                                                                                                    | Known: `qn:ques`, answer variables named from the page GUID, hidden in `sym` (`f=256`). Hide `crct`/`rstr`/`rsft`/`np:fmqata` by default                                                                                                                                                   | Form widgets                                  | M                            |
+| App                 | Functional scope `[guide]`                                                                                                                                     | TNS XML status `[tns]` and corpus                                                                                                                                                                                                                                                          | Rendering                                     |
+|---------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------|
+| Calculator          | Entry line and history, templates, wizards, Catalog, units, Define, Finance Solver, Math Actions (SS p.81-102)                                                 | Fully known: `sp:erow` with `entr`/`exct`/`rslt{disp,full,warn}`/`ctxt`/`intr`; `auth` is the entry line. `full` is absent for `Done`; errors are stored as `"Error: …"` in `disp` **[TI]**                                                                                                | `MathNode` widget rows                        |
+| Notes               | Rich text, live math boxes, chem boxes, Q&A/Proof templates, comments, shapes, images (SS p.345-366)                                                           | Known: r2dtotree in `np:fmtxt`; math box `mbox` + `0el`. **Unknown:** how an _evaluated_ box stores its result (every corpus `out` is `<err>0</err>`)                                                                                                                                      | Text layout with Pango, embedded math widgets |
+| Graphs              | Function/parametric/polar/scatter/sequence/relation/conic/diff-eq, Analyze Graph, Trace, Window/Zoom, Table, attributes, sliders, animation, 3D (SS p.117-203) | Partly decoded: `gg:fig/objs` is a Cabri-like dependency graph (`id`, `par`, constructor, fields), `axes_system` gives the window and coordinate mapping. Many classes are unseen (circles, polygons, conics, parametric/polar/sequence, sliders, 3D plots); colour byte order unconfirmed | Native sampler + Cairo/GSK on a canvas        |
+| Geometry            | Points/lines, shapes, measurement, construction, transformation, trace, Calculate, MathDraw (SS p.204-247)                                                     | Same `gg:` model, `mode` 2; measurements = fig distance / `geos` in unit `geou` (checked)                                                                                                                                                                                                  | Shared canvas with Graphs                     |
+| Lists & Spreadsheet | Cells, refs, column formulas, list binding, Generate Sequence, data capture, statistics wizards, function table, quick graph (SS p.248-297)                    | Mostly known: 26 `tb:column`s, `globalName` ↔ `sym` list, cell `formula`/`data`, `functiontable`. **Unknown:** `color` blobs                                                                                                                                                               | Virtual-scrolling grid widget                 |
+| Data & Statistics   | 9 plot types, plot properties, movable line, regressions, residuals, Plot Value/Function, shading, drag-back into lists (SS p.298-344)                         | Partly: `DG_GRAPH`/`DG_PLOT`/`DG_AXIS` names are self-describing. Only scatter and empty plots are in the corpus                                                                                                                                                                           | Canvas                                        |
+| Vernier DataQuest   | Offline: manual and calculated columns, data sets, analysis, replay, Send To (SS p.367-421)                                                                    | `vst` app with `run1.time` lists in `sym` (`f=0x40000`); otherwise **not decoded**, no decoded sample                                                                                                                                                                                      | Meter/graph/table views                       |
+| Widgets             | Insert the first page of a MyWidgets document (SS p.422-424)                                                                                                   | Ordinary document; the Stopwatch is a `TI.ScriptApp` Lua page                                                                                                                                                                                                                              | Needs the Lua runtime                         |
+| Program Editor      | §5                                                                                                                                                             | Known: `pe:data`, `pe:laststoredexpr`, `pe:editor` r2dtotree with `readonly` frame                                                                                                                                                                                                         | Code editor with 2D templates                 |
+| Python              | §6                                                                                                                                                             | Known `[tns §7.3]`                                                                                                                                                                                                                                                                         | GtkSourceView + shell + canvas                |
+| Question            | Answering only (SS p.77-80)                                                                                                                                    | Known: `qn:ques`, answer variables named from the page GUID, hidden in `sym` (`f=256`). Hide `crct`/`rstr`/`rsft`/`np:fmqata` by default                                                                                                                                                   | Form widgets                                  |
 
 **Rules for every app's XML.**
 
@@ -612,13 +605,13 @@ p.156-157]`.
 - **Chem box:** auto-capitalises, subscripts and arrows; no evaluation.
 - **Restrictions:** Notes cannot edit programs or run `Disp`/`Request` `[guide SS p.361]`.
 
-### 7.8 Vernier DataQuest: honest scope
+### 7.8 Vernier DataQuest
 
 **Live data collection needs Vernier sensors** (USB, Lab Cradle, Go Direct over Bluetooth). There is no simulation
 mode and no file import in TI's software `[guide SS p.367-421]`. This app reads the Go! sensors on USB, and simulated
 ones for tests (experimental).
 
-**We build** the offline workspace:
+**The offline workspace:**
 
 - opening and editing existing DataQuest pages (data sets come from the `runN.*` lists in `sym`);
 - manual columns with generated values and list linking; calculated columns;
@@ -632,9 +625,7 @@ with the protocol Vernier publishes in its GoIO SDK (BSD licence). `usbhid` hold
 take them away from it. The app opens a node only after sysfs says that it is Vernier's. Events, triggers and
 calibration are done in the app, not in the device: a trigger looks at each reading as it comes.
 
-**We do not build** photogate timing and drop counting, which need a digital sensor on a Lab Cradle, nor Go Direct.
-
-**The `vst` XML is not decoded:** generate samples with the TI oracle (9.3) before building the save path.
+**Left out:** photogate timing and drop counting, which need a digital sensor on a Lab Cradle, and Go Direct.
 
 ### 7.9 Widgets and Lua
 
@@ -644,7 +635,7 @@ calibration are done in the app, not in the device: a trigger looks at each read
   - TI's Lua API (`platform`, `gc` drawing, events, `timer`, `image`, `var`, `D2Editor`, `cursor`, `toolpalette`,
     `math.eval`), as TI's scripting documentation names it.
 - **Storage:** Luna's minimal page form for writing `[tns §7.5]`. Protected scripts (`sc:cry` ≠ 0) are refused.
-- **Script Editor (built):** Insert ▸ Script Editor ▸ Insert Script and Edit Script open a window with TI's menu
+- **Script Editor:** Insert ▸ Script Editor ▸ Insert Script and Edit Script open a window with TI's menu
   bar, toolbar, breakpoints and tool panels; Set Script stores the text and Set Script Title the `TITLE` entry.
 
 #### 7.9.1 Lua runner
@@ -689,8 +680,8 @@ is Lua code (`prelude.lua`) over three calls of the host: `emit` tells the app s
 
 ### 8.1 Crates
 
-Turn `nspire-desktop` into a Cargo workspace. `nspire` and `nspire-tns` stay in the driver repository and are path
-dependencies.
+`nspire-desktop` is a Cargo workspace. `nspire-link`, `nspire-tns` and `nspired` are in the driver repository and are
+path dependencies.
 
 | Crate                  | Role                                                                                                                                                                                                                   | Depends on                     |
 |------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|
@@ -702,22 +693,12 @@ dependencies.
 | `nspire-plot`          | Function sampling, implicit relations, shading, ODE solvers, numeric analysis, 3D mesh                                                                                                                                 | `nspire-math`                  |
 | `nspire-geo`           | Geometry kernel (dependency DAG, constructions, measurements, transformations, loci)                                                                                                                                   | `nspire-math`                  |
 | `nspire-physics`       | Rigid bodies for Lua scripts: a port of Chipmunk 5.3.4                                                                                                                                                                 | —                              |
-| `nspire-lua` (M3)      | Lua runtime and TI Lua API subset                                                                                                                                                                                      | `nspire-doc`, `nspire-physics` |
-| `nspire-desktop` (bin) | GTK 4 + libadwaita UI: frame, connectivity workspace, document workspace, one view module per app, utilities pane, keypad, screen capture, handheld view                                                               | all                            |
+| `nspire-lua`           | Lua runtime with TI's Lua API                                                                                                                                                                                          | `nspire-doc`, `nspire-physics` |
+| `nspire-sensor`        | Vernier's Go! sensors on USB, and a simulated one (experimental)                                                                                                                                                       | —                              |
+| `nspire-desktop` (bin) | GTK 4 window: frame, Content Explorer, document workspace, one view module per app, utilities pane, keypad, screen capture                                                                                             | all                            |
 
-**Needed from `nspire-tns`** (in progress; read its API, `crates/nspire-tns/src/lib.rs`):
-
-- **Raw access.** Today it offers a preview model (`Document`, `PageContent`) and writers for Python, Notes and Lua.
-  The editor also needs raw, lossless access:
-  - a container read that returns entries (name, method, bytes);
-  - a header key passed by the caller;
-  - TIXC encode/decode;
-  - a container write from entries.
-- **Key handling.** The crate currently compiles TI's header key in (`crypto.rs`). The project rule is a key from a
-  **user-supplied file**. This needs the crate owner's decision before release.
-- **Documents we wrote** use Luna's fixed header `[tns §3.6]`. Their keys are known, so they open without the user's
-  key file; TI-written documents need it.
-- **Protected documents** are refused (`Error::Protected`).
+`nspire-tns` gives raw, lossless access to the entries of a document. It refuses protected documents
+(`Error::Protected`).
 
 ### 8.2 Document model and saving
 
@@ -755,20 +736,15 @@ dependencies.
 
 - **Build exactly as specified in `ui-reference.md`.** It shares the frame (menu bar, toolbar, Documents Toolbox
   with five tabs, status bar) with the document workspace.
-- **Shortcut change once the page editor lands:** Ctrl+J goes back to TI's _Capture Page_, and _Capture Selected
-  Handheld_ moves to Ctrl+G (`ui-reference.md` §13.1).
+- **Shortcuts:** Ctrl+J is TI's _Capture Page_. _Capture Selected Handheld_ has no key, as in TI's software.
 - **Content Explorer** opens `.tns` documents in tabs and sends documents we saved to the handheld.
 
 ### 8.5 Handheld view ("emulator")
 
 - **Not an OS emulator.** Running TI's OS needs TI's firmware images (copyright) and an emulator such as Firebird
   (GPL-3, needs ROM dumps). Out of scope.
-- **What we build instead:**
-  - **Handheld preview:** our own page rendering at 320×217 inside a handheld frame we draw ourselves. The
-    on-screen keypad (our own artwork, no TI faceplate) is built: Documents Toolbox ▸ Keypad drives the document
-    as TI's Keypad tab does (2026-12-05, ui-reference 12.4).
-  - **Live handheld view:** mirrors a connected handheld through repeated screenshots plus the key-press service
-    (driver `protocol.md` §11).
+- **Handheld preview:** our own page rendering at the handheld's 320 × 217. The on-screen keypad is our own drawing:
+  Documents Toolbox ▸ Keypad drives the document as TI's Keypad tab does (ui-reference 12.4).
 
 ## 9. Testing
 
@@ -814,68 +790,12 @@ Use the same automation to build documents with one feature each (every Graphs o
 page, coloured object, evaluated math box) and decode them. That closes the unknowns in 7.1 without
 reverse-engineering TI's code.
 
-## 10. Staged plan
-
-Estimates are focused engineer-weeks for one experienced Rust/GTK developer, including tests. Parallel agents
-shorten the calendar, not integration and review.
-
-### Milestone 1: connectivity, documents, Notes, Python, Calculator (28-35 weeks)
-
-| WP  | Work                                                                                                                                                                                                      | Weeks | Depends on           |
-|-----|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------|----------------------|
-| 1.1 | Connectivity workspace 1:1 (`ui-reference.md`)                                                                                                                                                            | 3-4   | driver               |
-| 1.2 | `nspire-doc`: lossless DOM, load/save, `sym`, settings, round-trip suite; document tabs, page frame, problems/pages/layouts, Page Sorter, handheld/computer preview; read-only preview of every page kind | 4-5   | `nspire-tns` raw API |
-| 1.3 | `nspire-math`: `MathNode`, linear and r2dtotree codecs, formatter core, 2D layout and structural editor widget, Utilities pane (templates, symbols, catalog)                                              | 5-6   | —                    |
-| 1.4 | `nspire-cas`: Giac supervisor and protocol, serializer, translation tables, settings, our own commands (finance, bitwise, conversions, void), golden harness, oracle scripts                              | 6-8   | 1.3                  |
-| 1.5 | Calculator app: entry, history, Ans, Define/store/`:=`, Var menu (Ctrl+L), Document Settings dialog, units, Finance Solver                                                                                | 3     | 1.2-1.4              |
-| 1.6 | Notes: rich text, live math boxes, templates, chem box, images                                                                                                                                            | 3-4   | 1.2-1.4              |
-| 1.7 | Python: MicroPython variant build, host protocol, `ti_system`/`ti_draw`/`ti_plotlib`/`ti_image`/`time`, editor with TI menus, shell, run, PyLib install                                                   | 4-5   | 1.2                  |
-
-**Exit criteria:**
-
-- Every corpus document re-saves with identical XML.
-- Calculator scores ≥ 65 % identical and ≥ 85 % right value on the reference-guide set.
-- The _Getting Started Python_ programs run with the expected output.
-- A Notes and a Python document saved by us open on the handheld.
-
-### Milestone 2: Graphs, Lists & Spreadsheet, Program Editor (20-26 weeks)
-
-| WP  | Work                                                                                                                                                                                                     | Weeks |
-|-----|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------|
-| 2.1 | Graphs 2D: all graph types, entry line and history, Window/Zoom, Trace, Analyze, Table, attributes, sliders, animation, direct manipulation; `gg:` save path for the decoded classes plus oracle samples | 8-10  |
-| 2.2 | Lists & Spreadsheet: grid, formulas, references, column formulas, list binding, Generate Sequence, capture, statistics wizards writing `stat.*`, function table                                          | 6-8   |
-| 2.3 | TI-Basic interpreter, Program Editor, libraries (MyLib index, Refresh Libraries, `lib\fn`, `libShortcut`), Draw commands                                                                                 | 6-8   |
-
-**Exit criteria:**
-
-- Graph and spreadsheet documents from the corpus open, edit, and re-open in TI's software.
-- The reference-guide program examples give the same `Disp` output as the oracle.
-
-### Milestone 3: Data & Statistics, Geometry, Widgets (21-28 weeks)
-
-| WP  | Work                                                                                                  | Weeks |
-|-----|-------------------------------------------------------------------------------------------------------|-------|
-| 3.1 | Data & Statistics: plot types, properties, analysis overlays, drag-back                               | 6-8   |
-| 3.2 | Geometry kernel and tools; 3D graphing                                                                | 11-14 |
-| 3.3 | Widgets: insertion; Lua runtime with the TI Lua API subset for Stopwatch-class widgets; Script Editor | 4-6   |
-
-### Milestone 4: Vernier DataQuest, handheld view (9-11 weeks)
-
-| WP  | Work                                                                                         | Weeks |
-|-----|----------------------------------------------------------------------------------------------|-------|
-| 4.1 | DataQuest offline scope (7.8), after oracle samples decode the `vst` XML                     | 5-6   |
-| 4.2 | Handheld preview frame (the keypad is built); live handheld view (screenshots + key presses) | 2-3   |
-| 4.3 | Question pages (answering)                                                                   | 2     |
-
-**Cross-cutting, spread over all milestones:** Print/PDF, Convert page size, copy/paste between apps and documents,
-the shortcut list `[guide SS p.7-15]`, and accessibility labels. **Total:** 80-100 engineer-weeks.
-
 ## 11. Legal and branding
 
 - **Clean room.**
-  - Behaviour comes from TI's public documents and from black-box observation of TI's software running on our
-    licensed install (inputs → outputs).
-  - Never decompile or port TI's code (the Java jars, the CAS, `phoenix.dll`).
+  - Behaviour comes from TI's public documents, from TI's software as it runs, and from facts read in its program
+    files.
+  - TI's code is not copied or ported.
   - Short functional UI strings may be reused (`ui-reference.md` §13.1); prose may not.
 - **No TI assets:**
   - fonts (`TI-Nspire*.ttf`, `TINSSa*`, `TINspireKeys*`), icons, app icons, keypad and faceplate images,
@@ -886,36 +806,15 @@ the shortcut list `[guide SS p.7-15]`, and accessibility labels. **Total:** 80-1
   - Keep them out of the public repository: generate them locally with the study scripts.
   - Commit only inputs we wrote and the expected outputs as facts. If in doubt, regenerate on demand.
   - Check TI's software licence for restrictions on automated use before running the oracle in CI.
-- **Header key.** Read from a file the user supplies; never in the repository. Password-protected documents and
-  protected scripts are refused (anti-circumvention, `tns-format.md` §3.7).
+- **Protected documents.** Password-protected documents and protected scripts are refused.
 - **Licences of what we use.**
   - Giac: GPL-3, process boundary (3.1).
   - MicroPython: MIT.
   - Lua: MIT.
-  - GtkSourceView: LGPL-2.1, dynamic.
-  - All named in About.
-- **Name and trademarks.** "Nspire Desktop" contains TI's mark (`ui-reference.md` §13.4). Never "TI-SmartView™" for
-  the handheld view; add a "not affiliated with Texas Instruments" line. This is not legal advice.
-
-## 12. Risks and open questions
-
-| # | Risk                                                                                         | Mitigation                                                                                           |
-|---|----------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
-| 1 | CAS display identity has a ceiling (2.6)                                                     | Formatter rules driven by the oracle; honest per-command status                                      |
-| 2 | Unknown XML for many Graphs/Geometry/D&S/DataQuest classes; cached values; colour byte order | Oracle corpus generation (9.3); preserve unknown elements; recompute caches                          |
-| 3 | Handheld acceptance of edited documents (stale caches, version stamps)                       | `tns-format.md` §8.7 hardware list, extended per app                                                 |
-| 4 | Effort: about two engineer-years                                                             | Milestones each ship standalone value                                                                |
-| 5 | Giac latency, crashes, version drift                                                         | Supervisor restart and replay; fast paths; golden suite pinned per Giac version; optional C++ driver |
-| 6 | Python sandbox build to maintain; TI's MicroPython version is only inferred                  | Vendored build with CI; confirm on hardware (f-strings, `sys.implementation`)                        |
-| 7 | TI Lua API size                                                                              | Subset first; widgets are milestone 3                                                                |
-| 8 | Legal: header key, trademark                                                                 | Owner decisions before release (11)                                                                  |
-| 9 | `nspire-tns` lacks raw/lossless access and embeds the key                                    | API request in 8.1                                                                                   |
-
-**Open questions for the owner:**
-
-- the header-key policy;
-- whether bundles (Flatpak) ship Giac (GPL obligations);
-- the app name.
+  - Chipmunk: MIT.
+  - All are named in About.
+- **Trademarks.** Never "TI-SmartView™" for the preview or the keypad. The app, the README and the packages say that the
+  project is not affiliated with Texas Instruments.
 
 ## 13. Evidence
 

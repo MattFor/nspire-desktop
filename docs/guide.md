@@ -39,8 +39,9 @@ If the handheld does not show:
 
 ## Documents
 
-- File ▸ New makes a document. Pick an application for the first page: Calculator, Graphs, Geometry, Lists &
-  Spreadsheet, Data & Statistics, Notes, Program Editor or Python.
+- File ▸ New TI-Nspire™ Document makes a document, in Handheld or Computer Page Size. Pick what the first page holds:
+  Calculator, Graphs, Geometry, Lists & Spreadsheet, Data & Statistics, Notes, Vernier DataQuest™, a widget, Program
+  Editor or Python.
 - Ctrl+I adds a page. Ctrl+Page Up and Ctrl+Page Down move between pages.
 - The Page Sorter tab shows every page. Select a page there to cut, copy, paste or delete it.
 - The Keypad tab is the handheld's keypad. Its keys act on the page that has the focus.
@@ -66,8 +67,9 @@ If the handheld does not show:
 
 ## Settings
 
-- File ▸ Settings ▸ Preferences sets the start folder of the Computer pane, the capture folder and format, and the
-  library folder.
+- File ▸ Settings ▸ Preferences sets the start folder of the Computer pane, the capture folder and format, the
+  folder for OS files, the library folder and the look of empty template fields. TI compatibility mode is under
+  Advanced.
 - The app follows the desktop's theme, light, dark or high contrast, and its text size.
 - The window size, the toolbox width, the recent documents and the settings are kept in
   `~/.config/nspire-desktop/settings.ini`.

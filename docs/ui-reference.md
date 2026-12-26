@@ -1,6 +1,6 @@
 # UI reference: TI-Nspire™ CX CAS Student Software
 
-This describes the parts of TI's desktop software that Nspire Desktop will mimic, precisely enough to build
+This describes the parts of TI's desktop software that Nspire Desktop follows, precisely enough to build
 from. It covers the window frame, the Content Explorer (computer and connected-handheld file panes), screen
 capture, handheld information, OS update and the preferences and shortcuts around them. Section 12 covers the
 document editor: menus, Catalog, Finance Solver, Python, page layouts and Notes as TI 6.3 shows them.
@@ -21,9 +21,8 @@ All layouts are described in words and ASCII. No TI artwork, icons or screenshot
 Strings in `code` are verbatim, including TI's spelling, spacing and the ™ sign. "Disabled" means greyed out.
 Shortcuts are written the Windows/Linux way (TI's Mac build uses Cmd for Ctrl).
 
-Screenshots of every menu and dialog listed here are in the scratch folder of the session that wrote this
-document (section 14). That folder is temporary; copy what you need elsewhere first (never into this repo,
-they show TI's copyrighted UI).
+Screenshots of every menu and dialog listed here are in a study folder outside this repository (section 14). They
+show TI's copyrighted UI, so they never go into this repo.
 
 ## 1. Main window frame
 
@@ -733,8 +732,7 @@ no Type or Modified column in Content Explorer, no drag out of the program for h
   numbered app list `1 Add Calculator`, `2 Add Graphs`, `3 Add Geometry`, `4 Add Lists & Spreadsheet`,
   `5 Add Data & Statistics`, `6 Add Notes`, `7 Add Vernier DataQuest™`, `8 Add Widget`, `9 Add Program Editor ▸`,
   `A Add Python ▸`, each with a coloured square icon (`01-startup.png`).
-- `.tns` files are TI's encrypted container (they start with `*TIMLP`); editing needs a format and renderer we do not
-  have. Transfer and capture do not.
+- `.tns` files are TI's encrypted container (they start with `*TIMLP`). The driver's `docs/tns-format.md` describes it.
 
 ### 12.2 Page Sorter
 
@@ -2094,7 +2092,7 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
   are drawn scaled by b (`CardViewer.resizeCard`, the rendering scale). So at 150 % text and lines are 1.5 times
   as large as at 100 % and the page holds less **[inferred]**: the on-screen result was not compared. The app's
   normal boldness is 150 % (`ADocumentApplication`). Nspire Desktop draws the Computer preview at boldness ÷ 150,
-  so 150 % is its own size, and new documents store 150 (vault decision of 2026-12-12). A document stored at 100
+  so 150 % is its own size, and new documents store 150. A document stored at 100
   shows its text at two thirds of that size, as TI's 100 % does.
 - Page Sorter, right-click on a page: `Cut`, `Copy`, `Paste`, a separator, `Page`, `Problem` (the Insert items), a
   separator, `Delete` (`CardTreeMenu`). On a problem: the same, then `Rename` before `Delete`
@@ -4006,6 +4004,9 @@ shows one line more than the editor counts. The error page does the same.
 
 ## 13. Recommendation
 
+This is the recommendation of November 2026, from before the document editor was built. What the app does today is in the
+[app's README](../crates/nspire-desktop/README.md).
+
 ### 13.1 Reproduce 1:1
 
 - **Frame**: menu bar, one main toolbar, left sidebar ≈ 300 px with a header and icon tabs, work area right,
@@ -4031,9 +4032,7 @@ shows one line more than the editor counts. The error page does the same.
 - **Wording**: reuse TI's UI vocabulary and sentences (handheld, Connected Handhelds, Look in, Up a Level, Install OS,
   Capture Selected Handheld, Screen Capture window). Plain functional strings are not protected expression;
   keep them, but rewrite anything long or distinctive in our own words.
-- **Shortcuts** from section 8 for every action we have, with one decision: TI's Ctrl+J captures the _document page_.
-  Until we have a document editor, bind Ctrl+J to `Capture Selected Handheld` (users press Ctrl+J to capture); if a
-  page editor ever lands, give the page Ctrl+J and move handheld capture to Ctrl+G (TI's own Computer Link key).
+- **Shortcuts** from section 8 for every action we have. Ctrl+J captures the document page, as TI's does.
 
 ### 13.2 Adapt to GTK 4 / Linux
 
@@ -4063,9 +4062,9 @@ shows one line more than the editor counts. The error page does the same.
   small config file; the sidebar width via a `GtkPaned`.
 - **Status bar**: replace the document items (page size, 1.1, RAD, zoom, boldness) with the Computer Link heritage
   items that matter here: `Handheld: <name>` / `Nothing Connected`, `Battery: Good/Low`, `Storage: {0} of {1} KB`.
-- **Work area in phase 1**: there is no document editor, so show the selected handheld's information (section 4
-  fields, storage bar, `Check for OS Update…` and `Capture Selected Handheld` buttons), and later the live
-  handheld view from 12.4. TI shows device info nowhere; this fills the gap with the fields TI's own library defines
+- **Handheld tab**: the work area shows the selected handheld's information (section 4 fields, storage bar,
+  `Check for OS Update…` and `Capture Selected Handheld` buttons). TI shows device info nowhere; this fills the gap
+  with the fields TI's own library defines
   (`Device Type`, `Device ID`, `OS Version`, `Boot1 Version`, `Boot2 Version`, `Storage Capacity`, `Space Used`,
   `Free Space`, `Battery Status`).
 - **Handheld names**: show the handheld's own name from `DeviceInfo.name` plus a short ID suffix when several are
@@ -4074,7 +4073,7 @@ shows one line more than the editor counts. The error page does the same.
   (`docs/guide.md`, offline); `Keyboard Shortcuts` (Ctrl+?) lists the bindings read from the app's accelerators,
   with F6, the app's own key to Document Tools and back;
   `Visit education.ti.com` opens TI's English page, as TI's
-  item does (vault decision of 2026-12-12); About is a window of the app with name, version, author, the links to
+  item does; About is a window of the app with name, version, author, the links to
   the project page and Ko-fi, the MIT licence and a "not affiliated with Texas Instruments" line.
 
 ### 13.3 Leave out
@@ -4083,11 +4082,7 @@ TI account (`License Info`, `Sign Out`, sign-in prompt), `Product Improvements..
 `Check for Upgrades and Notifications` (distro packaging updates us), `Check TI-Innovator Hub...`,
 `Visit Activities Exchange`, `Explore Online Troubleshooting`, `Download latest Guidebook`, Test Mode and
 Press-to-Test, `Handheld Type`, `Change Language` (follow the system locale), lesson bundles (`.tilb`),
-`Refresh Libraries`, Vernier/Lab Cradle wording ("Handheld/Lab Cradle" becomes "handheld"), Transfer Tool and
-other Teacher/Navigator features, and the whole document editor menu set (`Insert`, `Edit > Page Layout/Color`,
-`View > Document Preview/Zoom`, formatting toolbar, Page Sorter, Utilities, Document Tools, Keypad) until a phase
-needs them. The online "Check for OS Update" needs TI's update web service and licence flow: start with the
-file-based `Install OS` (5.3) and add the online check only if TI's service can be used legally and reliably.
+Lab Cradle wording ("Handheld/Lab Cradle" becomes "handheld"), Transfer Tool and other Teacher/Navigator features.
 
 ### 13.4 Trademarks and assets we must not copy
 
@@ -4102,18 +4097,13 @@ file-based `Install OS` (5.3) and add the online check only if TI's service can 
   `TI-Nspire™ CX Connected Handhelds`). "Content Explorer" and "Documents Toolbox" are descriptive, not marked,
   and may stay. Refer to the hardware nominatively, "for TI-Nspire™ handhelds", with a line that TI-Nspire is a
   trademark of Texas Instruments and this project is not affiliated with or endorsed by TI.
-- **The name "Nspire Desktop" itself contains "Nspire"**, the distinctive part of TI's "TI-Nspire" mark. Projects
-  like `libnspire` and `nspire_emu` live with that, but for a GUI product it is the biggest trademark exposure in
-  this list. Decide consciously before release (alternative: a neutral name with "for TI-Nspire™" as a tagline).
-  This is not legal advice.
 - Screenshots of the user's own handheld screen are the user's captures; shipping TI UI screenshots in our repo,
   docs or store listing is not fine.
 
 ## 14. Screenshot index
 
 Folder: `_study/ui-study/` at the repository root, which git ignores (TI's copyrighted UI, keep it out of the
-repo). Also there: `ss.txt` and `hh.txt`, the
-full text of both guidebooks. Extracted string bundles are in `../strings/`.
+repo). Also there: `ss.txt` and `hh.txt`, the full text of both guidebooks.
 
 | File                                                                                        | Shows                                                                                          |
 |---------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------|

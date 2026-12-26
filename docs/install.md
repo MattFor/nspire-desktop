@@ -142,7 +142,7 @@ DataQuest pages can read Vernier's Go!Temp, Go!Link and Go!Motion on a USB port 
 is tested with a simulated sensor only, not yet with a real one. If you own one of these sensors, please
 [report](https://github.com/MattFor/nspire-desktop/issues) how it works, good or bad.
 
-The udev rule above covers the sensors too, from the version of nspire-driver that names Vernier in it. Without it,
+The udev rule above covers the sensors too, from version 1.1.0 of nspire-driver. Without it,
 the page says that you may not open the sensor. After you install the rule, plug the sensor in again.
 
 The collection modes Photogate Timing and Drop Counting need a digital sensor on a Lab Cradle, so they stay grey.

@@ -28,8 +28,9 @@ crates/nspire-python/micropython/build.sh --install /app/libexec/nspire-desktop
 1. Fetches the pinned GitHub release tarball `v1.29.0`. It is 9.5 MB and has no submodules; none are needed. The
    tarball goes to `micropython/dl/`, or comes from `$NSPIRE_MICROPYTHON_TARBALL`.
 2. Checks its SHA-256 and stops on a mismatch.
-3. Extracts it to `micropython/src/` and applies `patches/*.patch`: `nspire-config.patch` (config switches) and
-   `no-function-globals.patch` (a switch that `_nshost.take()` sets to hide function `__globals__`).
+3. Extracts it to `micropython/src/` and applies `patches/*.patch`: `nspire-config.patch` (config switches),
+   `no-function-globals.patch` (a switch that `_nshost.take()` sets to hide function `__globals__`) and
+   `lists-changed-by-comparisons.patch` (`heapq` stops with an error when a comparison changes its list).
 4. Builds the unix port with `make -j${JOBS:-6}`:
    - variant `micropython/nspire/`;
    - our C module `micropython/cmodules/nshost/` (`_nshost`, the interpreter's only I/O).
@@ -37,7 +38,7 @@ crates/nspire-python/micropython/build.sh --install /app/libexec/nspire-desktop
 `build.rs` does no network access and no C build: the interpreter is a separate artifact. You need `gcc`, `make`,
 `curl` and `patch`. The build takes about 30 s at `-j6`.
 
-**The patch** is small:
+**`nspire-config.patch`** is small:
 
 - In `ports/unix/mpconfigport.h` it wraps six hard-coded defines (`MICROPY_VFS`, `MICROPY_READER_VFS`,
   `MICROPY_VFS_POSIX`, `MICROPY_PY_SYS_EXECUTABLE`, `MICROPY_ERROR_PRINTER`, `MICROPY_PLAT_DEV_MEM`) in `#ifndef`, so
@@ -54,7 +55,7 @@ The tests use `micropython/out/nspire-micropython`. They fail with a hint if it 
 
 **Packaging:**
 
-- **crates.io.** The crate ships the variant, the patch, the C module and the script (`include` in `Cargo.toml`), not
+- **crates.io.** The crate ships the variant, the patches, the C module and the script (`include` in `Cargo.toml`), not
   the binary. Whoever packages the app runs the script and installs the binary into one of the places above.
 - **Flatpak.** Add the same tarball as an `archive`/`file` source with the pinned `sha256`. Then run
   `NSPIRE_MICROPYTHON_TARBALL=... build.sh --offline --install /app/libexec/nspire-desktop`.
@@ -64,7 +65,7 @@ The tests use `micropython/out/nspire-micropython`. They fail with a hint if it 
 **Upgrading MicroPython:**
 
 1. Change `VERSION` and `SHA256` in `build.sh`.
-2. Re-apply the patch, refreshing its context if needed.
+2. Apply the patches again, and refresh their context if needed.
 3. Re-check the module list below with `env -i out/nspire-micropython -c "import X"`.
 4. Run the tests.
 
@@ -231,15 +232,15 @@ never appear. `ProgramError::line` is the innermost line in the program, or the 
 
 ## Modules
 
-| Module         | Notes                                                                                                                                                                                                                                                                                          |
-|----------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ti_system`    | `recall_value`, `store_value`, `recall_list`, `store_list` and `eval_function` go to the app (numbers and lists only, TI's messages: `Variable must be a number` / `Variable must be a list`). `get_key([wait])`, `get_mouse()`, `get_platform()` (`"dt"`), `clear_history()`, `get_time_ms()` |
-| `ti_draw`      | Every documented function. Screen 318×212, top-left origin. `set_window` gives a y-up mapping. `set_color(r,g,b)` or a tuple. `set_pen("thin"/"medium"/"thick", "solid"/"dotted"/"dashed")`. `use_buffer`/`paint_buffer`                                                                       |
-| `ti_image`     | `new_image(w,h,(r,g,b))`, `load_image(name or n)` from `Config::images`, `copy_image`. Methods `get_pixel`, `set_pixel`, `show_image`; attributes `w`, `h`, `name`. Error texts follow TI's module                                                                                             |
-| `ti_plotlib`   | Pure Python over `ti_draw`, as TI's is: `window`, `auto_window`, `cls`, `grid`, `axes`, `labels`, `title`, `show_plot`, `use_buffer`, `color`, `scatter`, `plot`, `line`, `lin_reg` (sets `m`, `b`), `pen`, `text_at`. Properties `xmin`…`ymax`, `m`, `b`                                      |
-| `ti_hub`       | Importable. The built-in `color`, `light`, `sound` and `brightness` devices, and every device constructor, raise `tihubException: TI-Innovator is not present.`                                                                                                                                |
-| `ti_rover`     | `import` raises `tihubException: Hub not connected`, as TI's does without a hub                                                                                                                                                                                                                |
-| `ti_innovator` | `tihubException`                                                                                                                                                                                                                                                                               |
+| Module         | Notes                                                                                                                                                                                                                                                                                                                                                        |
+|----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ti_system`    | `recall_value`, `store_value`, `recall_list`, `store_list` and `eval_function` go to the app (numbers and lists only, TI's messages: `Variable must be a number` / `Variable must be a list`). `get_key([wait])`, `get_mouse()`, `get_platform()` (`"dt"`), `clear_history()`, `get_time_ms()`, `clock()`, `wait(seconds)`, `escape()`, `sys_color(r, g, b)` |
+| `ti_draw`      | Every documented function. Screen 318×212, top-left origin. `set_window` gives a y-up mapping. `set_color(r,g,b)` or a tuple. `set_pen("thin"/"medium"/"thick", "solid"/"dotted"/"dashed")`. `use_buffer`/`paint_buffer`                                                                                                                                     |
+| `ti_image`     | `new_image(w,h,(r,g,b))`, `load_image(name or n)` from `Config::images`, `copy_image`. Methods `get_pixel`, `set_pixel`, `show_image`; attributes `w`, `h`, `name`. Error texts follow TI's module                                                                                                                                                           |
+| `ti_plotlib`   | Pure Python over `ti_draw`, as TI's is: `window`, `auto_window`, `cls`, `grid`, `axes`, `labels`, `title`, `show_plot`, `use_buffer`, `color`, `scatter`, `plot`, `line`, `lin_reg` (sets `m`, `b`), `pen`, `text_at`. Properties `xmin`…`ymax`, `m`, `b`                                                                                                    |
+| `ti_hub`       | Importable. The built-in `color`, `light`, `sound` and `brightness` devices, and every device constructor, raise `tihubException: TI-Innovator is not present.`                                                                                                                                                                                              |
+| `ti_rover`     | `import` raises `tihubException: Hub not connected`, as TI's does without a hub                                                                                                                                                                                                                                                                              |
+| `ti_innovator` | `tihubException`                                                                                                                                                                                                                                                                                                                                             |
 
 **Canvas** (`Canvas`, `src/canvas.rs`):
 

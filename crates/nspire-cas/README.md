@@ -1,8 +1,8 @@
 # nspire-cas
 
-The computer-algebra layer of Nspire Desktop: what the Calculator evaluates (and later Graphs, the Program Editor
-and Notes math boxes). It gives TI-Nspire CX CAS answers in TI's display forms, using Giac as the algebra kernel
-in a separate process.
+The computer-algebra layer of Nspire Desktop: what the Calculator, Graphs, Lists & Spreadsheet, the
+Program Editor and Notes math boxes evaluate. It gives TI-Nspire CX CAS answers in TI's display forms, using Giac as
+the algebra kernel in a separate process.
 
 - **`Cas` trait.** Evaluate an entry in a problem's context under the document settings; define and delete
   variables, functions and programs; evaluate with TI-Basic locals; Break; reset.
@@ -28,7 +28,7 @@ in a separate process.
 
 This crate is MIT, as is the app. Giac is GPL-3 and is **never linked**: the crate starts the stock `giac` CLI
 (found as `$NSPIRE_GIAC`, then `giac` on `PATH`, then `/usr/bin/giac`) as a child process and talks to it over
-pipes. That is aggregation. A bundle that ships the Giac binary (Flatpak, AppImage) must carry Giac's GPL source
+pipes. That is aggregation. A bundle that ships the Giac binary (the Flatpak) must carry Giac's GPL source
 offer. Without Giac, the fast path and our own commands still work, and symbolic entries fail with
 `CasError::Engine`.
 
@@ -38,11 +38,11 @@ offer. Without Giac, the fast path and our own commands still work, and symbolic
   serializer (`sx__`), the request wrapper `ev__` (with `try`/`catch`), the post-simplifier `ts__` and helpers.
   Then it switches to the TI-89 dialect, `maple_mode(3)`.
 - Each request is one line: `ev__(id,"code")`. The reply is one quoted line, `@id O <tree>` or `@id E <codes>`.
-  A second line `"!id"` follows each request. Its echo ends the wait at once when Giac returned an error that
-  `ev__`'s `catch` never saw (`diff(x^2,"a")`, a parse error inside `normal`).
+  When no reply comes within 10 ms, a second line `"!id"` follows. Its echo ends the wait at once when Giac returned
+  an error that `ev__`'s `catch` never saw (`diff(x^2,"a")`, a parse error inside `normal`).
 - Strings and names travel as byte codes, so the protocol is ASCII only. Prompts and diagnostics are skipped.
-- Break, a timeout or a crash kills the child. The next evaluation starts a new one (about 90 ms) and replays the
-  definitions.
+- Break, a timeout or a crash kills the child. The next evaluation starts a new one (about 0.2 s). It gets
+  the stored definitions when an entry needs them.
 
 **Translation.**
 
@@ -73,15 +73,16 @@ software):
 |----------------------------------------------------|-----------|-------------------------|--------|-------|----------|
 | Study prototype (translator → Giac TI mode, run C) | 36.4 %    | 15.7 %                  | 25.9 % | 8.0 % | 14.0 %   |
 | This crate, first working pipeline                 | 46.0 %    | 1.2 %¹                  | 35.5 % | 8.7 % | 8.5 %    |
-| This crate, round 1                                | 74.3 %    | 9.8 %                   | 10.4 % | 2.7 % | 2.8 %    |
+| This crate, second version                         | 74.3 %    | 9.8 %                   | 10.4 % | 2.7 % | 2.8 %    |
 | This crate, 2026-12-05 (Giac 2.0.0-21)             | 87.0 %    | 8.3 %                   | 3.3 %  | 0.7 % | 0.7 %    |
 | This crate, 2026-12-19 (Giac 2.0 and 2.1)          | 89.8 %    | 6.2 %                   | 2.5 %  | 0.7 % | 0.8 %    |
 | This crate, 2026-12-21 (Giac 1.9, 2.0 and 2.1)     | 96.0 %    | 2.2 %                   | 1.4 %  | 0.4 % | 0.0 %    |
+| This crate, 2026-12-26                             | 96.1 %    | 2.1 %                   | 1.3 %  | 0.4 % | 0.0 %    |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-On 2026-12-21 the reference guide is **96.0 % identical (1092 of 1138), 98.2 % identical or right value**, the
-same rows with Giac 1.9.0.93 (Ubuntu 24.04), 2.0 and 2.1.
+On 2026-12-26 the reference guide is **96.1 % identical (1094 of 1138), 98.2 % identical or right value**.
+On 2026-12-21, Giac 1.9.0.93 (Ubuntu 24.04), 2.0 and 2.1 gave the same rows.
 The TI oracle set (573 rows since 2026-12-12) is **98.6 % identical (565)**, and the other 8 rows have the right value.
 Its 113 rows of 2026-12-05 cover commands with
 no guide example (`eigVl`, `eigVc`, `interpolate`, `rk23`, `getPlatform`, `warnCodes`, `▶sin`, `▶cos`) and
