@@ -383,12 +383,14 @@ impl GiacCas {
 				self.symbolic(&alone, s).ok()
 			};
 			let Some(at) = at else { continue };
-			if let Some(rows) = systems::rows_of(&at, std::slice::from_ref(x)) {
-				entry.answer = at;
-				if self.loses_a_solution(&entry, s) == Some(false) {
-					places = Some(rows);
-					break;
-				}
+			entry.answer = at;
+			// x=−2 of x^2+√(x)^2=2
+			entry.answer = self.real_places(&entry, s);
+			if let Some(rows) = systems::rows_of(&entry.answer, std::slice::from_ref(x))
+				&& self.loses_a_solution(&entry, s) == Some(false)
+			{
+				places = Some(rows);
+				break;
 			}
 		}
 		let Some(places) = places else { return typed };
