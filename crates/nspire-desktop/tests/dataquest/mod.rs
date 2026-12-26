@@ -6,7 +6,7 @@ pub mod setup;
 
 use gtk::prelude::*;
 use nspire_desktop::ui::dataquest::DataQuestView;
-use nspire_doc::apps::{App, DataWorld, HelperKind, METER, Vernier, data_world};
+use nspire_doc::apps::{App, DataWorld, HelperKind, METER, Vernier, VernierEdit, data_world};
 use nspire_doc::{Document, PaneId};
 
 use super::apps::dataquest_doc;
@@ -224,8 +224,9 @@ fn dataquest_graph(c: &Ctx) -> Result<(), String> {
 			super::common::texts(v.root.upcast_ref()).contains(&"5 s".to_owned())
 		})?;
 		run("details");
-		c.wait("details hidden", || !v.details_shown())?;
-		run("details");
+		c.wait("details hidden", || !v.details_shown() && now().details_hidden)?;
+		c.w.activate("undo");
+		c.wait("details back", || v.details_shown() && !now().details_hidden)?;
 		run("meters");
 		c.h.answer("Meter Settings", "Cancel")?;
 		run("point-options");
@@ -470,6 +471,19 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 		let typed = || now().runs.len() == 2 && now().runs[1].columns[2].name == "Mass" && values(1, "Mass").len() == 5;
 		c.wait("undone", typed)
 			.map_err(|e| format!("{e}: {:?}", values(1, "Mass")))?;
+
+		// A column that the document hides.
+		c.wait("8 columns", || columns() == Some(8))?;
+		let info = |shown: u8| vec![("tblv/table/tableinfo".to_owned(), format!("431 {shown} 65 0 0"))];
+		let set = |shown| {
+			let edit = VernierEdit::Page(info(shown));
+			t.apply(nspire_doc::Edit::Vernier { pane: PANE, edit });
+		};
+		set(0);
+		c.wait("7 columns", || columns() == Some(7))
+			.map_err(|e| format!("{e}: {:?}", columns()))?;
+		set(1);
+		c.wait("all columns", || columns() == Some(8))?;
 
 		run("new-experiment");
 		c.h.answer("Unsaved Data", "No")?;

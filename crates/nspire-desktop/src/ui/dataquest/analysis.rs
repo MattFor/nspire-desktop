@@ -120,7 +120,11 @@ pub fn rounded(v: f64) -> String {
 
 /// The trapezoid area under the points.
 pub fn area(p: &[(f64, f64)]) -> f64 {
-	p.windows(2).map(|w| (w[1].0 - w[0].0) * (w[0].1 + w[1].1) / 2.0).sum()
+	// The sum of nothing is −0.
+	p.windows(2)
+		.map(|w| (w[1].0 - w[0].0) * (w[0].1 + w[1].1) / 2.0)
+		.sum::<f64>()
+		+ 0.0
 }
 
 /// Mean, smallest, largest and sample standard deviation (n − 1) of y.
@@ -129,10 +133,10 @@ pub fn summary(p: &[(f64, f64)]) -> [f64; 4] {
 	let mean = p.iter().map(|q| q.1).sum::<f64>() / n;
 	let min = p.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
 	let max = p.iter().map(|q| q.1).fold(f64::NEG_INFINITY, f64::max);
-	let dev = if p.len() > 1 {
-		(p.iter().map(|q| (q.1 - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
-	} else {
-		0.0
+	let dev = match p.len() {
+		0 => f64::NAN,
+		1 => 0.0,
+		_ => (p.iter().map(|q| (q.1 - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt(),
 	};
 	[mean, min, max, dev]
 }
@@ -554,6 +558,8 @@ mod tests {
 			]
 		);
 		assert_eq!(points(&x, &y, (10.0, 20.0)), []);
+		assert_eq!(shown(HelperKind::Integral, &[], range)[3], "Area: 0.000000000");
+		assert_eq!(shown(HelperKind::Statistics, &[], range)[5], "Dev: undef");
 		// A struck reading leaves every analysis; the line runs straight over it.
 		y.struck = vec![false, true];
 		let p = points(&x, &y, range);

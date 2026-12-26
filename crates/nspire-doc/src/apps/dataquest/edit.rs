@@ -728,7 +728,9 @@ mod tests {
 		<vst:rangeMax>170.000000000</vst:rangeMax></vst:axis><vst:showMotionMatch>0</vst:showMotionMatch>\
 		<vst:start>1</vst:start></vst:graph><vst:graph \
 		type=\"31\"><vst:mFlags>2056</vst:mFlags><vst:title></vst:title><vst:axis><vst:label></vst:label></vst:axis>\
-		<vst:start>1</vst:start></vst:graph><vst:start>1</vst:start></vst:graphView></vst:app></wdgt></card></prob>";
+		<vst:start>1</vst:start></vst:graph><vst:start>1</vst:start></vst:graphView><vst:tblv type=\"23\"><vst:table \
+		type=\"27\"><vst:tableinfo>431 1 65 0 0</vst:tableinfo><vst:tableinfo>428 0 132 1 0</vst:tableinfo></vst:table>\
+		</vst:tblv></vst:app></wdgt></card></prob>";
 
 	/// Each menu choice comes back from what it stored.
 	#[test]
@@ -745,6 +747,11 @@ mod tests {
 			("graphView/showTickLabels".into(), "0".into()),
 		]));
 		assert!(page.interpolate && !page.tick_labels && page.graphs[1].hidden);
+		assert!(!page.details_hidden && page.table == [(431, true, 65), (428, false, 132)]);
+		let page = set(VernierEdit::Page(vec![("showFullUI".into(), "0".into())]));
+		assert!(!page.details_hidden, "nobody chose it");
+		let page = set(VernierEdit::Page(vec![("OverrideShowFullUI".into(), "1".into())]));
+		assert!(page.details_hidden);
 		assert_eq!(
 			(page.graphs[0].title.as_str(), page.graphs[1].title.as_str()),
 			("", "Cooling")

@@ -64,6 +64,10 @@ pub struct Vernier {
 	pub delta: bool,
 	/// The columns whose meter is hidden.
 	pub hidden_meters: Vec<u32>,
+	/// Options ▸ Hide Details: `vst:showFullUI` 0, once `vst:OverrideShowFullUI` says it was chosen.
+	pub details_hidden: bool,
+	/// `vst:tableinfo`: the columns of the Table view, whether each shows, and its width in the handheld's pixels.
+	pub table: Vec<(u32, bool, u32)>,
 	/// `vst:printAllflags` **[TI]**: 1 prints the view shown, else 2 the meters, 4 the graphs and 8 the table.
 	pub print: u8,
 }
@@ -552,6 +556,22 @@ pub(crate) fn vernier(w: &Element, ns: &Ns) -> Vernier {
 					.filter(|m| is_hidden(m, ns))
 					.filter_map(|m| m.attr("cstm")?.trim().parse().ok())
 					.collect()
+			})
+			.unwrap_or_default(),
+		details_hidden: app.is_some_and(|a| {
+			let is = |local, n| whole(a, ns, local) == Some(n);
+			is("OverrideShowFullUI", 1) && is("showFullUI", 0)
+		}),
+		table: app
+			.and_then(|a| ns.child(ns.child(a, "tblv")?, "table"))
+			.map(|t| {
+				let column = |c: &Element| {
+					let text = c.text();
+					let mut n = text.split_whitespace().map(|n| n.parse::<u32>().ok());
+					Some((n.next()??, n.next()?? != 0, n.next()??))
+				};
+				let all = ns.children(t, "tableinfo").take(MAX_COLUMNS * 8);
+				all.filter_map(column).collect()
 			})
 			.unwrap_or_default(),
 		print: app

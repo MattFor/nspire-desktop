@@ -289,7 +289,7 @@ pub fn dataquest_doc(runs: usize) -> (Vec<u8>, Vec<f64>) {
 		 </flag><wdgt xmlns:vst=\"urn:TI.vstAppC1W\" type=\"TI.vstAppC1W\" ver=\"1.0\"><vst:mFlags>2048</vst:mFlags>\
 		 <vst:value>9</vst:value><vst:app type=\"18\"><vst:view>1</vst:view><vst:graphView type=\"21\">{}\
 		 <vst:baseId>431</vst:baseId><vst:graph type=\"30\"><vst:title></vst:title><vst:traceId>428</vst:traceId>{}\
-		 </vst:graph></vst:graphView></vst:app></wdgt></card>",
+		 </vst:graph></vst:graphView><vst:tblv type=\"23\"><vst:table type=\"27\"><vst:tableinfo>431 1 65 0 0		 </vst:tableinfo></vst:table></vst:tblv></vst:app></wdgt></card>",
 		axis("Time (s)", 0, 20, 5),
 		axis("Temperature (°F) ", 70, 170, 20),
 	);

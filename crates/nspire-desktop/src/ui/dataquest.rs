@@ -229,6 +229,7 @@ impl DataQuestView {
 			tool: Cell::new(Tool::Region),
 			drawn: RefCell::default(),
 		}));
+		v.side.set_visible(!page.details_hidden);
 		v.connect_graph();
 		v.resume_collection();
 		v.fill_meters();
@@ -333,7 +334,9 @@ impl DataQuestView {
 		};
 		let meters = page.hidden_meters != self.page().hidden_meters || world.sensors != self.recorded().sensors;
 		let runs = world.runs != self.recorded().runs;
+		let table = runs || page.table != self.page().table;
 		let view = stored_view(&page);
+		self.side.set_visible(!page.details_hidden);
 		self.page.replace(Rc::new(page));
 		self.world.replace(Rc::new(world));
 		if runs {
@@ -347,7 +350,7 @@ impl DataQuestView {
 		if !self.quiet.get() {
 			self.show(view);
 		}
-		if runs {
+		if table {
 			self.fill_table();
 		}
 		self.start_changed();
@@ -940,7 +943,13 @@ impl DataQuestView {
 			"derivative-settings" => self.ask_derivative(),
 			"meters" => self.ask_meters(),
 			"details" => {
-				self.side.set_visible(!self.side.is_visible());
+				let show = !self.details_shown();
+				let text = |path: &str, on: bool| (path.to_owned(), u8::from(on).to_string());
+				self.edit(VernierEdit::Page(vec![
+					text("OverrideShowFullUI", true),
+					text("showFullUI", show),
+				]));
+				self.side.set_visible(show);
 				self.menu_changed();
 			}
 			_ => {}

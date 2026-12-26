@@ -59,6 +59,8 @@
 - Python drawings have the pen widths and dashes of the handheld, and the editor keeps the indent.
 - Programs call themselves up to 255 deep and nest blocks to any depth. Errors have TI's codes and texts.
 - Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
+- The labels of graphs round decimal numbers to the page's Display Digits: `0.5313·x²` for `0.53125*x^2`.
+- DataQuest tables show only the columns that the document shows, with their widths. Hide Details is saved in the page.
 - Results come closer to TI's: `solve`, `deSolve`, `rk23`, the order of terms, conditions, powers such as `t^t`, and
   error messages. Decimals reach from 10^−999 to 10^1000.
 - `impDif` takes a higher order, `dbd` takes lists of dates, and `avgRC` and `centralDiff` take a point (`x=3`).

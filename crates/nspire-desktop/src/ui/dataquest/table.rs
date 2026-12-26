@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{DataColumn, DataWorld, MAX_DATA_ROWS};
+use nspire_doc::apps::{DataColumn, DataWorld, MAX_DATA_ROWS, Run, Vernier};
 
 use super::DataQuestView;
 
@@ -31,9 +31,20 @@ pub struct Table {
 	filling: Cell<bool>,
 }
 
-fn columns(world: &DataWorld) -> Vec<DataColumn> {
-	let all = world.runs.iter().flat_map(|r| &r.columns);
-	all.take(MAX_TABLE_COLUMNS).cloned().collect()
+/// A column the table shows: its run and its width.
+type Shown<'a> = (&'a Run, &'a DataColumn, i32);
+
+/// The columns that the page does not hide.
+fn shown<'a>(world: &'a DataWorld, page: &'a Vernier) -> impl Iterator<Item = Shown<'a>> {
+	let all = world.runs.iter().flat_map(|r| r.columns.iter().map(move |c| (r, c)));
+	let stored = |c: &DataColumn| page.table.iter().find(|t| Some(t.0) == c.id);
+	all.filter_map(move |(r, c)| match stored(c) {
+		Some((_, false, _)) => None,
+		// TI's 65 pixels are a column of 90 here.
+		Some((.., width)) => Some((r, c, (*width).clamp(40, 400) as i32 * 90 / 65)),
+		None => Some((r, c, 90)),
+	})
+	.take(MAX_TABLE_COLUMNS)
 }
 
 /// The rows shown: a manual column leaves an empty one to type into.
@@ -76,13 +87,13 @@ impl Table {
 				.find(|n| !n.is_empty())
 				.unwrap_or_else(|| c.name.clone())
 		};
-		let all = world.runs.iter().flat_map(|r| r.columns.iter().map(move |c| (r, c)));
-		for (i, (r, c)) in all.take(MAX_TABLE_COLUMNS).enumerate().skip(first) {
+		let page = owner.page();
+		for (i, (r, c, width)) in shown(world, &page).enumerate().skip(first) {
 			let col = gtk::ColumnViewColumn::new(
 				Some(&format!("{}\n{}", r.name, short(c))),
 				Some(self.factory(i, c.manual, owner)),
 			);
-			col.set_fixed_width(90);
+			col.set_fixed_width(width);
 			self.view.append_column(&col);
 		}
 	}
@@ -101,7 +112,7 @@ impl Table {
 
 	/// Shows `world` in the same cells and adds the columns that come after them; `false` when others changed.
 	pub fn refresh(self: &Rc<Self>, world: &DataWorld, owner: &DataQuestView) -> bool {
-		let new = columns(world);
+		let new: Vec<DataColumn> = shown(world, &owner.page()).map(|(_, c, _)| c.clone()).collect();
 		let shape = |c: &DataColumn| (c.id, c.name.clone(), c.short.clone(), c.manual);
 		let had = self.columns.borrow().len();
 		if new.len() < had
