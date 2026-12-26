@@ -224,10 +224,11 @@ impl GiacCas {
 		if single && found.any(|p| points.iter().all(|q| distance(&p, q) > 1e-2) && back(&p)) {
 			return true;
 		}
-		// On a line there are solutions at each small distance.
+		// On a line there are solutions at each small distance. x*y is the same double at 10^8 and beside it.
 		conds.is_empty()
 			&& points.iter().any(|p| {
-				(0..2 * p.len()).any(|k| {
+				let told = rounding(p).into_iter().all(|r| r < 1.0);
+				told && (0..2 * p.len()).any(|k| {
 					[0.1, 0.037].into_iter().all(|far| {
 						let mut q = p.clone();
 						q[k / 2] += if k % 2 == 0 { far } else { -far };
