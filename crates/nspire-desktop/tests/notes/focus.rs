@@ -166,18 +166,20 @@ pub(super) fn editor_notes_one_caret(c: &Ctx) -> Result<(), String> {
 	m.grab_focus();
 	c.h.xdotool(&["type", "1+1"])?;
 	c.wait("typed", || m.text() == "1+1")?;
-	// A caret blinks: whether one of several pictures has black in `w`, or in the 40 pixels `behind` it.
-	let black = |w: &gtk::Widget, behind: bool| -> Result<bool, String> {
-		let b = w.compute_bounds(&c.w.win).ok_or("no place in the window")?;
-		let (left, width) = if behind {
-			(b.x() + b.width() + 4.0, 40.0)
-		} else {
-			(b.x(), b.width())
-		};
-		let (left, width, top) = (left as usize, width as usize, b.y() as usize);
-		for _ in 0..8 {
-			c.h.pump(100);
+	// A caret blinks: whether one of `pictures` has black in `w`, or in the 40 pixels `behind` it.
+	let black = |w: &gtk::Widget, behind: bool, pictures: usize| -> Result<bool, String> {
+		for n in 0..pictures {
+			// Not in step with the blinking.
+			c.h.pump(100 + 170 * (n as u64 % 4));
 			let shot = c.h.shot("notes-one-caret.png")?;
+			// The page can be laid out only now.
+			let b = w.compute_bounds(&c.w.win).ok_or("no place in the window")?;
+			let (left, width) = if behind {
+				(b.x() + b.width() + 4.0, 40.0)
+			} else {
+				(b.x(), b.width())
+			};
+			let (left, width, top) = (left as usize, width as usize, b.y() as usize);
 			let t = gtk::gdk::Texture::from_filename(shot).map_err(|e| e.to_string())?;
 			let stride = t.width() as usize * 4;
 			let mut data = vec![0; stride * t.height() as usize];
@@ -189,16 +191,16 @@ pub(super) fn editor_notes_one_caret(c: &Ctx) -> Result<(), String> {
 		}
 		Ok(false)
 	};
-	check(!black(m.upcast_ref(), true)?, || "a second caret in the text".into())?;
+	check(!black(m.upcast_ref(), true, 8)?, || "a second caret in the text".into())?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the text has the keyboard", || v.view.has_focus())?;
-	check(black(m.upcast_ref(), true)?, || "no caret in the text".into())?;
+	check(black(m.upcast_ref(), true, 30)?, || "no caret in the text".into())?;
 	// The name in a shape is a field in the text and has its own caret.
 	let name = v.insert_shape(0).ok_or("no shape")?;
 	name.set_text("");
 	name.grab_focus();
 	c.wait("the shape has the keyboard", || name.has_focus())?;
-	check(black(name.upcast_ref(), false)?, || "no caret in the shape".into())?;
+	check(black(name.upcast_ref(), false, 30)?, || "no caret in the shape".into())?;
 	drop((m, name, v));
 	close(c)
 }
