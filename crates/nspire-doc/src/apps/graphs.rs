@@ -526,10 +526,10 @@ fn set_number(e: &mut Element, ns: &Ns, name: &str, v: f64) {
 	}
 }
 
-/// The text of an axis end value: two decimals at most, with an exponent two digits (`6.8<U+F000>−19`).
+/// The text of an axis end value: two decimals at most, also before an exponent (`6.79<U+F000>−19`).
 fn end_text(v: f64) -> String {
 	if ti_number(v).contains('\u{F000}') {
-		ti_number(format!("{v:.1e}").parse().unwrap_or(v))
+		ti_number(format!("{v:.2e}").parse().unwrap_or(v))
 	} else {
 		nspire_plot::end_label(v)
 	}
@@ -2610,11 +2610,12 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 			let (value, text) = match (ty("axisval"), ty("axistic")) {
 				(Some(i), _) if i < 4 => (ends[i], end_text(ends[i])),
 				(_, Some(i)) if i < 2 => {
-					let (text, step) = scale::own(e, ns, steps).map_or_else(
-						|| (ti_number(ticks[i]), ticks[i]),
-						|(typed, step)| (scale::shown(&typed), step),
-					);
-					set_text(e, ns, "tge", &text);
+					let own = scale::own(e, ns, steps).map(|(typed, step)| (scale::shown(&typed), step));
+					let auto = own.is_none();
+					let (text, step) = own.unwrap_or_else(|| (ti_number(ticks[i]), ticks[i]));
+					// TI takes an automatic step with an exponent here for a typed one.
+					let typed = if auto && text.contains('\u{F000}') { "" } else { &text };
+					set_text(e, ns, "tge", typed);
 					(step, text)
 				}
 				_ => continue,
@@ -2707,7 +2708,7 @@ mod tests {
 			assert_eq!(f.expect(text).eval(0.0), v, "{text} in an expression");
 		}
 		let ends = [6.794_289_124_546_8e-19, 2.6e5, 99_999.99, 6.6666].map(end_text);
-		assert_eq!(ends, ["6.8\u{F000}−19", "2.6\u{F000}+5", "99999.99", "6.67"]);
+		assert_eq!(ends, ["6.79\u{F000}−19", "2.6\u{F000}+5", "99999.99", "6.67"]);
 	}
 
 	#[test]
@@ -2728,7 +2729,8 @@ mod tests {
 		let xml = w.to_xml();
 		for part in [
 			"<gg:umin>6.7942891245468\u{F000}−19<",
-			"1 6.8\u{F000}−19\n",
+			"1 6.79\u{F000}−19\n",
+			"<gg:tge></gg:tge>",
 			"<gg:num>2\u{F000}−18<",
 			"1 2.5\u{F000}+6\n",
 		] {
