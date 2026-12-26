@@ -1206,8 +1206,17 @@ impl<'a> Translator<'a> {
 			_ if lower == INTEGRAL || lower == "integral" => format!("integrate({all})"),
 			// A closed form in a symbolic bound comes factored: n*(n+1)*(2*n+1)/6.
 			_ if lower == SUM || lower == "σ" || lower == "sumseq" => {
-				if self.open_conditions && short_range(args) {
+				let range = short_range(args);
+				if self.open_conditions && range.is_some() {
 					format!("sum(seq({all}))")
+				} else if let Some((first, last)) = range
+					&& has_root(&args[0])
+					&& self.settings.calculation != CalculationMode::Approximate
+				{
+					// One sum of 1000 terms takes over a second.
+					let part = |from: i64| format!("sum(seq({},{},{from},{}))", a[0], a[1], last.min(from + 49));
+					let parts: Vec<_> = (first..=last).step_by(50).map(part).collect();
+					format!("sum([{}])", parts.join(","))
 				} else if args.get(3).is_some_and(|b| !matches!(b, MathNode::Number(_))) {
 					format!("factor(sum({all}))")
 				} else {
@@ -1215,7 +1224,7 @@ impl<'a> Translator<'a> {
 				}
 			}
 			_ if lower == PRODUCT || lower == "π" || lower == "prodseq" => {
-				if self.open_conditions && short_range(args) {
+				if short_range(args).is_some() && (self.open_conditions || has_root(&args[0])) {
 					format!("product(seq({all}))")
 				} else {
 					format!("product({all})")
@@ -1446,8 +1455,8 @@ fn offset(n: &MathNode) -> Option<i64> {
 	(k != 0 && k.abs() <= 2 && !crate::engine::free_names(n).is_empty()).then_some(k)
 }
 
-/// Whether a sum or product has at most 1000 terms, between two whole numbers.
-fn short_range(args: &[MathNode]) -> bool {
+/// The two whole numbers of a sum or product between them with at most 1000 terms.
+fn short_range(args: &[MathNode]) -> Option<(i64, i64)> {
 	let whole = |i: usize| match args.get(i)? {
 		MathNode::Number(Number::Integer(v)) => i64::try_from(v).ok(),
 		MathNode::Prefix { op: PrefixOp::Neg, arg } => match arg.as_ref() {
@@ -1456,7 +1465,7 @@ fn short_range(args: &[MathNode]) -> bool {
 		},
 		_ => None,
 	};
-	matches!((whole(2), whole(3)), (Some(a), Some(b)) if (0..1000).contains(&b.saturating_sub(a)))
+	Some((whole(2)?, whole(3)?)).filter(|(a, b)| (0..1000).contains(&b.saturating_sub(*a)))
 }
 
 /// A text with its signs as codes: Giac's reader changes `..`, `≠`, `²`, `\` and others inside quotes too.
@@ -1596,6 +1605,23 @@ fn numbers_only(n: &MathNode) -> bool {
 fn is_root_of_numbers(x: &MathNode, k: &MathNode) -> bool {
 	let fraction = numbers_only(k) && !matches!(k, MathNode::Number(_) | MathNode::Prefix { .. });
 	fraction && matches!(x, MathNode::List(items) if !items.is_empty() && items.iter().all(numbers_only))
+}
+
+/// Whether a root of a name is in `n`: the engine makes one fraction with huge numbers of Σ(1/√(k),k,1,60).
+fn has_root(n: &MathNode) -> bool {
+	let mut found = false;
+	crate::engine::visit(n, &mut |c| {
+		found |= match c {
+			MathNode::Call { name, args } if name == SQRT => args.iter().any(has_symbol),
+			MathNode::Binary {
+				op: BinaryOp::Pow,
+				lhs,
+				rhs,
+			} => matches!(rhs.as_ref(), MathNode::Binary { op: BinaryOp::Div, .. }) && has_symbol(lhs),
+			_ => false,
+		}
+	});
+	found
 }
 
 /// Whether a name appears in `n`.
