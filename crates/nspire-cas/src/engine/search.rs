@@ -78,6 +78,11 @@ impl GiacCas {
 		if let Some(test) = self.test_of(&zero, &x, false, s) {
 			roots.retain(|r| !test.is_hole(*r, 0.05 * turn));
 		}
+		// A root at 3*π/4 is found beside it, and x<3*π/4 would keep it.
+		for end in [self.range.0, self.range.1] {
+			let at_end = |r: f64| end.is_finite() && (r - end).abs() <= 1e-12 * end.abs();
+			roots.iter_mut().filter(|r| at_end(**r)).for_each(|r| *r = end);
+		}
 		// 0^0 has no value.
 		roots.retain(|r| {
 			let at = substitute(&f, &x, &commands::float(*r));

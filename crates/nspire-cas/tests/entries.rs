@@ -2426,6 +2426,19 @@ fn numbers_beyond_the_range_of_doubles_have_an_order() {
 }
 
 #[test]
+fn a_solution_at_an_open_end_is_none() {
+	auto(&[
+		("solve(sin(2*x-π/6)=−√(3)/2,x)|π/2<x<3*π/4", "false"),
+		("solve(sin(2*x-π/6)=−√(3)/2,x)|π/2<x≤3*π/4", "x=3*π/4"),
+	]);
+	let degree = DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(&degree, &[("solve(sin(2*x-30)=−√(3)/2,x)|90<x<135", "false")]);
+}
+
+#[test]
 fn powers_beyond_the_range_of_doubles_have_an_exponent() {
 	auto(&[
 		("solve(2^x=10^309,x)", "x=(309*ln(2)+309*ln(5))/ln(2)"),
