@@ -35,7 +35,7 @@ impl Search<'_> {
 	}
 
 	fn within(&self, v: f64) -> bool {
-		let near = 1e-9 * (1.0 + v.abs());
+		let near = room(v);
 		v >= self.range.0 - near && v <= self.range.1 + near
 	}
 
@@ -134,10 +134,7 @@ impl GiacCas {
 		let mut places: Vec<Place> = Vec::new();
 		let add = |places: &mut Vec<Place>, p: Place| {
 			// 10^9 and 10^9+1 are two.
-			if !places
-				.iter()
-				.any(|q| q.x == p.x || (q.x - p.x).abs() <= 1e-9 + 1e-13 * p.x.abs().min(f64::MAX))
-			{
+			if !places.iter().any(|q| q.x == p.x || (q.x - p.x).abs() <= room(p.x)) {
 				places.push(p);
 			}
 		};
@@ -211,7 +208,8 @@ impl GiacCas {
 		}
 		// ℯ^(−13^2) is not 0.
 		let tiny = |v: f64| v != 0.0 && v.abs() < 1e-30;
-		let near = |v: f64| v == best || close(v, best, 1e-10) && !tiny(v) && !tiny(best);
+		// 10^12 and 10^12+1 are two values of 2*x.
+		let near = |v: f64| v == best || close(v, best, 1e-13) && !tiny(v) && !tiny(best);
 		// A place that none of these is.
 		if best < f64::INFINITY
 			&& let Some((x, value)) = scanned(curve, search.range)
@@ -380,7 +378,7 @@ impl GiacCas {
 		};
 		let here = Some(curve.eval(x)).filter(|v| v.is_finite());
 		let mut top = here;
-		let step = 1e-9 * (1.0 + x.abs());
+		let step = room(x);
 		for (right, open) in [(false, x > search.range.0 + step), (true, x < search.range.1 - step)] {
 			let beside = curve.eval(if right { x + step } else { x - step });
 			let smooth = here.is_some_and(|v| close(beside, v, 1e-6));
@@ -448,6 +446,11 @@ fn far_end(right: bool) -> MathNode {
 /// Whether two readings of one value are not the same.
 fn differ(a: f64, b: f64) -> bool {
 	a != b && !(a.is_nan() && b.is_nan())
+}
+
+/// How far from the place `x` a rounded one can be: 10^9 is not 10^9+1.
+fn room(x: f64) -> f64 {
+	1e-9 + 1e-13 * x.abs().min(f64::MAX)
 }
 
 /// Whether `v` is `to` up to a part of it; an infinite one is near itself alone.
