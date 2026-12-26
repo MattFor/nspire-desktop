@@ -129,7 +129,6 @@ pub fn random_edit(doc: &Document, kind: u8, a: u8, b: u8, text: &str) -> Option
 							Inline::Math(MathBox::from_text(text)),
 							Inline::Text(nspire_doc::apps::TextRun {
 								text: text.into(),
-								style: nspire_doc::apps::TextStyle::Keyword,
 								format: Some(0),
 							}),
 						]),

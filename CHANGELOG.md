@@ -133,6 +133,7 @@
 - A function or variable cannot take the name of a built-in function, also not from a script: `sin(x)` keeps working.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. A second Graphs page no longer
   replaces the first page's function.
+- Notes pages from older versions of TI's software show their colours, bold text and sizes, and keep them after an edit.
 - Dragging a selection in Notes no longer deletes its math boxes and images.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - Print and PDF hold the graphs and drawings of pages that were not shown yet.

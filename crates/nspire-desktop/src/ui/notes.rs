@@ -1,5 +1,5 @@
 //! The Notes page: rich text (bold, italic, underline, strikethrough, subscript, superscript, TI's fonts, sizes,
-//! text and fill colours; TI's title and subheading styles) with live math boxes (structural 2D fields stored as
+//! text and fill colours) with live math boxes (structural 2D fields stored as
 //! linear text) evaluated by the problem's CAS, and images. A Q&A page shows its question with its answer below.
 //! Typing is stored paragraph by paragraph through `nspire-doc`'s Notes view, so paragraphs the user did not touch
 //! keep their XML.
@@ -18,7 +18,7 @@ use gtk::{gdk, gio, glib, pango};
 use nspire_cas::{Cas, Outcome};
 use nspire_doc::apps::{
 	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
-	Template, TextFormat, TextStyle, chem_box, chem_text, slider_of,
+	Template, TextFormat, chem_box, chem_text, slider_of,
 };
 use nspire_doc::deps::symbols;
 use nspire_doc::image::Image;
@@ -407,7 +407,7 @@ pub struct Inner {
 	whole: Cell<bool>,
 	building: Cell<bool>,
 	default_format: Cell<TextFormat>,
-	typing: Cell<(TextFormat, TextStyle, Option<u32>)>,
+	typing: Cell<(TextFormat, Option<u32>)>,
 	inserted: Cell<Option<(i32, i32)>>,
 	loading: Cell<bool>,
 	timer: RefCell<Option<glib::SourceId>>,
@@ -563,11 +563,6 @@ impl std::ops::Deref for NotesView {
 }
 
 const FORMAT_TAGS: [&str; 6] = ["bold", "italic", "underline", "strike", "subscript", "superscript"];
-const STYLE_TAGS: [(&str, TextStyle); 3] = [
-	("title", TextStyle::Title),
-	("subhead", TextStyle::Subhead),
-	("keyword", TextStyle::Keyword),
-];
 
 fn tag_table() -> gtk::TextTagTable {
 	let t = gtk::TextTagTable::new();
@@ -592,9 +587,6 @@ fn tag_table() -> gtk::TextTagTable {
 			.rise(4 * pango::SCALE)
 			.scale(0.75)
 			.build(),
-		gtk::TextTag::builder().name("title").scale(1.6).weight(700).build(),
-		gtk::TextTag::builder().name("subhead").scale(1.25).weight(700).build(),
-		gtk::TextTag::builder().name("keyword").weight(600).build(),
 	] {
 		t.add(&tag);
 	}
@@ -658,10 +650,9 @@ fn color_value(name: &str, fill: bool) -> Option<u32> {
 		.map(|p| if fill { p.1 } else { p.2 })
 }
 
-/// Format, style and format entry of the text at `it` (its tags always spell out the whole format).
-fn attrs(it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
+/// Format and format entry of the text at `it` (its tags always spell out the whole format).
+fn attrs(it: &gtk::TextIter) -> (TextFormat, Option<u32>) {
 	let mut f = TextFormat::default();
-	let mut style = TextStyle::Word;
 	let mut id = None;
 	for tag in it.tags() {
 		let Some(name) = tag.name() else { continue };
@@ -673,9 +664,7 @@ fn attrs(it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
 			"subscript" => f.subscript = true,
 			"superscript" => f.superscript = true,
 			n => {
-				if let Some((_, s)) = STYLE_TAGS.iter().find(|(t, _)| *t == n) {
-					style = *s;
-				} else if let Some(i) = n.strip_prefix("fmt:").and_then(|i| i.parse().ok()) {
+				if let Some(i) = n.strip_prefix("fmt:").and_then(|i| i.parse().ok()) {
 					id = Some(i);
 				} else if let Some(look) = n.strip_prefix("look:") {
 					let p: Vec<&str> = look.split(':').collect();
@@ -689,7 +678,7 @@ fn attrs(it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
 			}
 		}
 	}
-	(f, style, id)
+	(f, id)
 }
 
 /// `format` with one attribute toggled; subscript and superscript exclude each other.
@@ -1378,7 +1367,7 @@ impl NotesView {
 			whole: Cell::new(false),
 			building: Cell::new(false),
 			default_format: Cell::new(notes.format_of(None)),
-			typing: Cell::new((notes.format_of(None), TextStyle::Word, None)),
+			typing: Cell::new((notes.format_of(None), None)),
 			inserted: Cell::new(None),
 			loading: Cell::new(false),
 			timer: RefCell::new(None),
@@ -1653,7 +1642,7 @@ impl NotesView {
 	}
 
 	/// The format typed text gets: that of the character before `it` in its paragraph, else after it.
-	fn attrs_before(&self, it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
+	fn attrs_before(&self, it: &gtk::TextIter) -> (TextFormat, Option<u32>) {
 		let default = self.default_format.get();
 		let mut before = *it;
 		if before.backward_char() && before.char() != '\n' && before.child_anchor().is_none() {
@@ -1665,12 +1654,12 @@ impl NotesView {
 		// TI starts an empty paragraph in the font of the text before it, at the default size (ui-reference 12.13.1).
 		if before.char() == '\n' && before.backward_char() && before.char() != '\n' && before.child_anchor().is_none() {
 			let font = attrs(&before).0.font;
-			return (TextFormat { font, ..default }, TextStyle::Word, None);
+			return (TextFormat { font, ..default }, None);
 		}
-		(default, TextStyle::Word, None)
+		(default, None)
 	}
 
-	fn tags_for(&self, format: TextFormat, style: TextStyle, id: Option<u32>) -> Vec<gtk::TextTag> {
+	fn tags_for(&self, format: TextFormat, id: Option<u32>) -> Vec<gtk::TextTag> {
 		let table = self.buffer.tag_table();
 		let mut names: Vec<String> = Vec::new();
 		for (on, n) in [
@@ -1684,9 +1673,6 @@ impl NotesView {
 			if on {
 				names.push(n.to_owned());
 			}
-		}
-		if let Some((n, _)) = STYLE_TAGS.iter().find(|(_, s)| *s == style) {
-			names.push((*n).to_owned());
 		}
 		if let Some(i) = id {
 			let n = format!("fmt:{i}");
@@ -1708,12 +1694,12 @@ impl NotesView {
 	fn tag_typed(&self, at: i32, n: i32) {
 		let start = self.buffer.iter_at_offset(at);
 		let end = self.buffer.iter_at_offset(at + n);
-		let (format, style, id) = self.typing.get();
-		self.retag(&start, &end, format, style, id);
+		let (format, id) = self.typing.get();
+		self.retag(&start, &end, format, id);
 	}
 
-	/// Gives the text from `start` to `end` exactly the tags of `format`, `style` and `id`.
-	fn retag(&self, start: &gtk::TextIter, end: &gtk::TextIter, format: TextFormat, style: TextStyle, id: Option<u32>) {
+	/// Gives the text from `start` to `end` exactly the tags of `format` and `id`.
+	fn retag(&self, start: &gtk::TextIter, end: &gtk::TextIter, format: TextFormat, id: Option<u32>) {
 		let table = self.buffer.tag_table();
 		let mut stale = Vec::new();
 		table.foreach(|t| {
@@ -1724,7 +1710,7 @@ impl NotesView {
 		for t in stale {
 			self.buffer.remove_tag(&t, start, end);
 		}
-		for t in self.tags_for(format, style, id) {
+		for t in self.tags_for(format, id) {
 			self.buffer.apply_tag(&t, start, end);
 		}
 	}
@@ -1774,14 +1760,14 @@ impl NotesView {
 			(" ".to_owned(), typing.0),
 			("] ".to_owned(), bold),
 		] {
-			self.typing.set((format, TextStyle::Word, None));
+			self.typing.set((format, None));
 			self.buffer.insert_at_cursor(&text);
 		}
 		self.buffer.end_user_action();
 		let mut at = self.buffer.iter_at_mark(&self.buffer.get_insert());
 		at.backward_chars(3);
 		self.buffer.place_cursor(&at);
-		self.typing.set((typing.0, TextStyle::Word, None));
+		self.typing.set((typing.0, None));
 		self.sync();
 		self.view.grab_focus();
 	}
@@ -1886,15 +1872,15 @@ impl NotesView {
 				let it = self.buffer.iter_at_offset(at);
 				let mut next = at + 1;
 				if it.char() != '\n' && it.child_anchor().is_none() {
-					let (f, s, id) = attrs(&it);
+					let (f, id) = attrs(&it);
 					let mut n = self.buffer.iter_at_offset(next);
-					while next < end && n.char() != '\n' && n.child_anchor().is_none() && attrs(&n) == (f, s, id) {
+					while next < end && n.char() != '\n' && n.child_anchor().is_none() && attrs(&n) == (f, id) {
 						next += 1;
 						n.forward_char();
 					}
 					let new = change(f);
 					if new != f {
-						self.retag(&it, &self.buffer.iter_at_offset(next), new, s, id);
+						self.retag(&it, &self.buffer.iter_at_offset(next), new, id);
 					}
 				}
 				at = next;
@@ -1903,8 +1889,8 @@ impl NotesView {
 				.set(self.attrs_before(&self.buffer.iter_at_mark(&self.buffer.get_insert())));
 			self.schedule_flush();
 		} else {
-			let (f, s, id) = self.typing.get();
-			self.typing.set((change(f), s, id));
+			let (f, id) = self.typing.get();
+			self.typing.set((change(f), id));
 		}
 		self.sync();
 		self.view.grab_focus();
@@ -2040,13 +2026,8 @@ impl NotesView {
 
 	fn insert_piece(&self, it: &mut gtk::TextIter, piece: Piece) {
 		match piece {
-			Piece::Text {
-				text,
-				format,
-				id,
-				style,
-			} => {
-				let tags = self.tags_for(format, style, id);
+			Piece::Text { text, format, id } => {
+				let tags = self.tags_for(format, id);
 				let refs: Vec<&gtk::TextTag> = tags.iter().collect();
 				self.buffer.insert_with_tags(it, &text, &refs);
 			}
@@ -2652,6 +2633,7 @@ impl NotesView {
 						*original = None;
 					}
 				}
+				Piece::Math { original, .. } if !same => *original = original.take().map(|m| m.without_formats()),
 				Piece::Keep(Inline::Image(i)) => {
 					if let Some(new) = names.get(i.name.as_str()) {
 						let (own, shown) = ((i.width, i.height), i.shown_size());
@@ -2739,20 +2721,14 @@ impl NotesView {
 			} else if it.char() == '\n' {
 				paras.push(Vec::new());
 			} else {
-				let (format, style, id) = attrs(&it);
+				let (format, id) = attrs(&it);
 				let c = it.char();
 				match para.last_mut() {
-					Some(Piece::Text {
-						text,
-						format: f,
-						style: s,
-						id: i,
-					}) if *f == format && *s == style && *i == id => text.push(c),
+					Some(Piece::Text { text, format: f, id: i }) if *f == format && *i == id => text.push(c),
 					_ => para.push(Piece::Text {
 						text: c.to_string(),
 						format,
 						id,
-						style,
 					}),
 				}
 			}
@@ -2943,8 +2919,8 @@ impl NotesView {
 			}
 			self.schedule_flush();
 		} else {
-			let (f, s, id) = self.typing.get();
-			self.typing.set((toggled(f, which), s, id));
+			let (f, id) = self.typing.get();
+			self.typing.set((toggled(f, which), id));
 		}
 		self.view.grab_focus();
 	}

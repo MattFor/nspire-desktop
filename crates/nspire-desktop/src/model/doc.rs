@@ -4,7 +4,7 @@
 
 use nspire_cas::{CasError, Definition, Outcome};
 use nspire_doc::apps::{
-	HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, TextStyle, new_format_id, shape, shape_runs,
+	HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, new_format_id, shape, shape_runs,
 };
 use nspire_doc::image::Image;
 use nspire_doc::sym::{self, VarKind, Variable};
@@ -473,8 +473,6 @@ pub enum Piece {
 		format: TextFormat,
 		/// The format entry the text came with (kept while its format is unchanged).
 		id: Option<u32>,
-		/// Title, subheading, keyword or body.
-		style: TextStyle,
 	},
 	/// A math box: its linear text and the box it came from.
 	Math {
@@ -507,7 +505,6 @@ pub fn pieces_of(notes: &Notes, p: &Paragraph) -> Vec<Piece> {
 				text: r.text.clone(),
 				format: notes.format_of(r.format),
 				id: r.format,
-				style: r.style,
 			},
 			Inline::Math(m) => Piece::Math {
 				text: m.text().to_owned(),
@@ -534,11 +531,11 @@ pub fn pieces_of(notes: &Notes, p: &Paragraph) -> Vec<Piece> {
 		.collect()
 }
 
-/// Whether two paragraphs look the same (text, formats, styles, math text and activation).
+/// Whether two paragraphs look the same (text, formats, math text and activation).
 pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 	#[derive(PartialEq)]
 	enum Key<'a> {
-		Text(String, TextFormat, TextStyle),
+		Text(String, TextFormat),
 		Math(&'a str, bool),
 		Shape(usize, Vec<(String, TextFormat)>),
 		Keep(&'a Inline),
@@ -547,11 +544,9 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 		let mut out = Vec::new();
 		for p in ps {
 			match p {
-				Piece::Text {
-					text, format, style, ..
-				} if !text.is_empty() => match out.last_mut() {
-					Some(Key::Text(t, f, s)) if f == format && s == style => t.push_str(text),
-					_ => out.push(Key::Text(text.clone(), *format, *style)),
+				Piece::Text { text, format, .. } if !text.is_empty() => match out.last_mut() {
+					Some(Key::Text(t, f)) if f == format => t.push_str(text),
+					_ => out.push(Key::Text(text.clone(), *format)),
 				},
 				Piece::Text { .. } => {}
 				Piece::Math { text, active, .. } => out.push(Key::Math(text, *active)),
@@ -603,15 +598,9 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 	for p in pieces {
 		match p {
 			Piece::Text { text, .. } if text.is_empty() => {}
-			Piece::Text {
-				text,
-				format,
-				id,
-				style,
-			} => {
+			Piece::Text { text, format, id } => {
 				items.push(Inline::Text(TextRun {
 					text: text.clone(),
-					style: *style,
 					format: entry_of(format, *id),
 				}));
 			}
@@ -1256,7 +1245,6 @@ mod tests {
 			text: t.into(),
 			format: f,
 			id: None,
-			style: TextStyle::Word,
 		};
 		let mut added = Vec::new();
 		let pieces = [text("a ", TextFormat::default()), text("b", bold), text("c", bold)];
@@ -1300,7 +1288,6 @@ mod tests {
 			text: "r".into(),
 			format: TextFormat { bold: true, ..red },
 			id: Some(4),
-			style: TextStyle::Word,
 		};
 		let mut more = Vec::new();
 		paragraph_of(&[piece], &own, &mut more, true);

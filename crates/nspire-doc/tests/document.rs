@@ -1834,7 +1834,6 @@ fn write_samples() {
 				paragraph: Paragraph::new(vec![
 					Inline::Text(nspire_doc::apps::TextRun {
 						text: "Math: ".into(),
-						style: nspire_doc::apps::TextStyle::Title,
 						format: None,
 					}),
 					Inline::Math(MathBox::from_text("√(x^2+1)/2")),

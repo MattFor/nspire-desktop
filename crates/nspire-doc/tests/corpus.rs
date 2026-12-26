@@ -8,11 +8,12 @@
 //!   entry byte-identical and every other page and pane DOM-identical, and undoing it gives back the original
 //!   bytes again;
 //! - a sequence of structural edits (pages, problems, settings, variables) undone step by step returns to the
-//!   original bytes.
+//!   original bytes;
+//! - every paragraph written again keeps the look of its text.
 
 use nspire_doc::apps::{
-	CalculatorEdit, GraphsEdit, HistoryEntry, Inline, ListsEdit, LuaEdit, MAX_ROWS, MathBox, NotesEdit, Paragraph,
-	ProgramEdit, PythonEdit, TextRun, TextStyle,
+	CalculatorEdit, GraphsEdit, HistoryEntry, Inline, ListsEdit, LuaEdit, MAX_ROWS, MathBox, Notes, NotesEdit,
+	Paragraph, ProgramEdit, PythonEdit, TextFormat, TextRun,
 };
 mod common;
 
@@ -89,7 +90,6 @@ fn edit_for(doc: &Document, id: PaneId) -> Option<(Edit, Vec<String>, Check)> {
 			let para = Paragraph::new(vec![
 				Inline::Text(TextRun {
 					text: "Edited by nspire-doc: zażółć ∑ <&> ".into(),
-					style: TextStyle::Word,
 					format: None,
 				}),
 				Inline::Math(MathBox::from_text("x^2+1")),
@@ -363,6 +363,85 @@ fn corpus_round_trips_and_edits() {
 		"{opened}/{} documents open; {identical} save back byte-identical\npanes read: {kinds:?}\nedited and verified: {edited:?}",
 		docs.len()
 	);
+	assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Each character of a Notes page with its look; what is no text with none.
+fn looks(notes: &Notes) -> Vec<Vec<(char, Option<TextFormat>)>> {
+	let line = |p: &Paragraph| {
+		p.items
+			.iter()
+			.flat_map(|i| match i {
+				Inline::Text(r) => {
+					let look = Some(notes.format_of(r.format));
+					r.text.chars().map(|c| (c, look)).collect()
+				}
+				Inline::Math(m) => m.text().chars().map(|c| (c, None)).collect(),
+				_ => vec![('\0', None)],
+			})
+			.collect()
+	};
+	notes.paragraphs.iter().map(line).collect()
+}
+
+/// A paragraph of a Notes page that is written again keeps the look of each word, and so does the rest of the page.
+#[test]
+fn corpus_notes_keep_their_looks() {
+	let Some(docs) = corpus() else { return };
+	let mut failures = Vec::new();
+	let mut written = 0;
+	for (name, data) in &docs {
+		let Ok(mut doc) = Document::open(data) else { continue };
+		let own = doc.save().ok();
+		let panes = |g| nspire_doc::PageRef::panes(&g).map(|w| w.id()).collect::<Vec<_>>();
+		let panes: Vec<_> = doc
+			.problems()
+			.flat_map(|p| p.pages().flat_map(panes).collect::<Vec<_>>())
+			.collect();
+		for pane in panes {
+			let notes = |d: &Document| match d.pane(pane).and_then(|p| p.app()) {
+				Ok(App::Notes(n)) if !n.legacy => Some(n),
+				_ => None,
+			};
+			let Some(before) = notes(&doc) else { continue };
+			let edit = |answer: bool, n: &Notes| -> Vec<Edit> {
+				let of = |(index, p): (usize, &Paragraph)| {
+					let paragraph = Paragraph::new(p.items.clone());
+					let edit = NotesEdit::SetParagraph { index, paragraph };
+					let edit = if answer {
+						NotesEdit::Answer(Box::new(edit))
+					} else {
+						edit
+					};
+					Edit::Notes { pane, edit }
+				};
+				n.paragraphs.iter().enumerate().map(of).collect()
+			};
+			let mut edits = edit(false, &before);
+			edits.extend(before.answer.iter().flat_map(|a| edit(true, a)));
+			written += edits.len();
+			if let Err(e) = doc.apply_all(edits) {
+				failures.push(format!("{name} {pane:?}: {e}"));
+			}
+			let same = doc
+				.save()
+				.ok()
+				.and_then(|s| Document::open(&s).ok())
+				.and_then(|d| notes(&d))
+				.is_some_and(|after| {
+					looks(&after) == looks(&before)
+						&& after.answer.as_deref().map(looks) == before.answer.as_deref().map(looks)
+				});
+			if !same {
+				failures.push(format!("{name} {pane:?}: the text looks different"));
+			}
+		}
+		while doc.undo().is_some() {}
+		if doc.save().ok() != own {
+			failures.push(format!("{name}: Undo leaves another document"));
+		}
+	}
+	eprintln!("{written} paragraphs written again");
 	assert!(failures.is_empty(), "{failures:#?}");
 }
 

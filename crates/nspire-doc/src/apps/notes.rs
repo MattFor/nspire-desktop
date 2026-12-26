@@ -5,10 +5,11 @@
 //! format runs, saved caret); an edited paragraph is written as one layout line of words, as TI's handheld
 //! accepts it (spec section 8.4).
 
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use super::check_text;
-use crate::xml::{self, Element, Node, Ns, XmlDoc, escape};
+use crate::xml::{self, Attr, Element, Node, Ns, XmlDoc, escape};
 use crate::{Error, invalid, structure};
 use nspire_math::{MathNode, r2d, to_linear};
 
@@ -254,7 +255,6 @@ impl Paragraph {
 		} else {
 			vec![Inline::Text(TextRun {
 				text: text.to_owned(),
-				style: TextStyle::Word,
 				format: None,
 			})]
 		};
@@ -301,7 +301,7 @@ impl Paragraph {
 						return Err(invalid("a paragraph cannot hold a line break; use another paragraph"));
 					}
 					for word in words(&run.text) {
-						line.children.push(Node::Element(leaf(run.style, run.format, word)));
+						line.children.push(Node::Element(leaf(run.format, word)));
 					}
 				}
 				Inline::Math(m) => line.children.push(Node::Element(m.write()?)),
@@ -310,7 +310,7 @@ impl Paragraph {
 			}
 		}
 		if line.children.is_empty() {
-			line.children.push(Node::Element(leaf(TextStyle::Word, None, "")));
+			line.children.push(Node::Element(leaf(None, "")));
 		}
 		Ok(Element::new("node").attr_with("name", "1para").child_with(line))
 	}
@@ -329,49 +329,13 @@ pub enum Inline {
 	Other(Element),
 }
 
-/// A run of text in one style.
+/// A run of text in one format.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRun {
 	/// The text, spaces included.
 	pub text: String,
-	/// Paragraph style of the words.
-	pub style: TextStyle,
 	/// Index of the `formatEntry` (font, size, colour, attributes) the run uses; `None` for the default.
 	pub format: Option<u32>,
-}
-
-/// The style a word leaf carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextStyle {
-	/// Body text (`1word`).
-	Word,
-	/// Title (`1title`).
-	Title,
-	/// Subheading (`1subhead`).
-	Subhead,
-	/// Keyword (`1keyword`).
-	Keyword,
-}
-
-impl TextStyle {
-	fn leaf(self) -> &'static str {
-		match self {
-			TextStyle::Word => "1word",
-			TextStyle::Title => "1title",
-			TextStyle::Subhead => "1subhead",
-			TextStyle::Keyword => "1keyword",
-		}
-	}
-
-	fn of(leaf: &str) -> Option<TextStyle> {
-		Some(match leaf {
-			"1word" => TextStyle::Word,
-			"1title" => TextStyle::Title,
-			"1subhead" => TextStyle::Subhead,
-			"1keyword" => TextStyle::Keyword,
-			_ => return None,
-		})
-	}
 }
 
 /// A live math box.
@@ -501,6 +465,20 @@ impl MathBox {
 			None => e.children.push(Node::Element(row)),
 		}
 		MathBox::read(&e).without_result()
+	}
+
+	/// The box in the page's default format, for a page with another table: a box names the entries of its own page.
+	pub fn without_formats(&self) -> MathBox {
+		fn shed(e: &mut Element) {
+			let run = |a: &Attr| ["np", "id", "pp"].contains(&a.name.trim_end_matches(|c: char| c.is_ascii_digit()));
+			e.attrs.retain(|a| !run(a));
+			e.children.iter_mut().filter_map(Node::as_element_mut).for_each(shed);
+		}
+		let Some(mut e) = self.element.clone() else {
+			return self.clone();
+		};
+		shed(&mut e);
+		MathBox::read(&e)
 	}
 
 	/// The box without a stored result, as tns-format 7.1 records a box never evaluated: `comp="1"`, `out` only
@@ -825,7 +803,7 @@ pub fn shape(old: Option<&Element>, kind: usize, runs: &[FormatRun]) -> Inline {
 		return Inline::Other(old.clone());
 	}
 	let mut e = old.cloned().unwrap_or_else(|| {
-		let mut e = leaf(TextStyle::Word, None, "");
+		let mut e = leaf(None, "");
 		e.set_attr("name", SHAPES[kind.min(SHAPES.len() - 1)].0);
 		if kind < 3 {
 			e.set_attr("ef", "0");
@@ -1124,17 +1102,19 @@ fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Err
 	entry.set_attr("fc", &format.fill.to_string());
 	entry.set_attr("fs", &format.size.to_string());
 	entry.set_attr("fn0", format.font.name());
-	push_entry(fm, entry, id);
+	push_entries(fm, vec![(entry, id)]);
 	Ok(())
 }
 
-/// Adds `entry` to the table `fm` as entry `id`, growing the table as TI does.
-fn push_entry(fm: &mut Element, mut entry: Element, id: u32) {
+/// Adds each entry with its id to the table `fm`, growing the table as TI does.
+fn push_entries(fm: &mut Element, mut new: Vec<(Element, u32)>) {
 	let index = fm.elements().filter(|e| e.name == "formatEntry").count();
-	entry.set_attr("entryIndex", &index.to_string());
-	entry.set_attr("entryID", &id.to_string());
-	entry.set_attr("entryRefCnt", "1");
-	let size = index + 1;
+	for (k, (entry, id)) in new.iter_mut().enumerate() {
+		entry.set_attr("entryIndex", &(index + k).to_string());
+		entry.set_attr("entryID", &id.to_string());
+		entry.set_attr("entryRefCnt", "1");
+	}
+	let size = index + new.len();
 	let mut capacity = fm
 		.attr("capacity")
 		.and_then(|v| v.trim().parse::<usize>().ok())
@@ -1152,7 +1132,147 @@ fn push_entry(fm: &mut Element, mut entry: Element, id: u32) {
 		.filter(|(_, e)| e.name == "formatEntry")
 		.last()
 		.map_or(fm.children.len(), |(i, _)| i + 1);
-	fm.children.insert(last, Node::Element(entry));
+	fm.children
+		.splice(last..last, new.into_iter().map(|(e, _)| Node::Element(e)));
+}
+
+/// The attributes of `leaf` and `node` that hold a format in the text of an older version, each with the attribute
+/// of a `formatEntry` for it. `ft` has none.
+const OWN_FORMATS: [(&str, &str); 11] = [
+	("tc", "tc"),
+	("fc", "fc"),
+	("fs", "fs"),
+	("fst", "fst"),
+	("cc", "cc"),
+	("fest", "fest"),
+	("feun", "feun"),
+	("fesub", "fesub"),
+	("fesup", "fesup"),
+	("fn", "fn0"),
+	("ft", ""),
+];
+
+/// The styles of older versions with the format that TI 6.3 gives their words, which it saves as `1word`.
+const STYLES: [(&str, &str, u32); 3] = [("1title", "feun", 1), ("1subhead", "fst", 2), ("1keyword", "fst", 1)];
+
+/// The formats of one run in an older version's text.
+#[derive(Default)]
+struct OldRun {
+	formats: Vec<(String, String)>,
+	/// `ppK`.
+	end: Option<String>,
+}
+
+/// Gives the text of an older version the form that TI 6.3 saves. Older versions wrote the formats of a text on its
+/// own element (`fi="1"`, `tc0`, `fst0`, …) and had three styles of words; the runs of newer text name an entry of the
+/// page's table.
+fn name_formats(root: &mut Element) -> Result<(), Error> {
+	fn style_of(e: &Element) -> Option<&'static (&'static str, &'static str, u32)> {
+		let name = e.attr("name").filter(|_| e.name == "leaf")?;
+		STYLES.iter().find(|s| s.0 == name)
+	}
+	fn old(e: &Element) -> bool {
+		e.attr("fi").is_some() || style_of(e).is_some() || e.elements().any(old)
+	}
+	if root.name != "r2dtotree" || !old(root) {
+		return Ok(());
+	}
+	let default = parse_inner(DEFAULT_FORMAT, "format entry")?.root;
+	let look = |e: &Element| OWN_FORMATS.map(|(_, a)| e.attr(a).map(|v| v.into_owned()));
+	let (mut known, mut table) = (HashMap::new(), HashMap::new());
+	for e in table_mut(root)?.elements().filter(|e| e.name == "formatEntry") {
+		if let Some(id) = e.attr("entryID").and_then(|v| v.trim().parse::<u32>().ok()) {
+			known.entry(look(e)).or_insert(id);
+			table.insert(id, e.clone());
+		}
+	}
+	let mut next = table.keys().max().map_or(0, |m| m.wrapping_add(1));
+	let mut new = Vec::new();
+	let mut id_of = |run: &OldRun, style: Option<&(&str, &str, u32)>| -> u32 {
+		let mut entry = default.clone();
+		for (name, value) in &run.formats {
+			let value = value.trim();
+			let number = value.parse::<i64>().unwrap_or(0);
+			let to = OWN_FORMATS.iter().find(|(n, _)| n == name).map_or("", |f| f.1);
+			match to {
+				"" => {
+					if let Some(e) = table.get(&(number as u32)).filter(|_| name == "id") {
+						entry = e.clone();
+					}
+				}
+				"fn0" if value.is_empty() => {}
+				"fn0" => entry.set_attr(to, value),
+				// Black and the usual size.
+				"tc" | "fs" if number <= 0 => {}
+				"fest" | "feun" | "fesub" | "fesup" => entry.set_attr(to, if number == 0 { "0" } else { "1" }),
+				_ if value.parse::<u32>().is_ok() => entry.set_attr(to, value),
+				_ => {}
+			}
+		}
+		if let Some((_, format, value)) = style {
+			let own = entry.attr(format).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+			entry.set_attr(format, &(own | value).to_string());
+		}
+		*known.entry(look(&entry)).or_insert_with(|| {
+			while table.contains_key(&next) {
+				next = next.wrapping_add(1);
+			}
+			table.insert(next, entry.clone());
+			new.push((entry, next));
+			next
+		})
+	};
+	fn walk(e: &mut Element, id_of: &mut impl FnMut(&OldRun, Option<&(&str, &str, u32)>) -> u32) {
+		let style = style_of(e);
+		let own = e.attr("fi").is_some() && e.attr("id0").is_none();
+		if own || style.is_some() {
+			let mut np = e.attr("np").and_then(|v| v.trim().parse::<usize>().ok());
+			let mut runs = BTreeMap::<usize, OldRun>::new();
+			if np.is_none() && style.is_some() {
+				np = Some(1);
+				runs.entry(0).or_default().end = Some(e.text().chars().count().to_string());
+			}
+			let mut kept = Vec::new();
+			for a in std::mem::take(&mut e.attrs) {
+				let name = a.name.trim_end_matches(|c: char| c.is_ascii_digit());
+				let k = a.name[name.len()..].parse::<usize>().unwrap_or(0);
+				let value = || xml::unescape(&a.value).into_owned();
+				match name {
+					"fi" | "np" => {}
+					"pp" if np.is_some() => runs.entry(k).or_default().end = Some(value()),
+					"id" => runs.entry(k).or_default().formats.push((name.to_owned(), value())),
+					_ if OWN_FORMATS.iter().any(|(n, _)| *n == name) => {
+						runs.entry(k).or_default().formats.push((name.to_owned(), value()));
+					}
+					_ => kept.push(a),
+				}
+			}
+			let (first, after): (Vec<_>, Vec<_>) = kept.into_iter().partition(|a| a.name == "name");
+			e.attrs = first;
+			if let Some(np) = np {
+				let runs: Vec<_> = runs.range(..np).map(|(_, r)| r).collect();
+				e.attrs.push(Attr::new("np", &runs.len().to_string()));
+				for (k, run) in runs.into_iter().enumerate() {
+					e.attrs
+						.push(Attr::new(&format!("id{k}"), &id_of(run, style).to_string()));
+					e.attrs
+						.push(Attr::new(&format!("pp{k}"), run.end.as_deref().unwrap_or("0")));
+				}
+			} else if let Some(run) = runs.get(&0) {
+				e.attrs.push(Attr::new("id0", &id_of(run, None).to_string()));
+			}
+			e.attrs.extend(after);
+			if style.is_some() {
+				e.set_attr("name", "1word");
+			}
+		}
+		for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
+			walk(c, id_of);
+		}
+	}
+	walk(root, &mut id_of);
+	push_entries(table_mut(root)?, new);
+	Ok(())
 }
 
 fn default_settings() -> Vec<(String, String)> {
@@ -1222,7 +1342,10 @@ fn set_template(w: &mut Element, ns: &Ns, template: Template) -> Result<(), Erro
 		Template::Default => {
 			let mut inner = parse_inner(&ns.text(w, first).unwrap_or_default(), &ns.name(first))?;
 			if let Some(text) = ns.text(w, second) {
-				merge_part(&mut inner.root, &parse_inner(&text, &ns.name(second))?.root)?;
+				let mut other = parse_inner(&text, &ns.name(second))?;
+				name_formats(&mut inner.root)?;
+				name_formats(&mut other.root)?;
+				merge_part(&mut inner.root, &other.root)?;
 			}
 			vec![ns.text_element("fmtxt", &inner.to_xml())]
 		}
@@ -1270,7 +1393,7 @@ fn merge_part(first: &mut Element, second: &Element) -> Result<(), Error> {
 			.collect()
 	};
 	let id = |e: &Element| e.attr("entryID").map(|v| v.trim().to_owned());
-	let mut map = std::collections::HashMap::new();
+	let mut map = HashMap::new();
 	for e in entries(second) {
 		let Some(old) = id(&e) else { continue };
 		let ours = entries(first);
@@ -1279,13 +1402,13 @@ fn merge_part(first: &mut Element, second: &Element) -> Result<(), Error> {
 			None => {
 				let ids: Vec<u32> = ours.iter().filter_map(|f| id(f)?.parse().ok()).collect();
 				let next = new_format_id(&ids).unwrap_or(0);
-				push_entry(table_mut(first)?, e, next);
+				push_entries(table_mut(first)?, vec![(e, next)]);
 				next.to_string()
 			}
 		};
 		map.insert(old, new);
 	}
-	fn remap(e: &mut Element, map: &std::collections::HashMap<String, String>) {
+	fn remap(e: &mut Element, map: &HashMap<String, String>) {
 		for a in &mut e.attrs {
 			let is_id = a
 				.name
@@ -1329,10 +1452,9 @@ pub(crate) fn parse_inner(text: &str, what: &str) -> Result<XmlDoc, Error> {
 fn read_inline(e: &Element, items: &mut Vec<Inline>) {
 	let name = e.attr("name");
 	match (e.name.as_str(), name.as_deref()) {
-		("leaf", Some(n)) if TextStyle::of(n).is_some() => {
-			let style = TextStyle::of(n).unwrap_or(TextStyle::Word);
+		("leaf", Some("1word")) => {
 			for (format, text) in runs_of(e) {
-				push_text(items, TextRun { text, style, format });
+				push_text(items, TextRun { text, format });
 			}
 		}
 		// A chem box (`flags="32"`) has no `mbox` and is never evaluated.
@@ -1345,13 +1467,12 @@ fn read_inline(e: &Element, items: &mut Vec<Inline>) {
 	}
 }
 
-/// Appends text, merging it into the previous run when style and format match.
+/// Appends text, merging it into the previous run when the format matches.
 fn push_text(items: &mut Vec<Inline>, run: TextRun) {
 	if run.text.is_empty() {
 		return;
 	}
 	if let Some(Inline::Text(prev)) = items.last_mut()
-		&& prev.style == run.style
 		&& prev.format == run.format
 	{
 		prev.text.push_str(&run.text);
@@ -1380,8 +1501,8 @@ pub(crate) fn words(text: &str) -> Vec<&str> {
 	out
 }
 
-fn leaf(style: TextStyle, format: Option<u32>, text: &str) -> Element {
-	let mut e = Element::new("leaf").attr_with("name", style.leaf());
+fn leaf(format: Option<u32>, text: &str) -> Element {
+	let mut e = Element::new("leaf").attr_with("name", "1word");
 	if let Some(f) = format {
 		e.set_attr("np", "1");
 		e.set_attr("id0", &f.to_string());
@@ -1411,6 +1532,7 @@ fn read_part(w: &Element, ns: &Ns, local: &str) -> Result<Option<Notes>, Error> 
 		return Ok(None);
 	};
 	let mut inner = parse_inner(&fm.text(), &ns.name(local))?;
+	name_formats(&mut inner.root)?;
 	let formats = read_formats(&inner.root);
 	// Taken, not copied: a page may hold thousands of images, each a tree of twenty elements.
 	let paragraphs = doc_node(&inner.root)
@@ -1530,7 +1652,7 @@ fn keep_second_format(root: &mut Element) -> Result<(), Error> {
 		.filter_map(|e| e.attr("entryID")?.trim().parse().ok())
 		.collect();
 	if let Some(id) = new_format_id(&ids) {
-		push_entry(fm, default, id);
+		push_entries(fm, vec![(default, id)]);
 	}
 	Ok(())
 }
@@ -1547,6 +1669,7 @@ fn change_text(w: &mut Element, ns: &Ns, answer: bool, edits: Vec<NotesEdit>) ->
 		})
 	})?;
 	let mut inner = parse_inner(&fm.text(), &ns.name(local))?;
+	name_formats(&mut inner.root)?;
 	for edit in edits {
 		match edit {
 			NotesEdit::Answer(e) => match *e {
@@ -1631,6 +1754,17 @@ pub fn r2d_plain_text(e: &Element) -> String {
 /// [`r2d_plain_text`] with the looks of its parts. The font does not count: a question's own text is in TI-Nspire,
 /// which nobody chose there.
 pub(crate) fn r2d_styled_text(e: &Element) -> (String, Looks) {
+	let mut e = e.clone();
+	let at = e.indexed_elements().find(|(_, c)| c.name == "r2dtotree").map(|c| c.0);
+	let tree = match at {
+		Some(i) => e.children[i].as_element_mut(),
+		None => Some(&mut e),
+	};
+	let formats = tree.map_or_else(Vec::new, |t| {
+		// On an error the words show without their looks.
+		let _ = name_formats(t);
+		read_formats(t)
+	});
 	#[derive(Default)]
 	struct Out {
 		text: String,
@@ -1669,9 +1803,7 @@ pub(crate) fn r2d_styled_text(e: &Element) -> (String, Looks) {
 		}
 	}
 	let mut out = Out::default();
-	walk(e, &mut out);
-	let tree = e.elements().find(|c| c.name == "r2dtotree").unwrap_or(e);
-	let formats = read_formats(tree);
+	walk(&e, &mut out);
 	let mut looks = Looks::new();
 	for (at, id) in out.runs.into_iter().filter(|r| !r.0.is_empty()) {
 		let Some(entry) = formats.iter().find(|f| f.id == id) else {
@@ -1751,6 +1883,136 @@ mod tests {
 		assert_eq!(page(1).len(), 2);
 	}
 
+	/// Text of an older version, as TI's activities hold it: the formats are on the words. TI 6.3 saves them in a table
+	/// and gives `red ` the same end (its Save As of an activity, 2026-12-26).
+	#[test]
+	fn formats_on_the_words_become_a_table() {
+		let run = |k: u8, tc: u32, fst: u8, rest: &str| {
+			format!(
+				"tc{k}=\"{tc}\" fc{k}=\"268435199\" fn{k}=\"\" fs{k}=\"0\" fst{k}=\"{fst}\" fest{k}=\"0\" feun{k}=\"0\" \
+				 fesub{k}=\"0\" fesup{k}=\"0\" cc{k}=\"0\" {rest}"
+			)
+		};
+		let word = |runs: &str, text: &str| format!("<leaf name=\"1word\" fi=\"1\" {runs} ucf=\"1\">{text}</leaf>");
+		let red = word(&format!("np=\"1\" {}", run(0, 16_711_681, 1, "pp0=\"3\"")), "red ");
+		let two = format!("np=\"2\" {}{}", run(0, 0, 0, "pp0=\"1\" "), run(1, 1, 2, "pp1=\"2\""));
+		let under = word("np=\"1\" tc0=\"0\" fs0=\"9\" feun0=\"-1\" pp0=\"5\"", "under");
+		let math = "<node name=\"0el\" fi=\"1\" tc=\"254\" fc=\"268435199\" ft=\"0\" fn0=\"\" fs=\"11\" fst=\"0\" \
+		            fest=\"0\"><leaf name=\"0text\">x</leaf></node>";
+		let line = |s: &str| format!("<node name=\"1para\"><node name=\"1rtline\">{s}</node></node>");
+		let old = format!(
+			"<r2dtotree><node name=\"1doc\">{}{}</node></r2dtotree>",
+			line(&format!("{red}{}{math}", word(&two, "ab"))),
+			line(&format!("{under}<leaf name=\"1word\"> plain</leaf>")),
+		);
+		let mut w = widget(&old);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		let looks = |w: &Element| -> Vec<(String, TextFormat)> {
+			let n = read(w, &ns).unwrap();
+			let texts = n.paragraphs.iter().flat_map(|p| &p.items).filter_map(|i| match i {
+				Inline::Text(r) => Some((r.text.clone(), n.format_of(r.format))),
+				_ => None,
+			});
+			texts.collect()
+		};
+		let d = TextFormat::default();
+		let bold = TextFormat {
+			bold: true,
+			color: 16_711_681,
+			..d
+		};
+		let expected = [
+			("red ".to_owned(), bold),
+			("a".to_owned(), d),
+			("b".to_owned(), TextFormat { italic: true, ..d }),
+			(
+				"under".to_owned(),
+				TextFormat {
+					underline: true,
+					size: 9,
+					..d
+				},
+			),
+			(" plain".to_owned(), d),
+		];
+		assert_eq!(looks(&w), expected);
+		assert_eq!(ns.text(&w, "fmtxt").unwrap(), old, "reading changes nothing");
+		// A question holds the same tree.
+		let (text, shown) = r2d_styled_text(&parse_inner(&old, "question").unwrap().root);
+		assert_eq!(text, "red abx\nunder plain");
+		assert_eq!(shown[0], (0..4, bold));
+
+		// Question and answer in the old form become one text.
+		let mut qa = Element::new("wdgt")
+			.attr_with("xmlns:np", "urn:TI.Notepad")
+			.child_with(ns.text_element("mFlags", "1024"))
+			.child_with(ns.text_element("fmqatq", &old))
+			.child_with(ns.text_element("fmqata", &old));
+		apply(&mut qa, &ns, NotesEdit::Template(Template::Default)).unwrap();
+		assert_eq!(looks(&qa), [&expected[..], &expected[..]].concat());
+
+		// An edit of the second paragraph, with a format that the page has and a new one.
+		let n = read(&w, &ns).unwrap();
+		let mut items = n.paragraphs[1].items.clone();
+		let new = TextFormat { strike: true, ..d };
+		for (text, format) in [("!", Some(1)), ("?", Some(9))] {
+			items.push(Inline::Text(TextRun {
+				text: text.into(),
+				format,
+			}));
+		}
+		apply(&mut w, &ns, NotesEdit::AddFormat { id: 9, format: new }).unwrap();
+		let paragraph = Paragraph::new(items);
+		apply(&mut w, &ns, NotesEdit::SetParagraph { index: 1, paragraph }).unwrap();
+		let mut after = expected.to_vec();
+		after.extend([("!".to_owned(), bold), ("?".to_owned(), new)]);
+		assert_eq!(looks(&w), after);
+		let xml = ns.text(&w, "fmtxt").unwrap();
+		assert!(!xml.contains("fi=") && !xml.contains("ft="), "{xml}");
+		assert!(xml.contains("<formatManager tableSize=\"6\" capacity=\"10\">"), "{xml}");
+		assert!(
+			xml.contains("<leaf name=\"1word\" np=\"1\" id0=\"1\" pp0=\"3\" ucf=\"1\">red </leaf>"),
+			"{xml}"
+		);
+		assert!(
+			xml.contains("<leaf name=\"1word\" np=\"2\" id0=\"0\" pp0=\"1\" id1=\"2\" pp1=\"2\" ucf=\"1\">"),
+			"{xml}"
+		);
+		assert!(xml.contains("<node name=\"0el\" id0=\"3\"><leaf"), "{xml}");
+	}
+
+	/// TI 6.3 saves the three styles of older versions as formats of plain words (its Save As, 2026-12-26).
+	#[test]
+	fn styles_of_older_versions_are_formats() {
+		let w = widget(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1title\">T </leaf>\
+			 <leaf name=\"1subhead\" fi=\"1\" np=\"1\" tc0=\"254\" fc0=\"268435199\" pp0=\"1\">S </leaf><leaf \
+			 name=\"1keyword\" fi=\"1\" np=\"1\" fst0=\"2\" pp0=\"1\">K</leaf></node></node></node></r2dtotree>",
+		);
+		let n = read(&w, &Ns::of(&w, "urn:TI.Notepad").unwrap()).unwrap();
+		let looks: Vec<_> = n.paragraphs[0]
+			.items
+			.iter()
+			.map(|i| {
+				let Inline::Text(r) = i else { panic!() };
+				(r.text.as_str(), n.format_of(r.format))
+			})
+			.collect();
+		let d = TextFormat::default();
+		let title = TextFormat { underline: true, ..d };
+		let subhead = TextFormat {
+			italic: true,
+			color: 254,
+			..d
+		};
+		let keyword = TextFormat {
+			italic: true,
+			bold: true,
+			..d
+		};
+		assert_eq!(looks, [("T ", title), ("S ", subhead), ("K", keyword)]);
+	}
+
 	#[test]
 	fn a_box_has_the_warnings_of_its_result() {
 		let n = nspire_math::parse("x^2").unwrap();
@@ -1769,7 +2031,7 @@ mod tests {
 	#[test]
 	fn reads_runs_math_and_images() {
 		let w = widget(
-			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1title\" np=\"2\" \
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\" np=\"2\" \
 			 id0=\"0\" pp0=\"3\" id1=\"1\" pp1=\"2\">Big T<cursor index=\"0\"/></leaf><leaf name=\"1word\">x &lt; </leaf>\
 			 <node name=\"0el\" flags=\"8\"><mbox><attr iomode=\"1\"/><out><err>0</err></out></mbox><node \
 			 name=\"0el\"><leaf name=\"0text\">a+1</leaf></node></node></node></node><node name=\"1para\"><node \
@@ -1783,7 +2045,6 @@ mod tests {
 			p[0],
 			Inline::Text(TextRun {
 				text: "Big".into(),
-				style: TextStyle::Title,
 				format: Some(0)
 			})
 		);
@@ -1839,7 +2100,6 @@ mod tests {
 				paragraph: Paragraph::new(vec![
 					Inline::Text(TextRun {
 						text: "a <b> ".into(),
-						style: TextStyle::Word,
 						format: Some(0),
 					}),
 					Inline::Math(MathBox::from_text("x^2")),
@@ -1895,7 +2155,6 @@ mod tests {
 				index: 0,
 				paragraph: Paragraph::new(vec![Inline::Text(TextRun {
 					text: "Hi".into(),
-					style: TextStyle::Word,
 					format: Some(1),
 				})]),
 			},
@@ -2294,7 +2553,7 @@ mod tests {
 			changed(&[(1, "ABC")]),
 			"<leaf name=\"1tri\" np=\"1\" id0=\"1\" pp0=\"3\" ef=\"1\" ucf=\"1\" ucfa=\"1\">ABC</leaf>"
 		);
-		assert_eq!(shape_runs(&leaf(TextStyle::Word, None, "in")), None);
+		assert_eq!(shape_runs(&leaf(None, "in")), None);
 	}
 
 	#[test]
