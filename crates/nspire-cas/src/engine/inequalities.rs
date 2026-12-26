@@ -120,13 +120,27 @@ impl GiacCas {
 		let Some(shape) = shape else { return Ok(None) };
 		// x≠−2 and x≠2, not the parts of the line.
 		let unequal = relations.iter().any(|r| r.op == BinaryOp::Ne);
+		let fractions = relations.iter().all(|r| r.fraction);
+		let roots = if fractions {
+			self.critical_points(&mut relations, x, None, s)?
+		} else {
+			None
+		};
+		// (x-1)^2<2 is 1-√(2)<x<√(2)+1; x^2-2*x<1 has the ends −(√(2)-1) and √(2)+1, as its equation has.
+		if let Some(roots) = &roots
+			&& !isolated(what, v)
+			&& (s.calculation != CalculationMode::Exact || !roots.iter().any(|r| contains_float(&r.0)))
+			&& let Some(parts) = self.parts(&shape, &relations, roots, v, s)
+		{
+			return Ok(Some(written(&parts, roots, x, unequal)));
+		}
 		let answer = self
 			.engine_answer_unchecked(n, s)
 			.and_then(|r| self.decimal_ends(&r, s));
 		if matches!(&answer, Err(e) if e.code() == 180) {
 			return answer.map(Some);
 		}
-		if relations.iter().any(|r| !r.fraction) {
+		if !fractions {
 			let env = self.env();
 			let known = truth(&whole, v, &env, s.angle).is_some();
 			let sides = relations.iter().map(|r| (r.op, r.side.clone())).collect::<Vec<_>>();
@@ -146,9 +160,7 @@ impl GiacCas {
 			let found = found.or_else(|| self.searched_between(n, s));
 			return Ok(Some(found.unwrap_or_else(|| unsolved(n))));
 		}
-		let Some(roots) = self.critical_points(&mut relations, x, None, s)? else {
-			return answer.map(Some);
-		};
+		let Some(roots) = roots else { return answer.map(Some) };
 		if !unequal
 			&& let Ok(r) = &answer
 			&& self.holds_where(r, &shape, &relations, &roots, v, s)
@@ -670,6 +682,27 @@ fn between(roots: &[(MathNode, f64)], k: usize) -> f64 {
 		(None, Some(b)) => b - 1.0 - b.abs(),
 		(None, None) => 0.5,
 	}
+}
+
+/// Whether `x` stands once in a relation, in a line or in a power without a term beside it: `2*(x-1)^2<3`.
+fn isolated(n: &MathNode, x: &str) -> bool {
+	let has_x = |n: &MathNode| free_names(n).contains(&name_key(x));
+	let mut count = 0;
+	visit(n, &mut |c| {
+		count += u32::from(matches!(c, MathNode::Symbol(_)) && has_x(c))
+	});
+	let MathNode::Binary { lhs, rhs, .. } = n else {
+		return false;
+	};
+	let beside = [lhs, rhs].into_iter().any(|side| {
+		let mut power = false;
+		visit(side, &mut |c| {
+			power |= matches!(c, MathNode::Binary { op: BinaryOp::Pow, .. }) && has_x(c);
+		});
+		let sum = |op: &BinaryOp| matches!(op, BinaryOp::Add | BinaryOp::Sub);
+		power && matches!(side.as_ref(), MathNode::Binary { op, .. } if sum(op))
+	});
+	count == 1 && !beside
 }
 
 /// The parts where an entry holds as TI writes them: intervals with two ends first.
