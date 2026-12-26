@@ -137,8 +137,8 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 ";
 
 /// Content that must keep its look in any theme: the keypad (a drawing of the handheld), the math box
-/// states and printed pages (`.paper`; labels keep their own colour, as graph labels have). A user gtk.css (user
-/// priority) restyles every box, grid, button and entry, so this sits above it.
+/// states and printed pages (`.paper`; labels and formulas, which are a `widget` in CSS, keep their own colour, as graph
+/// labels have). A user gtk.css (user priority) restyles every box, grid, button and entry, so this sits above it.
 const CONTENT_CSS: &str = r"
 .math-box { border: 1px solid alpha(currentColor, 0.35); border-radius: 2px; padding: 0 2px; }
 .math-box.deactivated { background-color: alpha(currentColor, 0.15); }
@@ -170,9 +170,12 @@ const CONTENT_CSS: &str = r"
 .doc-tools button.flat:disabled { background-color: transparent; }
 .doc-tools expander-widget { background-color: transparent; }
 .doc-tools expander-widget > box > title { min-height: 24px; padding: 5px 4px; }
+.page-content check:not(:checked), .page-content radio:not(:checked) { border: 1px solid alpha(currentColor, 0.6); }
 .paper { background-color: #ffffff; color: #000000; }
-.paper *:not(label) { color: inherit; background-color: transparent; background-image: none; box-shadow: none;
+.paper *:not(label) { background-color: transparent; background-image: none; box-shadow: none;
 	border-color: alpha(currentColor, 0.25); outline-color: transparent; transition: none; }
+.paper *:not(label):not(widget) { color: inherit; }
+.paper entry.flat { border-color: transparent; }
 .paper separator { background-color: alpha(currentColor, 0.25); }
 .doc-tile { border: 2px solid alpha(currentColor, 0.15); }
 .doc-tile.current { border-color: @theme_selected_bg_color; }

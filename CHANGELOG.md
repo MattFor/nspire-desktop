@@ -83,7 +83,9 @@
 - Check Syntax & Store refuses text after a word that takes nothing, such as `EndIf r`, as TI's software does. For `->`
   the message says how to type the sign `→`, and the line counter shows the line of the error.
 - The Program Editor keeps the first lines of a program in sight while the page has room for them.
-- Print and PDF hold the graphs and drawings of pages that were not shown yet.
+- Print and PDF hold the graphs and drawings of pages that were not shown yet, and show the labels of graphs in their
+  colours.
+- The Python Shell wraps a long line. Before, the end of an error message was out of sight.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
 
 #### Speed and stability

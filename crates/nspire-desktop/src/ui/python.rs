@@ -2300,6 +2300,8 @@ impl ShellView {
 		let view = monospace_view(&buffer);
 		view.set_editable(false);
 		view.set_cursor_visible(false);
+		// The end of a long error line is in sight, as on the handheld.
+		view.set_wrap_mode(gtk::WrapMode::Char);
 		view.add_css_class("python-shell");
 		view.add_css_class("python-text");
 		view.update_property(&[gtk::accessible::Property::Label("Python Shell")]);

@@ -88,6 +88,13 @@ fn print_waits_for_graphs(c: &Ctx) -> Result<(), String> {
 		format!("blue pixels of the graph on each sheet: {blue:?}")
 	})?;
 	check(t.page().problem == 0, || format!("left on {:?}", t.page()))?;
+	// Its label is blue too.
+	let label = common::find_class(t.content.upcast_ref(), "graph-0000ff").ok_or("no label")?;
+	t.content.add_css_class("paper");
+	c.h.pump(200);
+	let colour = label.color();
+	t.content.remove_css_class("paper");
+	check(colour.blue() > colour.red() + 0.5, || format!("the label is {colour}"))?;
 	drop(t);
 	close(c)
 }
