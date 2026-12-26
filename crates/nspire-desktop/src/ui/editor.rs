@@ -1432,10 +1432,26 @@ impl DocTab {
 		self.steps.borrow().newest()
 	}
 
-	/// Whether Undo / Redo have something to do.
+	/// Whether Undo / Redo have something to do. Undo also takes back an entry that runs, and typing that the document
+	/// does not have yet.
 	pub fn can_undo_redo(&self) -> (bool, bool) {
 		let d = self.doc.borrow();
-		(d.can_undo(), d.can_redo())
+		let typed = |v: &View| match v {
+			View::Notes(v) => v.is_typing(),
+			View::Python(v) => v.is_typing(),
+			View::Program(v) => v.is_typing(),
+			_ => false,
+		};
+		let runs = || self.runs.borrow().iter().any(|r| r.pane.is_some());
+		let undo = d.can_undo() || runs() || self.views.borrow().iter().any(typed);
+		(undo, d.can_redo())
+	}
+
+	/// Typing or an entry that runs, which the document does not have, came or went.
+	pub(super) fn undo_changed(&self) {
+		if let Some(w) = self.window().filter(|w| w.current_tab().as_ref() == Some(self)) {
+			w.enable_undo(self.can_undo_redo().0);
+		}
 	}
 
 	/// The page shown calculates again, the others when they show. Spreadsheets do at once: the document holds their

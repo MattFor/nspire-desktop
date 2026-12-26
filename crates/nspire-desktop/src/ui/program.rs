@@ -850,10 +850,21 @@ impl ProgramView {
 		let id = glib::timeout_add_local_once(FLUSH_DELAY, move || {
 			if let Some(v) = weak.upgrade() {
 				v.timer.borrow_mut().take();
-				ProgramView(v).flush();
+				ProgramView(v.clone()).flush();
+				if let Some(t) = v.tab.upgrade() {
+					t.undo_changed();
+				}
 			}
 		});
 		*self.timer.borrow_mut() = Some(id);
+		if let Some(t) = self.tab.upgrade() {
+			t.undo_changed();
+		}
+	}
+
+	/// Whether something was typed that the document does not have yet.
+	pub(super) fn is_typing(&self) -> bool {
+		self.timer.borrow().is_some()
 	}
 
 	/// The page is re-rendered: this view never stores again.

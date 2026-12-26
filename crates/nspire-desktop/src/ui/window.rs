@@ -3921,6 +3921,13 @@ impl Window {
 		self.document_edited(tab, true);
 	}
 
+	/// Undo alone: with each key, all of [`Window::document_edited`] would be slow.
+	pub(super) fn enable_undo(&self, on: bool) {
+		if let Some(a) = self.actions.borrow().get("undo") {
+			a.set_enabled(on);
+		}
+	}
+
 	/// As `document_changed`; the Page Sorter changes only with `sorter`.
 	pub fn document_edited(&self, tab: &DocTab, sorter: bool) {
 		self.hold_session();

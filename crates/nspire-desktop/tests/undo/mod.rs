@@ -11,6 +11,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("undo_shows_the_page", undo_shows_the_page),
 	("undo_shows_a_page_that_is_back", undo_shows_a_page_that_is_back),
 	("undo_shows_the_pane", undo_shows_the_pane),
+	("undo_right_after_typing", undo_right_after_typing),
 ];
 
 /// A change of the page `pane`, which stands in front.
@@ -268,5 +269,56 @@ fn undo_shows_the_pane(c: &Ctx) -> Result<(), String> {
 	check(matches!(notes, Ok(App::Notes(_))), || format!("{notes:?}"))?;
 	drop((v, t));
 	close_documents(c, &[]);
+	Ok(())
+}
+
+/// In a document without steps, as one just opened, Undo is there with the first letter and with the first entry.
+fn undo_right_after_typing(c: &Ctx) -> Result<(), String> {
+	let program = NewApp::Program {
+		name: "p".into(),
+		kind: nspire_math::BlockKind::Prgm,
+	};
+	let python = NewApp::PythonEditor {
+		name: "snake".into(),
+		source: String::new(),
+	};
+	focus_main(c)?;
+	for (i, app) in [NewApp::Notes, program, python, NewApp::Calculator]
+		.into_iter()
+		.enumerate()
+	{
+		let path = c.docs.join(format!("no-steps-{i}.tns"));
+		let file = Document::new(app.clone()).save().map_err(|e| e.to_string())?;
+		std::fs::write(&path, file).map_err(|e| e.to_string())?;
+		c.w.open_computer_document(path);
+		c.wait("opened", || c.w.current_tab().is_some_and(|t| t.pane_count() == 1))?;
+		let t = c.w.current_tab().ok_or("no tab")?;
+		c.h.pump(300);
+		let on = || c.w.action_enabled("undo");
+		check(!on(), || format!("{app:?}: a step at the start"))?;
+		let held = || format!("{:?}", t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()));
+		let before = held();
+		t.focus_page();
+		c.h.xdotool(&["key", "7"])?;
+		if app == NewApp::Calculator {
+			let v = t.calc_view().ok_or("no Calculator")?;
+			c.wait("the letter", || v.entry.text() == "7")?;
+			v.entry.emit_activate();
+			check(v.busy() && on(), || "Undo is off while the first entry runs".into())?;
+			c.w.activate("undo");
+			check(!v.busy() && !on() && v.entry.text() == "7", || v.entry.text())?;
+			c.wait("the engine is free", || t.settled())?;
+			check(v.rows().is_empty(), || format!("{:?}", v.rows()))?;
+		} else {
+			c.wait(&format!("{app:?}: Undo with the first letter"), on)?;
+			check(held() == before, || format!("{app:?}: the letter was stored first"))?;
+			c.w.activate("undo");
+			c.h.pump(900);
+			check(held() == before && !on(), || format!("{app:?}: {}", held()))?;
+			check(t.can_undo_redo().1, || format!("{app:?}: no Redo"))?;
+		}
+		drop(t);
+		close_documents(c, &[]);
+	}
 	Ok(())
 }

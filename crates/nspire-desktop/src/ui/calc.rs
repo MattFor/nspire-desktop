@@ -35,7 +35,7 @@ const BUSY_DELAY: Duration = Duration::from_millis(400);
 #[derive(Clone)]
 pub struct Run {
 	/// The Calculator it belongs to; `None` once that is gone.
-	pane: Option<PaneId>,
+	pub(super) pane: Option<PaneId>,
 	/// The view it started in.
 	view: CalcView,
 	text: String,
@@ -43,9 +43,16 @@ pub struct Run {
 	stopped: Arc<AtomicBool>,
 	/// The newest undo step when it started.
 	pub(super) after: Option<u64>,
+	/// Entries typed meanwhile, which run after it, and whether each is approximated.
+	next: Vec<(String, bool)>,
 }
 
 impl Run {
+	/// The texts of the entry and of those that wait for it, in order.
+	fn texts(&self) -> impl Iterator<Item = &String> {
+		std::iter::once(&self.text).chain(self.next.iter().map(|n| &n.0))
+	}
+
 	pub fn engine(&self) -> &CasWorker {
 		&self.engine
 	}
@@ -106,10 +113,20 @@ pub fn undo_run(tab: &DocTab) -> bool {
 	};
 	let view = tab.calc_at(pane);
 	// Set also when it is there still, so that typing goes on with it.
-	let held = |v: &&CalcView| ["", run.text.as_str()].contains(&v.entry.text().trim());
-	if let Some(v) = view.as_ref().filter(held) {
-		v.entry.set_text(&run.text);
+	let back = |text: &str| {
+		let held = |v: &&CalcView| ["", text].contains(&v.entry.text().trim());
+		if let Some(v) = view.as_ref().filter(held) {
+			v.entry.set_text(text);
+		}
+	};
+	// The newest one that waits did not start: the others go on.
+	if let Some((text, _)) = run.next.pop() {
+		back(&text);
+		drop(runs);
+		tab.show_pane(pane);
+		return true;
 	}
+	back(&run.text);
 	let line = view.as_ref().map_or_else(
 		|| kept_line(tab, pane).unwrap_or_else(|| stored_line(&tab.doc.borrow(), pane)),
 		|v| v.entry.text().trim().to_owned(),
@@ -125,6 +142,7 @@ pub fn undo_run(tab: &DocTab) -> bool {
 		v.show_run();
 	}
 	tab.show_pane(pane);
+	tab.undo_changed();
 	true
 }
 
@@ -133,15 +151,16 @@ pub fn undo_run(tab: &DocTab) -> bool {
 pub fn with_runs(tab: &DocTab, doc: &Document) -> Option<Document> {
 	let mut copy = None;
 	for run in tab.runs.borrow().iter() {
-		let Some(pane) = run.pane.filter(|p| !same_line(&stored_line(doc, *p), &run.text)) else {
-			continue;
-		};
-		let node = nspire_math::parse(&run.text).ok();
-		let stopped = Err(model::error_text(&nspire_cas::CasError::ti(180)));
-		let edit = CalculatorEdit::Push(model::history_entry(&run.text, node.as_ref(), &stopped));
-		let _ = copy
-			.get_or_insert_with(|| doc.clone())
-			.apply(Edit::Calculator { pane, edit });
+		let Some(pane) = run.pane else { continue };
+		let line = stored_line(doc, pane);
+		for text in run.texts().filter(|t| !same_line(&line, t)) {
+			let node = nspire_math::parse(text).ok();
+			let stopped = Err(model::error_text(&nspire_cas::CasError::ti(180)));
+			let edit = CalculatorEdit::Push(model::history_entry(text, node.as_ref(), &stopped));
+			let _ = copy
+				.get_or_insert_with(|| doc.clone())
+				.apply(Edit::Calculator { pane, edit });
+		}
 	}
 	copy
 }
@@ -715,10 +734,8 @@ impl CalcView {
 		let entry = MathEdit::new();
 		// An entry that runs shows as it was typed: its line empties when it ends.
 		let typed = tab.runs.try_borrow().ok().and_then(|runs| {
-			let own = runs
-				.iter()
-				.find(|r| r.pane == Some(pane) && same_line(&stored, &r.text));
-			own.map(|r| r.text.clone())
+			let mut own = runs.iter().filter(|r| r.pane == Some(pane)).flat_map(Run::texts);
+			own.find(|t| same_line(&stored, t)).cloned()
 		});
 		entry.set_text(kept_line(tab, pane).or(typed).as_ref().unwrap_or(&stored));
 		entry.set_hexpand(true);
@@ -759,7 +776,7 @@ impl CalcView {
 		v.list.set_factory(Some(&v.factory()));
 		v.scroll_to_end();
 		v.show_run();
-		if v.run().is_some_and(|r| r.text == v.entry.text()) {
+		if v.run().is_some_and(|r| r.texts().any(|t| *t == v.entry.text())) {
 			v.entry.set_entered();
 		}
 		let weak = Rc::downgrade(&v.0);
@@ -1209,22 +1226,34 @@ impl CalcView {
 		});
 	}
 
-	/// This Calculator's `Ans`, from its history.
-	fn answer(&self, tab: &DocTab) -> Option<nspire_math::MathNode> {
-		match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			Ok(App::Calculator(c)) => model::last_answer(&c.entries),
-			_ => None,
-		}
-	}
-
-	/// Evaluate an entry (Enter; `approx` for Ctrl+Enter) and add it to the history.
+	/// Evaluate an entry (Enter; `approx` for Ctrl+Enter) and add it to the history. One typed while another runs
+	/// waits for that.
 	pub fn evaluate(&self, text: &str, approx: bool) {
-		let text = text.trim().to_owned();
-		if text.is_empty() || self.busy() {
+		let entry = (text.trim().to_owned(), approx);
+		let Some(tab) = self.tab.upgrade().filter(|_| !entry.0.is_empty()) else {
+			return;
+		};
+		let mut runs = tab.runs.borrow_mut();
+		if let Some(run) = runs.iter_mut().find(|r| r.pane == Some(self.pane)) {
+			// The line shows what was entered last until something is typed: Enter there asks for nothing.
+			if !self.entry.is_entered() {
+				self.select(None);
+				run.next.push(entry);
+				self.entry.set_entered();
+			}
 			return;
 		}
-		let Some(tab) = self.tab.upgrade() else { return };
+		drop(runs);
 		self.select(None);
+		self.start(&tab, self.pane, vec![entry]);
+	}
+
+	/// Runs `entries` one after the other for the Calculator `pane`.
+	fn start(&self, tab: &DocTab, pane: PaneId, mut entries: Vec<(String, bool)>) {
+		if entries.is_empty() {
+			return;
+		}
+		let (text, approx) = entries.remove(0);
 		let mut settings = tab.doc.borrow().display_settings();
 		if approx {
 			settings.calculation = CalculationMode::Approximate;
@@ -1233,20 +1262,22 @@ impl CalcView {
 			Ok(n) => n,
 			Err(e) => {
 				let entry = model::history_entry(&text, None, &Err(format!("Error: {}", e.message)));
-				self.commit(&tab, self.pane, &text, entry, &[], &[]);
-				return;
+				self.commit(tab, pane, &text, entry, &[], &[]);
+				return self.start(tab, pane, entries);
 			}
 		};
-		let cas = tab.cas(self.pane.problem);
+		let cas = tab.cas(pane.problem);
 		let stopped = Arc::<AtomicBool>::default();
 		tab.runs.borrow_mut().push(Run {
-			pane: Some(self.pane),
+			pane: Some(pane),
 			view: self.clone(),
 			text: text.clone(),
 			engine: cas.clone(),
 			stopped: stopped.clone(),
 			after: tab.newest_step(),
+			next: entries,
 		});
+		tab.undo_changed();
 		if self.entry.text().trim() == text {
 			self.entry.set_entered();
 		}
@@ -1257,7 +1288,11 @@ impl CalcView {
 				CalcView(v).show_run();
 			}
 		});
-		let ans = self.answer(&tab);
+		// This Calculator's `Ans`, from its history.
+		let ans = match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+			Ok(App::Calculator(c)) => model::last_answer(&c.entries),
+			_ => None,
+		};
 		let v = self.clone();
 		// Programs run on the engine's thread; their dialogs come back here.
 		let (dialogs, asked) = async_channel::unbounded();
@@ -1299,7 +1334,8 @@ impl CalcView {
 			let Some(tab) = v.tab.upgrade() else { return };
 			let run = tab.runs.borrow().iter().position(|r| Arc::ptr_eq(&r.stopped, &own));
 			// The document closed, its Calculator is gone, or Undo took the entry back.
-			let Some(pane) = run.and_then(|i| tab.runs.borrow_mut().remove(i).pane) else {
+			let run = run.map(|i| tab.runs.borrow_mut().remove(i));
+			let Some((pane, next)) = run.and_then(|r| Some((r.pane?, r.next))) else {
 				return;
 			};
 			let v = tab.calc_at(pane).unwrap_or(v);
@@ -1321,6 +1357,7 @@ impl CalcView {
 			if let (Some((name, line)), Err(text)) = (at, r) {
 				super::progactions::failed(&tab, pane, &name, line, &text);
 			}
+			v.start(&tab, pane, next);
 		});
 	}
 
@@ -1452,7 +1489,7 @@ impl CalcView {
 		if tab.apply_from(edit, Some(self.pane)) {
 			// The line still holds the entry that runs: Undo takes back the entry, not the line.
 			for r in tab.runs.borrow_mut().iter_mut() {
-				if r.pane == Some(self.pane) && r.text == text {
+				if r.pane == Some(self.pane) && r.texts().last() == Some(&text) {
 					r.after = tab.newest_step();
 				}
 			}

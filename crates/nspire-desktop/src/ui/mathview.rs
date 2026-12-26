@@ -794,6 +794,11 @@ impl MathEdit {
 		self.imp().entered.set(true);
 	}
 
+	/// Whether nothing was put in and the caret stayed since [`MathEdit::set_entered`].
+	pub fn is_entered(&self) -> bool {
+		self.imp().entered.get()
+	}
+
 	pub(crate) fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		use gdk::Key;
 		use glib::Propagation::{Proceed, Stop};

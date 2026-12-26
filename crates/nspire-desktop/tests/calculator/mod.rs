@@ -16,6 +16,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_left_entry", calculator_left_entry),
 	("calculator_left_line", calculator_left_line),
 	("calculator_undo_entry", calculator_undo_entry),
+	("calculator_two_entries", calculator_two_entries),
 	("calculator_library", calculator_library),
 	("calculator_lock", calculator_lock),
 	("calculator_typed_meanwhile", calculator_typed_meanwhile),
@@ -582,6 +583,91 @@ fn calculator_typed_meanwhile(c: &Ctx) -> Result<(), String> {
 	gate.send(()).map_err(|e| e.to_string())?;
 	c.wait("the last result", || v.rows().len() == 4)?;
 	check(v.entry.text() == "7+01", || v.entry.text())?;
+	drop((v, t));
+	close(c)
+}
+
+/// Entries typed while one runs wait for it, each with the answer of the one before. Undo takes back the newest, and
+/// one that waited has its place in the file too.
+fn calculator_two_entries(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let hold = || {
+		let (gate, held) = mpsc::channel::<()>();
+		let engine = t.cas(0);
+		gtk::glib::spawn_future_local(async move {
+			engine
+				.call(move |_| {
+					let _ = held.recv_timeout(Duration::from_secs(20));
+				})
+				.await;
+		});
+		gate
+	};
+	let v = t.calc_view().ok_or("no Calculator")?;
+	let rows = || t.calc_view().map(|v| v.rows()).unwrap_or_default();
+	let row = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+	calc_keys(c, &v, &["Escape"])?;
+	// Enter again on the same text is the same entry.
+	let gate = hold();
+	for typed in ["p:=7", "p+1", "ans*2"] {
+		type_keys(c, typed)?;
+		calc_keys(c, &v, &["Return", "Return"])?;
+	}
+	check(v.busy() && rows().is_empty() && v.entry.text() == "ans*2", || {
+		v.entry.text()
+	})?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("three results", || rows().len() == 3)
+		.map_err(|e| format!("{e}: {:?}, {:?}", rows(), v.entry.text()))?;
+	let three = [row("p:=7", "7"), row("p+1", "8"), row("ans*2", "16")];
+	check(rows() == three && !v.busy() && v.entry.text().is_empty(), || {
+		format!("{:?}, {:?}", rows(), v.entry.text())
+	})?;
+	// One that cannot be read does not keep the next one.
+	let enter = |text: &str| {
+		v.entry.set_text(text);
+		v.entry.emit_activate();
+	};
+	let gate = hold();
+	["1+1", "2+", "3+3"].into_iter().for_each(enter);
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("three more", || rows().len() == 6)?;
+	check(
+		rows()[3] == row("1+1", "2") && rows()[4].1.starts_with("Error") && rows()[5] == row("3+3", "6"),
+		|| format!("{:?}", rows()),
+	)?;
+	// Undo: the newest is in the line again, the one that runs goes on.
+	let gate = hold();
+	["4+4", "5+5"].into_iter().for_each(enter);
+	let saved = nspire_doc::Document::open(&t.bytes()?).map_err(|e| e.to_string())?;
+	let saved = format!("{:?}", saved.pane(t.active_pane()).and_then(|p| p.app()));
+	check(saved.contains("Break"), || {
+		format!("the entry that runs is not in the file: {saved}")
+	})?;
+	c.w.activate("undo");
+	check(v.busy() && v.entry.text() == "5+5", || v.entry.text())?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the engine is free", || t.settled())?;
+	c.h.pump(200);
+	check(
+		rows().len() == 7 && rows()[6] == row("4+4", "8") && v.entry.text() == "5+5",
+		|| format!("{:?}, {:?}", rows(), v.entry.text()),
+	)?;
+	// The page is left: they run on for their Calculator.
+	let gate = hold();
+	["6+6", "7+7"].into_iter().for_each(enter);
+	t.insert_app(NewApp::Calculator);
+	c.wait("the second page", || t.page().page == 1)?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the engine is free", || t.settled())?;
+	c.h.pump(200);
+	check(rows().is_empty(), || format!("on the wrong page: {:?}", rows()))?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	check(rows().len() == 9 && rows()[8] == row("7+7", "14"), || {
+		format!("{:?}", rows())
+	})?;
 	drop((v, t));
 	close(c)
 }
