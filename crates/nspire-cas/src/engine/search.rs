@@ -61,6 +61,11 @@ impl GiacCas {
 			let at = substitute(&f, &x, &commands::float(*r));
 			!matches!(evaluate(&at, &self.env(), s), Ok(v) if !matches!(v, Value::Number(_)))
 		});
+		// tan(x)=x has solutions without end.
+		let endless = self.range.0.is_infinite() || self.range.1.is_infinite();
+		if waves && endless && !roots.is_empty() && !calculus::holds(n, &contains_float) {
+			env.warn(10007);
+		}
 		let values = roots.into_iter().map(commands::float);
 		if zeros {
 			return Some(MathNode::List(values.collect())).filter(|l| *l != MathNode::List(Vec::new()));

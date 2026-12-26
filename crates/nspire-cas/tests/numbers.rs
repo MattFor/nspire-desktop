@@ -194,6 +194,28 @@ fn numeric_integrals_are_one_number() {
 	}
 }
 
+#[test]
+fn a_list_of_decimals_that_ends_early_has_a_warning() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let mut cas = GiacCas::new();
+	cas.show_warnings(true);
+	for (entry, warnings) in [
+		("solve(tan(x)=x,x)", vec![10007]),
+		("solve(tan(x)=x,x)|x>0", vec![10007]),
+		("solve(sin(x)+ℯ^(x)=0,x)", vec![10007]),
+		("solve(tan(x)=x,x)|0≤x≤10", vec![]),
+		("solve(sin(x)=0,x)", vec![]),
+	] {
+		let o = cas
+			.evaluate(&parse(entry).unwrap(), &DisplaySettings::default())
+			.unwrap();
+		assert_eq!(o.warnings, warnings, "{entry}");
+	}
+}
+
 /// The value of an integral that does not settle comes with TI's warning, or not at all. mpmath: 0.504067061906928.
 #[test]
 fn a_doubtful_integral_has_a_warning() {
