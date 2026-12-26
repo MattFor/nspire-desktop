@@ -1505,6 +1505,34 @@ fn change_page(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Error> {
 	Ok(())
 }
 
+/// Adds TI 6.3's default format to a table without it while some text has no format: TI's software gives such text the
+/// default, and without one in the table it writes that over the second entry, whose text loses its look.
+fn keep_second_format(root: &mut Element) -> Result<(), Error> {
+	fn bare(e: &Element) -> bool {
+		(e.name == "leaf" && e.attr("id0").is_none()) || e.elements().any(bare)
+	}
+	if !bare(root) {
+		return Ok(());
+	}
+	let default = parse_inner(DEFAULT_FORMAT, "format entry")?.root;
+	let Some(fm) = child_mut(root, "formatManager") else {
+		return Ok(());
+	};
+	let look = |e: &Element| FORMAT_OWN_ATTRS[3..].iter().all(|a| e.attr(a) == default.attr(a));
+	let entries: Vec<&Element> = fm.elements().filter(|e| e.name == "formatEntry").collect();
+	if entries.len() < 2 || entries.iter().any(|e| look(e)) {
+		return Ok(());
+	}
+	let ids: Vec<u32> = entries
+		.iter()
+		.filter_map(|e| e.attr("entryID")?.trim().parse().ok())
+		.collect();
+	if let Some(id) = new_format_id(&ids) {
+		push_entry(fm, default, id);
+	}
+	Ok(())
+}
+
 /// Applies `edits` to the text of the page, or of its `answer`.
 fn change_text(w: &mut Element, ns: &Ns, answer: bool, edits: Vec<NotesEdit>) -> Result<(), Error> {
 	let (_, first, second) = parts(w, ns);
@@ -1528,6 +1556,7 @@ fn change_text(w: &mut Element, ns: &Ns, answer: bool, edits: Vec<NotesEdit>) ->
 			e => edit_text(&mut inner.root, e)?,
 		}
 	}
+	keep_second_format(&mut inner.root)?;
 	let text = inner.to_xml();
 	if let Some(fm) = w.children[fi].as_element_mut() {
 		fm.set_text(&text);
@@ -1648,6 +1677,34 @@ mod tests {
 		Element::new("wdgt")
 			.attr_with("xmlns:np", "urn:TI.Notepad")
 			.child_with(ns.text_element("fmtxt", fmtxt))
+	}
+
+	#[test]
+	fn a_page_of_an_older_version_keeps_its_formats() {
+		let entry = |id: u8, tc: u32, fst: u8| {
+			format!(
+				"<formatEntry entryIndex=\"{id}\" entryID=\"{id}\" entryRefCnt=\"9\" tc=\"{tc}\" fc=\"268435199\" fs=\"11\" \
+				 fst=\"{fst}\" cc=\"0\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"TI-Nspire Sans\"></formatEntry>"
+			)
+		};
+		let page = |first: u32| {
+			let mut w = widget(&format!(
+				"<r2dtotree version=\"1\"><formatManager tableSize=\"2\" capacity=\"10\">{}{}</formatManager><node \
+				 name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\" np=\"1\" id0=\"1\" \
+				 pp0=\"3\">red</leaf></node></node></node></r2dtotree>",
+				entry(0, first, 0),
+				entry(1, 16_711_681, 1),
+			));
+			let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+			let paragraph = Paragraph::new(vec![]);
+			apply(&mut w, &ns, NotesEdit::InsertParagraph { index: 1, paragraph }).unwrap();
+			read(&w, &ns).unwrap().formats
+		};
+		let formats = page(0);
+		assert_eq!((formats.len(), formats[1].format.color), (3, 16_711_681));
+		assert_eq!((formats[2].id, formats[2].format.bold), (2, false));
+		// TI 6.3's own table has the default.
+		assert_eq!(page(1).len(), 2);
 	}
 
 	#[test]

@@ -74,14 +74,16 @@ The mode does not repeat these: the rule behind TI's answers is not known, or is
 
 ## Menus and pages
 
-| Steps                                                                          | TI 6.3                                                                | Nspire Desktop                            | Mode on   | Seen |
-|--------------------------------------------------------------------------------|-----------------------------------------------------------------------|-------------------------------------------|-----------|------|
-| Calculator ▸ Functions & Programs ▸ Mode ▸ Auto or Approx ▸ Exact              | inserts `setMode(5,4)`, which is an error in a program                | inserts `setMode(5,3)`                    | as TI     | run  |
-| Graphs: type a function, no Enter, go to another page and back                 | the typed text is gone, without a question                            | the text is there again                   | no change | run  |
-| Graphs: open a document with a system of two differential equations            | the curves end at their start points                                  | the curves go on to both sides            | no change | run  |
-| Page Sorter: paste a page that is refused because a variable has another value | other variables of the page are in the problem already and stay there | nothing changes                           | no change | run  |
-| DataQuest: save a reading below 0.0000000005 and open the document again       | the reading is 0, because the file keeps nine decimals                | the same: the file must fit TI's software | no change | file |
-| Copy a text of more than 65535 characters                                      | the rest is cut off, without a message                                | all of it is copied                       | no change | run  |
+| Steps                                                                          | TI 6.3                                                                | Nspire Desktop                                 | Mode on   | Seen |
+|--------------------------------------------------------------------------------|-----------------------------------------------------------------------|------------------------------------------------|-----------|------|
+| Calculator ▸ Functions & Programs ▸ Mode ▸ Auto or Approx ▸ Exact              | inserts `setMode(5,4)`, which is an error in a program                | inserts `setMode(5,3)`                         | as TI     | run  |
+| Graphs: type a function, no Enter, go to another page and back                 | the typed text is gone, without a question                            | the text is there again                        | no change | run  |
+| Graphs: open a document with a system of two differential equations            | the curves end at their start points                                  | the curves go on to both sides                 | no change | run  |
+| Page Sorter: paste a page that is refused because a variable has another value | other variables of the page are in the problem already and stay there | nothing changes                                | no change | run  |
+| DataQuest: save a reading below 0.0000000005 and open the document again       | the reading is 0, because the file keeps nine decimals                | the same: the file must fit TI's software      | no change | file |
+| Open a document with a Notes math box that runs a function without an end      | the program no longer responds                                        | the document opens, and the box can be stopped | no change | run  |
+| Open a document of an older version with colours or bold text in Notes         | some of this text loses its look                                      | the text looks as its author wrote it          | no change | run  |
+| Copy a text of more than 65535 characters                                      | the rest is cut off, without a message                                | all of it is copied                            | no change | run  |
 
 ## Physics in Lua scripts
 
