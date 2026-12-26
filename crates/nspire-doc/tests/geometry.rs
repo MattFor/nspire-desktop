@@ -2214,6 +2214,55 @@ fn calculate_writes_ti_s_objects_and_follows_the_figure() {
 	keep(&doc, "geometry-calculate");
 }
 
+/// Versions 1.0.x named the first number for every name of a result.
+#[test]
+fn results_of_1_0_1_follow_all_their_numbers() {
+	let (mut doc, [_, b, c, s, _]) = triangle();
+	let mut length = |of| {
+		let (kind, at) = (Measurement::Length, Some([44.0, 29.0]));
+		edit(&mut doc, GeometryEdit::Measure { kind, of, at }) - 1
+	};
+	let numbers = [length(vec![s]), length(vec![b, c])];
+	let add = GeometryEdit::AddText {
+		at: [30.0, 40.0],
+		text: "a-b".into(),
+	};
+	let text = edit(&mut doc, add);
+	let calculate = GeometryEdit::Calculate {
+		text,
+		values: numbers.to_vec(),
+		at: [50.0, 57.0],
+	};
+	edit(&mut doc, calculate);
+	let mut pkg = nspire_tns::Package::read(&doc.save().expect("saves")).expect("reads");
+	let e = pkg
+		.entries
+		.iter_mut()
+		.find(|e| e.name == "Problem1.xml")
+		.expect("Problem1.xml");
+	let xml = String::from_utf8(e.decode().expect("decodes")).expect("text");
+	assert!(xml.contains("iobj>1 2 <"), "{xml}");
+	let old = xml.replace("iobj>1 2 <", "iobj>1 1 <");
+	*e = nspire_tns::RawEntry::new_file("Problem1.xml", old.as_bytes()).expect("packs");
+	let mut doc = Document::open(&pkg.write().expect("writes")).expect("opens");
+	let moved = GeometryEdit::Move(vec![(b, [50.0, 30.0])]);
+	edit(&mut doc, moved);
+	let g = page(&doc);
+	let value = |id| {
+		g.objects
+			.iter()
+			.find(|o| o.id == id)
+			.and_then(|o| o.value)
+			.expect("a number")
+	};
+	let result = g.objects.iter().find(|o| o.constructor == "calc").and_then(|o| o.value);
+	let want = value(numbers[0]) - value(numbers[1]);
+	assert!(
+		want.abs() > 0.1 && (result.expect("a result") - want).abs() < 1e-3,
+		"{result:?} {want}"
+	);
+}
+
 /// Images of a line, a ray, a vector and an arc keep their class; a vector's image has its two ends as points, as a
 /// segment's has. Each is drawn where the map puts it.
 #[test]

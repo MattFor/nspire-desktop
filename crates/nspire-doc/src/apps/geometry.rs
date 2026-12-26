@@ -42,6 +42,7 @@ use crate::{AppKind, Error, invalid, structure, sym};
 use analytic::{is_placed_sequence, is_text};
 pub use attach::Side;
 pub(crate) use attach::{apply, keep_attached};
+pub(crate) use calculate::mend_results;
 pub(crate) use conditions::follow_conditions;
 pub use conditions::{CONDITION_COLOURS, Conditions, Met};
 pub(crate) use extent::mend_lines;

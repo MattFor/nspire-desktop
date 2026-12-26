@@ -8,6 +8,7 @@ use nspire_math::{BinaryOp, MathNode, PostfixOp, name_key};
 
 use super::{CALLS, FigObject, Geometry, WORK, approximate, conditions, formula_node, pay};
 use crate::sym::{VarKind, Variable};
+use crate::xml::{Element, Node};
 use crate::{Error, invalid};
 
 /// Functions of numbers beside [`CALLS`].
@@ -230,6 +231,39 @@ pub(super) fn typed_numbers(
 		next = after;
 	}
 	Ok((out, body, next))
+}
+
+/// Corrects the results that versions 1.0.x wrote: they named the first picked number for every name.
+pub(crate) fn mend_results(e: &mut Element) {
+	if e.local_name() != "number" {
+		e.children
+			.iter_mut()
+			.filter_map(Node::as_element_mut)
+			.for_each(mend_results);
+		return;
+	}
+	let words = |e: &Element, k: &str| -> Vec<String> {
+		let text = e.elements().find(|c| c.local_name() == k).map(Element::text);
+		text.unwrap_or_default().split_whitespace().map(str::to_owned).collect()
+	};
+	// The expression, then the numbers. One picked twice is there once.
+	let numbers: Vec<String> = words(e, "par").into_iter().skip(1).collect();
+	let Some(calc) = (e.children.iter_mut())
+		.filter_map(Node::as_element_mut)
+		.find(|c| c.local_name() == "calc")
+	else {
+		return;
+	};
+	let names = words(calc, "vars").len();
+	let first = words(calc, "iobj");
+	if names < 2 || numbers.len() != names || first.len() != names || first.iter().any(|i| i != "1") {
+		return;
+	}
+	let which = (1..=names).map(|i| format!("{i} ")).collect::<String>();
+	let mut parts = calc.children.iter_mut().filter_map(Node::as_element_mut);
+	if let Some(iobj) = parts.find(|c| c.local_name() == "iobj") {
+		iobj.set_text(&which);
+	}
 }
 
 /// The names of result `o` whose values are its picked numbers, TI's `vars` with `type` 0, and which of the numbers

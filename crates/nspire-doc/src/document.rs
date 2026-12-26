@@ -419,6 +419,7 @@ impl Document {
 			} else if let Some(n) = problem_number(&raw.name) {
 				let mut dom = parse_entry(&raw.name, &content, "prob", &mut room)?;
 				apps::mend_links(&mut dom.root);
+				apps::mend_results(&mut dom.root);
 				let (origin, mark) = (Some(i), ProblemMark::default());
 				problems.push((n, ProblemData { dom, origin, mark }));
 			} else {
