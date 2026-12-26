@@ -2058,6 +2058,25 @@ impl GiacCas {
 				if inner == *n {
 					return self.system_in_steps(n, s)?.ok_or(CasError::Unsupported(what));
 				}
+				// The rows of zeros({…},{x,y}) alone do not say which one is x.
+				if let (
+					MathNode::Binary {
+						op: BinaryOp::With,
+						lhs: call,
+						rhs,
+					},
+					MathNode::Binary { lhs: rows, .. },
+				) = (n, &inner)
+				{
+					let mut conds = Vec::new();
+					split_and(rhs, &mut conds);
+					if !conds.iter().any(|c| is_equation(c)) {
+						let left = self.filter_solutions(rows.as_ref().clone(), call, &conds, s);
+						// The search for the rows had an end, and the bounds can be past it.
+						let none = left == MathNode::Constant(Constant::False) || left == MathNode::List(Vec::new());
+						return Ok(if none { periodic::unsolved(n) } else { left });
+					}
+				}
 				self.engine_answer(&inner, s)
 			}
 			// cSolve(√(x)=cos(x),x): the real solutions are all that a search finds.

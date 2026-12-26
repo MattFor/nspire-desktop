@@ -181,9 +181,13 @@ impl GiacCas {
 			return r;
 		}
 		// An entry as typed keeps its bound.
-		if r == *body || self.is_false_by_a_bound(n, &r, s) {
+		if r == *body {
 			return n.clone();
 		}
+		if let Some(r) = self.not_false_by_a_bound(n, &r, s) {
+			return r;
+		}
+		let r = self.with_whole_decimals(&r, s);
 		let whole = self.with_definitions(what, calculus::DEPTH);
 		let mut real = |row: &[(&MathNode, &MathNode)]| {
 			row.iter().all(|(u, at)| {
@@ -191,9 +195,10 @@ impl GiacCas {
 					|| !free_names(at).is_empty()
 					|| self.number(at, s).is_some()
 					|| !matches!(self.expression(&MathNode::call("approx", vec![(*at).clone()]), s), Err(e) if e.code() == 800);
-				let (true, MathNode::Symbol(x)) = (known && **at != MathNode::Constant(Constant::Undef), u) else {
+				if !known || **at == MathNode::Constant(Constant::Undef) {
 					return false;
-				};
+				}
+				let MathNode::Symbol(x) = u else { return true };
 				let others = row.iter().filter(|(o, _)| o != u);
 				let there = others.fold(whole.clone(), |n, (o, at)| match o {
 					MathNode::Symbol(o) => substitute(&n, o, at),
@@ -243,33 +248,70 @@ impl GiacCas {
 			.unwrap_or(MathNode::Constant(Constant::False))
 	}
 
-	/// Whether `r` says that a system has no solution between its bounds, and without them it has no answer.
-	fn is_false_by_a_bound(&mut self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> bool {
-		let (body, bounded) = match n {
+	/// The rows `r` with one number for x=2-1.55715.
+	fn with_whole_decimals(&self, r: &MathNode, s: &DisplaySettings) -> MathNode {
+		match r {
+			MathNode::Binary {
+				op: op @ (BinaryOp::Or | BinaryOp::And),
+				lhs,
+				rhs,
+			} => MathNode::binary(*op, self.with_whole_decimals(lhs, s), self.with_whole_decimals(rhs, s)),
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} => MathNode::binary(BinaryOp::Eq, lhs.as_ref().clone(), self.with_whole_decimals(rhs, s)),
+			MathNode::Matrix(rows) => {
+				let rows = rows
+					.iter()
+					.map(|row| row.iter().map(|v| self.with_whole_decimals(v, s)).collect());
+				MathNode::Matrix(rows.collect())
+			}
+			MathNode::Binary { .. } | MathNode::Call { .. } if contains_float(r) => {
+				self.number(r, s).map_or_else(|| r.clone(), commands::float)
+			}
+			r => r.clone(),
+		}
+	}
+
+	/// The entry as typed where `r` says that a system has no solution between its bounds, and without them it has no
+	/// answer; the solutions of that answer that meet the bounds. `None`: `r` can stay.
+	fn not_false_by_a_bound(&mut self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let mut conds = Vec::new();
+		let body = match n {
 			MathNode::Binary {
 				op: BinaryOp::With,
 				lhs,
-				..
-			} => (lhs.as_ref(), true),
-			n => (n, false),
+				rhs,
+			} => {
+				split_and(rhs, &mut conds);
+				lhs.as_ref()
+			}
+			n => n,
 		};
 		let MathNode::Call { name, args } = body else {
-			return false;
+			return None;
 		};
 		let mut parts = Vec::new();
 		split_and(&args[0], &mut parts);
-		let all = parts.len();
-		parts.retain(|p| !is_comparison(p) || is_equation(p));
-		let none = matches!(r, MathNode::Constant(Constant::False)) || *r == MathNode::List(Vec::new());
-		if !none || !bounded && parts.len() == all {
-			return false;
+		let (parts, beside): (Vec<_>, Vec<_>) = (parts.into_iter()).partition(|p| !is_comparison(p) || is_equation(p));
+		conds.extend(beside);
+		let nothing =
+			|r: &MathNode| matches!(r, MathNode::Constant(Constant::False)) || *r == MathNode::List(Vec::new());
+		if !nothing(r) || conds.is_empty() {
+			return None;
 		}
-		let Some(what) = (parts.into_iter().cloned()).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) else {
-			return false;
-		};
+		let what = (parts.into_iter().cloned()).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))?;
 		let alone = MathNode::call(name, vec![what, args[1].clone()]);
 		let same = |c: &MathNode| matches!(c, MathNode::Call { name: other, .. } if other.eq_ignore_ascii_case(name));
-		(self.symbolic(&alone, s)).is_ok_and(|r| calculus::holds(&r, &same) || r == unsolved(&alone))
+		let r = self.symbolic(&alone, s).ok()?;
+		if calculus::holds(&r, &same) || r == unsolved(&alone) {
+			return Some(n.clone());
+		}
+		let unknowns = free_names(&args[1]);
+		let numbers = free_names(&r).iter().all(|v| unknowns.contains(v));
+		let left = numbers.then(|| self.filter_solutions(r, body, &conds, s))?;
+		(!nothing(&left)).then_some(left)
 	}
 
 	/// The answer without the solutions that meet the conditions for no letter: x=−a and a≥0 with x>0.

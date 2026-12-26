@@ -2236,11 +2236,11 @@ fn a_system_without_an_answer_is_not_false_between_bounds() {
 	auto(&[
 		(
 			"solve({y=√(x),y=x^2-2},{x,y})|x>0",
-			"solve({y=√(x),y=x^2-2},{x,y})|x>0 ∥ Error 40",
+			"solve({y=√(x),y=x^2-2},{x,y})|x>0 ∥ Error 40 ∥ x=1.83118 and y=1.35321",
 		),
 		(
 			"zeros({y-√(x),y-x^2+2},{x,y})|x>0",
-			"zeros({y-√(x),y-x^2+2},{x,y})|x>0 ∥ Error 40",
+			"zeros({y-√(x),y-x^2+2},{x,y})|x>0 ∥ Error 40 ∥ [1.83118,1.35321]",
 		),
 		("solve({y=√(x),y=x^2-1},{x,y})|x>3", "false"),
 		("solve({x+y=1,x-y=1},{x,y})|x>3", "false"),

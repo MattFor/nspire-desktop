@@ -156,7 +156,8 @@ fn a_system_takes_its_bounds_from_both_places() {
 		("x+y=5", "x*y=6", "x<y", "x=2 and y=3"),
 		("x+y=5", "x*y=6", "x≠2", "x=3 and y=2"),
 		("x+y=5", "x*y=6", "x>0 and y>2", "x=2 and y=3"),
-		("y=tan(x)", "y=1-cos(x)", "0≤x≤π", "x=0 and y=0"),
+		("y=tan(x)", "y=1-cos(x)", "0≤x≤π", "x=0. and y=0."),
+		("y=abs(3*x-3)", "y=x^3", "x<6", "x=0.817732 and y=0.546805"),
 	];
 	let entry = |(a, b, c, want)| {
 		[
@@ -170,6 +171,8 @@ fn a_system_takes_its_bounds_from_both_places() {
 		("solve(√(x^2+1)=3 and x<0,x)", "x=-2*√(2)"),
 		("solve(√(x^2-5*x)=4 and x<0,x)", "x=-(√(89)-5)/2"),
 		("solve(x+y=5 and x>0,{x,y})", "x=5-@c1 and y=@c1 and 5-@c1>0"),
+		("zeros({y-tan(x),y-(1-cos(x))},{x,y})|2≤x≤5", "[4.13756,1.54369]"),
+		("zeros({x^2+y^2-4,y-x^3},{x=1,y})", "[1.17422,1.61901]"),
 	]);
 }
 
