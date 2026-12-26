@@ -1808,3 +1808,15 @@ fn many_conditions_with_or_take_no_time() {
 	auto(&[(&format!("x|{}", all.join(" and ")), "x")]);
 	assert!(started.elapsed().as_secs() < 20);
 }
+
+#[test]
+fn identities_with_steps_hold_everywhere() {
+	auto(&[
+		("solve(floor(x)=floor(x),x)", "true"),
+		("solve(floor(x)-floor(x)=0,x)", "true"),
+		("solve(max(x,1)=max(x,1),x)", "true"),
+		("solve(0*floor(x)=0,x)", "true"),
+		("solve(floor(x)=floor(x)+1,x)", "false"),
+		("zeros(0*floor(x),x)", "{@c1}"),
+	]);
+}

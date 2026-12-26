@@ -49,8 +49,11 @@ impl GiacCas {
 				let eq = MathNode::binary(BinaryOp::Eq, body.clone(), MathNode::int(0));
 				// No list holds the numbers of a stretch: the entry stays as typed.
 				let typed = || held.is_none().then(|| n.clone());
-				self.solve_pieces(&eq, x, s)
-					.map(|r| solution_values(&r?, x).or_else(typed))
+				self.solve_pieces(&eq, x, s).map(|r| match r? {
+					// Any number: `x` itself is in the list.
+					MathNode::Constant(Constant::True) => Some(MathNode::List(vec![MathNode::sym(x)])),
+					r => solution_values(&r, x).or_else(typed),
+				})
 			}
 			("limit" | "lim", [at, side @ ..]) if side.len() < 2 => self.limit_pieces(body, x, at, side.first(), s),
 			(_, bounds) if name == nspire_math::INTEGRAL && matches!(bounds.len(), 0 | 2) => {
@@ -242,6 +245,10 @@ impl GiacCas {
 
 	fn solve_pieces(&mut self, eq: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
 		let mut eq = self.expression(eq, s)?;
+		// floor(x)=floor(x)
+		if matches!(eq, MathNode::Constant(Constant::True | Constant::False)) {
+			return Ok(Some(eq));
+		}
 		let mut stretches = false;
 		if first_piecewise(&eq).is_none() && matches!(eq, MathNode::Binary { op: BinaryOp::Eq, .. }) {
 			if let Some(r) = self.solve_steps(&eq, x, s)? {
