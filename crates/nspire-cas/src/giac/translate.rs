@@ -1520,6 +1520,10 @@ fn sum_of_rows(op: BinaryOp, l: &str, r: &str) -> String {
 }
 
 fn user_call(name: &str, args: &[MathNode], codes: Vec<String>) -> String {
+	// Of an undefined f() Giac 2.0 makes f, and 2.1 an error: it stays as a name of its own.
+	if args.is_empty() {
+		return format!("zc__({},{})", primed(name), mangle(&format!("{name}()")));
+	}
 	let codes: Vec<String> = args.iter().zip(codes).map(|(n, code)| as_list(n, code)).collect();
 	format!("{}({})", primed(name), codes.join(","))
 }

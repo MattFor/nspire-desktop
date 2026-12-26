@@ -2888,10 +2888,11 @@ impl GiacCas {
 			}
 			return Ok(MathNode::call("taylor", args));
 		}
-		// An undefined function called without arguments stays a call: f().
-		if let MathNode::Call { name, args } = n
+		// An undefined function called without arguments keeps its name as typed: F().
+		if let (MathNode::Call { name, args }, MathNode::Call { name: r, args: none }) = (n, &result)
 			&& args.is_empty()
-			&& matches!(&result, MathNode::Symbol(r) if r.eq_ignore_ascii_case(name))
+			&& none.is_empty()
+			&& r.eq_ignore_ascii_case(name)
 		{
 			result = n.clone();
 		}

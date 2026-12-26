@@ -299,7 +299,10 @@ impl Back<'_> {
 		if let Some(ti) = demangle(name) {
 			return Ok(match ti.trim_end_matches(crate::engine::HELD) {
 				"∞" => MathNode::Constant(Constant::Infinity),
-				own => MathNode::sym(own),
+				own => match own.strip_suffix("()") {
+					Some(f) => MathNode::call(f, Vec::new()),
+					None => MathNode::sym(own),
+				},
 			});
 		}
 		Ok(match name {

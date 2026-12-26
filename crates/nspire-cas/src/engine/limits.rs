@@ -137,7 +137,7 @@ impl GiacCas {
 		matches!(n, MathNode::Call { name, args } if self.find(name).is_none()
 			&& Translator::new(s)
 				.call(name, args)
-				.is_ok_and(|g| g.starts_with(crate::giac::translate::PREFIX)))
+				.is_ok_and(|g| g.starts_with(crate::giac::translate::PREFIX) || g.starts_with("zc__(")))
 	}
 
 	/// Whether `n` calls a function that has no value at all: `normPdf` is unknown to the engine, but not to us.

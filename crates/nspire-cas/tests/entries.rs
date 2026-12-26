@@ -1832,3 +1832,17 @@ fn roots_of_the_zero_polynomial_are_an_error() {
 		("factor(0.*x,x)", "0."),
 	]);
 }
+
+#[test]
+fn a_call_of_an_undefined_function_without_arguments_stays() {
+	auto(&[
+		("zq0()", "zq0()"),
+		("zq0()+1", "zq0()+1"),
+		("{zq0(),1}", "{zq0(),1}"),
+		("sin(zq0())", "sin(zq0())"),
+		("zq2(x):=zq0()+x", "Done"),
+		("zq2(1)", "zq0()+1"),
+		("zq0():=3", "Done"),
+		("zq2(1)", "4"),
+	]);
+}
