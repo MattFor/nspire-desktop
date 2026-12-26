@@ -40,6 +40,7 @@ mod calls;
 mod cases;
 mod extrema;
 mod factorials;
+mod families;
 mod inequalities;
 mod integrals;
 mod inverse;
@@ -2060,7 +2061,7 @@ impl GiacCas {
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let r = self.whole_answer(n, s)?;
 		let r = self.between_ends(n, &r, s).unwrap_or(r);
-		let r = self.checked_waves(n, &r, s).unwrap_or(r);
+		let r = self.checked_waves(n, &r, s)?.unwrap_or(r);
 		// zeros(x-x,x): any number.
 		if let (MathNode::Call { args, .. }, MathNode::List(l)) = (n, &r)
 			&& l.len() == 1
@@ -2581,6 +2582,10 @@ impl GiacCas {
 				|| search::decimal_solutions(&all) >= Some(count))
 		{
 			result = all;
+		}
+		if self.range == search::EVERYWHERE && contains_float(&result) && !contains_float(n) && self.asks_for_angles(n)
+		{
+			self.env().warn(10007);
 		}
 		let fraction = |t: &MathNode| match t {
 			MathNode::Binary {

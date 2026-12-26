@@ -103,6 +103,7 @@ impl GiacCas {
 		}
 		// solve(d(sin(x),x)=0,x): the derivative itself. solve(sin(x)=0 and x>1,x): the bound beside the equation.
 		let whole = &self.with_calculus_done(&what, v, s)?;
+		let what_typed = what;
 		let mut bounds = Vec::new();
 		let mut angled = Vec::new();
 		let mut all = Vec::new();
@@ -173,7 +174,13 @@ impl GiacCas {
 			let Ok(r) = self.engine_answer(&entry, s) else {
 				return Ok(None);
 			};
-			return Ok(if counted(&r) { values_of(&r, x) } else { None });
+			return Ok(if r == MathNode::Constant(Constant::False) {
+				None
+			} else if r == unsolved(&entry) {
+				Some(n.clone())
+			} else {
+				values_of(&r, x)
+			});
 		}
 		if command != "solve" {
 			return Ok(None);
@@ -191,8 +198,16 @@ impl GiacCas {
 			{
 				return Ok(Some(r));
 			}
-			if lower.is_some() == upper.is_some() {
-				return Ok(None);
+			let beside = conds
+				.iter()
+				.any(|c| matches!(c, MathNode::Binary { op: BinaryOp::Ne, .. }));
+			if lower.is_some() && upper.is_some() || lower.is_none() && upper.is_none() && !beside {
+				return if bare && *whole != what_typed {
+					self.symbolic(&MathNode::call(name, vec![whole.clone(), x.clone()]), s)
+						.map(Some)
+				} else {
+					Ok(None)
+				};
 			}
 			let Ok(r) = self.engine_answer(&MathNode::call("solve", vec![what.clone(), x.clone()]), s) else {
 				return Ok(None);
@@ -210,7 +225,17 @@ impl GiacCas {
 		} = what
 		{
 			let equal = MathNode::binary(BinaryOp::Eq, lhs.as_ref().clone(), rhs.as_ref().clone());
-			let r = self.engine_answer(&MathNode::call("solve", vec![equal, x.clone()]), s)?;
+			let mut r = self.engine_answer(&MathNode::call("solve", vec![equal, x.clone()]), s)?;
+			if let Ok(apart) = nspire_math::eval::compile(
+				&MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
+				v,
+				&self.env(),
+				s.angle,
+			) {
+				r = with_valueless(&r, x, &|at| {
+					self.number(at, s).is_some_and(|t| !apart.eval(t).is_finite())
+				});
+			}
 			return Ok(negated(&r, x).map(|r| {
 				conds
 					.iter()
@@ -436,18 +461,25 @@ impl GiacCas {
 
 	/// The answer `r` of a trigonometric equation without the solutions at which the entry has no value or another one,
 	/// as x=2*@n1*π+π of sin(x)+√(cos(x))=1. The entry as typed in place of `false` where it has a solution.
-	pub(super) fn checked_waves(&self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
-		let MathNode::Call { name, args } = n else { return None };
+	pub(super) fn checked_waves(
+		&mut self,
+		n: &MathNode,
+		r: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let MathNode::Call { name, args } = n else {
+			return Ok(None);
+		};
 		let [what, x @ MathNode::Symbol(v)] = args.as_slice() else {
-			return None;
+			return Ok(None);
 		};
 		let none = *r == MathNode::Constant(Constant::False);
-		if !name.eq_ignore_ascii_case("solve")
+		let complex = name.eq_ignore_ascii_case("csolve");
+		if !(name.eq_ignore_ascii_case("solve") || complex && counted(r))
 			|| !self.assumed.is_empty()
-			|| !(none || counted(r))
 			|| !self.asks_for_angles(n)
 		{
-			return None;
+			return Ok(None);
 		}
 		let what = self.with_definitions(what, DEPTH);
 		let MathNode::Binary {
@@ -456,42 +488,40 @@ impl GiacCas {
 			rhs,
 		} = &what
 		else {
-			return None;
-		};
-		if free_names(&what).iter().any(|f| *f != name_key(v)) {
-			return None;
-		}
-		let env = self.env();
-		let side = |n: &MathNode| nspire_math::eval::compile(n, v, &env, s.angle).ok();
-		let (left, right) = (side(lhs)?, side(rhs)?);
-		// How far the sides are apart, beside their size.
-		let apart = |t: f64| {
-			let (a, b) = (left.eval(t), right.eval(t));
-			(a - b) / (1.0 + a.abs().max(b.abs()))
+			return Ok(None);
 		};
 		if none {
-			let turn = 2.0 * self.number(&half_turn(s.angle), s)?;
-			return has_root(&apart, -2.0 * turn, 2.0 * turn).then(|| unsolved(n));
+			if free_names(&what).iter().any(|f| *f != name_key(v)) {
+				return Ok(None);
+			}
+			let env = self.env();
+			let side = |n: &MathNode| nspire_math::eval::compile(n, v, &env, s.angle).ok();
+			let (Some(left), Some(right), Some(half)) = (side(lhs), side(rhs), self.number(&half_turn(s.angle), s))
+			else {
+				return Ok(None);
+			};
+			// How far the sides are apart, beside their size.
+			let apart = |t: f64| {
+				let (a, b) = (left.eval(t), right.eval(t));
+				(a - b) / (1.0 + a.abs().max(b.abs()))
+			};
+			return Ok(has_root(&apart, -4.0 * half, 4.0 * half).then(|| unsolved(n)));
+		}
+		if !counted(r) {
+			// sin(x)/cos(x/2)=0 with x=0 alone: what holds once holds in each period.
+			let once = equal_to(r.clone(), x).is_some() && self.period(&what, v, s).is_some();
+			return Ok(once.then(|| unsolved(n)));
 		}
 		let mut alts = Vec::new();
 		split_or(r, &mut alts);
-		let all = alts.len();
-		alts.retain(|a| {
-			let (Some(at), Some(count)) = (equal_to(a.clone(), x), count_in(a)) else {
-				return true;
-			};
-			let mut places = (0..7).filter_map(|k| {
-				let k = MathNode::binary(BinaryOp::Sub, MathNode::int(k), MathNode::int(3));
-				self.number(&substitute(&at, &count, &k), s)
-			});
-			let first = places.next();
-			first.is_none() || first.into_iter().chain(places).any(|t| apart(t).abs() < 1e-6)
-		});
-		if alts.len() == all {
-			return None;
+		let Some(kept) = self.only_solutions(alts.clone(), x, &what, complex, s)? else {
+			return Ok(Some(unsolved(n)));
+		};
+		if kept == alts {
+			return Ok(None);
 		}
-		let left = alts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
-		Some(left.unwrap_or_else(|| unsolved(n)))
+		let left = kept.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+		Ok(Some(left.map_or_else(|| unsolved(n), |r| sort_solutions(r, s))))
 	}
 
 	/// abs(sin(x))=1: the engine says false. Each choice of signs is an equation without `abs`; the places are those of
@@ -506,7 +536,24 @@ impl GiacCas {
 		// √((sin(x))^2) is an abs too.
 		let root = |c: &MathNode| matches!(c, MathNode::Call { name, .. } if name == nspire_math::SQRT);
 		let what = &if holds(what, &root) {
-			self.engine_answer(what, s)?
+			match self.engine_answer(what, s) {
+				// √(cos(x)-1)
+				Err(e) if e.code() == 800 => {
+					let MathNode::Binary { lhs, rhs, .. } = what else {
+						return Ok(None);
+					};
+					let MathNode::Call { args, .. } = lhs.as_ref() else {
+						return Ok(None);
+					};
+					if !root(lhs) || **rhs != MathNode::int(0) {
+						return Ok(None);
+					}
+					let zero = MathNode::binary(BinaryOp::Eq, args[0].clone(), MathNode::int(0));
+					let r = self.engine_answer(&MathNode::call("solve", vec![zero, x.clone()]), s);
+					return r.map(Some);
+				}
+				r => r?,
+			}
 		} else {
 			what.clone()
 		};
@@ -600,7 +647,12 @@ impl GiacCas {
 		};
 		let Some((period, _)) = whole else {
 			let general = found.iter().any(counted);
-			return Ok(general.then(|| self.common_form(found, x, &holds_at, s).unwrap_or(typed)));
+			if !general {
+				return Ok(None);
+			}
+			let found = self.only_solutions(found, x, what, false, s)?;
+			let common = found.and_then(|f| self.common_form(f, x, &holds_at, s));
+			return Ok(Some(common.unwrap_or(typed)));
 		};
 		places.retain(|(_, at)| holds_at(*at));
 		places.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -646,8 +698,8 @@ impl GiacCas {
 			.map(Some)
 	}
 
-	/// The solutions `found` of an equation without a period, abs(sin(x))*(x-1)=0, at which the entry holds; `None` when
-	/// a family holds in part.
+	/// The solutions `found` of an equation without a period, abs(sin(x))*(x-1)=0, each one time; a single one only where
+	/// the entry holds.
 	fn common_form(
 		&self,
 		found: Vec<MathNode>,
@@ -655,33 +707,34 @@ impl GiacCas {
 		holds_at: &dyn Fn(f64) -> bool,
 		s: &DisplaySettings,
 	) -> Option<MathNode> {
-		let mut kept: Vec<(MathNode, Vec<f64>)> = Vec::new();
+		let mut kept: Vec<(MathNode, Vec<f64>, Vec<MathNode>)> = Vec::new();
 		for a in found {
-			let at = equal_to(a.clone(), x)?;
-			let values: Vec<f64> = match count_in(&at) {
-				None => vec![self.number(&at, s)?],
-				Some(count) => (0..7)
-					.map(|k| {
+			let mut own = Vec::new();
+			split_and(&a, &mut own);
+			let at = equal_to(own[0].clone(), x)?;
+			let (values, conds): (Vec<f64>, Vec<MathNode>) = match count_in(&at) {
+				None => {
+					let value = self.number(&at, s)?;
+					if !holds_at(value) {
+						continue;
+					}
+					(vec![value], Vec::new())
+				}
+				Some(count) => {
+					let place = |k| {
 						let k = MathNode::binary(BinaryOp::Sub, MathNode::int(k), MathNode::int(3));
 						self.number(&substitute(&at, &count, &k), s)
-					})
-					.collect::<Option<_>>()?,
+					};
+					let conds = own[1..].iter().map(|c| substitute(c, &count, &MathNode::sym("n")));
+					((0..7).map(place).collect::<Option<_>>()?, conds.collect())
+				}
 			};
-			let right = values.iter().filter(|t| holds_at(**t)).count();
-			if right == 0 {
-				continue;
-			}
-			if right < values.len() {
-				return None;
-			}
-			let known = |o: &[f64]| {
-				o.len() == values.len()
-					&& o.iter()
-						.zip(&values)
-						.all(|(a, b)| (a - b).abs() < 1e-9 * (1.0 + a.abs()))
+			let known = |(_, o, c): &(MathNode, Vec<f64>, Vec<MathNode>)| {
+				let near = |(a, b): (&f64, &f64)| (a - b).abs() < 1e-9 * (1.0 + a.abs());
+				o.len() == values.len() && *c == conds && o.iter().zip(&values).all(near)
 			};
-			if !kept.iter().any(|(_, o)| known(o)) {
-				kept.push((a, values));
+			if !kept.iter().any(known) {
+				kept.push((a, values, conds));
 			}
 		}
 		let all = kept.into_iter().map(|k| k.0);
@@ -768,65 +821,6 @@ impl GiacCas {
 		}
 		let places = places.into_iter().map(|p| p.0).collect();
 		self.every_period(places, &period, x, s).map(Some)
-	}
-
-	/// The solutions `r` of an equation that are on the right side of each number: `x=@n1*π and @n1≥1`.
-	fn within(
-		&mut self,
-		r: &MathNode,
-		x: &MathNode,
-		conds: &[&MathNode],
-		s: &DisplaySettings,
-	) -> Result<Option<MathNode>, CasError> {
-		let mut alts = Vec::new();
-		split_or(r, &mut alts);
-		let mut parts = Vec::new();
-		for a in alts {
-			let (Some(at), Some(count)) = (equal_to(a.clone(), x), count_in(&a)) else {
-				return Ok(None);
-			};
-			let place = |k: u64| self.number(&substitute(&at, &count, &MathNode::int(k)), s);
-			let (Some(p0), Some(p1), Some(p2)) = (place(0), place(1), place(2)) else {
-				return Ok(None);
-			};
-			let step = p1 - p0;
-			if (p2 - p1 - step).abs() > 1e-9 * step.abs() || step.abs() < 1e-9 {
-				return Ok(None);
-			}
-			let mut part = a;
-			for c in conds {
-				let MathNode::Binary { op, lhs, rhs } = c else {
-					return Ok(None);
-				};
-				let (bound, above) = if lhs.as_ref() == x {
-					(rhs, matches!(op, BinaryOp::Gt | BinaryOp::Ge))
-				} else {
-					(lhs, matches!(op, BinaryOp::Lt | BinaryOp::Le))
-				};
-				let Some(bound) = self.number(bound, s) else {
-					return Ok(None);
-				};
-				// The first whole number on the side of the bound.
-				let from = (bound - p0) / step;
-				let whole = (from - from.round()).abs() < 1e-9;
-				let strict = matches!(op, BinaryOp::Lt | BinaryOp::Gt);
-				let up = above == (step > 0.0);
-				let first = match (whole, up) {
-					(true, _) if !strict => from.round(),
-					(true, true) => from.round() + 1.0,
-					(true, false) => from.round() - 1.0,
-					(false, true) => from.ceil(),
-					(false, false) => from.floor(),
-				};
-				let limit = MathNode::int(first.abs() as u64);
-				let limit = if first < 0.0 { MathNode::negate(limit) } else { limit };
-				let op = if up { BinaryOp::Ge } else { BinaryOp::Le };
-				let range = MathNode::binary(op, MathNode::Symbol(count.clone()), limit);
-				part = MathNode::binary(BinaryOp::And, part, range);
-			}
-			parts.push(part);
-		}
-		Ok(parts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b)))
 	}
 
 	/// Of the solutions `flat` within half a period of 0, those where `f` is greatest or least.
@@ -1342,13 +1336,20 @@ pub(super) fn values_of(solutions: &MathNode, x: &MathNode) -> Option<MathNode> 
 	}
 	let mut alts = Vec::new();
 	split_or(solutions, &mut alts);
-	let values = alts.into_iter().map(|a| match a {
-		MathNode::Binary {
-			op: BinaryOp::And,
-			lhs,
-			rhs,
-		} => Some(MathNode::call("piecewise", vec![equal_to(*lhs, x)?, *rhs])),
-		a => equal_to(a, x),
+	let values = alts.into_iter().map(|a| {
+		let mut own = Vec::new();
+		split_and(&a, &mut own);
+		let value = equal_to(own[0].clone(), x)?;
+		let conds = own.into_iter().skip(1);
+		// x>0 beside x=sin⁻¹(a)
+		let conds = conds.map(|c| match x {
+			MathNode::Symbol(v) => substitute(c, v, &value),
+			_ => c.clone(),
+		});
+		Some(match conds.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+			Some(conds) => MathNode::call("piecewise", vec![value, conds]),
+			None => value,
+		})
 	});
 	values.collect::<Option<Vec<_>>>().map(MathNode::List)
 }
@@ -1495,6 +1496,31 @@ pub(super) fn equal_to(n: MathNode, x: &MathNode) -> Option<MathNode> {
 		} if *lhs == *x => Some(*rhs),
 		_ => None,
 	}
+}
+
+/// `x=@n1*π and @n1≠0` without its condition, where the entry has no value at 0: sin(x)/x≠0 does not hold there either.
+fn with_valueless(n: &MathNode, x: &MathNode, valueless: &dyn Fn(&MathNode) -> bool) -> MathNode {
+	let mut alts = Vec::new();
+	split_or(n, &mut alts);
+	let all = alts.into_iter().map(|a| {
+		let mut own = Vec::new();
+		split_and(&a, &mut own);
+		let (Some(at), Some(count)) = (equal_to(own[0].clone(), x), count_in(own[0])) else {
+			return a;
+		};
+		let Some(counts) = families::Counts::read(&own[1..], &count) else {
+			return a;
+		};
+		let member = |k: i64| substitute(&at, &count, &commands::float(k as f64));
+		let left_out = (-50..=50).filter(|k| !counts.contain(*k));
+		if left_out.map(member).all(|m| valueless(&m)) {
+			own[0].clone()
+		} else {
+			a
+		}
+	});
+	let all = all.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+	all.unwrap_or_else(|| n.clone())
 }
 
 /// `x=a or x=b` as `x≠a and x≠b`.

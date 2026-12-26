@@ -1809,6 +1809,95 @@ fn many_conditions_with_or_take_no_time() {
 	assert!(started.elapsed().as_secs() < 20);
 }
 
+/// Rows whose arbitrary integers are all written @n1.
+fn families(s: &DisplaySettings, rows: &[(&str, &str)]) {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let mut cas = GiacCas::new();
+	cas.set_timeout(std::time::Duration::from_secs(300));
+	let mut failures = Vec::new();
+	for (input, want) in rows {
+		let got = match cas.evaluate(&parse(input).expect(input), s) {
+			Ok(o) => plain(&o.display),
+			Err(e) => format!("Error {}", e.code()),
+		};
+		let mut parts = got.split("@n");
+		let first = parts.next().unwrap_or_default().to_owned();
+		let got = parts.fold(first, |all, p| {
+			all + "@n1" + p.trim_start_matches(|c: char| c.is_ascii_digit())
+		});
+		let want = parse(want).map(|n| plain(&n)).expect(want);
+		if got != want {
+			failures.push(format!("{input}\n  got  {got}\n  want {want}"));
+		}
+	}
+	assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn periodic_solutions_start_where_the_entry_has_a_value() {
+	families(
+		&DisplaySettings::default(),
+		&[
+			("solve(sin(x)*√(x-30)=0,x)", "x=30 or x=@n1*π and @n1≥10"),
+			("solve(sin(x)*√(−x-30)=0,x)", "x=−30 or x=@n1*π and @n1≤−10"),
+			("solve(sin(x)*ln(x-20)=0,x)", "x=21 or x=@n1*π and @n1≥7"),
+			("solve(abs(cos(x))*√(x-30)=0,x)", "x=30 or x=(2*@n1*π+π)/2 and @n1≥10"),
+			("solve(abs(cos(x))*ln(x)=0,x)", "x=1 or x=(2*@n1*π+π)/2 and @n1≥0"),
+			("solve(sin(x)/x=0,x)", "x=@n1*π and @n1≠0"),
+			("zeros(sin(x)/x,x)", "{piecewise(@n1*π,@n1≠0)}"),
+			("solve(cos(x)/(2*x-π)=0,x)", "x=(2*@n1*π+π)/2 and @n1≠0"),
+			("solve(sin(x)*ln(x)=0,x)", "x=1 or x=@n1*π and @n1≥1"),
+			("solve(sin(x)*√(9-x^2)=0,x)", "x=−3 or x=0 or x=3"),
+			("zeros(sin(x)*√(9-x^2),x)", "{−3,0,3}"),
+			("solve(sin(x^2)=0,x)", "x=√(@n1*π) and @n1≥0 or x=−√(@n1*π) and @n1≥0"),
+			("solve(sin(ln(x))=0,x)", "x=ℯ^(@n1*π)"),
+			("solve(sin(x)*√(x-1000)=0,x)", "x=1000 or x=@n1*π and @n1≥319"),
+			("solve(sin(x)/x≠0,x)", "x≠@n1*π"),
+			("solve(sin(x)*√(x-30)≠0,x)", "x≠30 and x≠@n1*π"),
+			("solve(sin(x)+√(cos(x))=1,x)", "x=2*@n1*π or x=(4*@n1*π+π)/2"),
+			("solve(√(cos(x)-1)=0,x)", "x=2*@n1*π"),
+			("solve(a*sin(x)/x=0,x)", "x=@n1*π and @n1≠0 or a=0"),
+			("cSolve(sin(x)/x=0,x)", "x=@n1*π and @n1≠0"),
+			("cSolve(sin(x)*√(x-30)=0,x)", "x=@n1*π or x=30"),
+		],
+	);
+	let degree = DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	families(
+		&degree,
+		&[
+			("solve(sin(x)/x=0,x)", "x=180*@n1 and @n1≠0"),
+			("solve(sin(x)*√(400-x)=0,x)", "x=400 or x=180*@n1 and @n1≤2"),
+		],
+	);
+}
+
+#[test]
+fn periodic_solutions_beside_bounds() {
+	families(
+		&DisplaySettings::default(),
+		&[
+			("solve(sin(x)*(x-1)=0,x)|x>0", "x=@n1*π and @n1≥1 or x=1"),
+			("solve(sin(x)*√(x-30)=0,x)|x>40", "x=@n1*π and @n1≥13"),
+			("solve(sin(x)=0,x)|x>−5 and x≠0", "x=@n1*π and @n1≥−1 and @n1≠0"),
+			("solve(sin(x)=0,x)|x≠0", "x=@n1*π and @n1≠0"),
+			("solve(sin(x^2)=0,x)|x>0", "x=√(@n1*π) and @n1≥1"),
+			("solve(sin(1/x)=0,x)|x>0.1", "x=1/π or x=1/(2*π) or x=1/(3*π)"),
+			("solve(sin(x)=0,x)|x>a", "x=@n1*π and x>a"),
+			(
+				"solve(sin(x)=a,x)|x>0",
+				"x=sin⁻¹(a)+2*@n1*π and x>0 or x=−sin⁻¹(a)+2*@n1*π+π and x>0",
+			),
+			("fMax(sin(x),x)", "x=2*@n1*π+π/2"),
+		],
+	);
+}
+
 #[test]
 fn identities_with_steps_hold_everywhere() {
 	auto(&[

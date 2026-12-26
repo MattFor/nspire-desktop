@@ -44,6 +44,8 @@ impl GiacCas {
 			roots.retain(|r| reached(neat(*r)));
 			roots.iter_mut().filter(|r| !reached(**r)).for_each(|r| *r = neat(*r));
 		}
+		// sin(x)/x^2 comes to 0 beside its place without a value.
+		roots.iter_mut().filter(|r| r.abs() < 1e-50).for_each(|r| *r = 0.0);
 		// 0^0 has no value.
 		roots.retain(|r| {
 			let at = substitute(&f, &x, &commands::float(*r));
