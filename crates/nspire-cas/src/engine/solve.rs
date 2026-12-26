@@ -433,6 +433,7 @@ impl GiacCas {
 		match r {
 			Err(e) if e.code() == 180 => Err(e),
 			Ok(r) if !whole || r == periodic::unsolved(n) || mentions_call(&r, "solve") => Ok(None),
+			Ok(r) if search::has_open_part(call, &r) => Ok(None),
 			Ok(r) if exact => Ok(Some(r).filter(|r| !contains_float(r))),
 			Ok(r) => self.decimals(&r, s).map(Some),
 			Err(_) => Ok(None),

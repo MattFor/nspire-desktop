@@ -436,6 +436,16 @@ pub(super) fn is_open(n: &MathNode, r: &MathNode) -> bool {
 	!solved && has_equation(n) && *r == periodic::unsolved(n)
 }
 
+/// Whether the answer `r` to the `solve` call `n` has an equation in it that is not solved for its unknowns.
+pub(super) fn has_open_part(n: &MathNode, r: &MathNode) -> bool {
+	let MathNode::Call { args, .. } = n else { return false };
+	let unknowns = args.get(1).map(free_names).unwrap_or_default();
+	calculus::holds(r, &|c| {
+		matches!(c, MathNode::Binary { op: BinaryOp::Eq, lhs, .. }
+			if !matches!(**lhs, MathNode::Symbol(_)) && free_names(lhs).iter().any(|k| unknowns.contains(k)))
+	})
+}
+
 /// The answer `r` to `solve` between the bounds `c`: a part that is not solved keeps them, ℯ^x-3*x=0 and x>1/2.
 pub(super) fn with_bounds_where_open(n: &MathNode, r: MathNode, c: &MathNode) -> MathNode {
 	let Some((false, _, x)) = equation_of(n) else { return r };

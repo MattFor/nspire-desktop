@@ -2749,6 +2749,17 @@ fn an_exact_answer_needs_no_exact_form_on_the_way_to_it() {
 	);
 }
 
+/// Auto mode leaves a factor of each of these as typed, Exact mode does not.
+#[test]
+fn an_exact_answer_is_not_the_half_solved_one_of_auto_mode() {
+	auto(&[("exact(solve(a*(e^x+x)*(sign(x)-1)=0,x))", "e^x+x=0 or x>0 or a=0")]);
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	session(&exact, &[("solve(a*(e^x+x)*(sign(x)-1)=0,x)", "e^x+x=0 or x>0 or a=0")]);
+}
+
 #[test]
 fn solve_takes_its_bounds_in_every_setting() {
 	for complex in [ComplexFormat::Rectangular, ComplexFormat::Polar] {
