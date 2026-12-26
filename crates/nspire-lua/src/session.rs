@@ -268,7 +268,9 @@ impl Session {
 					return Err(RunError::Stopped);
 				}
 				Err(RecvTimeoutError::Timeout) => {
-					let used = before.zip(sandbox::cpu_time(pid)).map(|(before, now)| now - before + measured);
+					let used = before
+						.zip(sandbox::cpu_time(pid))
+						.map(|(before, now)| now - before + measured);
 					if let Some(left) = used.and_then(|used| budget.checked_sub(used)) {
 						end = Instant::now() + left.max(Duration::from_millis(10));
 						continue;

@@ -20,7 +20,15 @@ fn a_busy_machine_stops_no_script_early_and_measuring_counts() {
 		.map(|e| e.file_name().to_string_lossy().into_owned())
 		.find(|pid| parent(pid).as_ref() == Some(&me))
 		.expect("the host");
-	let signal = move |name: &str| assert!(Command::new("kill").args([name, pid.as_str()]).status().unwrap().success());
+	let signal = move |name: &str| {
+		assert!(
+			Command::new("kill")
+				.args([name, pid.as_str()])
+				.status()
+				.unwrap()
+				.success()
+		)
+	};
 	let start = |source| {
 		Request::Start(Start {
 			source,
