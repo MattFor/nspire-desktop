@@ -29,6 +29,7 @@ pub fn show(parent: &impl IsA<gtk::Window>, rights: &[Rights]) -> gtk::Window {
 	win.set_default_widget(Some(&close));
 	// Not a selectable label: it would open with its text selected.
 	GtkWindowExt::set_focus(&win, Some(&close));
+	super::dialogs::add_escape(&win);
 	win.present();
 	win
 }

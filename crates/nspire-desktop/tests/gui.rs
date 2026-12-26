@@ -2903,6 +2903,11 @@ fn editor_python(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let t = tab(c)?;
 	w.activate("insert-python");
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	c.h.wait("the dialog in front", 10, || dlg.is_active())?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("Escape closes the dialog", || !dlg.is_visible())?;
+	w.activate("insert-python");
 	let (dlg, text) = c.h.dialog("New", 10)?;
 	check(text.contains("Name:"), || text.clone())?;
 	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("hello");

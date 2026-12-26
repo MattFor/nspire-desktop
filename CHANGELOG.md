@@ -76,7 +76,8 @@
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)`.
 - `isPrime` and `factor` answer for primes of more than 151 digits: `isPrime(2^521-1)` gave an internal error.
 - Decimal powers with a fraction as exponent are right to the last digit: `floor(64^(1/3))` was 3.
-- One-Variable Statistics takes several lists. `MedMed` keeps points with the same x value in one group.
+- One-Variable Statistics takes several lists, and fills a spreadsheet column for each. `MedMed` keeps points with the
+  same x value in one group.
 
 #### Pages
 
@@ -88,11 +89,13 @@
 - Undo and Redo go to the page of the change. In Notes, programs and Python the caret goes there too.
 - A copy of a question page keeps its own answer.
 - A Calculator entry typed while another one runs waits for it.
-- On a full Calculator page the newest answer always shows above the entry line.
+- On a full Calculator page the newest answer always shows above the entry line. On a full Notes page the math box with
+  the caret stays in sight.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - An arrow key that a page has no use for keeps the keyboard in the page. Before, it went to a document tab and then to
   the status bar.
-- The Page Sorter scrolls to a pasted page, and keeps the keyboard after Undo and Redo.
+- The Page Sorter scrolls to a pasted page, stays where it is after a click, and keeps the keyboard after Undo and Redo.
+- Enter in a number field of a dialog presses OK, and Escape closes each dialog.
 - Check Syntax & Store refuses text after a word that takes nothing, such as `EndIf r`, as TI's software does. For `->`
   the message says how to type the sign `→`, and the line counter shows the line of the error.
 - The Program Editor keeps the first lines of a program in sight while the page has room for them.
@@ -102,7 +105,7 @@
   command show their hint words there too.
 - In a spreadsheet, a number before a cell multiplies it, as in `=2a1`.
 - A graph window of very small numbers stays after a change; its ends became 0.
-- Empty check boxes and option buttons show with every theme.
+- Empty check boxes and option buttons show with every theme. Dark text of a Notes page shows in a dark theme.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
 
 #### Speed and stability

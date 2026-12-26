@@ -981,6 +981,7 @@ async fn choose_handheld_folder(w: &Window, path: &Path) -> Option<(Place, Strin
 		glib::Propagation::Proceed
 	});
 	w.navigate(&pane, Location::Handhelds);
+	dialogs::add_escape(&dlg);
 	dlg.present();
 	let r = rx.recv().await.ok().flatten();
 	dlg.destroy();

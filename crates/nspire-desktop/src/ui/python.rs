@@ -1132,6 +1132,7 @@ pub async fn new_program(tab: DocTab) {
 		let _ = tx.try_send(None);
 		glib::Propagation::Proceed
 	});
+	super::dialogs::add_escape(&dlg);
 	dlg.present();
 	name.grab_focus();
 	let Some(Some((name, kind))) = rx.recv().await.ok() else {

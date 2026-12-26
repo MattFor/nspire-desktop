@@ -281,6 +281,7 @@ async fn license_dialog(w: &Window, release: &nspire_update::OsRelease) -> bool 
 		let _ = tx.try_send(false);
 		glib::Propagation::Proceed
 	});
+	dialogs::add_escape(&win);
 	win.present();
 	rx.recv().await.unwrap_or(false)
 }
@@ -401,6 +402,7 @@ async fn offer(w: &Window, new: &str, current: &str) -> Option<bool> {
 		glib::Propagation::Proceed
 	});
 	win.set_default_widget(Some(&cont));
+	dialogs::add_escape(&win);
 	win.present();
 	rx.recv().await.ok().flatten()
 }
