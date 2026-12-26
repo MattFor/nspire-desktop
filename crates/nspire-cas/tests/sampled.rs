@@ -492,6 +492,112 @@ fn entry(d: &mut Dice) -> Entry {
 	}
 }
 
+/// `form` with a line for L, a quadratic for Q, a whole number for N and one from 1 to 6 for K.
+fn filled(d: &mut Dice, form: &str) -> String {
+	let term = |k: i64, x: &str| match k {
+		1 => x.to_owned(),
+		-1 => format!("-{x}"),
+		k => format!("{k}*{x}"),
+	};
+	let mut out = String::new();
+	for c in form.chars() {
+		match c {
+			'L' => {
+				let k = [1, 1, 1, 2, 3, -1, -2][d.roll(7) as usize];
+				out += &shifted(&term(k, "x"), d.number(-6, 6));
+			}
+			'Q' => {
+				let (a, b) = (d.number(-6, 6), d.number(-6, 6));
+				let middle = match -(a + b) {
+					0 => String::new(),
+					k if k > 0 => format!("+{}", term(k, "x")),
+					k => term(k, "x"),
+				};
+				out += &shifted(&format!("x^2{middle}"), a * b);
+			}
+			'N' => out += &d.number(-6, 6).to_string(),
+			'K' => out += &d.number(1, 6).to_string(),
+			c => out.push(c),
+		}
+	}
+	out
+}
+
+/// Equations, inequalities and pairs of curves of a school book, with bounds after `|` or beside the equations.
+fn school(d: &mut Dice) -> Entry {
+	const FORMS: [&str; 30] = [
+		"Q=N",
+		"Q=L",
+		"x^3-K*x=0",
+		"(L)/(L)=N",
+		"(L)/(L)=L",
+		"K/(L)=L",
+		"(Q)/(L)=N",
+		"(L)/(Q)=N",
+		"(L)/(L)=(L)/(L)",
+		"1/(L)+1/(L)=N",
+		"√(L)=N",
+		"√(L)=L",
+		"√(Q)=K",
+		"√(L)=√(L)",
+		"√(L)+√(L)=K",
+		"abs(L)=K",
+		"abs(L)=L",
+		"abs(Q)=K",
+		"abs(L)=abs(L)",
+		"2^(L)=8",
+		"2^(abs(x))=K",
+		"ℯ^(L)=K",
+		"ℯ^(2*x)-K*ℯ^(x)+K=0",
+		"ln(L)=N",
+		"ln(Q)=ln(L)",
+		"log(L,2)=3",
+		"x*ℯ^(-x)=2*x",
+		"(L)*ln(x)=0",
+		"(L)*√(x+3)=0",
+		"(L)*abs(x)=0",
+	];
+	const CURVES: [&str; 14] = [
+		"L", "L", "Q", "Q", "√(L)", "abs(L)", "K/x", "x^2", "x^3", "N", "√(x)", "ln(x)", "ℯ^(x)", "1/x^2",
+	];
+	let (a, b) = (d.number(-6, 2), d.number(3, 6));
+	let given = match d.roll(12) {
+		0 => format!("|x>{a}"),
+		1 => format!("|x≥{a}"),
+		2 => format!("|x<{b}"),
+		3 => format!("|x≤{b}"),
+		4 => format!("|{a}≤x≤{b}"),
+		5 => format!("|{a}<x<{b}"),
+		6 => format!("|x≥{a} and x≤{b}"),
+		7 => format!("|x≠{a}"),
+		8 => format!("|x>{a} and x≠{b}"),
+		_ => String::new(),
+	};
+	let (text, kind) = if d.roll(3) == 0 {
+		let form = d.from(&CURVES);
+		let f = filled(d, form);
+		let form = d.from(&CURVES);
+		let mut g = filled(d, form);
+		if f == g {
+			g += "+1";
+		}
+		let text = match (d.roll(2), given.strip_prefix('|')) {
+			(0, Some(c)) => format!("solve(y={f} and y={g} and {c},{{x,y}})"),
+			_ => format!("solve({{y={f},y={g}}},{{x,y}}){given}"),
+		};
+		(text, Kind::Meet { f, g, given })
+	} else {
+		let form = d.from(&FORMS);
+		let body = filled(d, form).replace('=', d.from(&["=", "=", "=", "<", "≤", ">", "≥"]));
+		(asked(d, &body, &given), Kind::Solve { body, given })
+	};
+	Entry {
+		text,
+		letter: false,
+		kind,
+	}
+}
+
 /// The last ones are special in many an entry: TI has the general answer there too.
 const LETTERS: [f64; 10] = [2.37, -1.61, 0.43, -3.29, 5.71, 0.0, 1.0, -1.0, 2.0, 4.0];
 const GENERAL: usize = 5;
@@ -957,6 +1063,8 @@ fn check_meeting(f: &str, g: &str, given: &str, answer: &MathNode) -> Verdict {
 		if gap(a).abs() < 1e-6
 			&& within(a - 1e-6, f(a) - 1e-6)
 			&& within(a + 1e-6, f(a) + 1e-6)
+			// x≠1 leaves out 0.9999999999999999.
+			&& within((a * 1e9).round() / 1e9, f(a))
 			&& !listed.iter().any(|x| (x - a).abs() < 1e-6)
 		{
 			return Verdict::Wrong(format!("x={a} is missing"));
@@ -1105,6 +1213,16 @@ fn a_circle_and_a_hyperbola_meet_in_points_or_stay_as_typed() {
 
 #[test]
 fn answers_agree_with_their_entries_at_many_places() {
+	judge(entry, AngleMode::Radian, "");
+}
+
+/// In Degree: no entry has an angle in it.
+#[test]
+fn answers_of_a_school_book_agree_with_their_entries() {
+	judge(school, AngleMode::Degree, "-school");
+}
+
+fn judge(make: fn(&mut Dice) -> Entry, angle: AngleMode, name: &str) {
 	if locate_giac().is_none() {
 		eprintln!("skipped: giac is not installed");
 		return;
@@ -1120,12 +1238,15 @@ fn answers_agree_with_their_entries_at_many_places() {
 	}
 	let mut cas = GiacCas::new();
 	cas.set_timeout(std::time::Duration::from_secs(60));
-	let settings = DisplaySettings::default();
+	let settings = DisplaySettings {
+		angle,
+		..DisplaySettings::default()
+	};
 	let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
 	let mut faults = Vec::new();
 	let mut log = String::new();
 	for _ in 0..count {
-		let e = entry(&mut dice);
+		let e = make(&mut dice);
 		let node = parse(&e.text).unwrap_or_else(|error| panic!("{} does not parse: {error}", e.text));
 		let started = std::time::Instant::now();
 		let answer = cas.evaluate(&node, &settings).map(|o| o.value);
@@ -1160,8 +1281,10 @@ fn answers_agree_with_their_entries_at_many_places() {
 		}
 	}
 	println!("{counts:?}");
-	if let Some(path) = std::env::var_os("NSPIRE_SAMPLED_OUT") {
-		std::fs::write(path, log).unwrap();
+	if let Some(mut path) = std::env::var_os("NSPIRE_SAMPLED_OUT") {
+		path.push(name);
+		let written = std::fs::write(path, log);
+		assert!(written.is_ok(), "{written:?}");
 		return;
 	}
 	assert!(faults.is_empty(), "{}", faults.join("\n"));
