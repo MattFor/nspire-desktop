@@ -2,7 +2,7 @@
 //! x=0 alone for mod(x,2)*x=0. An answer that leaves out a solution, or has a place where the entry has no value, is
 //! not given.
 
-use super::periodic::{binder, count_in, equal_to, truth, unsolved};
+use super::periodic::{binder, compared, count_in, equal_to, truth, unsolved};
 use super::*;
 use crate::commands::root;
 
@@ -381,8 +381,13 @@ impl GiacCas {
 	fn loses_with(&self, e: &Entry, numbers: &[f64], at: Option<f64>, s: &DisplaySettings) -> Option<Option<bool>> {
 		let env = self.env();
 		let put = |n: &MathNode| put(n, &e.letters, numbers, None);
+		// 1.41421356237 is the √(2) of x≠√(2).
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs());
 		let conds: Vec<_> = (e.conds.iter())
-			.map(|c| truth(&put(c), e.x, &env, s.angle))
+			.map(|c| match c {
+				MathNode::Binary { op: BinaryOp::Ne, .. } => compared(&put(c), e.x, &env, s.angle, near),
+				c => truth(&put(c), e.x, &env, s.angle),
+			})
 			.collect::<Option<_>>()?;
 		let meets = |t: f64| conds.iter().all(|c| c(t));
 		let some = at.map_or_else(|| (-400..=400).any(|k| meets(f64::from(k) * 0.1003)), meets);
@@ -435,11 +440,14 @@ impl GiacCas {
 			// mod(x,2) jumps at its zeros.
 			beside(near) > 1e-3 || beside(100.0 * near) > 1e-12 + 5.0 * beside(near)
 		};
+		// A list of zeros has no place for a stretch, as TI's {−0.567143} for a*(ℯ^(x)+x)*(sign(x)-1).
+		let steps = integrals::steps_in(&e.f, &name_key(e.x));
+		let told = steps || !matches!(&e.answer, MathNode::List(l) if !l.is_empty());
 		// ℯ^(x)+1-ℯ^(x) is 0 far out by rounding alone.
 		let stretches = calculus::holds(&e.f, &|c| {
 			let names = ["when", "piecewise", "abs", "sign", "min", "max"];
 			matches!(c, MathNode::Call { name, .. } if names.contains(&name.to_lowercase().as_str()))
-		}) || integrals::steps_in(&e.f, &name_key(e.x))
+		}) || steps
 			|| (-160..=160)
 				.map(|k| f64::from(k) / 4.0)
 				.all(|t| !meets(t) || matches!(test.difference(t), d if d == 0.0 || d.is_nan()));
@@ -447,7 +455,7 @@ impl GiacCas {
 			let near = 1e-5 * (1.0 + t.abs());
 			let around = [t - near, t, t + near];
 			// floor(x)=0 holds on a whole stretch.
-			let flat = stretches && at.is_none() && around.iter().all(|t| test.difference(*t) == 0.0);
+			let flat = told && stretches && at.is_none() && around.iter().all(|t| test.difference(*t) == 0.0);
 			// mod(x,4)=0 at 4
 			let exact = (4.0 * t).fract() == 0.0 && test.difference(t) == 0.0;
 			// Not at the end of a bound, nor beside a place without a value.
