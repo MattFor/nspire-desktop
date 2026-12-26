@@ -1725,3 +1725,24 @@ fn a_place_without_a_value_is_no_solution() {
 		("solve((x^2-4)/(x-2)=4,x)", "false"),
 	]);
 }
+
+#[test]
+fn systems_with_quotients_have_the_cases_of_their_letters() {
+	auto(&[
+		("solve(x/y=a and x+y=0,{x,y})", "x=−@c1 and y=@c1 and a=−1 and @c1≠0"),
+		("solve(x/y=a and x=0,{x,y})", "x=0 and y=@c2 and a=0 and @c2≠0"),
+		("solve(x/y=a and x*y=0,{x,y})", "x=0 and y=@c3 and a=0 and @c3≠0"),
+		("solve(x/y=a and x=2*y*a,{x,y})", "x=0 and y=@c4 and a=0 and @c4≠0"),
+		("solve(y/x=a and x*y=0,{x,y})", "x=@c5 and y=0 and a=0 and @c5≠0"),
+		(
+			"solve((x-1)/y=a and y*(x-1)=0,{x,y})",
+			"x=1 and y=@c6 and a=0 and @c6≠0",
+		),
+		(
+			"zeros({x/y-a,x*y},{x,y})",
+			"[[piecewise(0,a=0 and @c7≠0),piecewise(@c7,a=0 and @c7≠0)]]",
+		),
+		("solve(x/y=a and x=a*y+1,{x,y})", "false"),
+		("solve(x/y=a and x+y=b,{x,y})", "x=a*b/(a+1) and y=b/(a+1)"),
+	]);
+}

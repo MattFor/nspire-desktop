@@ -117,6 +117,11 @@ impl GiacCas {
 		r.ok()
 	}
 
+	/// Whether the user has pressed Break.
+	fn stopped(&self) -> bool {
+		self.brk.flag().load(std::sync::atomic::Ordering::Relaxed)
+	}
+
 	/// What is 0 in a system of equations, its unknowns and its other letters.
 	fn sides_of(&self, n: &MathNode) -> Option<(Vec<MathNode>, Vec<MathNode>, Vec<MathNode>)> {
 		let MathNode::Call { name, args } = n else { return None };
@@ -188,7 +193,16 @@ impl GiacCas {
 				me.is_not_whole(&numbers(n), &numbers(r), s)
 			})
 		};
+		// Giac 1.9 has x=0 and y=0 for x/y=a and x*y=0.
+		let by_zero = |r: &MathNode| {
+			rows_of(r).unwrap_or_default().iter().any(|row| {
+				let at: Vec<_> = unknowns.iter().cloned().zip(row.iter().cloned()).collect();
+				let mut below = sides.iter().flat_map(|d| divides_by(d, unknowns));
+				below.any(|d| solve::value_of(&put(d, &at), s) == Some(0.0))
+			})
+		};
 		let poor = match &answer {
+			Ok(r) if by_zero(r) => true,
 			Err(_) => true,
 			Ok(r) if letters.is_empty() => *r == *n,
 			Ok(r) => nothing(r) || rows_of(r).is_none() || short(self, r),
@@ -203,6 +217,7 @@ impl GiacCas {
 		let numbered = if poor { first } else { self.constants };
 		let limit = self.set_timeout(self.timeout.min(std::time::Duration::from_secs(2)));
 		let mut cases = self.cases(name, sides, (unknowns, letters), (all, !poor), s);
+		let (since, mut late) = (std::time::Instant::now(), None);
 		if let Ok(Some(found)) = &mut cases
 			&& !letters.is_empty()
 		{
@@ -215,7 +230,12 @@ impl GiacCas {
 			let mut k = 0;
 			while k < open.len().min(MOST / 4) {
 				let sides = [sides, &open[k]].concat();
-				if let Ok(Some(more)) = self.cases(name, &sides, (unknowns, letters), (false, false), s) {
+				let more = self.cases(name, &sides, (unknowns, letters), (false, false), s);
+				if since.elapsed() > limit || more.is_err() && self.stopped() {
+					late = Some(CasError::Timeout);
+					break;
+				}
+				if let Ok(Some(more)) = more {
 					let rows: Vec<Vec<MathNode>> = more.iter().map(|c| c.row.clone()).collect();
 					for d in divisors(&rows, unknowns) {
 						let next = [open[k].as_slice(), &[d]].concat();
@@ -227,9 +247,9 @@ impl GiacCas {
 			}
 		}
 		self.set_timeout(limit);
-		let cases = match cases {
+		let cases = match late.map_or(cases, Err) {
 			Ok(cases) => cases,
-			Err(e) if e.code() == 180 && self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) => return Err(e),
+			Err(e) if e.code() == 180 && self.stopped() => return Err(e),
 			Err(_) => None,
 		};
 		let known = answer.as_ref().ok().filter(|_| !poor).cloned();
@@ -387,6 +407,8 @@ impl GiacCas {
 				})
 			})
 		};
+		// x/y=a and x=0 is linear in its numerators, but y=0 solves only those.
+		let divided = sides.iter().any(|d| divides_by(d, unknowns).next().is_some());
 		let mut count = 0;
 		while let Some(mut at) = open.pop_front() {
 			count += 1;
@@ -462,7 +484,7 @@ impl GiacCas {
 					if basis.iter().any(|d| free_names(d).is_empty()) {
 						continue;
 					}
-					if linear {
+					if linear && !divided {
 						at.sides.extend(basis.into_iter().filter(lone));
 					} else {
 						at.sides = basis;
@@ -724,20 +746,8 @@ impl GiacCas {
 			}
 		}
 		let mut unequal = Vec::new();
-		let mut below = Vec::new();
-		for d in sides {
-			visit(d, &mut |c| {
-				if let MathNode::Binary {
-					op: BinaryOp::Div, rhs, ..
-				} = c
-					&& unknowns.iter().any(|u| has(rhs, u))
-				{
-					below.push(put(rhs, to));
-				}
-			});
-		}
-		for d in below {
-			let d = self.expression(&d, s)?;
+		for d in sides.iter().flat_map(|d| divides_by(d, unknowns)) {
+			let d = self.expression(&put(d, to), s)?;
 			match solve::value_of(&d, s) {
 				Some(0.0) => return Ok(Some(None)),
 				Some(_) => {}
@@ -772,6 +782,21 @@ impl GiacCas {
 		row.iter().all(|v| solve::value_of(v, s).is_some())
 			&& self.has_solution(&MathNode::Matrix(rows), unknowns, &row, s)
 	}
+}
+
+/// The denominators in `n` that have an unknown.
+fn divides_by<'n>(n: &'n MathNode, unknowns: &[MathNode]) -> impl Iterator<Item = &'n MathNode> + use<'n> {
+	let mut below = Vec::new();
+	visit(n, &mut |c| {
+		if let MathNode::Binary {
+			op: BinaryOp::Div, rhs, ..
+		} = c
+			&& unknowns.iter().any(|u| has(rhs, u))
+		{
+			below.push(rhs.as_ref());
+		}
+	});
+	below.into_iter()
 }
 
 /// What a row with a free constant divides by, with the unknowns in the place of their constants: x for x=c1 and
