@@ -224,6 +224,59 @@ impl GiacCas {
 		None
 	}
 
+	/// The answer in place of `false` to 2^x=10^400, whose solution the engine tries with doubles and drops: that of
+	/// x=log(10^400,2). As typed for another equation with x in an exponent and a number beyond the range of doubles.
+	pub(super) fn beyond_doubles(
+		&mut self,
+		n: &MathNode,
+		eq: &MathNode,
+		x: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let has_x = |n: &MathNode| calculus::holds(n, &|c| c == x);
+		let exponent = |c: &MathNode| matches!(c, MathNode::Binary { op: BinaryOp::Pow, rhs, .. } if has_x(rhs));
+		let far = |c: &MathNode| match c {
+			MathNode::Number(nspire_math::Number::Integer(n)) => n.bits() > 1000,
+			MathNode::Binary {
+				op: BinaryOp::Pow,
+				lhs,
+				rhs,
+			} => (value_of(lhs, s).zip(value_of(rhs, s))).is_some_and(|(b, e)| (e * b.abs().ln()).abs() > 700.0),
+			_ => false,
+		};
+		let MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} = eq
+		else {
+			return Ok(None);
+		};
+		if !calculus::holds(eq, &far) || !calculus::holds(eq, &exponent) {
+			return Ok(None);
+		}
+		let (power, number) = if has_x(rhs) { (rhs, lhs) } else { (lhs, rhs) };
+		let MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs: base,
+			rhs: up,
+		} = power.as_ref()
+		else {
+			return Ok(Some(periodic::unsolved(n)));
+		};
+		if !free_names(base).is_empty() || !free_names(number).is_empty() {
+			return Ok(Some(periodic::unsolved(n)));
+		}
+		let log = MathNode::call("log", vec![number.as_ref().clone(), base.as_ref().clone()]);
+		// Not real for 2^x=−10^400.
+		let Some(log) = (self.engine_answer_unchecked(&log, s).ok()).filter(|log| value_of(log, s).is_some()) else {
+			return Ok(None);
+		};
+		let equation = MathNode::binary(BinaryOp::Eq, up.as_ref().clone(), log);
+		self.symbolic(&MathNode::call("solve", vec![equation, x.clone()]), s)
+			.map(Some)
+	}
+
 	/// The equation as typed in place of `false` when it holds a letter and is of a kind for which the engine finds no
 	/// roots (`x^3+a*x+1=0 and y=x`).
 	pub(super) fn unless_lost(&self, n: &MathNode, r: MathNode) -> MathNode {

@@ -2405,6 +2405,41 @@ fn numbers_beyond_the_range_of_doubles_are_equal_only_to_themselves() {
 }
 
 #[test]
+fn numbers_beyond_the_range_of_doubles_have_an_order() {
+	auto(&[
+		("ℯ^(1000)<ℯ^(1001)", "true"),
+		("ℯ^(1000)≥ℯ^(1001)", "false"),
+		("ℯ^(1000)>10^400", "true"),
+		("ℯ^(−1000)>0", "true"),
+		("−ℯ^(−1000)≥0", "false"),
+		("√(2)*ℯ^(−1000)<√(8)/2*ℯ^(−1000)", "false"),
+		("√(2)*ℯ^(−1000)≤√(8)/2*ℯ^(−1000)", "true"),
+		("∞>ℯ^(1000)", "true"),
+		("not(ℯ^(−1000)>0)", "false"),
+		("when(ℯ^(−800)>0,1,2)", "1"),
+		("piecewise(1,ℯ^(−800)>0,2)", "1"),
+		("ifFn({ℯ^(−1000),−1}>0,1,2)", "{1,2}"),
+		("a:=1000", "1000"),
+		("ℯ^(a)<ℯ^(a+1)", "true"),
+		("when(ℯ^(−a)>0,1,2)", "1"),
+	]);
+}
+
+#[test]
+fn powers_beyond_the_range_of_doubles_have_an_exponent() {
+	auto(&[
+		("solve(2^x=10^309,x)", "x=(309*ln(2)+309*ln(5))/ln(2)"),
+		("solve(1.5^x=10^400,x)", "x=2271.55"),
+		("solve(10^400=10^x,x)", "x=400"),
+		("solve((1/2)^x=2^2000,x)", "x=−2000"),
+		("solve(ℯ^(2*x)=10^400,x)", "x=200*ln(10)"),
+		("solve(2^x=10^400,x)|x<0", "false"),
+		("solve(2^x=−10^400,x)", "false"),
+		("solve(3*2^x=10^400,x)", "3*2^x=10^400"),
+	]);
+}
+
+#[test]
 fn systems_keep_every_solution() {
 	auto(&[
 		(

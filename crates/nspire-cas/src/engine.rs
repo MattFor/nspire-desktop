@@ -2051,6 +2051,11 @@ impl GiacCas {
 				{
 					return Ok(r);
 				}
+				if matches!(whole, Ok(MathNode::Constant(Constant::False)))
+					&& let Some(r) = self.beyond_doubles(n, eq, x, s)?
+				{
+					return Ok(r);
+				}
 				return whole.map(|r| self.unless_lost(n, r));
 			}
 		}
@@ -2454,12 +2459,17 @@ impl GiacCas {
 		}
 		let held = self.held_variables(n);
 		let rows = self.with_rows(n);
+		let names = free_names(&rows);
 		let mut code = match &rows {
-			// x^2>0 for x>−1: Giac says true, also at 0.
+			// x^2>0 for x>−1: Giac says true, also at 0. ℯ^(a)<ℯ^(a+1) for a stored 1000: false.
 			MathNode::Binary {
 				op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
 				..
-			} if !self.assumed.is_empty() => t.condition(&rows)?,
+			} if !self.assumed.is_empty()
+				|| !names.is_empty() && names.iter().all(|v| matches!(self.find(v), Some(Definition::Value(_)))) =>
+			{
+				t.condition(&rows)?
+			}
 			rows => t.expr(rows)?,
 		};
 		// d(), tangentLine and normalLine take their variable free, then put its stored value into the result (guide,

@@ -526,6 +526,9 @@ impl<'a> Translator<'a> {
 			// Giac's own `!=` is true for an x without a value; its solve needs it.
 			Ne if self.solving > 0 => format!("(({l})!=({r}))"),
 			Ne => format!("qn__({l},{r})"),
+			Lt | Le | Gt | Ge if self.solving == 0 && !named(lhs) && !named(rhs) => {
+				format!("on__({l},{r},{})", order_code(op))
+			}
 			Lt => format!("(({l})<({r}))"),
 			Le => format!("(({l})<=({r}))"),
 			Gt => format!("(({l})>({r}))"),
@@ -601,7 +604,7 @@ impl<'a> Translator<'a> {
 					self.expr(c)?,
 					self.expr(lhs)?,
 					self.expr(rhs)?,
-					u8::from(matches!(op, BinaryOp::Lt | BinaryOp::Gt))
+					order_code(*op)
 				),
 				_ => self.expr(c)?,
 			},
@@ -1633,6 +1636,15 @@ pub(crate) fn as_list(n: &MathNode, code: String) -> String {
 		});
 	}
 	if found { format!("vl__({code})") } else { code }
+}
+
+fn named(n: &MathNode) -> bool {
+	!crate::engine::free_names(n).is_empty()
+}
+
+/// 0 for `≤`, 1 for `<`, 2 for `≥` and 3 for `>`, as the prelude reads them.
+fn order_code(op: BinaryOp) -> u8 {
+	u8::from(matches!(op, BinaryOp::Lt | BinaryOp::Gt)) + 2 * u8::from(matches!(op, BinaryOp::Gt | BinaryOp::Ge))
 }
 
 /// Whole numbers and what +, −, · and / make of them.
