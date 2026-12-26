@@ -27,8 +27,12 @@
   <launchable type="desktop-id">com.mattfor.NspireDesktop.desktop</launchable>
   <screenshots>
     <screenshot type="default">
-      <caption>Calculator, Graphs, Python and Content Explorer</caption>
-      <image>https://raw.githubusercontent.com/MattFor/nspire-desktop/master/docs/images/showcase.png</image>
+      <caption>Exact answers next to a graph with a slider</caption>
+      <image>https://raw.githubusercontent.com/MattFor/nspire-desktop/master/docs/images/calculator.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The Content Explorer with a connected handheld</caption>
+      <image>https://raw.githubusercontent.com/MattFor/nspire-desktop/master/docs/images/explorer-light.png</image>
     </screenshot>
   </screenshots>
   <url type="homepage">https://github.com/MattFor/nspire-desktop</url>
