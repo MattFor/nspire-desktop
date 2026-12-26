@@ -905,9 +905,10 @@ impl CalcView {
 			w.set_tooltip_text(Some(text));
 			self.connect_item(cell, slot, &w);
 			let warning = model::warning_text(&e.warnings);
-			let w = if slot == 1 && !warning.is_empty() {
+			let w = if slot == 0 && !warning.is_empty() {
 				// Only the sign, as in TI: the words would cut the entry on a small page.
 				let sign = gtk::Image::from_icon_name("dialog-warning-symbolic");
+				sign.add_css_class("warning-sign");
 				sign.set_tooltip_text(Some(&warning));
 				sign.update_property(&[gtk::accessible::Property::Label(&warning)]);
 				let signed = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -1057,7 +1058,7 @@ impl CalcView {
 	/// A history item's expression (2n is entry n, 2n + 1 its result), while its row has widgets.
 	pub fn item(&self, slot: usize) -> Option<MathEdit> {
 		let w = self.slot_widget(slot)?;
-		// A program's result stands under its lines, and a warning sign before it.
+		// A program's result stands under its lines, and an entry after its warning sign.
 		std::iter::successors(Some(w), |w| w.last_child()).find_map(|w| w.downcast().ok())
 	}
 

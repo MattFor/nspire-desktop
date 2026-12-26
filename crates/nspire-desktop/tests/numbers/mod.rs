@@ -194,7 +194,7 @@ fn numbers_blank_graph_tells(c: &Ctx) -> Result<(), String> {
 	close(c)
 }
 
-/// An integral that does not settle has a warning sign beside its value, also after a save.
+/// An integral that does not settle has a warning sign left of its entry, also after a save.
 fn numbers_doubtful_answer_warns(c: &Ctx) -> Result<(), String> {
 	let open = c.w.document_titles().len();
 	let t = c.w.new_document();
@@ -209,6 +209,11 @@ fn numbers_doubtful_answer_warns(c: &Ctx) -> Result<(), String> {
 	}
 	let warned = |t: &DocTab| t.calc_view().is_some_and(|v| has_sign(v.root.upcast_ref()));
 	check(warned(&t), || "no warning".into())?;
+	let entry = t.calc_view().and_then(|v| v.item(0)).ok_or("no entry")?;
+	let before = entry.prev_sibling().and_then(|w| w.tooltip_text());
+	check(before.as_deref() == Some("Questionable accuracy"), || {
+		format!("{before:?}")
+	})?;
 	c.h.pump(300);
 	c.h.shot("numbers-doubtful.png")?;
 	let path = c.docs.join("numbers-doubtful.tns");
