@@ -795,7 +795,7 @@ name:move(20, 30):resize(150, 22):setBorder(1):setBorderColor(0x808080):setFocus
 count:move(20, 70):resize(150, 22):setBorder(1):setTextColor(0x0000C0):setText('7')
 sum:move(20, 110):resize(150, 22):setBorder(1):setReadOnly(true)
 local function show()
-  sum:setExpression(name:getText() .. ' \\\\0el {' .. count:getText() .. '}')
+  sum:setExpression((name:getText() or '') .. ' \\\\0el {' .. (count:getText() or '') .. '}')
   var.store('shown', sum:getExpression())
 end
 name:setTextChangeListener(show) count:setTextChangeListener(show)
@@ -857,6 +857,7 @@ flat:setExpression('flat \\\\0el {x^2}')
 local last
 local function show()
   local text, at = e:getExpressionSelection()
+  text, at = text or '', at or 1
   if last ~= text .. at then last = text .. at var.store('shown', (text:gsub('\\n', '|'))) end
 end
 e:setSizeChangeListener(function(_, w, h) var.store('tall', h) end)
@@ -1015,7 +1016,7 @@ fn lua_growing_field(c: &Ctx) -> Result<(), String> {
 	let source = "local e = D2Editor.newRichText():move(20, 5):resize(120, 22):setBorder(1):setFocus()
 e:setSizeChangeListener(function(e, w, h) e:resize(120, h) var.store('tall', h) end)
 e:setTextChangeListener(function(e)
-  local text = e:getText()
+  local text = e:getText() or ''
   if text:find('4') then e:setText((text:gsub('4', 'one two three four '))) end
   if text:find('5') then e:setText('one two three four'):setWordWrapWidth(50) end
   var.store('said', e:getText())
@@ -1027,7 +1028,8 @@ end)
 	tab(c)?.focus_page();
 	let tall = || value(c, "tall").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
 	let grown = |lines: i32| {
-		c.wait("the height", || (lines * 16..lines * 16 + 16).contains(&tall()))
+		// 16 to 21 for a line, by the font.
+		c.wait("the height", || (lines * 16..lines * 22 + 8).contains(&tall()))
 			.map_err(|e| format!("{e}: {} for {lines} lines; {:?}", tall(), errors(c)))
 	};
 	c.h.pump(500);

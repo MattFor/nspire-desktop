@@ -466,6 +466,16 @@ fn text_editor_positions_as_ti_counts_them() {
 }
 
 #[test]
+fn an_empty_text_editor_gives_nil() {
+	let mut s = Script::new(
+		"local e = D2Editor.newRichText()\n\
+		 local function p() print(e:getText(), e:getExpression(), e:getExpressionSelection()) end\n\
+		 p() e:setText('') p() e:setExpression('', 0) p() e:setText('hi') p()",
+	);
+	assert_eq!(s.out(), "nil\tnil\tnil\nnil\tnil\tnil\nnil\tnil\tnil\nhi\thi\thi\t3\t3");
+}
+
+#[test]
 fn a_saved_state_comes_back() {
 	let source = "function on.save() local t = {5, name = 'a\"b\\n', deep = {ok = true}} t.same = t.deep return t end\n\
 		 function on.restore(t) print(t[1], t.name, t.deep.ok, t.same == t.deep) end";

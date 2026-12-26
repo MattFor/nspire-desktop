@@ -645,10 +645,13 @@ local function set_text(name)
   end
 end
 D2Editor.setText, D2Editor.setExpression = set_text 'setText', set_text 'setExpression'
-function D2Editor:getText() return ed(self, 'getText').text end
-function D2Editor:getExpression() return ed(self, 'getExpression').text end
+-- TI gives nil, not '', for a box without text.
+local function held(text) return text ~= '' and text or nil end
+function D2Editor:getText() return held(ed(self, 'getText').text) end
+function D2Editor:getExpression() return held(ed(self, 'getExpression').text) end
 function D2Editor:getExpressionSelection()
   local s = ed(self, 'getExpressionSelection')
+  if not held(s.text) then return nil end
   return s.text, s.cursor, s.from
 end
 function D2Editor:hasFocus() return ed(self, 'hasFocus').focus end
