@@ -83,6 +83,10 @@ recorded in TI's own software, 98.6 % are identical, and the rest have the right
 | Widgets and Lua scripts       | 54         | 54   | 0       |
 | CAS answers (Reference Guide) | 1138       | 1094 | 24      |
 
+The partial item is Show Sinusoidal in Data & Statistics, which draws another curve than TI's software for some data.
+The 20 other answers of the Reference Guide need a sensor, a program or a library that its example assumes, list other
+solutions, or are written in another way.
+
 The Program Editor count includes TI's 278 TI-Innovator Hub items: they insert their command, and it runs as in TI's
 software with no hub attached. The table below compares each part in detail.
 

@@ -27,7 +27,7 @@ Tests and intervals that use these functions follow the mode too.
 
 ## Algebra and calculus
 
-The mode does not repeat these: the rule behind TI's answers is not known, or is not built in. Both states give the same answer.
+The mode does not repeat these: the rule behind TI's answers is not known, or is not built in. Both states give the same answer. TI's software keeps 14 digits, and some rows are the effect of that rounding: `1/3*3.=1`, `floor(64^(1/3))`.
 
 | Entry                                                                                       | TI 6.3                              | Right                         | Nspire Desktop                               | Seen |
 |---------------------------------------------------------------------------------------------|-------------------------------------|-------------------------------|----------------------------------------------|------|

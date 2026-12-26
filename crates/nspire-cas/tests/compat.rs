@@ -4,7 +4,7 @@
 use nspire_cas::{Cas, GiacCas, compat};
 use nspire_math::{format::DisplaySettings, parse, to_linear};
 
-/// Entry, the right answer, TI 6.3's answer (its math server, 2026-12-22).
+/// Entry, the right answer, the mode's answer: TI 6.3's (its math server, 2026-12-22) where no line says otherwise.
 const ROWS: &[(&str, f64, f64)] = &[
 	("χ²Cdf(0,1000000,1000000)", 0.500_188_063, 0.330_055_255),
 	("χ²Cdf(1000000,2000000,1000000)", 0.499_811_937, 0.669_944_745),
@@ -21,6 +21,11 @@ const ROWS: &[(&str, f64, f64)] = &[
 	("poissCdf(100000,99990,100010)", 0.026_488, 0.019_353_735),
 	("poissCdf(100,0,100)", 0.526_562_203, 0.526_562_203),
 	("invχ²(0.5,1000000)", 999_999.333, 1_000_110.13),
+	("invBinom(0.5,32767,0.5)", 16383.0, 16384.0),
+	("invBinom(0.5,100001,0.5)", 50000.0, 50001.0),
+	// The mode is wrong here too, but not as TI (0.999913 and 399.341).
+	("invF(0.5,1000000,1000000)", 1.0, 1.000_051_483),
+	("10^6*tCdf(0,0.001,1999999)", 398.942_28, 398.959_797),
 	// Everyday ones are the same in both.
 	("χ²Cdf(0,3.84,1)", 0.949_956_5, 0.949_956_5),
 	("tCdf(0,2,1000)", 0.477_114_827, 0.477_114_831),
@@ -31,7 +36,7 @@ const ROWS: &[(&str, f64, f64)] = &[
 fn both_states() {
 	let mut cas = GiacCas::new();
 	let mut answer = |entry: &str| {
-		let node = parse(&entry.replace("FCdf", "\u{f021}Cdf")).unwrap();
+		let node = parse(&entry.replace("FCdf", "\u{f021}Cdf").replace("invF", "inv\u{f021}")).unwrap();
 		let value = cas.evaluate(&node, &DisplaySettings::default()).unwrap().value;
 		to_linear(&value).replace('\u{2212}', "-").parse::<f64>().unwrap()
 	};
