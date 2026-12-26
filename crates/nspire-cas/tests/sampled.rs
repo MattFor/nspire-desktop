@@ -221,7 +221,7 @@ fn term(d: &mut Dice, letter: bool) -> String {
 		return match d.roll(16) {
 			0 => "a*x".into(),
 			1 => format!("a*x+{k}"),
-			2 => format!("x^2-a*x"),
+			2 => "x^2-a*x".into(),
 			3 => "x^2-a".into(),
 			4 => format!("({p})*(x-a)"),
 			5 => format!("({p})*(x-a)/(x-a)"),
@@ -233,7 +233,7 @@ fn term(d: &mut Dice, letter: bool) -> String {
 			11 => format!("{k}*x^2-a"),
 			12 => format!("a*abs({p})"),
 			13 => "√(x-a)".into(),
-			14 => format!("x^3-a*x"),
+			14 => "x^3-a*x".into(),
 			_ => format!("a/({p})"),
 		};
 	}
