@@ -2311,7 +2311,7 @@ fn text_width(text: &str) -> f64 {
 }
 
 /// The width TI gives a name label.
-// ponytail: 11 handheld pixels a character (A and B measured; C is 12); TI measures its own font.
+// shortcut: 11 handheld pixels a character (A and B measured; C is 12); TI measures its own font.
 fn label_width(name: &str) -> f64 {
 	name.chars().count() as f64 * 11.0 * PX
 }
@@ -2847,7 +2847,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			};
 			match shape {
 				Shape::Point(q) => body += &point_xml(&p, id, &parents, &ctor, q),
-				// ponytail: run 4 saw a segment's image; a vector's is written as a segment's, a line's and a ray's
+				// shortcut: run 4 saw a segment's image; a vector's is written as a segment's, a line's and a ray's
 				// without end points (TI's forms not seen).
 				Shape::Segment(a, b) | Shape::Vector(a, b) | Shape::Line(a, b) | Shape::Ray(a, b) => {
 					let class = class(of).unwrap_or("segment");
@@ -3095,7 +3095,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				.ok_or_else(|| invalid(format!("{} cannot measure these objects", kind.title())))?;
 			// TI's angle text sits by the start of its mark; another goes where the user put it.
 			let (t, d) = match (kind, at.and_then(finite)) {
-				// ponytail: TI put a directed angle's text at `t` 1 once (run 5); the rule is not known.
+				// shortcut: TI put a directed angle's text at `t` 1 once (run 5); the rule is not known.
 				(Measurement::Angle | Measurement::DirAngle, _) => (0.0, Pt::new(-0.4, 0.0)),
 				(_, Some(q)) => {
 					let (t, a) = kind

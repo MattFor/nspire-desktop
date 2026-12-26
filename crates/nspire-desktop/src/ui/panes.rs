@@ -11,7 +11,7 @@ use nspire_doc::Layout;
 /// The gap between two panes, which is also the divider's grab zone (TI's gap is two handheld pixels).
 const GAP: i32 = 6;
 /// A dragged divider stays this far from the page's edges, in 1/10000.
-// ponytail: TI's own limit is not observed; take it from TI once a drag to the edge is saved.
+// shortcut: TI's own limit is not observed; take it from TI once a drag to the edge is saved.
 const EDGE: u32 = 1000;
 const FULL: u32 = 10000;
 

@@ -2086,7 +2086,7 @@ mod tests {
 
 	#[test]
 	fn image_resize_as_ti_stores_it() {
-		// TI's corner drag of a 64 × 48 image (_study/notes zzobs-notes6, facts/notes.md run 6).
+		// TI's corner drag of a 64 × 48 image.
 		let i = ImageRef::new("A.BMP", 64, 48);
 		assert_eq!(i.shown_size(), (64, 48));
 		let r = i.with_size(81, 60, 305.0);

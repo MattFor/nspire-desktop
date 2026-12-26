@@ -112,7 +112,7 @@ pub struct Graphs {
 	pub grid_colour: u32,
 }
 
-/// Graph Trace's step as TI saves it (facts/graphs.md, Trace Step).
+/// Graph Trace's step as TI saves it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum TraceStep {
 	/// From the window: `trst` −1, `trmd` 0.
@@ -470,8 +470,7 @@ pub enum GraphsEdit {
 	LinkTable,
 }
 
-/// The range TI 6.3 gives a new parametric or polar graph in radians: 0 to 2π in 48 steps (facts/graphs.md,
-/// round 3).
+/// The range TI 6.3 gives a new parametric or polar graph in radians: 0 to 2π in 48 steps.
 pub const CURVE_RANGE: [f64; 3] = [0.0, std::f64::consts::TAU, std::f64::consts::TAU / 48.0];
 
 /// A parametric or polar range the page can draw: finite, the first value below the last, a positive step.
@@ -583,7 +582,7 @@ pub fn coordinate_text(v: f64, digits: DisplayDigits) -> String {
 
 /// A point's coordinates as TI labels them, `(3.142, 0)`. A value under a billionth of the window's span shows
 /// as 0: TI labels a zero found at y = −2e−13 so.
-// ponytail: TI's own cut-off is not known; a billionth of the window is far below Float 4.
+// shortcut: TI's own cut-off is not known; a billionth of the window is far below Float 4.
 pub fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> String {
 	let shown = |v: f64, span: f64| if v.abs() < span * 1e-9 { 0.0 } else { v };
 	format!(
@@ -1309,7 +1308,7 @@ fn set_scatter(w: &mut Element, ns: &Ns, name: &str, x: &str, y: &str) -> Result
 	Ok(())
 }
 
-/// Writes a parametric (two bodies) or polar (one) graph as TI 6.3 does (facts/graphs.md, round 3): its
+/// Writes a parametric (two bodies) or polar (one) graph as TI 6.3 does: its
 /// expressions, for a parametric one a `systexpression` of both, the `graphp` or `graphpol` over `range`, and its
 /// label at t = 0. Returns the `sym` colour.
 fn add_curve(
@@ -1323,7 +1322,7 @@ fn add_curve(
 	let page = Page::new(g.window, g.surface);
 	let polar = names.len() == 1;
 	let var = if polar { "θ" } else { "t" };
-	// ponytail: TI gave the first parametric and the first polar graph blue after two functions; one sample.
+	// shortcut: TI gave the first parametric and the first polar graph blue after two functions; one sample.
 	let same = g.curves.iter().filter(|c| (c.names.len() == 1) == polar).count();
 	let (sym_colour, colour) = COLOURS[same % COLOURS.len()];
 	let objs = objs_mut(w, ns)?;
@@ -2490,7 +2489,7 @@ fn set_function(
 /// Where a new function's label goes, in page units: anchored at the first whole `t` from 5 down to −5 where the
 /// curve is in the window and the label ends left of the axes' right edge, hanging half a unit below the curve and
 /// kept above the bottom. TI 6.3 placed 9 of 12 functions so; it places them again on open.
-// ponytail: TI also keeps clear of the end values and put sin(x)'s label above its maximum; not copied.
+// shortcut: TI also keeps clear of the end values and put sin(x)'s label above its maximum; not copied.
 fn label_place(page: Page, scale: f64, expr: &MathNode, name: &str, linear: &str) -> (String, String, String, String) {
 	let width = (name.chars().count() + 4 + linear.chars().count()) as f64 * 0.661 / scale;
 	let f = label_curve(expr);

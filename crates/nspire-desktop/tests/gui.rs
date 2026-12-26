@@ -3812,7 +3812,7 @@ fn editor_soak(c: &Ctx) -> Result<(), String> {
 			);
 		}
 	}
-	// ponytail: RSS is noisy in steps of a few hundred KB; below 100 rounds only the widget check counts.
+	// shortcut: RSS is noisy in steps of a few hundred KB; below 100 rounds only the widget check counts.
 	let per_round = rss().saturating_sub(warm.1) / u64::try_from(n - warm.0).unwrap_or(1).max(1);
 	check(long.is_none_or(|n| n < 100) || per_round <= 16, || {
 		format!("memory grows {per_round} KB a round after round {}", warm.0)

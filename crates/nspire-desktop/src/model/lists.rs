@@ -462,7 +462,7 @@ pub fn shown(data: &str, settings: &DisplaySettings) -> String {
 	}
 	let (sign, d) = data.strip_prefix('−').map_or(("", data), |d| ("−", d));
 	// A typed fraction is stored as typed (`2/4`) and shown reduced (`1/2`).
-	// ponytail: exact form only; TI's Approximate mode would show a decimal.
+	// shortcut: exact form only; TI's Approximate mode would show a decimal.
 	if let Some((Ok(a), Ok(b))) = d.split_once('/').map(|(a, b)| (a.parse::<u64>(), b.parse::<u64>()))
 		&& b != 0
 	{
@@ -1279,7 +1279,7 @@ pub fn one_column(s: &Selection) -> bool {
 /// The cell and column formula edits that keep references on the same columns when the columns from `from` on move
 /// by `by`: an insert before `from`, or a delete of the columns just before it. Formulas are addressed where they are
 /// after the move; those in deleted columns are left out.
-// ponytail: TI's form is unobserved; this moves columns as TI moves rows, `a[]` and `$` references included.
+// shortcut: TI's form is unobserved; this moves columns as TI moves rows, `a[]` and `$` references included.
 pub fn moved_columns(sheet: &Spreadsheet, from: usize, by: isize) -> Vec<ListsEdit> {
 	let at = |c: usize| if c >= from { c.saturating_add_signed(by) } else { c };
 	let gone = |c: usize| by < 0 && c < from && c >= from.saturating_add_signed(by);
@@ -1288,7 +1288,7 @@ pub fn moved_columns(sheet: &Spreadsheet, from: usize, by: isize) -> Vec<ListsEd
 
 /// The formula edits that keep references on the same columns after Move Column puts column `from` at `to`
 /// ([`ListsEdit::MoveColumn`]).
-// ponytail: TI's form is unobserved; references follow the column, as for Insert and Delete Column.
+// shortcut: TI's form is unobserved; references follow the column, as for Insert and Delete Column.
 pub fn moved_column(sheet: &Spreadsheet, from: usize, to: usize) -> Vec<ListsEdit> {
 	let at = |c: usize| match c {
 		_ if c == from => to,
@@ -1883,7 +1883,7 @@ pub fn stat_output(
 	let (head, rest) = (d.command.strip_suffix(' ')?, command.strip_prefix(d.command)?);
 	let rest = rest.strip_suffix(": stat.results")?;
 	// The function's name gets TI's quote mark (`'f2` [GS]), as `f2` alone is a cell.
-	// ponytail: a list named like a cell (`l1`) is read as the cell; TI's form for one is not observed.
+	// shortcut: a list named like a cell (`l1`) is read as the cell; TI's form for one is not observed.
 	let (args, store) = match rest.split_once(": CopyVar stat.RegEqn,") {
 		Some((a, f)) => (
 			format!("{a} "),
@@ -1891,7 +1891,7 @@ pub fn stat_output(
 		),
 		None => (rest.to_owned(), String::new()),
 	};
-	// ponytail: TI also counts on within a session (a number is not used twice before it restarts).
+	// shortcut: TI also counts on within a session (a number is not used twice before it restarts).
 	let n = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
 	let formula = format!("={head}({args}){store}: CopyVar Stat., Stat{n}.");
 	let (_, refs) = substitute(&formula, |_| String::new());

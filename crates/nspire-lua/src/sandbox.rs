@@ -6,7 +6,7 @@
 //! - resource limits before any script is sent: address space, open files, no new processes, no file writes, no core
 //!   dumps; and processor time, renewed for each request, so that a script which loops ends soon after the app.
 //!
-//! ponytail: a copy of nspire-python's spawn; move both into one shared crate when a third runner needs it.
+//! shortcut: a copy of nspire-python's spawn; move both into one shared crate when a third runner needs it.
 
 use std::io;
 use std::path::Path;

@@ -60,7 +60,7 @@ pub(super) const HANDHELD: f64 = 1.5;
 
 /// Analyze Graph's points and measured numbers the page shows, each kind: a foreign document can hold any number,
 /// and each gets a label. The rest stay in the document.
-// ponytail: past 200 results the page shows the first 200 only; no class page comes near it.
+// shortcut: past 200 results the page shows the first 200 only; no class page comes near it.
 const MAX_MARKS: usize = 200;
 
 /// One function as the page draws it.
@@ -128,7 +128,7 @@ impl ParamCurve {
 	}
 
 	/// The `t` whose point is nearest pixel `(px, py)`: the nearest sample, then a golden-section search beside it
-	/// (Trace arriving from another graph, as TI does: round 5, e19).
+	/// (Trace arriving from another graph, as TI does).
 	fn nearest(&self, vp: &Viewport, (px, py): (f64, f64)) -> Option<f64> {
 		let [t0, t1, _] = self.range;
 		let gap = |t: f64| {
@@ -409,7 +409,7 @@ fn apart(step: f64, pixel: f64) -> f64 {
 }
 
 /// A graph's line (Actions ▸ Attributes): thin, medium or thick; continuous, dotted or dashed. `hover` doubles it.
-// ponytail: widths and dash lengths are matched to TI's screenshots by eye (round 4, d12, d13).
+// shortcut: widths and dash lengths are matched to TI's screenshots by eye.
 pub(crate) fn pen(cr: &gtk::cairo::Context, weight: u8, style: u8, hover: bool) {
 	// TI's lines are 1, 3 and 5 pixels wide; its dots are squares, two apart, and its dashes three long.
 	let w = HANDHELD * f64::from(1 + 2 * weight.min(2)) * if hover { 2.0 } else { 1.0 };
@@ -571,7 +571,7 @@ pub struct Inner {
 	mouse: Cell<(f64, f64)>,
 	/// Graph Trace: the traced graph and x, or t for a parametric or polar graph.
 	trace: Cell<Option<(Target, f64)>>,
-	/// Where the last trace was: Graph Trace starts there again, as TI does (round 5, e36).
+	/// Where the last trace was: Graph Trace starts there again, as TI does.
 	last_trace: Cell<Option<(Target, f64)>>,
 	/// Trace All: the trace's x on every function graph at once.
 	trace_all: Cell<bool>,
@@ -604,7 +604,7 @@ pub struct Inner {
 	measures: RefCell<Vec<(Measure, gtk::Label)>>,
 	curves: RefCell<Vec<Curve>>,
 	/// The entry line's name slot, 1 to 99 (`f3`, `x3`/`y3`, `r3`): Up and Down step through them, defined or
-	/// not, as TI does (round 5, e01 to e05).
+	/// not, as TI does.
 	slot: Cell<u32>,
 	/// The function name of the entry line was free when the line got it.
 	fresh: Cell<bool>,
@@ -767,7 +767,7 @@ fn polar_point(r: f64, t: f64, angle: AngleMode) -> (f64, f64) {
 
 /// The default range of a new parametric or polar graph: one turn in 48 steps, 0 to 2π ([`CURVE_RANGE`]), 360 or
 /// 400.
-// ponytail: TI's Degree and Gradian ranges were not seen (round 5's Settings step missed); one turn is assumed.
+// shortcut: TI's Degree and Gradian ranges were not seen; one turn is assumed.
 fn default_range(angle: AngleMode) -> [f64; 3] {
 	let t = turn(angle);
 	[0.0, t, t / 48.0]
@@ -2562,7 +2562,7 @@ impl GraphsView {
 		}
 	}
 
-	/// Trace's coordinates as TI shows them (round 5, e15 to e19), as markup, and their colour: `f1: ( 0.3 ,
+	/// Trace's coordinates as TI shows them, as markup, and their colour: `f1: ( 0.3 ,
 	/// 0.2955 )`, `x1,y1: ( 0.9914 , 0.1305 ), t= 0.1309`, or a polar graph's `r1: ( 1.013 , 0.3465 rad )`.
 	fn trace_text_now(&self) -> Option<(Option<gdk::RGBA>, String)> {
 		let (target, v) = self.trace.get()?;
@@ -2606,7 +2606,7 @@ impl GraphsView {
 				let c = params.get(i)?;
 				let text = match c.compiled.as_slice() {
 					[Some(r)] => {
-						// ponytail: TI's unit after θ in Degree and Gradian mode was not seen; ° and ᵍ are assumed.
+						// shortcut: TI's unit after θ in Degree and Gradian mode was not seen; ° and ᵍ are assumed.
 						let unit = match c.angle {
 							AngleMode::Radian => " <i>rad</i>",
 							AngleMode::Degree => "°",
@@ -2740,7 +2740,7 @@ impl GraphsView {
 	}
 
 	/// An Analyze Graph item: ask for the graph. With one function graph drawn, an item on one graph takes it
-	/// without asking, as TI does (round 5, e21, e23); parametric and polar graphs are not analyzed.
+	/// without asking, as TI does; parametric and polar graphs are not analyzed.
 	fn start_analyze(&self, kind: Analysis) {
 		self.end_trace();
 		self.show_entry(false, true);
@@ -2826,7 +2826,7 @@ impl GraphsView {
 			let Some(v) = weak.upgrade().map(GraphsView).filter(|v| v.search.get() == search) else {
 				return;
 			};
-			// TI says so in its Error dialog (facts/graphs.md, round 3).
+			// TI says so in its Error dialog.
 			let Ok(Some(at)) = found else {
 				if let Some(w) = v.tab.upgrade().and_then(|t| t.window()) {
 					super::dialogs::show_error(w.win.upcast_ref(), not_found(kind));
@@ -2855,7 +2855,7 @@ impl GraphsView {
 	/// dy/dx at `xs[0]`, or the integral or bounded area from `xs[0]` to `xs[1]`: the value from the problem's CAS
 	/// in Approximate mode, off the GTK thread, then one undo step.
 	fn measure(&self, kind: MeasureKind, graphs: [Option<usize>; 2], xs: [f64; 2]) {
-		// An area is never negative. ponytail: an integral keeps the click order; TI's sign for bounds clicked
+		// An area is never negative. shortcut: an integral keeps the click order; TI's sign for bounds clicked
 		// right to left is not observed.
 		let xs = if kind == MeasureKind::Area {
 			[xs[0].min(xs[1]), xs[0].max(xs[1])]
@@ -2977,7 +2977,7 @@ impl GraphsView {
 		self.trace_tip.set_visible(false);
 	}
 
-	/// Graph Trace: where the last trace ended, as TI does (round 5, e36); else on the first drawn graph, at the
+	/// Graph Trace: where the last trace ended, as TI does; else on the first drawn graph, at the
 	/// middle of the window.
 	fn start_trace(&self, all: bool) {
 		self.set_tool(Tool::Pointer);
@@ -3002,7 +3002,7 @@ impl GraphsView {
 	}
 
 	/// Trace arrives on `target` from graph point `at` (start, Up, Down): a function at the same x, a parametric
-	/// or polar graph at its point nearest `at` (round 5, e15 to e20).
+	/// or polar graph at its point nearest `at`.
 	fn arrive(&self, target: Target, at: (f64, f64)) {
 		match target {
 			Target::Function(i) => self.trace_on(i, at.0),
@@ -3090,8 +3090,7 @@ impl GraphsView {
 		self.area.queue_draw();
 	}
 
-	/// The graphs Trace can be on, drawn and compiled, in construction order as TI's Up takes them (round 5, e15
-	/// to e20).
+	/// The graphs Trace can be on, drawn and compiled, in construction order as TI's Up takes them.
 	fn traceable(&self) -> Vec<Target> {
 		let curves = self.curves.borrow();
 		let params = self.params.borrow();
@@ -3136,7 +3135,7 @@ impl GraphsView {
 			return false;
 		};
 		let w = self.window.get();
-		// A parametric or polar graph steps in t on a 64th of its range (0.1 for 0 to 2π, as TI: round 5, e16).
+		// A parametric or polar graph steps in t on a 64th of its range (0.1 for 0 to 2π, as TI).
 		let range = match target {
 			Target::Curve(i) => self.params.borrow().get(i).map(|c| c.range),
 			Target::Function(_) | Target::Sequence(_) | Target::Solution(_) => None,
@@ -3182,7 +3181,7 @@ impl GraphsView {
 							self.trace_to(target, x, None);
 						}
 					}
-					// ponytail: TI's behaviour past tmin or tmax was not seen; the point stops there.
+					// shortcut: TI's behaviour past tmin or tmax was not seen; the point stops there.
 					(_, Some([t0, t1, _])) => self.trace_to(target, to.clamp(t0, t1), None),
 					// Trace All steps by the trace step only (TI, session I: 0 to 0.3).
 					(Target::Function(_), None) if self.trace_all.get() => self.trace_to(target, to, None),
@@ -3203,7 +3202,7 @@ impl GraphsView {
 				self.area.queue_draw();
 			}
 			_ => {
-				// ponytail: TI's prompt for a typed t was not seen; `t=` follows its `x=`.
+				// shortcut: TI's prompt for a typed t was not seen; `t=` follows its `x=`.
 				let var = match target {
 					Target::Curve(i) => self.params.borrow().get(i).map_or("t".into(), |c| c.var.clone()),
 					Target::Function(_) | Target::Solution(_) => "x".into(),
@@ -3732,8 +3731,7 @@ impl GraphsView {
 		}
 	}
 
-	/// A scatter plot in the entry line: `s3`, its x list after `x←` and its y list after `y←` (TI 6.3, round 5,
-	/// e26).
+	/// A scatter plot in the entry line: `s3`, its x list after `x←` and its y list after `y←` (TI 6.3).
 	fn show_scatter_entry(&self, keep: bool) {
 		let name = format!("s{}", self.slot.get());
 		let found = self
@@ -3845,7 +3843,7 @@ impl GraphsView {
 	}
 
 	/// Enter on a scatter plot entry: plot the two lists, then hide the line. TI takes lists by name; anything else
-	/// gets its `Invalid input.` (round 5, f04).
+	/// gets its `Invalid input.`
 	fn enter_scatter(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
@@ -4069,7 +4067,7 @@ impl GraphsView {
 	}
 
 	/// A zoom: the window, and the step Zoom – Decimal replaced back, as one undo step.
-	// ponytail: TI was seen bringing the step back after Zoom – Standard only; the other zooms are assumed alike.
+	// shortcut: TI was seen bringing the step back after Zoom – Standard only; the other zooms are assumed alike.
 	fn zoom(&self, w: Window) {
 		self.zoom_with(w, None);
 	}
@@ -4259,7 +4257,7 @@ impl GraphsView {
 				self.entry.set_text("y<");
 			}
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
-			// A parametric entry's Down goes to its y row first (round 5, e09).
+			// A parametric entry's Down goes to its y row first.
 			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => {
 				if self.has_second_row() {
 					self.entry2.grab_focus();
@@ -4272,8 +4270,7 @@ impl GraphsView {
 		glib::Propagation::Stop
 	}
 
-	/// Up / Down in the entry line: the previous or next slot of the same type, defined or not, f99 after f1
-	/// (round 5, e01 to e05).
+	/// Up / Down in the entry line: the previous or next slot of the same type, defined or not, f99 after f1.
 	fn step(&self, delta: isize) {
 		let slots = if self.is_diffeq() {
 			self.keep_draft();

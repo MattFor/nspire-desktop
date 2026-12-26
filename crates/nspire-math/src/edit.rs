@@ -928,7 +928,7 @@ fn raw_text(row: &[Elem]) -> String {
 					}
 				}
 			}
-			// ponytail: only digits have subscript forms here; TI's handling of a letter is not observed.
+			// shortcut: only digits have subscript forms here; TI's handling of a letter is not observed.
 			Kind::Subscript => {
 				s.push_str(fields.first().map_or("", String::as_str));
 				let sub = fields.get(1).map_or("", String::as_str);

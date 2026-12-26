@@ -107,7 +107,7 @@ fn corpus_numtheory_runs() {
 		("numtheory\\check_type_arg(10,\"POSINT\",0)", "\"ok\""),
 		("numtheory\\nextprime(10)", "11"),
 		("numtheory\\prevprime(10)", "7"),
-		// ponytail: divisors() needs a list of equal lists to act as a matrix (colDim, m[2,i]); the CAS layer
+		// shortcut: divisors() needs a list of equal lists to act as a matrix (colDim, m[2,i]); the CAS layer
 		// does not yet, so it is not run here.
 	] {
 		let node = nspire_math::parse(entry).expect("parses");

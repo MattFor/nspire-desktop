@@ -428,7 +428,7 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	super::common::find_button(dlg.upcast_ref(), "OK")
 		.ok_or("OK")?
 		.emit_clicked();
-	// TI's text, "Error: " included (round 4, d09).
+	// TI's text, "Error: " included.
 	let said = c.h.answer("Error", "OK")?;
 	check(said.contains("Error: Invalid value(s).  Minimums"), || said.clone())?;
 	field("xmin")?.set_text("-2*π");
@@ -457,7 +457,7 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 		|| format!("{:?}", v.mark_texts()),
 	)?;
 	c.h.shot("graphs-window-scale.png")?;
-	// Ctrl+G is no undo step, and an undo of another step keeps the entry line it showed (TI, round 2).
+	// Ctrl+G is no undo step, and an undo of another step keeps the entry line it showed (TI).
 	menu("entry-line")?;
 	check(v.entry_shown(), || "Ctrl+G shows the entry line".into())?;
 	// Window Settings, the pan, In, Trig and Fit are one undo step each.

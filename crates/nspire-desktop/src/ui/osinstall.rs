@@ -320,7 +320,7 @@ async fn download(w: &Window, release: nspire_update::OsRelease) -> Option<PathB
 	glib::spawn_future_local(async move {
 		let job = gio::spawn_blocking(move || {
 			client.download(&release, &dir, &mut |p| {
-				// ponytail: nspire-update has no cancel API; unwinding out of the progress callback (at most 64 KB
+				// shortcut: nspire-update has no cancel API; unwinding out of the progress callback (at most 64 KB
 				// later) is the abort. Replace when the crate takes a cancel flag.
 				if stop.load(Ordering::Relaxed) {
 					std::panic::resume_unwind(Box::new(Cancelled));

@@ -190,7 +190,7 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 			.is_some_and(|r| r[..2] == [0.0, 3.5] && (r[2] - tau / 48.0).abs() < 1e-12),
 		|| format!("{:?}", ranges()),
 	)?;
-	// Down from the y row goes to the next slot, x2; Down again to x3. A graph entered there is x3, y3 (TI e09).
+	// Down from the y row goes to the next slot, x2; Down again to x3. A graph entered there is x3, y3.
 	menu("parametric")?;
 	check(v.prompt.label() == "x2(t)=", || v.prompt.label().to_string())?;
 	check(!v.check.is_sensitive(), || "a new slot's box".into())?;

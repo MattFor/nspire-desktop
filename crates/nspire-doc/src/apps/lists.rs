@@ -375,7 +375,7 @@ fn read_column(c: &Element, ns: &Ns) -> Column {
 }
 
 /// Column colours follow their columns: `tb:color/tb:columns` holds two hex digits a column, A to Z.
-// ponytail: tb:color/tb:cells (per-cell colours) is not decoded, so it stays as it is.
+// shortcut: tb:color/tb:cells (per-cell colours) is not decoded, so it stays as it is.
 fn shift_column_colors(w: &mut Element, ns: &Ns, at: usize, insert: bool) {
 	let Some(path) = ns
 		.find(w, "color")

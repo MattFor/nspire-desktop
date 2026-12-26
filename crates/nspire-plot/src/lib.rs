@@ -168,7 +168,7 @@ mod tests {
 	#[test]
 	fn tick_steps_are_tis() {
 		// (span, handheld pixels, TI's step): Zoom Standard, Trig, Quadrant 1, Decimal, Fit (y), In, Out, typed
-		// windows (facts/graphs.md, round 2).
+		// windows.
 		let y = 640.0 / 3.0;
 		for (span, length, step) in [
 			(20.0, 320.0, 1.0),

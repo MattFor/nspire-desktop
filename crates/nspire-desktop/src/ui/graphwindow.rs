@@ -245,7 +245,7 @@ pub fn attributes(
 }
 
 /// Trace ▸ Trace Step...: `Automatic` or a positive step in x, as in TI.
-// ponytail: TI's field has a drop-down that offers Automatic; here it is typed (or the field left empty).
+// shortcut: TI's field has a drop-down that offers Automatic; here it is typed (or the field left empty).
 pub fn trace_step(view: &GraphsView, parent: &gtk::Window) {
 	let dlg = gtk::Window::builder()
 		.title("Trace Step")
@@ -289,7 +289,7 @@ pub fn trace_step(view: &GraphsView, parent: &gtk::Window) {
 				view.set_trace_step(step);
 				super::dialogs::close_window(b);
 			}
-			// TI's message (facts/graphs.md, Trace Step); the dialog stays for a correction.
+			// TI's message; the dialog stays for a correction.
 			None => {
 				if let Some(p) = b.root().and_downcast::<gtk::Window>() {
 					super::dialogs::show_error(&p, "Trace step must be positive".into());

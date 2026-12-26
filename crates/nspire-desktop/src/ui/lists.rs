@@ -1675,7 +1675,7 @@ impl ListsView {
 
 	/// Data ▸ Fill: the first cell of the selected range copied into the rest of it, its relative references moved
 	/// along.
-	// ponytail: the range is selected first; TI also lets the arrows pick it after Fill.
+	// shortcut: the range is selected first; TI also lets the arrows pick it after Fill.
 	fn fill(&self) {
 		let (c0, c1, r0, r1) = self.sel.get().rect();
 		let (Ok(first), Ok(last)) = (u32::try_from(r0), u32::try_from(r1)) else {
@@ -1709,7 +1709,7 @@ impl ListsView {
 	/// Actions ▸ Sort: TI's dialog (Range, Sort By, Sort) over the selected columns or cells, else the cursor's
 	/// column; the rows move along with the column sorted by. Formulas in the range keep only their values, after
 	/// TI's question.
-	// ponytail: TI's More button (a second key, `Then:`) is left out.
+	// shortcut: TI's More button (a second key, `Then:`) is left out.
 	fn sort(&self) {
 		let s = self.sel.get();
 		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
@@ -1732,7 +1732,7 @@ impl ListsView {
 			(true, None) => return,
 		};
 		let l = |c: usize| model::letter(c).to_lowercase();
-		// ponytail: the Range text for several columns or cells is inferred; TI was seen with one column only.
+		// shortcut: the Range text for several columns or cells is inferred; TI was seen with one column only.
 		let range = match (whole, c0 == c1) {
 			(true, true) => format!("{}[]", l(c0)),
 			(true, false) => format!("{}[]:{}[]", l(c0), l(c1)),
@@ -1781,7 +1781,7 @@ impl ListsView {
 
 	/// Data ▸ Quick Graph: the selected column's list, or the first two's, plotted in a Data & Statistics pane that
 	/// splits the page. The left column must be named, and a second one too.
-	// ponytail: a page that already has two applications gets nothing; TI's behaviour there is not observed.
+	// shortcut: a page that already has two applications gets nothing; TI's behaviour there is not observed.
 	fn quick_graph(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let (c0, c1, _, _) = self.sel.get().rect();

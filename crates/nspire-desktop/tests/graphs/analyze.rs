@@ -1,5 +1,5 @@
-//! GUI case for Analyze Graph on sin(x) and 0.5: the points and numbers TI 6.3 found with the same bounds
-//! (facts/graphs.md, round 2), each one undo step.
+//! GUI case for Analyze Graph on sin(x) and 0.5: the points and numbers TI 6.3 found with the same bounds,
+//! each one undo step.
 
 use gtk::prelude::*;
 use nspire_doc::apps::{App, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest};
@@ -193,7 +193,7 @@ pub fn editor_graphs_analyze(c: &Ctx) -> Result<(), String> {
 	})?;
 	let after = tab(c)?.graphs_view().ok_or("no Graphs view")?;
 	check(after.point_texts().len() == 4, || format!("{:?}", after.point_texts()))?;
-	// With f2 hidden, Zero takes f1 without asking for the graph; Intersection still asks (TI: e21, e22).
+	// With f2 hidden, Zero takes f1 without asking for the graph; Intersection still asks (TI).
 	tab(c)?.apply(Edit::Graphs {
 		pane: PANE,
 		edit: GraphsEdit::SetVisible {

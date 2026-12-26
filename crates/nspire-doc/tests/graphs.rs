@@ -348,7 +348,7 @@ fn entry_line_shown_or_hidden_is_saved() {
 	assert_eq!(doc.save().expect("saves"), saved);
 }
 
-/// Trace Step as TI 6.3 wrote it (round 4, `d-step`, `d-dec`): Automatic `−1` and 0, a typed step and 1,
+/// Trace Step as TI 6.3 wrote it: Automatic `−1` and 0, a typed step and 1,
 /// Zoom – Decimal's 0.1 and 2.
 #[test]
 fn trace_step_is_saved_as_ti_writes_it() {
@@ -383,7 +383,7 @@ fn trace_step_is_saved_as_ti_writes_it() {
 	assert_eq!(graphs(&doc).trace_step, TraceStep::Decimal);
 }
 
-/// Actions ▸ Attributes as TI 6.3 wrote medium and dotted for `f1` (round 4, `d-attr`).
+/// Actions ▸ Attributes as TI 6.3 wrote medium and dotted for `f1`.
 #[test]
 fn attributes_are_saved_as_ti_writes_them() {
 	let mut doc = Document::new(NewApp::Graphs);
@@ -657,8 +657,7 @@ fn measures_are_saved_as_ti_writes_them() {
 	assert!(doc.apply(set(33, f64::NAN)).is_err());
 }
 
-/// Parametric and polar graphs as TI 6.3 wrote `x1(t)=cos(t)`, `y1(t)=sin(t)` and `r1(θ)=2*cos(3*θ)`
-/// (facts/graphs.md, round 3).
+/// Parametric and polar graphs as TI 6.3 wrote `x1(t)=cos(t)`, `y1(t)=sin(t)` and `r1(θ)=2*cos(3*θ)`.
 #[test]
 fn parametric_and_polar_are_saved_as_ti_writes_them() {
 	let mut doc = Document::new(NewApp::Graphs);
