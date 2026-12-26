@@ -28,15 +28,18 @@ use nspire_math::format::{CalculationMode, DisplaySettings};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
+use super::graphs::is_dark;
 use super::mathview::{self, MathEdit, MathView};
 use super::window::WeakWindow;
 use crate::cas::{CasWorker, Cause};
 use crate::model::doc::{self as model, Piece, ShapeRun};
 use crate::model::mathbox;
 
+mod page;
 mod shape;
 mod slider;
 
+use page::PageText;
 use shape::ShapeText;
 
 /// Typing is stored after this pause, and by each command before it runs. Not when the focus leaves: the store draws the
@@ -432,6 +435,8 @@ pub struct Inner {
 	in_shape: RefCell<Option<ShapeText>>,
 	/// The page width that the math boxes and images are fitted to.
 	fitted: Cell<f64>,
+	/// The colours of the text are those for a dark page.
+	dark: Cell<bool>,
 	/// The format bar; the answer of a Q&A page shares the question's.
 	bar: RefCell<Option<Rc<Bar>>>,
 	/// The page's template (the main view's; a template change draws the page again).
@@ -610,8 +615,18 @@ fn rgba(v: u32) -> gdk::RGBA {
 	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
 }
 
-/// The tag drawing a look: black text keeps the theme's colour, except on a fill, where it is black as in TI.
-fn look_tag(name: &str, f: &TextFormat) -> gtk::TextTag {
+/// The colour that text of format `f` shows in, `None` for the theme's: black text keeps that, except on a fill,
+/// where it is black as in TI. On a dark page a colour that would not read there is lighter, but not on a fill.
+fn text_colour(f: &TextFormat, dark: bool) -> Option<gdk::RGBA> {
+	let filled = f.fill != NO_FILL;
+	match f.color {
+		BLACK => filled.then(|| rgba(0)),
+		c => Some(rgba(nspire_plot::page_colour(c, dark && !filled))),
+	}
+}
+
+/// The tag drawing a look.
+fn look_tag(name: &str, f: &TextFormat, dark: bool) -> gtk::TextTag {
 	let t = gtk::TextTag::new(Some(name));
 	if f.font == Font::Math {
 		t.set_family(Some(MATH_FAMILY));
@@ -622,10 +637,23 @@ fn look_tag(name: &str, f: &TextFormat) -> gtk::TextTag {
 	if f.fill != NO_FILL {
 		t.set_background_rgba(Some(&rgba(f.fill)));
 	}
-	if f.color != BLACK || f.fill != NO_FILL {
-		t.set_foreground_rgba(Some(&rgba(if f.color == BLACK { 0 } else { f.color })));
+	if let Some(c) = text_colour(f, dark) {
+		t.set_foreground_rgba(Some(&c));
 	}
 	t
+}
+
+/// The font, size and colours that a tag's name spells out ([`look_name`]).
+fn look_of(name: &str) -> Option<TextFormat> {
+	let p: Vec<&str> = name.strip_prefix("look:")?.split(':').collect();
+	let [math, size, color, fill] = p[..] else { return None };
+	Some(TextFormat {
+		font: if math == "true" { Font::Math } else { Font::Sans },
+		size: size.parse().ok()?,
+		color: color.parse().ok()?,
+		fill: fill.parse().ok()?,
+		..TextFormat::default()
+	})
 }
 
 /// The palette name of a text colour (`fill`: a fill colour, `None` for none); empty for a colour not in it.
@@ -666,14 +694,8 @@ fn attrs(it: &gtk::TextIter) -> (TextFormat, Option<u32>) {
 			n => {
 				if let Some(i) = n.strip_prefix("fmt:").and_then(|i| i.parse().ok()) {
 					id = Some(i);
-				} else if let Some(look) = n.strip_prefix("look:") {
-					let p: Vec<&str> = look.split(':').collect();
-					if let [math, size, color, fill] = p[..] {
-						f.font = if math == "true" { Font::Math } else { Font::Sans };
-						f.size = size.parse().unwrap_or(f.size);
-						f.color = color.parse().unwrap_or(f.color);
-						f.fill = fill.parse().unwrap_or(f.fill);
-					}
+				} else if let Some(look) = look_of(n) {
+					(f.font, f.size, f.color, f.fill) = (look.font, look.size, look.color, look.fill);
 				}
 			}
 		}
@@ -1219,14 +1241,13 @@ impl NotesView {
 	fn build(tab: &DocTab, pane: PaneId, notes: &Notes, answer_part: bool, answer: Option<NotesView>) -> NotesView {
 		let buffer = gtk::TextBuffer::new(Some(&tag_table()));
 		buffer.set_enable_undo(false);
-		let view = gtk::TextView::builder()
-			.buffer(&buffer)
-			.wrap_mode(gtk::WrapMode::WordChar)
-			.top_margin(8)
-			.left_margin(8)
-			.right_margin(8)
-			.editable(!notes.legacy)
-			.build();
+		let view: gtk::TextView = glib::Object::new::<PageText>().upcast();
+		view.set_buffer(Some(&buffer));
+		view.set_wrap_mode(gtk::WrapMode::WordChar);
+		view.set_top_margin(8);
+		view.set_left_margin(8);
+		view.set_right_margin(8);
+		view.set_editable(!notes.legacy);
 		view.add_css_class("notes-text");
 		view.update_property(&[gtk::accessible::Property::Label("Notes")]);
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1382,6 +1403,7 @@ impl NotesView {
 			in_box: Cell::new(false),
 			in_shape: RefCell::new(None),
 			fitted: Cell::new(0.0),
+			dark: Cell::new(false),
 			bar: RefCell::new(controls),
 			template: notes.template,
 		}));
@@ -1504,7 +1526,60 @@ impl NotesView {
 		true
 	}
 
+	/// The colours of the text are those for the page as it is: light, dark or paper.
+	fn is_coloured(&self) -> bool {
+		self.dark.get() == is_dark(&self.view.color())
+	}
+
+	/// All that shows of the page has its colours.
+	pub(super) fn settled(&self) -> bool {
+		let shown = |a: &NotesView| a.view.is_mapped();
+		self.is_coloured() && self.answer.as_ref().is_none_or(|a| !shown(a) || a.is_coloured())
+	}
+
+	/// Gives the text and the shapes the colours for the page as it is. Stored colours stay.
+	fn recolour(&self) {
+		if self.is_coloured() {
+			return;
+		}
+		let dark = !self.dark.get();
+		self.dark.set(dark);
+		self.buffer.tag_table().foreach(|t| {
+			if let Some(f) = t.name().and_then(|n| look_of(&n)) {
+				t.set_foreground_rgba(text_colour(&f, dark).as_ref());
+			}
+		});
+		for (_, a) in self.anchors.borrow().iter() {
+			if let Anchor::Shape { text, .. } = a {
+				text.set_dark(dark);
+			}
+		}
+	}
+
+	/// The theme's colour is known on the page, and a new theme once the page is drawn with it.
+	fn connect_colours(&self) {
+		let weak = Rc::downgrade(&self.0);
+		self.view.connect_map(move |_| {
+			if let Some(v) = weak.upgrade().map(NotesView) {
+				v.recolour();
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		PageText::connect_drawn(&self.view, move || {
+			if weak.upgrade().is_some_and(|v| !NotesView(v).is_coloured()) {
+				// The text's layout cannot change while it is drawn.
+				let weak = weak.clone();
+				glib::idle_add_local_once(move || {
+					if let Some(v) = weak.upgrade().map(NotesView) {
+						v.recolour();
+					}
+				});
+			}
+		});
+	}
+
 	fn connect_signals(&self) {
+		self.connect_colours();
 		self.connect_break();
 		self.connect_arrows();
 		self.connect_fit();
@@ -1691,7 +1766,7 @@ impl NotesView {
 		}
 		if let Some(n) = look_name(&format) {
 			if table.lookup(&n).is_none() {
-				table.add(&look_tag(&n, &format));
+				table.add(&look_tag(&n, &format, self.dark.get()));
 			}
 			names.push(n);
 		}
@@ -3178,7 +3253,7 @@ impl NotesView {
 			glib::Propagation::Proceed
 		});
 		entry.add_controller(keys);
-		let text = ShapeText::new(&entry, glyph, runs, self.default_format.get());
+		let text = ShapeText::new(&entry, glyph, runs, self.default_format.get(), self.dark.get());
 		// The format commands go to the shape while it has the keyboard, and the bar shows its format.
 		let show = |v: &std::rc::Weak<Inner>, e: &gtk::Text| {
 			if let Some(v) = v.upgrade().map(NotesView)

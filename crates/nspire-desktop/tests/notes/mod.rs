@@ -2,6 +2,7 @@
 
 mod bar;
 mod clipboard;
+mod dark;
 mod defines;
 pub mod focus;
 mod long;
@@ -15,6 +16,7 @@ use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, SHAPES, Tem
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_colors", editor_notes_colors),
+	("editor_notes_dark_theme", dark::editor_notes_dark_theme),
 	("editor_notes_fonts", editor_notes_fonts),
 	("editor_notes_templates", editor_notes_templates),
 	("editor_notes_comments", editor_notes_comments),

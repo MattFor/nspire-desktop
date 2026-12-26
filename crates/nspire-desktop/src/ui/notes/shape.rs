@@ -1,10 +1,10 @@
 //! The text of a shape on a Notes page (Insert ▸ Shape): a field whose characters have formats of their own.
 
-use super::{MATH_FAMILY, NO_FILL, TextFormat, rgba};
+use super::{MATH_FAMILY, NO_FILL, TextFormat, rgba, text_colour};
 use crate::model::doc::ShapeRun;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
-use nspire_doc::apps::{BLACK, Font};
+use nspire_doc::apps::Font;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -26,11 +26,19 @@ struct Inner {
 	default: TextFormat,
 	/// The format chosen for what is typed next at this place.
 	next: Cell<Option<(usize, TextFormat)>>,
+	/// The page is dark.
+	dark: Cell<bool>,
 }
 
 impl ShapeText {
 	/// Follows `entry`, which holds the text of `runs`.
-	pub(super) fn new(entry: &gtk::Text, mark: Option<gtk::Label>, runs: &[ShapeRun], default: TextFormat) -> Self {
+	pub(super) fn new(
+		entry: &gtk::Text,
+		mark: Option<gtk::Label>,
+		runs: &[ShapeRun],
+		default: TextFormat,
+		dark: bool,
+	) -> Self {
 		let looks = (runs.iter())
 			.flat_map(|r| r.text.chars().map(|_| (r.format, r.id)))
 			.collect();
@@ -40,6 +48,7 @@ impl ShapeText {
 			looks: RefCell::new(looks),
 			default,
 			next: Cell::new(None),
+			dark: Cell::new(dark),
 		}));
 		// The bindings have no methods for these two signals.
 		let number = |v: &[glib::Value], i: usize| v[i].get::<u32>().unwrap_or(0) as usize;
@@ -143,13 +152,20 @@ impl ShapeText {
 		near.copied().unwrap_or((self.0.default, None))
 	}
 
+	/// Shows the text in its colours for a dark or a light page.
+	pub(super) fn set_dark(&self, dark: bool) {
+		self.0.dark.set(dark);
+		self.draw();
+	}
+
 	fn draw(&self) {
+		let dark = self.0.dark.get();
 		let list = pango::AttrList::new();
 		let mut at = 0;
 		let runs = self.runs();
 		for r in &runs {
 			let end = at + u32::try_from(r.text.len()).unwrap_or(0);
-			for mut a in attributes(&r.format) {
+			for mut a in attributes(&r.format, dark) {
 				a.set_start_index(at);
 				a.set_end_index(end);
 				list.insert(a);
@@ -172,7 +188,7 @@ impl ShapeText {
 			};
 			(look.underline, look.strike) = (false, false);
 			let list = pango::AttrList::new();
-			attributes(&look).into_iter().for_each(|a| list.insert(a));
+			attributes(&look, dark).into_iter().for_each(|a| list.insert(a));
 			m.set_attributes(Some(&list));
 		}
 	}
@@ -183,7 +199,7 @@ fn scale(size: u16) -> f64 {
 }
 
 /// The look of `f`, as the tags of the page's text give it.
-fn attributes(f: &TextFormat) -> Vec<pango::Attribute> {
+fn attributes(f: &TextFormat, dark: bool) -> Vec<pango::Attribute> {
 	let mut out: Vec<pango::Attribute> = Vec::new();
 	if f.bold {
 		out.push(pango::AttrInt::new_weight(pango::Weight::Bold).into());
@@ -213,8 +229,8 @@ fn attributes(f: &TextFormat) -> Vec<pango::Attribute> {
 		let [r, g, b] = parts(rgba(f.fill));
 		out.push(pango::AttrColor::new_background(r, g, b).into());
 	}
-	if f.color != BLACK || f.fill != NO_FILL {
-		let [r, g, b] = parts(rgba(if f.color == BLACK { 0 } else { f.color }));
+	if let Some(c) = text_colour(f, dark) {
+		let [r, g, b] = parts(c);
 		out.push(pango::AttrColor::new_foreground(r, g, b).into());
 	}
 	out

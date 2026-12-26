@@ -1666,6 +1666,7 @@ impl DocTab {
 				View::Lua(l) => l.drawn(),
 				View::Graphs(g) => !g.is_sampling(),
 				View::Geometry(g) => g.graphs().is_none_or(|g| !g.is_sampling()),
+				View::Notes(n) => n.settled(),
 				_ => true,
 			})
 	}
