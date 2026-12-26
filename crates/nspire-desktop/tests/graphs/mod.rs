@@ -180,7 +180,7 @@ fn eight_functions(c: &Ctx) -> Result<(), String> {
 	let values = v.values_at(4.0);
 	let near = |i: usize, want: f64| values[i].2.is_some_and(|y| (y - want).abs() < 1e-9);
 	check(near(2, 0.5) && near(4, 2.0) && near(6, 1.0), || format!("{values:?}"))?;
-	// TI's blue on a light page; lighter on a dark one (MattFor's look), so it reads.
+	// TI's blue on a light page; lighter on a dark one, so it reads.
 	let fg = v.area.color();
 	let dark = 0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5;
 	let want = nspire_plot::page_colour(COLOURS[0].0, dark);

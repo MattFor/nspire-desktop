@@ -992,6 +992,7 @@ fn about(c: &Ctx) -> Result<(), String> {
 		"Made by MattFor",
 		env!("CARGO_PKG_VERSION"),
 		"MIT licence",
+		"Lua 5.1.5",
 		"Chipmunk 5.3.4",
 		"not affiliated with or endorsed by Texas Instruments",
 		"Giac",

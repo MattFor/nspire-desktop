@@ -1,4 +1,4 @@
-//! Review cases (wave 2, 2026-12-12): hostile documents that a page must open without a stall or unbounded
+//! Hostile documents that a page must open without a stall or unbounded
 //! memory. Each case builds its document from bytes and fails while the defect is there.
 
 use super::*;

@@ -80,7 +80,7 @@ pub(super) fn frame_zoom(c: &Ctx) -> Result<(), String> {
 		w.config.borrow().zoom().is_none() && t.zoom_shown().is_some_and(|z| z != 200)
 	})?;
 	c.h.shot("frame-zoom-fit.png")?;
-	// Document Tools: the Calculator's menus, in the user's theme too (status/defects.md).
+	// Document Tools: the Calculator's menus, in the user's theme too.
 	w.activate("show-tools");
 	c.h.shot("frame-document-tools.png")?;
 	w.activate("show-sorter");
@@ -89,7 +89,7 @@ pub(super) fn frame_zoom(c: &Ctx) -> Result<(), String> {
 	c.wait("Computer preview", || {
 		!w.action_enabled("zoom") && t.zoom_shown().is_none()
 	})?;
-	// Refresh Libraries reads the MyLib folder (program agent's libraries.rs).
+	// Refresh Libraries reads the MyLib folder.
 	check(w.action_enabled("refresh-libraries"), || {
 		"refresh-libraries disabled".into()
 	})?;

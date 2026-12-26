@@ -1,6 +1,6 @@
 [package]
 name = "nspire-lua"
-description = "Sandboxed Lua 5.1 runner for Nspire Desktop: TI-Nspire Lua scripts and widgets with a subset of TI's API."
+description = "Sandboxed Lua 5.1 runner for Nspire Desktop: TI-Nspire Lua scripts and widgets with TI's scripting API."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

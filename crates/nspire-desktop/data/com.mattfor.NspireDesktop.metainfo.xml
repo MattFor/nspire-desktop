@@ -16,7 +16,8 @@
       <li>Take screen captures from a handheld and install OS updates</li>
       <li>Calculator pages with 2D math entry and templates, evaluated by Giac</li>
       <li>Graphs, Geometry, Lists &amp; Spreadsheet, Data &amp; Statistics, Notes and TI-Basic program pages</li>
-      <li>Python and Lua pages that run in a sandbox, Question pages and recorded DataQuest runs</li>
+      <li>Python and Lua pages that run in a sandbox</li>
+      <li>Question pages, and Vernier DataQuest pages with typed, recorded or live data (sensors are experimental)</li>
       <li>Lossless saving: what you did not edit is written back byte for byte</li>
     </ul>
     <p><em>A connected handheld needs a one-time udev rule.</em> The app shows the rule and the commands that apply it
@@ -48,6 +49,19 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-26">
+      <description>
+        <p>Many more pages and tools of TI's software, and more right answers:</p>
+        <ul>
+          <li>Graphs: 3D graphs, sequences, differential equations, sliders and the Geometry tools</li>
+          <li>Vernier DataQuest pages, Question pages with every answer type, and a Scratchpad</li>
+          <li>The Program Editor has TI's whole menu, and Lua scripts have TI's whole scripting API</li>
+          <li>Equations, inequalities and integrals give the right answer in more cases</li>
+          <li>Save asks before it replaces the changes of another program</li>
+          <li>Programs and sliders that store many values are much faster</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-19"/>
     <release version="1.0.0" date="2026-12-19"/>
   </releases>

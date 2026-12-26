@@ -147,9 +147,7 @@ pub fn about(parent: &impl IsA<gtk::Window>) -> gtk::Window {
 	names.append(&text("Made by MattFor"));
 	head.append(&names);
 	body.append(&head);
-	body.append(&text(
-		"Desktop software for TI-Nspire\u{2122} handhelds on Linux: files, screen captures and OS updates.",
-	));
+	body.append(&text(env!("CARGO_PKG_DESCRIPTION")));
 	let links = gtk::Box::new(gtk::Orientation::Horizontal, 24);
 	for (url, label) in [
 		(super::HOME_URL, "Project page"),
@@ -170,6 +168,9 @@ pub fn about(parent: &impl IsA<gtk::Window>) -> gtk::Window {
 	));
 	body.append(&text(
 		"Python: MicroPython 1.29.0, \u{a9} 2013-2026 Damien P. George, released under the MIT licence.",
+	));
+	body.append(&text(
+		"Lua scripts: Lua 5.1.5, \u{a9} 1994-2012 Lua.org, PUC-Rio, released under the MIT licence.",
 	));
 	body.append(&text(
 		"Physics in Lua scripts: a port of Chipmunk 5.3.4, \u{a9} 2007 Scott Lembcke and Howling Moon Software, \
