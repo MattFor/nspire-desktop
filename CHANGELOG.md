@@ -62,12 +62,15 @@
 
 - `solve` finds the solutions of more equations with decimals, trigonometric functions, `abs`, `max` and `floor`:
   `solve(abs(sin(x))=1,x)` was `false`.
+- Systems of equations with `sin`, `cos` and `tan` give all solutions between bounds, and conditions with `or` count.
+  Warning 10007 comes with each list of decimal solutions that can be incomplete.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
 - A number is added to each element of a list that a function gives: `seq(y^i,i,1,3)+5` is `{y+5,y^2+5,y^3+5}`.
 - Decimals reach from 10^−999 to 10^1000: `ℯ^(1000.)` was 0.
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)`.
+- `isPrime` and `factor` answer for primes of more than 151 digits: `isPrime(2^521-1)` gave an internal error.
 
 #### Pages
 
@@ -76,6 +79,8 @@
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. A second Graphs page no longer
   replaces the first page's function.
 - A drag of a selection in Notes no longer deletes its math boxes and images.
+- Undo and Redo go to the page of the change. On a Notes page the caret goes there too.
+- A Calculator entry typed while another one runs waits for it.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - An arrow key that a page has no use for keeps the keyboard in the page. Before, it went to a document tab and then to
   the status bar.
