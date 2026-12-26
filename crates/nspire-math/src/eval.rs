@@ -494,10 +494,10 @@ impl Evaluator<'_> {
 			// 9ᴇ999 is how one types an infinite bound: `normCdf(1,9ᴇ999)`.
 			Number::Float(d) => {
 				let x = d.to_f64();
-				let size = d.digits.to_string().len() as i64 + d.exponent;
-				return if d.is_zero() || x.is_normal() || size < -999 {
+				let size = || d.digits.to_string().len() as i64 + d.exponent;
+				return if d.is_zero() || x.is_normal() || size() < -999 {
 					approx(x)
-				} else if size > 1000 {
+				} else if size() > 1000 {
 					Ok(Value::Number(Num::Approx(x)))
 				} else {
 					approx_ratio(&(BigRational::from_integer(d.digits.clone().into()) * ten_to(d.exponent)))
@@ -1510,20 +1510,36 @@ fn num_op(
 		(x, y) => {
 			let v = float_op(x.to_f64(), y.to_f64());
 			let far = x.is_far() || y.is_far() || v.is_infinite() || product && !v.is_normal();
-			match (x.rational(), y.rational()) {
-				(Some(x), Some(y)) if far => approx_ratio(&exact_op(&x, &y)),
-				_ => approx(v),
+			match far.then(|| x.rational().zip(y.rational())).flatten() {
+				Some((x, y)) => approx_ratio(&exact_op(&x, &y)),
+				None => approx(v),
 			}
 		}
 	}
 }
 
+/// `x + y`. Whole numbers need no common divisor, which is most of the work in a long sum.
+pub fn plus(x: &BigRational, y: &BigRational) -> BigRational {
+	if x.is_integer() && y.is_integer() {
+		return BigRational::from_integer(x.numer() + y.numer());
+	}
+	x + y
+}
+
+/// `x * y`, as [`plus`].
+pub fn times(x: &BigRational, y: &BigRational) -> BigRational {
+	if x.is_integer() && y.is_integer() {
+		return BigRational::from_integer(x.numer() * y.numer());
+	}
+	x * y
+}
+
 fn add(a: Value, b: Value) -> Result<Value, EvalError> {
-	num_op(&a, &b, |x, y| x + y, sum14, false)
+	num_op(&a, &b, plus, sum14, false)
 }
 
 fn mul(a: Value, b: Value) -> Result<Value, EvalError> {
-	num_op(&a, &b, |x, y| x * y, |x, y| x * y, true)
+	num_op(&a, &b, times, |x, y| x * y, true)
 }
 
 fn neg(a: Value) -> Result<Value, EvalError> {
@@ -3943,5 +3959,18 @@ mod tests {
 		assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
 		let f = compile(&parse("a1(x)").expect("valid"), "x", &small, AngleMode::Radian).expect("compiles");
 		assert_eq!(f.eval(2.0), 1024.0);
+	}
+
+	#[test]
+	fn whole_numbers_add_and_multiply_as_fractions_do() {
+		let numbers: Vec<BigRational> = [(0, 1), (1, 1), (-7, 1), (i64::MAX, 1), (1, 3), (-9, 4), (3, 4), (9, 4)]
+			.map(|(n, d)| BigRational::new(n.into(), d.into()))
+			.into();
+		for x in &numbers {
+			for y in &numbers {
+				assert_eq!(plus(x, y), x + y);
+				assert_eq!(times(x, y), x * y);
+			}
+		}
 	}
 }

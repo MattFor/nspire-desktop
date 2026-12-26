@@ -280,6 +280,67 @@ fn index(v: &MathNode, settings: &DisplaySettings) -> Result<usize, CasError> {
 	}
 }
 
+/// Whether a number has a decimal point; `None` for anything else than a number of an ordinary size.
+fn decimal(n: &MathNode) -> Option<bool> {
+	match n {
+		MathNode::Number(Number::Integer(_)) => Some(false),
+		MathNode::Number(Number::Float(d)) => (d.exponent.abs() < 60 && d.digits.bits() < 100).then_some(true),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => decimal(arg),
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => match (lhs.as_ref(), rhs.as_ref()) {
+			(MathNode::Number(Number::Integer(_)), MathNode::Number(Number::Integer(d))) if *d != 0u32.into() => {
+				Some(false)
+			}
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+/// The whole number that `i`, `i+1` or `2*i-1` is, without decimals in it.
+fn whole(n: &MathNode) -> Option<i64> {
+	match n {
+		MathNode::Number(Number::Integer(v)) => i64::try_from(v).ok(),
+		MathNode::Binary { op, lhs, rhs } => {
+			let (a, b) = (whole(lhs)?, whole(rhs)?);
+			match op {
+				BinaryOp::Add => a.checked_add(b),
+				BinaryOp::Sub => a.checked_sub(b),
+				BinaryOp::Mul => a.checked_mul(b),
+				_ => None,
+			}
+		}
+		_ => None,
+	}
+}
+
+/// `all[indices]` for a list or matrix of numbers, with the element alone in it: the engine goes through the whole
+/// entry many times. `None` for a mix of exact numbers and decimals: a decimal anywhere can make the whole entry
+/// approximate.
+fn element(all: &MathNode, indices: &[MathNode]) -> Option<MathNode> {
+	let at = |i: &MathNode| usize::try_from(whole(i)?).ok()?.checked_sub(1);
+	let (rows, item) = match (all, indices) {
+		(MathNode::List(v), [i]) => (std::slice::from_ref(v), v.get(at(i)?)?),
+		(MathNode::Matrix(rows), [i, j]) => (rows.as_slice(), rows.get(at(i)?)?.get(at(j)?)?),
+		_ => return None,
+	};
+	let kind = Some(decimal(item)?);
+	if rows.iter().flatten().any(|n| decimal(n) != kind) {
+		return None;
+	}
+	let kept = vec![item.clone()];
+	Some(MathNode::Index {
+		base: Box::new(match all {
+			MathNode::Matrix(_) => MathNode::Matrix(vec![kept]),
+			_ => MathNode::List(kept),
+		}),
+		indices: vec![MathNode::int(1); indices.len()],
+	})
+}
+
 fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode, CasError> {
 	match (current, idx) {
 		(_, _) if matches!(v, MathNode::List(_)) => Err(CasError::ti(260)),
@@ -1329,6 +1390,22 @@ impl<'a> Interpreter<'a> {
 	/// of stored `Func` blocks by their values.
 	fn prepare(&mut self, f: &Frame, n: &MathNode, skip: &[String], expand: bool) -> Result<MathNode, Halt> {
 		self.room()?;
+		// The body of a definition keeps the whole list.
+		if expand
+			&& let MathNode::Index { base, indices } = n
+			&& let MathNode::Symbol(s) = base.as_ref()
+			&& !skip.iter().any(|k| same_name(k, s))
+			&& let Some(Some(all @ (MathNode::List(_) | MathNode::Matrix(_)))) = f.local(s)
+		{
+			let indices = indices
+				.iter()
+				.map(|i| self.prepare(f, i, skip, expand))
+				.collect::<Result<Vec<_>, _>>()?;
+			return Ok(element(all, &indices).unwrap_or_else(|| MathNode::Index {
+				base: Box::new(all.clone()),
+				indices,
+			}));
+		}
 		match n {
 			MathNode::Symbol(s) if !skip.iter().any(|k| same_name(k, s)) => Ok(match f.local(s) {
 				Some(Some(v)) => v.clone(),

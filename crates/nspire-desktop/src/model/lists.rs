@@ -1,6 +1,8 @@
 //! Lists & Spreadsheet without widgets: the cursor and selection as TI moves them, what a cell shows and what its
 //! editor starts with, and what a typed entry stores.
 
+mod ranges;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::RangeInclusive;
 
@@ -1965,6 +1967,7 @@ pub fn compute(
 	let mut out = Vec::new();
 	// A list is defined again only after its column changed.
 	let mut stale = vec![true; names.len()];
+	let mut cells = ranges::Cells::default();
 	for job in jobs {
 		if let Job::Capture(column, name, always) = &job {
 			// An undefined variable evaluates to its name: nothing is recorded [inferred].
@@ -2030,15 +2033,9 @@ pub fn compute(
 		} {
 			Err(nspire_cas::CasError::ti(TOO_BIG).display())
 		} else {
-			let (text, _) = substitute(&formula, |r| ref_value(r, &values, &last));
-			let (text, group) = match stat_statement(&text) {
-				Some((t, g)) => {
-					stat = true;
-					(t, g)
-				}
-				None => (text, None),
-			};
-			let result = nspire_math::parse(&text)
+			let (node, group);
+			(node, group, stat) = cells.read(&formula, &values, &last);
+			let result = node
 				.map_err(|e| format!("Error: {}", e.message))
 				.and_then(|n| cas.evaluate(&n, settings).map_err(|e| e.display()))
 				.map(|o| o.full);

@@ -6,7 +6,7 @@ use super::{Host, done, exact_integer, int_arg, integer};
 use crate::engine::{free_names, substitute};
 use crate::error::CasError;
 use crate::giac::back::is_zero;
-use nspire_math::eval::{NoEnvironment, Num, Value, evaluate};
+use nspire_math::eval::{NoEnvironment, Num, Value, evaluate, plus, times};
 use nspire_math::format::DisplaySettings;
 use nspire_math::{BinaryOp, Constant, MathNode, Number, PrefixOp};
 use num_rational::BigRational;
@@ -355,14 +355,17 @@ fn one_summary(host: &mut dyn Host, lower: &str, mut data: Vec<(Num, Num)>) -> R
 		})
 		.collect();
 	let result = if let Some(data) = exact {
-		let count = data.iter().fold(BigRational::zero(), |s, (_, w)| s + *w);
-		let mean = data.iter().fold(BigRational::zero(), |s, (v, w)| s + *v * *w) / &count;
+		let count = data.iter().fold(BigRational::zero(), |s, (_, w)| plus(&s, w));
+		let sum = data
+			.iter()
+			.fold(BigRational::zero(), |s, (v, w)| plus(&s, &times(v, w)));
+		let mean = sum / &count;
 		Num::Exact(if lower == "mean" {
 			mean
 		} else {
 			let squares = data.iter().fold(BigRational::zero(), |s, (v, w)| {
 				let d = *v - &mean;
-				s + &d * &d * *w
+				plus(&s, &times(&times(&d, &d), w))
 			});
 			squares / if sample { count - BigRational::one() } else { count }
 		})

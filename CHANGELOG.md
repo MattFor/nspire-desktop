@@ -82,7 +82,8 @@
 
 #### Speed and stability
 
-- Programs, sliders and pastes that store many values are much faster, and so are graphs with many intersection points.
+- Programs, sliders and pastes that store many values are much faster. So are programs that read a long list, cells that
+  read a long range, and graphs with many intersection points. Large relations use several processors.
 - Slow scripts, slow graphs and long function tables no longer block the window.
 - Large expressions, and typing on a page just before a click, no longer close or stop the app.
 - Calculations, Python programs and Lua scripts end with the app, also when it is ended from outside.

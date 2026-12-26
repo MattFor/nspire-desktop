@@ -334,6 +334,65 @@ fn check_syntax() {
 }
 
 #[test]
+fn an_element_of_a_local_list_answers_as_the_whole_list_does() {
+	let mut c = cas();
+	let mut io = Log::default();
+	let lists = [
+		"{4,−1/3,12}",
+		"{2.5,−0.125,3.}",
+		"{7,0.5,1/3}",
+		"{1.ᴇ300,2.5,3.}",
+		"{x,2,3}",
+		"{2,_,3}",
+		"{\"a\",1,2}",
+	];
+	let uses = [
+		"L[1]",
+		"L[2]/7",
+		"L[i]+1/3",
+		"L[i+1]",
+		"L[4]",
+		"L[0]",
+		"L[1.]",
+		"{L[3],L[1]}",
+		"L[k]|k=2",
+		"string(L[2])",
+		"seq(L[k],k,1,3)",
+		"L[L[2]]",
+	];
+	for list in lists {
+		for used in uses {
+			let local = used.replace('L', "l");
+			define(
+				&mut c,
+				&format!("Define p()=Func\nLocal l,i\nl:={list}\ni:=2\nReturn {local}\nEndFunc"),
+			);
+			let whole = used.replace('L', list).replace("[i", "[2");
+			assert_eq!(
+				enter(&mut c, &mut io, "p()"),
+				enter(&mut c, &mut io, &whole),
+				"{list}: {used}"
+			);
+		}
+	}
+	define(
+		&mut c,
+		"Define m()=Func\nLocal l\nl:=[[1,2,3][4,5,6]]\nReturn l[2,3]*10+l[1,2]\nEndFunc",
+	);
+	assert_eq!(enter(&mut c, &mut io, "m()"), "62");
+	// A definition keeps the list as it was written.
+	define(
+		&mut c,
+		"Define keeps()=Prgm\nLocal l\nl:={4,5,6}\nDefine h(t)=t*l[2]\nEndPrgm",
+	);
+	assert_eq!(enter(&mut c, &mut io, "keeps()"), "Done");
+	let Some(Definition::Function { body, .. }) = c.definition("h") else {
+		panic!("h is not a function")
+	};
+	assert_eq!(to_linear(body), "t*{4,5,6}[2]");
+}
+
+#[test]
 fn a_thousand_passes_stay_fast() {
 	let mut c = cas();
 	define(
