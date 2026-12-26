@@ -1434,7 +1434,7 @@ impl GiacCas {
 		}
 		let answer = match self.approximate(&n, s) {
 			// √(x)=x^2-x has the roots of a cubic, which the engine cannot write.
-			Err(e) if e.code() == 40 || matches!(e, CasError::Unsupported(_)) => {
+			Err(e) if matches!(e.code(), 40 | 800) || matches!(e, CasError::Unsupported(_)) => {
 				let call = match &n {
 					MathNode::Binary {
 						op: BinaryOp::With,

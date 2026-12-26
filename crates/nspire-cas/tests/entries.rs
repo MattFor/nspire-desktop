@@ -2268,6 +2268,10 @@ fn two_curves_meet_in_all_their_points() {
 			"x=−1. and y=1. or x=0.657298 and y=2.3146",
 		),
 		("solve({y=2/x,y=√(3*x+3)},{x,y})", "x=0.849148 and y=2.3553"),
+		(
+			"solve({y=√(x),x^2+y^2=2},{x,y})|−4≤x≤0",
+			"solve({y=√(x),x^2+y^2=2},{x,y})|−4≤x and x≤0",
+		),
 		// x=0 as 3ᴇ−17
 		("solve({y=2^x,y=ℯ^(−x)},{x,y})|0<x<2", "false"),
 		// A whole range is no point.
