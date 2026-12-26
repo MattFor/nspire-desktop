@@ -421,10 +421,12 @@ fn limits_relation_uses_variables(c: &Ctx) -> Result<(), String> {
 		})
 		.map_err(|e| format!("{text}: {e}"))?;
 		let t = open_doc(c, "limits-relation.tns", &doc.save().map_err(|e| e.to_string())?)?;
-		c.wait("Graphs", || t.graphs_view().is_some())?;
-		c.h.pump(500);
-		let drawn = t.graphs_view().ok_or("graphs view")?.relation_shapes();
-		out.push((text, drawn.first().map_or(0, |d| d.0)));
+		let drawn = || {
+			let shapes = t.graphs_view().map(|v| v.relation_shapes()).unwrap_or_default();
+			shapes.first().map_or(0, |d| d.0)
+		};
+		let _ = c.wait("the curve", || drawn() > 0);
+		out.push((text, drawn()));
 		drop(t);
 		close(c)?;
 	}
