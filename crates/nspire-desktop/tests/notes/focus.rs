@@ -166,7 +166,8 @@ pub(super) fn editor_notes_one_caret(c: &Ctx) -> Result<(), String> {
 	m.grab_focus();
 	c.h.xdotool(&["type", "1+1"])?;
 	c.wait("typed", || m.text() == "1+1")?;
-	// A caret blinks: whether one of `pictures` has black in `w`, or in the 40 pixels `behind` it.
+	// A caret blinks: whether one of `pictures` has black in `w`, or in the 40 pixels `behind` it. GTK 4.14 can draw
+	// it over two pixels in dark grey.
 	let black = |w: &gtk::Widget, behind: bool, pictures: usize| -> Result<bool, String> {
 		for n in 0..pictures {
 			// Not in step with the blinking.
@@ -184,7 +185,7 @@ pub(super) fn editor_notes_one_caret(c: &Ctx) -> Result<(), String> {
 			let stride = t.width() as usize * 4;
 			let mut data = vec![0; stride * t.height() as usize];
 			t.download(&mut data, stride);
-			let dark = |x: usize, y: usize| data[y * stride + x * 4..][..3].iter().all(|c| *c < 60);
+			let dark = |x: usize, y: usize| data[y * stride + x * 4..][..3].iter().all(|c| *c < 130);
 			if (top..top + b.height() as usize).any(|y| (left..left + width).any(|x| dark(x, y))) {
 				return Ok(true);
 			}
