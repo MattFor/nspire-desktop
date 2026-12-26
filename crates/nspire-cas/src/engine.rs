@@ -70,8 +70,9 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Definition code longer than this goes to the engine only when an evaluation needs it.
 const LONG_VALUE: usize = 64 * 1024;
 
-/// Stack that functions run here may take before TI's `Low Memory`: a test thread has 2 MiB in all.
-const INLINE_STACK: usize = 1 << 20;
+/// Stack that functions run here may take before TI's `Low Memory`: a test thread has 2 MiB in all. A debug build takes
+/// 51 KiB for each call, seven times as much as a release build.
+const INLINE_STACK: usize = if cfg!(debug_assertions) { 3 << 19 } else { 1 << 20 };
 
 /// Stack that an entry may take for what it evaluates on its way before TI's `Low Memory`: an entry that comes back to
 /// itself ends with an error, not with the process. The rest of [`STACK`](crate::STACK) is for the program that asks
