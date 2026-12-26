@@ -615,11 +615,16 @@ impl Editor {
 	/// Marks the sides where text is hidden.
 	fn mark(&self) {
 		let show = |side: &str, on: bool| {
+			if on == self.frame.has_css_class(side) {
+				return;
+			}
 			if on {
 				self.frame.add_css_class(side);
 			} else {
 				self.frame.remove_css_class(side);
 			}
+			// GTK 4.24 does not see that a mark has changed.
+			self.frame.queue_draw();
 		};
 		let Some((width, height)) = self.inner() else {
 			return;
