@@ -1126,6 +1126,9 @@ fn systems_where_each_equation_has_all_unknowns() {
 		),
 		("solve(1/x+1/y=1 and x^2+y=5,{x,y})", "x=−2.0796 and y=0.675282"),
 		("solve(x^2+y^2=1 and x*y=2,{x,y})", "false"),
+		("solve({x*y=6,x^3+y^3=9},{x,y})|x≠1", "false"),
+		("solve({x*y=6,x^3+y^3=9},{x,y})|x>1", "false"),
+		("zeros({x*y-6,x^3+y^3-9},{x,y})|x≠1", "{}"),
 		("solve(x*y=a and x+y^2=1,{x,y})", "x*y=a and x+y^2=1"),
 	]);
 }

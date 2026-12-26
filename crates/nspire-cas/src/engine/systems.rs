@@ -426,6 +426,14 @@ impl GiacCas {
 		if !sides.iter().all(|d| rational_in(d, unknowns)) || !sides.iter().any(|d| holds(d, &curved)) {
 			return Ok(r);
 		}
+		let nothing = r == MathNode::Constant(Constant::False) || r == MathNode::List(Vec::new());
+		// The basis has a polynomial without a real root. The complex solutions of x*y=6 and x^3+y^3=9 take seconds.
+		if nothing
+			&& sides.len() > 1
+			&& matches!(self.by_elimination(&equations, unknowns, s), Ok(Some(rows)) if rows.is_empty())
+		{
+			return Ok(r);
+		}
 		let numbered = self.constants;
 		// The answer is there: a search for more must not end it.
 		let limit = self.set_timeout(self.timeout.min(std::time::Duration::from_secs(5)));
@@ -435,7 +443,6 @@ impl GiacCas {
 		};
 		self.set_timeout(limit);
 		self.constants = numbered;
-		let nothing = r == MathNode::Constant(Constant::False) || r == MathNode::List(Vec::new());
 		let Some(mut points) = points? else {
 			return Ok(if nothing && self.assumed.is_empty() {
 				n.clone()
