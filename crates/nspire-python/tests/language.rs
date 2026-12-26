@@ -309,6 +309,27 @@ fn programs_import_document_modules() {
 	assert_eq!(Host::with(config).run("import math\nprint(math.pi > 3)").ok(), "True\n");
 }
 
+/// A comparison may empty the list that is sorted or is a heap.
+#[test]
+fn lists_that_a_comparison_empties() {
+	let out = output(
+		"import heapq, gc\nitems = []\n\
+		 class E:\n    def __init__(self, v):\n        self.v = v\n\
+		 \x20   def __lt__(self, other):\n        items.clear()\n        gc.collect()\n\
+		 \x20       return self.v < other.v\n\
+		 def fill():\n    for i in range(50):\n        items.append(E(i * 7 % 50))\n\
+		 for work in (lambda: heapq.heappop(items), lambda: heapq.heapify(items), \
+		 lambda: heapq.heappush(items, E(0)), lambda: items.sort(), lambda: items.sort(key=lambda e: items.clear() or e.v)):\n\
+		 \x20   fill()\n    try:\n        work()\n    except Exception as e:\n        print(type(e).__name__, e)\n\
+		 numbers = [3, 1, 2]\nnumbers.sort(reverse=True)\nprint(numbers, sorted('banana'))",
+	);
+	let modified = "ValueError list modified\n";
+	assert_eq!(
+		out,
+		format!("{}[3, 2, 1] ['a', 'a', 'a', 'b', 'n', 'n']\n", modified.repeat(5))
+	);
+}
+
 /// TI's small modules that compute only.
 #[test]
 fn tis_helper_modules_are_there() {

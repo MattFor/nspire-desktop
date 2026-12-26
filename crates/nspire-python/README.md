@@ -91,7 +91,7 @@ in `python/`): the `ti_*` modules and `time`. Removed: `os`, `io`, `open`, `exec
 (`@micropython.native`, `viper`).
 
 - `re`, `heapq`, `binascii`, `errno` and `hashlib` have the functions that TI 6.3 lists, and `re.sub`. They compute
-  only: they open nothing and reach no memory outside the heap.
+  only: they open nothing. A comparison that changes the list which `sort` or `heapq` works on raises `ValueError`.
 - `ctypes` stays out: it reads and writes any address of the process.
 
 - `sys` keeps `argv`, `byteorder`, `exc_info`, `exit`, `implementation`, `maxsize`, `modules`, `path` (always

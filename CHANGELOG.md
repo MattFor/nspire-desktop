@@ -129,7 +129,9 @@
 - Typing on a page and clicking a tool at once, or closing a key's popup on GTK 4.14, no longer stops the app.
 - A slow script, slow graphs or a long function table no longer block the window. Long documents and programs stay
   quick.
-- A calculation or a Python program ends when the app is ended from outside. Before, it kept a processor busy.
+- A calculation, a Python program or a Lua script ends when the app is ended from outside. Before, it kept a processor
+  busy.
+- A Python list that changes while it is sorted gives an error. Before, the interpreter could crash.
 
 ## [1.0.1] - 23:24 CET 19-12-2026
 

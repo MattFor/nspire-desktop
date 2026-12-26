@@ -1,0 +1,59 @@
+--- a/extmod/modheapq.c
++++ b/extmod/modheapq.c
+@@ -38,12 +38,22 @@
+     return MP_OBJ_TO_PTR(heap_in);
+ }
+ 
++// Nspire Desktop: a comparison runs user code, which may shorten the list; the places below would then lie outside it.
++static bool heapq_less(mp_obj_list_t *heap, mp_obj_t a, mp_obj_t b) {
++    size_t len = heap->len;
++    bool less = mp_binary_op(MP_BINARY_OP_LESS, a, b) == mp_const_true;
++    if (heap->len != len) {
++        mp_raise_ValueError(MP_ERROR_TEXT("list modified"));
++    }
++    return less;
++}
++
+ static void heapq_heap_siftdown(mp_obj_list_t *heap, mp_uint_t start_pos, mp_uint_t pos) {
+     mp_obj_t item = heap->items[pos];
+     while (pos > start_pos) {
+         mp_uint_t parent_pos = (pos - 1) >> 1;
+         mp_obj_t parent = heap->items[parent_pos];
+-        if (mp_binary_op(MP_BINARY_OP_LESS, item, parent) == mp_const_true) {
++        if (heapq_less(heap, item, parent)) {
+             heap->items[pos] = parent;
+             pos = parent_pos;
+         } else {
+@@ -59,7 +69,7 @@
+     mp_obj_t item = heap->items[pos];
+     for (mp_uint_t child_pos = 2 * pos + 1; child_pos < end_pos; child_pos = 2 * pos + 1) {
+         // choose right child if it's <= left child
+-        if (child_pos + 1 < end_pos && mp_binary_op(MP_BINARY_OP_LESS, heap->items[child_pos], heap->items[child_pos + 1]) == mp_const_false) {
++        if (child_pos + 1 < end_pos && !heapq_less(heap, heap->items[child_pos], heap->items[child_pos + 1])) {
+             child_pos += 1;
+         }
+         // bubble up the smaller child
+--- a/py/objlist.c
++++ b/py/objlist.c
+@@ -338,10 +338,19 @@
+     mp_check_self(mp_obj_is_type(pos_args[0], &mp_type_list));
+     mp_obj_list_t *self = MP_OBJ_TO_PTR(pos_args[0]);
+ 
+-    if (self->len > 1) {
+-        mp_quicksort(self->items - 1, self->items + self->len - 1,
++    size_t len = self->len;
++    if (len > 1) {
++        // Nspire Desktop: keys and comparisons run user code, which may shorten the list, so a copy is sorted.
++        mp_obj_t *items = m_new(mp_obj_t, len);
++        memcpy(items, self->items, len * sizeof(mp_obj_t));
++        mp_quicksort(items - 1, items + len - 1,
+             args.key.u_obj == mp_const_none ? MP_OBJ_NULL : args.key.u_obj,
+             args.reverse.u_bool ? mp_const_false : mp_const_true);
++        if (self->len != len) {
++            mp_raise_ValueError(MP_ERROR_TEXT("list modified"));
++        }
++        memcpy(self->items, items, len * sizeof(mp_obj_t));
++        m_del(mp_obj_t, items, len);
+     }
+ 
+     return mp_const_none;
