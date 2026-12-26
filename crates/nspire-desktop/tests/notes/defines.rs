@@ -1026,9 +1026,28 @@ pub(super) fn editor_notes_box_in_sight(c: &Ctx) -> Result<(), String> {
 		look(format!("after {i}"))?;
 	}
 	c.h.shot("notes-full.png")?;
-	drop((v, t));
+	// The wheel goes its way, also when GTK measures the lines that come into sight.
+	let last = v.math_boxes().pop().ok_or("no box")?;
+	let page = last
+		.ancestor(gtk::TextView::static_type())
+		.and_downcast::<gtk::TextView>();
+	let a = page.and_then(|p| p.vadjustment()).ok_or("no adjustment")?;
+	let p = v.root.compute_point(&c.w.win, &gtk::graphene::Point::new(200.0, 200.0));
+	let p = p.ok_or("no place")?;
+	c.h.xdotool(&["mousemove", &p.x().round().to_string(), &p.y().round().to_string()])?;
+	let mut places = vec![a.value()];
+	for _ in 0..4 {
+		c.h.xdotool(&["click", "4"])?;
+		c.h.pump(600);
+		places.push(a.value());
+	}
+	drop((last, a, v, t));
 	focus::close(c)?;
-	check(hidden.is_empty(), || format!("{} hidden: {hidden:?}", hidden.len()))
+	check(hidden.is_empty(), || format!("{} hidden: {hidden:?}", hidden.len()))?;
+	let steps: Vec<f64> = places.windows(2).map(|w| w[0] - w[1]).collect();
+	check(steps.iter().all(|s| (10.0..300.0).contains(s)), || {
+		format!("wheel steps {steps:?}")
+	})
 }
 
 /// A box that shows an error runs again after its variable changes.

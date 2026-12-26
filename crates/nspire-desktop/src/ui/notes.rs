@@ -413,8 +413,8 @@ pub struct Inner {
 	typing: Cell<(TextFormat, Option<u32>)>,
 	inserted: Cell<Option<(i32, i32)>>,
 	loading: Cell<bool>,
-	/// Where the box with the keyboard ended on the page when `show_box` last looked.
-	box_end: Cell<f64>,
+	/// The page follows the box with the keyboard: a reader has not scrolled away from it.
+	follows: Cell<bool>,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
 	/// Ends the runs of Enter.
@@ -1393,7 +1393,7 @@ impl NotesView {
 			typing: Cell::new((notes.format_of(None), None)),
 			inserted: Cell::new(None),
 			loading: Cell::new(false),
-			box_end: Cell::default(),
+			follows: Cell::default(),
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
 			asked: Arc::default(),
@@ -1625,8 +1625,9 @@ impl NotesView {
 		if let Some(a) = self.view.vadjustment() {
 			let weak = Rc::downgrade(&self.0);
 			a.connect_value_changed(move |_| {
-				if let Some(v) = weak.upgrade() {
-					NotesView(v).build_soon();
+				if let Some(v) = weak.upgrade().map(NotesView) {
+					v.follows.set(v.box_off().is_some_and(|by| by.abs() < 1.0));
+					v.build_soon();
 				}
 			});
 			let weak = Rc::downgrade(&self.0);
@@ -2079,32 +2080,34 @@ impl NotesView {
 		});
 	}
 
+	/// How far the page must scroll to show the box in the text that has the keyboard, with its result. The box itself
+	/// does not know: GTK gives a widget out of sight no place.
+	fn box_off(&self) -> Option<f64> {
+		let focus = self.view.root().and_then(|r| r.focus())?;
+		if !focus.is_ancestor(&self.view) {
+			return None;
+		}
+		let anchors = self.anchors.try_borrow().ok()?;
+		let (anchor, _) = (anchors.iter()).find(|(a, _)| a.widgets().iter().any(|w| focus.is_ancestor(w)))?;
+		let at = self.view.iter_location(&self.buffer.iter_at_child_anchor(anchor));
+		let (_, top) = (self.view).buffer_to_window_coords(gtk::TextWindowType::Widget, at.x(), at.y());
+		let top = f64::from(top);
+		let below = top + f64::from(at.height()) - self.view.vadjustment()?.page_size();
+		Some(if top < 0.0 { top } else { below.clamp(0.0, top) })
+	}
+
 	/// Brings the box in the text that has the keyboard into sight, once the page is laid out: GTK does it for the
-	/// caret of the text only. With `near`, not for a reader who has scrolled away from it by half a page or more: how
-	/// far a result has moved the box does not count.
-	fn show_box(&self, near: bool) {
-		let focus = self.view.root().and_then(|r| r.focus());
-		let Some(entry) = focus.filter(|w| w.is_ancestor(&self.view)) else {
-			return;
-		};
+	/// caret of the text only. With `follow`, not for a reader who has scrolled away from it.
+	fn show_box(&self, follow: bool) {
+		if !follow {
+			self.follows.set(true);
+		}
 		let weak = Rc::downgrade(&self.0);
 		super::program::laid_out(&self.view, move |view| {
-			// With its result beside it.
-			let boxed = std::iter::successors(Some(entry.clone()), |w| w.parent())
-				.find(|w| w.parent().is_some_and(|p| p == *view));
-			let (Some(v), Some(b), Some(a)) = (
-				weak.upgrade(),
-				boxed.and_then(|w| w.compute_bounds(view)),
-				view.vadjustment(),
-			) else {
-				return;
-			};
-			let (top, page) = (f64::from(b.y()), a.page_size());
-			let below = top + f64::from(b.height()) - page;
-			let by = if top < 0.0 { top } else { below.clamp(0.0, top) };
-			let end = a.value() + top + f64::from(b.height());
-			let moved = (end - v.box_end.replace(end)).abs();
-			if by != 0.0 && (!near || by.abs() - moved < page / 2.0) {
+			let Some(v) = weak.upgrade().map(NotesView) else { return };
+			if let (true, Some(by), Some(a)) = (!follow || v.follows.get(), v.box_off(), view.vadjustment())
+				&& by != 0.0
+			{
 				a.set_value(a.value() + by);
 			}
 		});
