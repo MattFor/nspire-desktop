@@ -70,6 +70,7 @@
 - A bound joined with `and`, as in `solve(x^3=abs(x+2) and x>0,x)`, counts like a bound after `|`; this one was `false`.
 - A condition that ends with an error no longer counts for the entries after it: `solve(x^2=4,x)` could then give only
   `x=2`.
+- With Giac 1.9 (Ubuntu 24.04), an infinite sum no longer spoils the answers after it.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
