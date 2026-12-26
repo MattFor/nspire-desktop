@@ -80,6 +80,7 @@
   replaces the first page's function.
 - A drag of a selection in Notes no longer deletes its math boxes and images.
 - Undo and Redo go to the page of the change. On a Notes page the caret goes there too.
+- A copy of a question page keeps its own answer.
 - A Calculator entry typed while another one runs waits for it.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - An arrow key that a page has no use for keeps the keyboard in the page. Before, it went to a document tab and then to
