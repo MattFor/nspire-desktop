@@ -343,6 +343,21 @@ mod tests {
 	}
 
 	#[test]
+	fn a_page_without_a_figure_has_nothing_to_follow() {
+		let mut doc = Document::new(NewApp::Graphs);
+		let path = doc.pane_path(PANE).expect("path");
+		let settings = super::super::settings(&doc);
+		let root = &mut doc.problems[0].dom.root;
+		let w = root.element_mut(&path).expect("pane");
+		let ns = AppKind::Graphs.ns(w).expect("namespace");
+		w.children.retain(|c| c.as_element().is_none_or(|e| !ns.is(e, "fig")));
+		assert!(objs_mut(w, &ns).is_err());
+		super::super::follow_graphs(root, path, &ns, settings).expect("no points");
+		let stored = super::super::store_numbers(root, path, &ns, settings).expect("no numbers");
+		assert!(stored.is_empty());
+	}
+
+	#[test]
 	fn a_hung_text_stays_on_its_text_when_others_come_and_go() {
 		for app in [NewApp::Geometry, NewApp::Graphs] {
 			let (mut doc, [first, second, third, fourth]) = attached(app);

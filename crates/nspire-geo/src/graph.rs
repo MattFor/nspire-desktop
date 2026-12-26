@@ -48,23 +48,35 @@ impl Graph {
 	pub(crate) fn corners(&self) -> usize {
 		self.pieces.iter().map(Vec::len).sum()
 	}
+
+	/// What a search along the graph costs: some evaluations of its function for each corner.
+	pub(crate) fn search(&self) -> usize {
+		self.corners().saturating_mul(4)
+	}
+
+	/// Where the graph crosses or touches graph `h`, from left to right.
+	pub(crate) fn meets(&self, h: &Graph) -> Vec<Pt> {
+		zeros(self, |x| (self.f)(x) - (h.f)(x))
+	}
 }
 
 /// Where graph `g` crosses or touches `other`, from left to right: another graph when `graph` is given, else a
 /// straight or round shape; other shapes cross nowhere.
 pub(crate) fn crossings(g: &Graph, other: &Shape, graph: Option<&Graph>) -> Vec<Pt> {
+	if let Some(h) = graph {
+		return g.meets(h);
+	}
 	// Zero where the graph's point at `x` is on `other`, with a sign for each of its sides.
 	let side = |x: f64| {
 		let y = (g.f)(x);
-		match (graph, other.linear(), other.round()) {
-			(Some(h), ..) => y - (h.f)(x),
-			(_, Some((a, b, ..)), _) => (b - a).unit().map_or(f64::NAN, |u| u.cross(Pt::new(x, y) - a)),
-			(.., Some((c, r))) => Pt::new(x, y).dist(c) - r,
+		match (other.linear(), other.round()) {
+			(Some((a, b, ..)), _) => (b - a).unit().map_or(f64::NAN, |u| u.cross(Pt::new(x, y) - a)),
+			(_, Some((c, r))) => Pt::new(x, y).dist(c) - r,
 			_ => f64::NAN,
 		}
 	};
 	let mut out = zeros(g, side);
-	out.retain(|p| graph.is_some() || other.distance(*p) < 1e-6);
+	out.retain(|p| other.distance(*p) < 1e-6);
 	out
 }
 
@@ -90,6 +102,10 @@ pub(crate) fn zeros(g: &Graph, side: impl Fn(f64) -> f64) -> Vec<Pt> {
 			} else if a * b < 0.0 {
 				for _ in 0..60 {
 					let m = (lo + hi) / 2.0;
+					// Nothing lies between them.
+					if m == lo || m == hi {
+						break;
+					}
 					if side(m) * a > 0.0 { lo = m } else { hi = m }
 				}
 				found((lo + hi) / 2.0);

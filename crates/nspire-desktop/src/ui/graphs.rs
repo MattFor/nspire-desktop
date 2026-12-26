@@ -1488,7 +1488,7 @@ impl GraphsView {
 		*self.measures.borrow_mut() = measures;
 
 		match self.figure() {
-			Some(f) => f.reload(),
+			Some(f) => f.reload_layer(),
 			None if graphs.mode.as_deref().map(str::trim) == Some("1") => self.add_figure(&tab),
 			None => {}
 		}

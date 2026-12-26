@@ -75,6 +75,7 @@
 - The algebra engine starts faster and answers short questions faster. Stored numbers, lists, formulas and functions go
   to it only when an entry needs them, so programs, sliders and pastes that store many values run faster.
 - Data & Statistics draws a page with a regression a second time only when the regression changed.
+- A Graphs page with many intersection points follows a pan, a zoom or an edit faster.
 
 ### Fixed
 

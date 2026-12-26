@@ -697,18 +697,33 @@ impl Ns {
 
 	/// Whether `e` is `local` in this namespace (an element redeclaring the prefix is in another one).
 	pub(crate) fn is(&self, e: &Element, local: &str) -> bool {
-		// No strings are built: a full spreadsheet page asks this some 400 000 times.
-		let colon = |name: &str, before: &str, after: &str| {
-			name.strip_prefix(before).and_then(|n| n.strip_prefix(':')) == Some(after)
+		// No strings are built: a full spreadsheet page asks this some 400 000 times. Most names differ in length.
+		let colon = usize::from(!self.prefix.is_empty());
+		e.name.len() == self.prefix.len() + colon + local.len()
+			&& self.after_prefix(&e.name) == Some(local)
+			&& self.holds(e)
+	}
+
+	/// The name of `e` in this namespace, where [`Ns::is`] holds for it.
+	pub(crate) fn local<'e>(&self, e: &'e Element) -> Option<&'e str> {
+		self.after_prefix(&e.name).filter(|_| self.holds(e))
+	}
+
+	fn after_prefix<'e>(&self, name: &'e str) -> Option<&'e str> {
+		match self.prefix.is_empty() {
+			true => Some(name),
+			false => name.strip_prefix(&self.prefix)?.strip_prefix(':'),
+		}
+	}
+
+	/// Whether the prefix still means this namespace on `e`.
+	fn holds(&self, e: &Element) -> bool {
+		let declares = |name: &str| match self.prefix.is_empty() {
+			true => name == "xmlns",
+			false => name.strip_prefix("xmlns:") == Some(self.prefix.as_str()),
 		};
-		let (named, decl) = match self.prefix.is_empty() {
-			true => (e.name == local, e.attrs.iter().find(|a| a.name == "xmlns")),
-			false => (
-				colon(&e.name, &self.prefix, local),
-				e.attrs.iter().find(|a| colon(&a.name, "xmlns", &self.prefix)),
-			),
-		};
-		named && decl.is_none_or(|a| unescape(&a.value) == self.uri)
+		let decl = e.attrs.iter().find(|a| declares(&a.name));
+		decl.is_none_or(|a| unescape(&a.value) == self.uri)
 	}
 
 	/// The first child `local` of `e` and its index in `e.children`.

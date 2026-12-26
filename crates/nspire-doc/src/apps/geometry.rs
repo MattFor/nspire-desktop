@@ -381,7 +381,10 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 }
 
 fn object(e: &Element, ns: &Ns) -> FigObject {
-	let text = |k: &str| ns.text(e, k);
+	// One pass over the children: a figure of many crossings is read on each edit.
+	let mut fields: Vec<(&str, &Element)> = Vec::with_capacity(e.children.len());
+	fields.extend(e.elements().filter_map(|c| Some((ns.local(c)?, c))));
+	let text = |k: &str| fields.iter().find(|(name, _)| *name == k).map(|(_, c)| c.text());
 	let num = |k: &str| text(k).and_then(|t| number(&t));
 	let colour = |k: &str| text(k).and_then(|t| t.trim().parse().ok());
 	let ctor = e
@@ -404,7 +407,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 		colour: colour("alco").or_else(|| colour("acol")).or_else(|| colour("atco")),
 		fill: colour("afco"),
 		shown: text("asho").is_none_or(|s| s.trim() != "0"),
-		conditions: Conditions::read(e, ns),
+		conditions: Conditions::of(text),
 		typed: text("xx")
 			.zip(text("xy"))
 			.filter(|(x, y)| !(x.is_empty() && y.is_empty()))
@@ -424,10 +427,20 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.filter(|_| ns.is(e, "line") || ns.is(e, "ray"))
 			.map(|(from, to)| [from, to]),
 		grows: num("smrt").is_some_and(|s| s != 0.0),
-		linked: num("stat").is_some_and(|s| s as u32 & 8192 != 0),
+		linked: is_linked(text("stat")),
 		hung: None,
 		size: [num("w").unwrap_or(0.0), num("h").unwrap_or(0.0)],
 	}
+}
+
+/// Whether an object of the page is one that `f` looks for, without reading them all; a page may have no figure.
+fn any_object(w: &Element, ns: &Ns, f: impl FnMut(&Element) -> bool) -> bool {
+	super::graphs::objs(w, ns).is_some_and(|o| o.elements().any(f))
+}
+
+/// Whether `stat` says that a number is linked to a variable.
+fn is_linked(stat: Option<String>) -> bool {
+	stat.and_then(|t| number(&t)).is_some_and(|s| s as u32 & 8192 != 0)
 }
 
 /// The characters of a text (`chrs`): runs of six format numbers and their characters, one run a line; a line
@@ -2308,7 +2321,7 @@ pub(crate) fn follow_graphs(root: &mut Element, path: [usize; 2], ns: &Ns, setti
 	let Some(w) = root.element_mut(&path).filter(|w| AppKind::of(w) == AppKind::Graphs) else {
 		return Ok(());
 	};
-	if !read(w, ns).objects.iter().any(|o| o.class == "point") {
+	if !any_object(w, ns, |e| e.local_name() == "point") {
 		return Ok(());
 	}
 	let page = load(w, ns, &vars, settings);

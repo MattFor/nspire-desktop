@@ -874,6 +874,11 @@ impl GeometryView {
 		self.reloading.set(false);
 	}
 
+	/// [`GeometryView::reload`] for the Graphs page under this layer, which calls [`GeometryView::follow`] after it.
+	pub(super) fn reload_layer(&self) {
+		self.read_figure();
+	}
+
 	/// A slider moves. A page that shows graphs only has nothing to read again: the graphs follow by themselves.
 	pub(super) fn follow_slider(&self) {
 		let drawn = self.page.borrow().as_ref().is_some_and(|p| {
@@ -887,8 +892,15 @@ impl GeometryView {
 		}
 	}
 
-	/// Read the figure, with the values that the page's sliders show now.
+	/// Read the page and show it.
 	fn read_page(&self) {
+		self.read_figure();
+		self.place_marks();
+		self.area.queue_draw();
+	}
+
+	/// Read the figure, with the values that the page's sliders show now.
+	fn read_figure(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
@@ -924,9 +936,6 @@ impl GeometryView {
 		self.selected
 			.borrow_mut()
 			.retain(|&s| self.fig_id(s).is_some() || text(s));
-		drop((labels, of_graphs));
-		self.place_marks();
-		self.area.queue_draw();
 	}
 
 	/// The analytic window as a Graphs page of its own: its graphs, tools, trace and entry line `f1(x)=` work as
@@ -1380,6 +1389,7 @@ impl GeometryView {
 			put(&format!("{text}|"), *at + Pt::new(0.0, lift), (0, ""), None, false);
 		}
 		let retyped = self.retyped.get().filter(|_| self.typed_coordinates().is_some());
+		let value_names = page.value_names();
 		// Hide/Show and Set Conditions show hidden texts and names faint.
 		let all = self.tool.get().shows_hidden();
 		for o in page
@@ -1423,9 +1433,9 @@ impl GeometryView {
 				let name = o.is_name();
 				// A text is math: `2*a+b` in the document.
 				let shown = if name { text.to_owned() } else { text.replace('*', "·") };
-				let head = match page.value_name(o.id) {
+				let head = match value_names.get(&o.id) {
 					_ if name => (shown.len(), "i"),
-					Some((n, linked)) if shown.strip_prefix(n).is_some_and(|t| t.starts_with('=')) => {
+					Some(&(n, linked)) if shown.strip_prefix(n).is_some_and(|t| t.starts_with('=')) => {
 						(n.len(), if linked { "b" } else { "i" })
 					}
 					_ => (0, ""),

@@ -9,6 +9,7 @@ mod conic;
 mod curve;
 mod graph;
 mod shape;
+mod spread;
 mod stroke;
 
 pub use conic::Line;
@@ -16,9 +17,10 @@ pub use curve::across;
 pub use graph::Graph;
 use graph::crossings;
 pub use shape::{EPS, Pt, Shape, circumcircle, intersect};
+pub use spread::{processors, spread};
 pub use stroke::{Stroke, parabola_of, read_stroke};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::sync::{Arc, OnceLock};
 
@@ -482,12 +484,17 @@ impl PartialEq for Worked {
 }
 
 /// What one run of [`Figure::shapes`] may still do, and what it need not do again.
-struct Work {
+struct Work<'a> {
 	/// Corners it may read and make.
 	left: usize,
 	/// The crossings of a graph with another object: each of them is an object of its own.
-	met: HashMap<(Id, Id), Vec<Pt>>,
+	met: Met,
+	/// Those of two graphs, which nothing on the page moves.
+	graphs: &'a Met,
 }
+
+/// The crossings of pairs of objects.
+type Met = HashMap<(Id, Id), Vec<Pt>>;
 
 impl Figure {
 	/// An empty figure.
@@ -598,17 +605,39 @@ impl Figure {
 		// past this many corners read and made, the rest stays undrawn.
 		let mut work = Work {
 			left: WORK,
-			met: HashMap::new(),
+			met: Met::new(),
+			graphs: &self.graphs_met(),
 		};
 		for def in &self.objects {
 			let s = match def {
-				Some(Def::Locus { driver, traced }) => self.locus(*driver, *traced, &out, &mut work.left),
+				Some(Def::Locus { driver, traced }) => self.locus(*driver, *traced, &out, &mut work),
 				Some(d) => self.charged(d, &out, &mut work),
 				None => None,
 			};
 			out.push(s);
 		}
 		out
+	}
+
+	/// The crossings of the graphs with each other, over the processors: no more than [`WORK`] lets the page have.
+	fn graphs_met(&self) -> Met {
+		// A thread is worth its start from about a millisecond of work.
+		const EACH: usize = 6_000;
+		let mut left = WORK;
+		let mut seen = HashSet::new();
+		let pairs: Vec<_> = (self.objects.iter().flatten())
+			.filter_map(|def| match def {
+				Def::Intersection { a, b, .. } => Some(((*a, *b), self.graph(*a)?, self.graph(*b)?)),
+				_ => None,
+			})
+			.filter(|(ids, ..)| seen.insert(*ids))
+			.map_while(|pair| {
+				left = left.checked_sub(pair.1.search())?;
+				Some(pair)
+			})
+			.collect();
+		let met = spread(&pairs, (WORK - left) / EACH, |(_, g, h)| g.meets(h));
+		pairs.iter().map(|(ids, ..)| *ids).zip(met).collect()
 	}
 
 	/// The graph that object `id` is.
@@ -644,7 +673,7 @@ impl Figure {
 					return charged(def, out, &mut work.left);
 				}
 				if !work.met.contains_key(&(*a, *b)) {
-					let met = self.meet(*a, *b, out, &mut work.left);
+					let met = self.meet(*a, *b, out, work);
 					work.met.insert((*a, *b), met);
 				}
 				return work.met[&(*a, *b)].get(*index).copied().map(Shape::Point);
@@ -673,10 +702,16 @@ impl Figure {
 
 	/// Where objects `a` and `b` cross: with a graph or a conic from left to right, else as [`intersect`] says.
 	pub fn crossings(&self, a: Id, b: Id) -> Vec<Pt> {
-		self.meet(a, b, &self.shapes(), &mut { WORK })
+		let mut work = Work {
+			left: WORK,
+			met: Met::new(),
+			graphs: &Met::new(),
+		};
+		self.meet(a, b, &self.shapes(), &mut work)
 	}
 
-	fn meet(&self, a: Id, b: Id, out: &[Option<Shape>], budget: &mut usize) -> Vec<Pt> {
+	fn meet(&self, a: Id, b: Id, out: &[Option<Shape>], work: &mut Work) -> Vec<Pt> {
+		let budget = &mut work.left;
 		let (graph, other) = if self.graph(a).is_some() { (a, b) } else { (b, a) };
 		let Some(Some(s)) = out.get(other) else {
 			return Vec::new();
@@ -692,7 +727,7 @@ impl Figure {
 				return Vec::new();
 			};
 			if let Some(g) = g {
-				*budget = budget.saturating_sub(g.corners().saturating_mul(4));
+				*budget = budget.saturating_sub(g.search());
 				return c.meets(g);
 			}
 			let conic = if self.is_conic(second) {
@@ -715,13 +750,15 @@ impl Figure {
 				_ => Vec::new(),
 			};
 		};
-		// Each corner of the graph costs some evaluations of its function.
-		let Some(left) = budget.checked_sub(g.corners().saturating_mul(4)) else {
+		let Some(left) = budget.checked_sub(g.search()) else {
 			*budget = 0;
 			return Vec::new();
 		};
 		*budget = left;
-		crossings(g, s, self.graph(other))
+		match work.graphs.get(&(a, b)) {
+			Some(met) => met.clone(),
+			None => crossings(g, s, self.graph(other)),
+		}
 	}
 
 	/// The places on `path`, object `on`, that a point running along it takes, and whether the path has two ends.
@@ -757,10 +794,11 @@ impl Figure {
 	}
 
 	/// A locus: object `traced` worked out again with `driver` at each of [`LOCUS_POINTS`] places on its path.
-	fn locus(&self, driver: Id, traced: Id, out: &[Option<Shape>], budget: &mut usize) -> Option<Shape> {
+	fn locus(&self, driver: Id, traced: Id, out: &[Option<Shape>], work: &mut Work) -> Option<Shape> {
 		let Some(Def::PointOn { on, .. }) = self.get(driver) else {
 			return None;
 		};
+		let budget = &mut work.left;
 		let path = out.get(*on)?.as_ref()?;
 		let graph = self.graph(*on);
 		let conic = if self.is_conic(*on) {
@@ -789,7 +827,8 @@ impl Figure {
 			// The crossings move with the driver.
 			let mut work = Work {
 				left: *budget,
-				met: HashMap::new(),
+				met: Met::new(),
+				graphs: work.graphs,
 			};
 			for j in driver + 1..=traced {
 				tmp[j] = match &self.objects[j] {

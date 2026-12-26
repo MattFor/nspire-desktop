@@ -1414,6 +1414,67 @@ fn the_crossings_of_a_pair_are_worked_out_once() {
 	assert_eq!(f.shapes()[free], Some(Shape::Point(Pt::new(2.0, 1.0))));
 }
 
+#[test]
+fn many_graphs_cross_in_the_same_points_on_any_number_of_threads() {
+	let mut f = Figure::new();
+	// No two alike, some costly, some with jumps and poles.
+	let mut at = 7_u32;
+	let mut next = |n: u32| {
+		at = at.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+		f64::from((at >> 8) % n)
+	};
+	let graphs: Vec<Graph> = (0..14)
+		.map(|i| {
+			let (a, b, c) = (next(40) / 4.0 + 0.3, next(30) / 10.0, next(20) / 10.0 - 1.0);
+			graph(
+				move |x| match i % 4 {
+					0 => (a * x).sin() * b + c,
+					1 => c * x + b / 10.0,
+					2 => b / (x - c) + (x * a).cos(),
+					_ => (0..40).map(|k| (f64::from(k) * x + a).sin()).sum::<f64>() / 10.0,
+				},
+				-12.0,
+				12.0,
+			)
+		})
+		.collect();
+	let ids: Vec<Id> = graphs.iter().map(|g| f.add(Def::Graph(g.clone())).unwrap()).collect();
+	let mut want = Vec::new();
+	for (i, a) in ids.iter().enumerate() {
+		for b in &ids[i + 1..] {
+			let met = graph::zeros(&graphs[*a], |x| (graphs[*a].f)(x) - (graphs[*b].f)(x));
+			for index in 0..30 {
+				f.add(Def::Intersection { a: *a, b: *b, index }).unwrap();
+				want.push(met.get(index).copied().map(Shape::Point));
+			}
+		}
+	}
+	assert!(want.iter().flatten().count() > 300);
+	assert!(f.shapes()[ids.len()..] == want);
+}
+
+#[test]
+fn spread_work_keeps_its_order_and_its_panics() {
+	let items: Vec<u64> = (0..1000).collect();
+	let own = std::thread::current().id();
+	for most in [0, 1, 2, 7, 5000] {
+		assert_eq!(
+			spread(&items, most, |i| i * i),
+			items.iter().map(|i| i * i).collect::<Vec<_>>()
+		);
+	}
+	assert!(
+		spread(&items, 1, |_| std::thread::current().id())
+			.iter()
+			.all(|t| *t == own)
+	);
+	let seen: std::collections::HashSet<_> = spread(&items, 5000, |_| std::thread::current().id())
+		.into_iter()
+		.collect();
+	assert!(seen.len() <= processors(), "{} threads", seen.len());
+	assert!(std::panic::catch_unwind(|| spread(&items, 8, |i| assert!(*i != 500))).is_err());
+}
+
 /// A closed or open path drawn with a hand that shakes by `wobble`.
 fn drawn(corners: &[Pt], wobble: f64) -> Vec<Pt> {
 	let steps = |w: &[Pt]| {

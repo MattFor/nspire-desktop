@@ -8,8 +8,8 @@ use nspire_math::name_key;
 
 use super::calculate::{self, typed_numbers};
 use super::{
-	FigObject, Geometry, GeometryEdit, Measurement, Settings, WORK, append, conditions, float, load, n, number,
-	object_mut, objs_mut, pay, read, set_chars, set_text, text_width, write_positions,
+	FigObject, Geometry, GeometryEdit, Measurement, Settings, WORK, any_object, append, conditions, float, is_linked,
+	load, n, number, object, object_mut, objs_mut, pay, read, set_chars, set_text, text_width, write_positions,
 };
 
 use crate::sym::{self, VarKind, Variable};
@@ -64,8 +64,21 @@ impl Geometry {
 		self.number_of(id)?.variable()
 	}
 
-	/// The name in front of the value that text `id` shows, and whether the number is linked to that variable.
-	pub fn value_name(&self, id: u32) -> Option<(&str, bool)> {
+	/// The name in front of the value that a text shows, and whether the number is linked to that variable, by the
+	/// text's id.
+	pub fn value_names(&self) -> HashMap<u32, (&str, bool)> {
+		// Most pages have no such number: not one search for each text.
+		if self.objects.iter().all(|o| o.value_name().is_none()) {
+			return HashMap::new();
+		}
+		let texts = self
+			.objects
+			.iter()
+			.filter(|o| matches!(o.class.as_str(), "label" | "text"));
+		texts.filter_map(|o| Some((o.id, self.value_name(o.id)?))).collect()
+	}
+
+	fn value_name(&self, id: u32) -> Option<(&str, bool)> {
 		let shown = self.object(id)?.parents.first().and_then(|&n| self.object(n));
 		let n = shown.filter(|n| n.class == "number").or_else(|| self.number_of(id))?;
 		Some((n.value_name()?, n.linked))
@@ -369,7 +382,8 @@ pub(crate) fn store_numbers(
 	let mut changed = Vec::new();
 	let known = sym::read(root);
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-	if read(w, ns).objects.iter().all(|o| o.variable().is_none()) {
+	let named = |e: &Element| is_linked(ns.text(e, "stat")) && object(e, ns).variable().is_some();
+	if !any_object(w, ns, named) {
 		return Ok(changed);
 	}
 	let page = load(w, ns, &known, settings);

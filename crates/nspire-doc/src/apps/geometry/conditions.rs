@@ -139,7 +139,12 @@ impl Conditions {
 
 	/// The conditions an object has.
 	pub(in crate::apps) fn read(e: &Element, ns: &Ns) -> Conditions {
-		let text = |key| ns.text(e, key).unwrap_or_default();
+		Self::of(|key| ns.text(e, key))
+	}
+
+	/// The conditions among an object's fields.
+	pub(super) fn of(field: impl Fn(&str) -> Option<String>) -> Conditions {
+		let text = |key| field(key).unwrap_or_default();
 		Conditions {
 			show_when: text("lhf"),
 			line: text("dlc"),
