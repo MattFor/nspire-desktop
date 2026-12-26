@@ -2170,6 +2170,9 @@ fn systems_of_waves_have_all_points_between_their_bounds() {
 			"solve({y=tan(x),y=cos(x)},{x,y})|0≤x≤2*π",
 			"x=0.666239 and y=0.786151 or x=2.47535 and y=−0.786151",
 		),
+		("solve({y=sin(2*x)-cos(x),y=−1},{x,y})|0<x<3*π/2", "false"),
+		("solve({y=sin(2*x)-cos(x),y=−1},{x,y})|0≤x<3*π/2", "x=0 and y=−1"),
+		("solve({y=1+sin(x),y=sin(2*x)},{x,y})|0≤x≤3", "false"),
 		// The curve has its x more than once.
 		(
 			"solve({y=sin(x)*(1-cos(x)),y=sin(x)},{x,y})|0≤x≤2*π",

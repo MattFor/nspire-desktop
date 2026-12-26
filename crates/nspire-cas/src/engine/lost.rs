@@ -474,14 +474,20 @@ impl GiacCas {
 		let what = (parts.into_iter().cloned()).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))?;
 		let alone = MathNode::call(name, vec![what, args[1].clone()]);
 		let same = |c: &MathNode| matches!(c, MathNode::Call { name: other, .. } if other.eq_ignore_ascii_case(name));
+		let told = self.warnings.borrow().clone();
 		let r = self.symbolic(&alone, s).ok()?;
 		if calculus::holds(&r, &same) || r == unsolved(&alone) {
 			return Some(n.clone());
 		}
 		let unknowns = free_names(&args[1]);
 		let numbers = free_names(&r).iter().all(|v| unknowns.contains(v));
-		let left = numbers.then(|| self.filter_solutions(r, body, &conds, s))?;
-		(!nothing(&left)).then_some(left)
+		let left = numbers.then(|| self.filter_solutions(r, body, &conds, s));
+		let left = left.filter(|r| !nothing(r));
+		// Without the bounds the list of decimals ends early, but false stays the answer between them.
+		if left.is_none() {
+			self.warnings.replace(told);
+		}
+		left
 	}
 
 	/// The answer without the solutions that meet the conditions for no letter: x=−a and a≥0 with x>0.

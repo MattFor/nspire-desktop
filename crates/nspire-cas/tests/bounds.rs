@@ -156,7 +156,7 @@ fn a_system_takes_its_bounds_from_both_places() {
 		("x+y=5", "x*y=6", "x<y", "x=2 and y=3"),
 		("x+y=5", "x*y=6", "x≠2", "x=3 and y=2"),
 		("x+y=5", "x*y=6", "x>0 and y>2", "x=2 and y=3"),
-		("y=tan(x)", "y=1-cos(x)", "0≤x≤π", "x=0. and y=0."),
+		("y=tan(x)", "y=1-cos(x)", "0≤x≤π", "x=0 and y=0"),
 		("y=abs(3*x-3)", "y=x^3", "x<6", "x=0.817732 and y=0.546805"),
 	];
 	let entry = |(a, b, c, want)| {

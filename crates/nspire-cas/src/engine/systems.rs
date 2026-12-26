@@ -107,19 +107,24 @@ impl GiacCas {
 		let equation = substitute(other, y, &f);
 		let entry = MathNode::call("solve", vec![equation, x.clone()]);
 		let told = self.warnings.borrow().clone();
-		let r = self.engine_answer(&entry, s)?;
-		let mut r = self.unless_solutions_lost(&entry, r, s);
-		// Decimals end somewhere, but for those between bounds.
+		let r = self.engine_answer(&entry, s);
+		let mut r = r.map(|r| self.unless_solutions_lost(&entry, r, s));
+		// Decimals end somewhere, but for those between bounds. For sin(2*x)-cos(x)=−1 the engine has a form there only.
 		let own = |c: &&&MathNode| free_names(c) == [name_key(v)];
-		if !periodic::counted(&r)
+		let open = match &r {
+			Ok(r) => !periodic::counted(r),
+			Err(e) => e.code() != 180,
+		};
+		if open
 			&& let Some(all) =
 				(conds.iter().filter(own).map(|c| (**c).clone())).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
 		{
 			self.warnings.replace(told);
 			let between = MathNode::binary(BinaryOp::With, entry, all);
-			r = self.engine_answer(&between, s)?;
-			r = self.unless_solutions_lost(&between, r, s);
+			r = self.engine_answer(&between, s);
+			r = r.map(|r| self.unless_solutions_lost(&between, r, s));
 		}
+		let r = r?;
 		let count = periodic::count_in(&r).unwrap_or_default();
 		let mut alts = Vec::new();
 		split_or(&r, &mut alts);
