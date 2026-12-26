@@ -613,7 +613,9 @@ impl GiacCas {
 			.map(|e| match e {
 				MathNode::Binary { lhs, rhs, .. } => {
 					let d = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
-					solve::fractions(&self.recall(&d)).filter(|d| rational_in(d, unknowns))
+					solve::fractions(&self.recall(&d))
+						.filter(|d| rational_in(d, unknowns))
+						.map(|d| in_size(d, unknowns, s))
 				}
 				_ => None,
 			})
@@ -884,6 +886,20 @@ fn size_of_terms(n: &MathNode, s: &DisplaySettings) -> f64 {
 		} => size_of_terms(lhs, s).max(size_of_terms(rhs, s)),
 		n => solve::value_of(n, s).map_or(0.0, f64::abs),
 	}
+}
+
+/// The side `d` of `d=0` times a power of ten when its terms are very small: 1.6ᴇ−19*x-3.2ᴇ−19 looks like 0 anywhere.
+pub(super) fn in_size(d: MathNode, unknowns: &[MathNode], s: &DisplaySettings) -> MathNode {
+	let there = (unknowns.iter().zip(1u32..)).fold(d.clone(), |d, (u, k)| match u {
+		MathNode::Symbol(v) => substitute(&d, v, &commands::float(0.7 + 1.1 * f64::from(k))),
+		_ => d,
+	});
+	let size = size_of_terms(&there, s);
+	if size == 0.0 || size > 1e-6 {
+		return d;
+	}
+	let ten = num_bigint::BigUint::from(10u32).pow(-size.log10() as u32);
+	MathNode::binary(BinaryOp::Mul, MathNode::Number(nspire_math::Number::Integer(ten)), d)
 }
 
 /// The equations of a system: a list of them, of its sides equal to 0 (`zeros`), or joined with `and`.

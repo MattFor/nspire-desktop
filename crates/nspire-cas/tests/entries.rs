@@ -2292,6 +2292,26 @@ fn an_extremum_that_a_letter_decides() {
 }
 
 #[test]
+fn systems_with_very_small_numbers() {
+	auto(&[
+		("solve({1.6ᴇ−19*x+1.6ᴇ−19*y=3.2ᴇ−19,x-y=0},{x,y})", "x=1. and y=1."),
+		("solve({x*1.6ᴇ−19=3.2ᴇ−19,y=2*x},{x,y})", "x=2. and y=4."),
+		("solve({16/10^20*x=32/10^20,y=2*x},{x,y})", "x=2 and y=4"),
+		("solve({8.85ᴇ−12*x=1.77ᴇ−11,y=2*x},{x,y})", "x=2. and y=4."),
+		(
+			"solve({1.6ᴇ−19*x*y=3.2ᴇ−19,x+y=3},{x,y})",
+			"x=1. and y=2. or x=2. and y=1.",
+		),
+		("zeros({1.6ᴇ−19*x-3.2ᴇ−19,y-2*x},{x,y})", "[[2.,4.]]"),
+		("solve({1.6ᴇ−19*x+1.6ᴇ−19*y=3.2ᴇ−19,x+y=2},{x,y})", "x=2.-@c1 and y=@c1"),
+		(
+			"solve({1.6ᴇ−19*x+1.6ᴇ−19*y+z=3.2ᴇ−19,x-y=0,z=0},{x,y,z})",
+			"solve({1.6ᴇ−19*x+1.6ᴇ−19*y+z=3.2ᴇ−19,x-y=0,z=0},{x,y,z})",
+		),
+	]);
+}
+
+#[test]
 fn sums_of_many_roots() {
 	auto(&[
 		(

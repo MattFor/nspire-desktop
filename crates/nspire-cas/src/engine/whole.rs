@@ -1,7 +1,7 @@
 //! A check with numbers that the answer to a system solves it and leaves out no line of solutions. The engine puts
 //! single points in the place of x=y+2*n*π.
 
-use super::systems::{equations_of, rows_of};
+use super::systems::{equations_of, in_size, rows_of};
 use super::*;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Slot, compile_with};
 
@@ -119,7 +119,11 @@ impl GiacCas {
 				rhs,
 			} => {
 				let d = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
-				Some(self.with_definitions(&self.recall(&d), calculus::DEPTH))
+				Some(in_size(
+					self.with_definitions(&self.recall(&d), calculus::DEPTH),
+					unknowns,
+					s,
+				))
 			}
 			_ => None,
 		};

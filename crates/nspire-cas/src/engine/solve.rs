@@ -376,7 +376,15 @@ impl GiacCas {
 		let Some(exact) = fractions(n) else { return Ok(None) };
 		let mut auto = *s;
 		auto.calculation = CalculationMode::Auto;
+		let system = matches!(n, MathNode::Call { args, .. } if matches!(args.get(1), Some(MathNode::List(_))));
+		let mut tiny = false;
+		visit(n, &mut |c| {
+			tiny |= matches!(c, MathNode::Number(nspire_math::Number::Float(_)))
+				&& value_of(c, s).is_some_and(|v| v.abs() < 1e-9);
+		});
 		match self.symbolic(&exact, &auto) {
+			// The engine takes 1.6ᴇ−19 beside 1. for 0.
+			Ok(r) if mentions_call(&r, cmd) && system && tiny => Ok(Some(n.clone())),
 			// taylor(1/(x*(x-0.5)),x,3) stays as it is.
 			Ok(r) if mentions_call(&r, cmd) => Ok(None),
 			Ok(r) if matches!(cmd, "propfrac" | "comdenom" | "taylor" | "series") => {
