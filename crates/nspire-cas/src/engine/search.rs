@@ -109,7 +109,7 @@ impl GiacCas {
 		}
 		let (call, bounds) = match x {
 			MathNode::List(_) => system_with_bounds(n, name, whole, x)?,
-			_ => with_bounds(n)?,
+			_ => with_bounds(n).or_else(|| inequality_with_bounds(n, name, whole, x))?,
 		};
 		let all = bounds
 			.into_iter()
@@ -189,6 +189,38 @@ fn with_bounds(n: &MathNode) -> Option<(MathNode, Vec<MathNode>)> {
 
 /// Whether the entry is an equation, or a function to be zero, in one unknown: an error of the engine says only that it
 /// has no way to solve it.
+/// `solve(x^2>1 and x>0,x)` as `solve(x^2>1,x)` and its bounds.
+fn inequality_with_bounds(
+	n: &MathNode,
+	name: &str,
+	whole: &MathNode,
+	x: &MathNode,
+) -> Option<(MathNode, Vec<MathNode>)> {
+	let mut parts = Vec::new();
+	split_and(whole, &mut parts);
+	let is_bound = |b: &&MathNode| {
+		matches!(b, MathNode::Binary { op, lhs, rhs } if (is_relation(*op) || *op == BinaryOp::Ne)
+			&& (**lhs == *x && free_names(rhs).is_empty() || **rhs == *x && free_names(lhs).is_empty()))
+	};
+	let (mut bounds, others): (Vec<_>, Vec<_>) = parts.into_iter().partition(is_bound);
+	let ([one], false) = (others.as_slice(), bounds.is_empty()) else {
+		return None;
+	};
+	if let MathNode::Binary {
+		op: BinaryOp::With,
+		rhs,
+		..
+	} = n
+	{
+		split_and(rhs, &mut bounds);
+	}
+	if !is_comparison(one) || is_equation(one) || !bounds.iter().all(is_bound) {
+		return None;
+	}
+	let call = MathNode::call(name, vec![(*one).clone(), x.clone()]);
+	Some((call, bounds.into_iter().cloned().collect()))
+}
+
 /// `solve(f=g and h=k and x>0,{x,y})` as `solve({f=g,h=k},{x,y})` and its bounds.
 fn system_with_bounds(
 	n: &MathNode,

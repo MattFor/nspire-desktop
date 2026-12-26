@@ -169,7 +169,7 @@ fn a_system_takes_its_bounds_from_both_places() {
 	check(&rows.iter().map(|(e, want)| (e.as_str(), *want)).collect::<Vec<_>>());
 	check(&[
 		("solve(√(x^2+1)=3 and x<0,x)", "x=-2*√(2)"),
-		("solve(√(x^2-5*x)=4 and x<0,x)", "x=-(√(89)-5)/2"),
+		("solve(√(x^2-5*x)=4 and x<0,x)", "x=(-(√(89)-5))/2"),
 		("solve(x+y=5 and x>0,{x,y})", "x=5-@c1 and y=@c1 and 5-@c1>0"),
 		("zeros({y-tan(x),y-(1-cos(x))},{x,y})|2≤x≤5", "[4.13756,1.54369]"),
 		("zeros({x^2+y^2-4,y-x^3},{x=1,y})", "[1.17422,1.61901]"),
@@ -184,5 +184,16 @@ fn a_system_has_no_points_where_its_equations_are_not_real() {
 		("solve({y=√(x-√(2)),y=0},{x,y})", "x=√(2) and y=0"),
 		("solve({y=1,y=0},{x,y})", "false"),
 		("zeros({y-1,y},{x,y})", "{}"),
+	]);
+}
+
+#[test]
+fn an_inequality_takes_its_bounds_from_both_places() {
+	check(&[
+		("solve(abs(x)≥1 and x≠5,x)", "1≤x<5 or x≤-1 or x>5"),
+		("solve(abs(x)≥1,x)|x≠5", "1≤x<5 or x≤-1 or x>5"),
+		("solve((6-x)/(6-x)>-1 and x≤6,x)", "x<6"),
+		("solve(x^2>x and x>1/2 and x≠3,x)|x<5", "1<x<5 and x≠3"),
+		("solve(x^2>1 and x<x^2,x)", "x<-1 or x>1"),
 	]);
 }
