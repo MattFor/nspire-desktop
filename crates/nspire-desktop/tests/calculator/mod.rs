@@ -771,10 +771,17 @@ fn calculator_finance_errors(c: &Ctx) -> Result<(), String> {
 
 /// The Giac processes that this process started.
 fn giacs() -> Vec<String> {
-	let id = std::process::id().to_string();
-	let out = std::process::Command::new("pgrep").args(["-P", &id, "giac"]).output();
-	out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect())
-		.unwrap_or_default()
+	// `PID (NAME) STATE PARENT …`; not every distribution has pgrep.
+	let own = format!(" {} ", std::process::id());
+	let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+	let stats = all.filter_map(|p| std::fs::read_to_string(p.path().join("stat")).ok());
+	stats
+		.filter_map(|s| {
+			let (name, rest) = s.rsplit_once(") ")?;
+			let ours = name.contains("giac") && rest.get(1..)?.starts_with(&own);
+			ours.then(|| name.to_owned())
+		})
+		.collect()
 }
 
 /// An entry goes on when its page is left. Its Calculator gets the result, also when pages moved meanwhile.

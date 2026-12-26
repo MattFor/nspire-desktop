@@ -7,7 +7,9 @@ use nspire_doc::apps::{Geometry, Slider, SliderEdit};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, NewApp, PageId, PaneId};
 
-use super::{Ctx, activate_with, calc_type, check, find_button, find_named, focus_main, giac, keep_sample, tab};
+use super::{
+	Ctx, activate_with, calc_type, check, find_button, find_label, find_named, focus_main, giac, keep_sample, tab,
+};
 
 mod figure;
 mod notes;
@@ -149,9 +151,13 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 		let (x, y) = on_screen(c, &s, (dx, 12.0))?;
 		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
 		c.wait("a field", || find_named(s.root.upcast_ref(), "slider-field").is_some())
+			.map_err(|e| format!("{e} after a click at {x}, {y}"))
 	};
 	let closed = || find_named(s.root.upcast_ref(), "slider-field").is_none();
-	click(40.0)?;
+	// The value is the label's end, wherever the font puts it.
+	let label = find_label(s.root.upcast_ref(), &s.label()).ok_or("no label")?;
+	let label = label.compute_bounds(&s.root).ok_or("no bounds of the label")?;
+	click(f64::from(label.x() + label.width()) - 4.0)?;
 	c.h.xdotool(&["key", "ctrl+a"])?;
 	c.h.xdotool(&["type", "x+1"])?;
 	c.h.xdotool(&["key", "Return"])?;

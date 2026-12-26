@@ -125,7 +125,7 @@ pub fn editor_lists_select_range(c: &Ctx) -> Result<(), String> {
 	c.wait("A1:B2 dragged", || v.selection().rect() == (0, 1, 1, 2))
 		.map_err(|e| format!("{e}: {:?}", v.selection()))?;
 	// In a formula: `=sum()` with the parentheses selected.
-	v.select(Selection::at(Pos::new(3, 1)));
+	v.select(Selection::at(Pos::new(2, 1)));
 	v.begin_edit(Some("=sum()".into()));
 	v.entry.select_region(4, 6);
 	let on = nspire_desktop::ui::lists::enabled(Some(v.clone())).any(|(a, on)| a == "lists-select-range" && on);
@@ -150,7 +150,7 @@ pub fn editor_lists_select_range(c: &Ctx) -> Result<(), String> {
 	c.h.pump(100);
 	c.h.shot("lists-select-range.png")?;
 	c.h.xdotool(&["key", "Return"])?;
-	c.wait("the reference", || v.entry.text() == "=sumd1:b1")
+	c.wait("the reference", || v.entry.text() == "=sumc1:a1")
 		.map_err(|e| format!("{e}: {:?}", v.entry.text()))?;
 	// The same with the mouse, inside the parentheses; Enter then stores the cell.
 	v.entry.set_text("=sum()");
@@ -161,8 +161,8 @@ pub fn editor_lists_select_range(c: &Ctx) -> Result<(), String> {
 	c.wait("the dragged reference", || v.entry.text() == "=sum(a1:b2)")
 		.map_err(|e| format!("{e}: {:?}", v.entry.text()))?;
 	c.h.xdotool(&["key", "Return"])?;
-	c.wait("the sum", || data(3, 1) == "10")
-		.map_err(|e| format!("{e}: {:?}", data(3, 1)))?;
+	c.wait("the sum", || data(2, 1) == "10")
+		.map_err(|e| format!("{e}: {:?}", data(2, 1)))?;
 	// Not in a text.
 	v.select(Selection::at(Pos::new(3, 2)));
 	v.begin_edit(Some("12".into()));
