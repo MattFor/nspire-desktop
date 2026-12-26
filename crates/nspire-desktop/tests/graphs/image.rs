@@ -137,12 +137,18 @@ fn image_on(c: &Ctx, name: &str, app: NewApp) -> Result<(), String> {
 	})
 	.map_err(|e| format!("{e}: {:?}, {} attachments", place(), files()))?;
 	if !graph {
-		// The analytic window lies over the picture and has none of its own.
+		// The analytic window lies over the picture, which is faint inside it, and has none of its own.
+		// The document keeps five bits of each colour.
+		let strong = |shot: &str| crate::lua::count(c, shot, [197, 61, 41]);
+		let before = strong("geometry-image-back.png")?;
 		w.activate_with("geometry-menu", "analytic-window");
 		let window = || t.geometry_view().and_then(|v| v.graphs());
 		c.wait("the analytic window", || window().is_some())?;
 		c.h.pump(300);
-		c.h.shot("geometry-image-window.png")?;
+		let after = strong("geometry-image-window.png")?;
+		check(after > 0 && after * 10 < before * 9, || {
+			format!("{after} of {before} pixels stay strong")
+		})?;
 		check(
 			pictures().0.len() == 1 && window().is_some_and(|g| g.pictures().0.is_empty()),
 			|| format!("{:?}", pictures()),

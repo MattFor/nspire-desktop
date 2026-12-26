@@ -1055,7 +1055,24 @@ impl GeometryView {
 			cr.set_source_rgba(f64::from(c.red()), f64::from(c.green()), f64::from(c.blue()), alpha);
 		};
 		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
+		// What was drawn since `push_group`, half as strong in a rectangle.
+		let faded = |(x, y, w, h): (f64, f64, f64, f64)| {
+			cr.set_operator(gtk::cairo::Operator::DestOut);
+			cr.set_source_rgba(0.0, 0.0, 0.0, 0.5);
+			cr.rectangle(x, y, w, h);
+			let _ = cr.fill();
+			let _ = cr.pop_group_to_source();
+			let _ = cr.paint();
+		};
+		// TI's analytic window shows a picture faint.
+		let window = self.window_px().filter(|_| !page.graphing && !self.pictures.is_empty());
+		if window.is_some() {
+			cr.push_group();
+		}
 		self.pictures.draw(cr, w, h);
+		if let Some(window) = window {
+			faded(window);
+		}
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
 		// Geometry Trace's copies, under the figure: points filled, the rest as thin outlines.
 		set(&fg, 1.0);
@@ -1203,13 +1220,8 @@ impl GeometryView {
 					}
 				}
 			}
-			if let Some((x, y, w, h)) = fade.filter(|_| plane && pass) {
-				cr.set_operator(gtk::cairo::Operator::DestOut);
-				cr.set_source_rgba(0.0, 0.0, 0.0, 0.5);
-				cr.rectangle(x, y, w, h);
-				let _ = cr.fill();
-				let _ = cr.pop_group_to_source();
-				let _ = cr.paint();
+			if let Some(place) = fade.filter(|_| plane && pass) {
+				faded(place);
 			}
 		}
 		drop(of_plane);
