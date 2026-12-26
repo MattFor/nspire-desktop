@@ -51,7 +51,8 @@
   never replaces another file. A copy or save that fails leaves the old file as it was.
 - Large documents open again after a save, also those saved by 1.0.1.
 - Save and Undo keep an entry or a cell that is still being computed. Pages keep text typed without Enter.
-- Spreadsheet values stay with their cells when cells move or variables change while they are computed.
+- Spreadsheet values stay with their cells, and a result with its Calculator, when cells or pages move or variables
+  change while they are computed.
 - Logging out and shutting down ask about unsaved documents. The Flatpak cannot ask at the end of an XFCE session.
 - TI's software opens documents with an empty page or a drawn F Pdf or F Cdf. Open and save an older one once.
 - Locks, `Define LibPub` and variables from Notes stay as they were after a save. For a program from an older version,
@@ -83,7 +84,7 @@
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. A second Graphs page no longer
   replaces the first page's function.
 - A drag of a selection in Notes no longer deletes its math boxes and images.
-- Undo and Redo go to the page of the change. On a Notes page the caret goes there too.
+- Undo and Redo go to the page of the change. In Notes and the Program Editor the caret goes there too.
 - A copy of a question page keeps its own answer.
 - A Calculator entry typed while another one runs waits for it.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
