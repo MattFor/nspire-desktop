@@ -432,7 +432,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 
 /// The characters of a text (`chrs`): runs of six format numbers and their characters, one run a line; a line
 /// without the numbers continues its run.
-fn characters(chrs: &str) -> String {
+pub(super) fn characters(chrs: &str) -> String {
 	let mut out = String::new();
 	for (i, line) in chrs.strip_suffix('\n').unwrap_or(chrs).split('\n').enumerate() {
 		let run: Vec<&str> = line.splitn(7, ' ').collect();

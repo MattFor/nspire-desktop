@@ -550,6 +550,8 @@ pub struct Inner {
 	/// End values, tick labels, axis names and function labels over the drawing.
 	marks: gtk::Fixed,
 	end_labels: [gtk::Label; 6],
+	/// The names at the ends of the axes.
+	axis_names: [gtk::Label; 2],
 	tab: WeakTab,
 	pane: PaneId,
 	/// [`DocTab::app_number`] of the pane.
@@ -936,12 +938,14 @@ impl GraphsView {
 		entry_box.append(&diffeq.rows);
 		let marks = gtk::Fixed::new();
 		marks.set_can_target(false);
-		let end_labels = std::array::from_fn(|_| {
+		let axis_mark = |_| {
 			let l = gtk::Label::new(None);
 			l.add_css_class("graphs-mark");
 			marks.put(&l, 0.0, 0.0);
 			l
-		});
+		};
+		let end_labels = std::array::from_fn(axis_mark);
+		let axis_names = std::array::from_fn(axis_mark);
 		let trace_label = gtk::Label::new(None);
 		trace_label.set_visible(false);
 		marks.put(&trace_label, 0.0, 0.0);
@@ -1021,6 +1025,7 @@ impl GraphsView {
 			entry,
 			marks,
 			end_labels,
+			axis_names,
 			tab: tab.downgrade(),
 			pane,
 			number: tab.app_number(pane),
@@ -1230,6 +1235,9 @@ impl GraphsView {
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
 		self.surface.set(graphs.surface);
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
+		for (l, name) in self.axis_names.iter().zip(&graphs.axis_names) {
+			l.set_label(name);
+		}
 		self.grid_colour.set(graphs.grid_colour);
 		self.scales.replace(*graphs.scales.clone());
 		self.looks.replace(graphs.looks.iter().copied().collect());
@@ -2235,6 +2243,23 @@ impl GraphsView {
 			} else if l.is_visible() && i < 4 {
 				taken.push([x, y, x + lw, y + lh]);
 			}
+		}
+		// The names over the right end of the x axis, and right of the y axis at the top, clear of ymax.
+		for (i, l) in self.axis_names.iter().enumerate() {
+			l.set_visible(axes && !l.label().is_empty());
+			let (lw, lh) = size(l.upcast_ref());
+			let (x, y) = if i == 0 {
+				(vp.width - lw, oy - gap - lh)
+			} else {
+				let beside = |t: &&[f64; 4]| t[1] < lh && t[2] > ox;
+				let ymax = taken.iter().find(beside).map_or(ox, |t| t[2]);
+				(ymax + 3.0 * gap, 0.0)
+			};
+			let (x, y) = (
+				x.clamp(0.0, (vp.width - lw).max(0.0)),
+				y.clamp(0.0, (vp.height - lh).max(0.0)),
+			);
+			self.marks.move_(l, x, y);
 		}
 		// Trace's coordinates at the bottom right, in the traced function's colour.
 		self.trace_label.set_visible(false);
@@ -4586,6 +4611,13 @@ impl GraphsView {
 			.filter_map(|r| r.label.node())
 			.map(|n| nspire_math::to_linear(&n))
 			.collect()
+	}
+
+	/// For tests: the names of the axes that show, each with its left and top edge on the page.
+	pub fn axis_names(&self) -> Vec<(String, f64, f64)> {
+		let shown = self.axis_names.iter().filter(|l| l.is_visible());
+		let place = |l: &gtk::Label| self.marks.child_position(l);
+		shown.map(|l| (l.label().to_string(), place(l).0, place(l).1)).collect()
 	}
 
 	/// For tests: the end values and tick labels as shown.

@@ -49,8 +49,15 @@ pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 		}
 	};
 	let state = || t.graphs_view().map(|v| v.view_state());
+	let names = || t.graphs_view().map(|v| v.axis_names()).unwrap_or_default();
+	c.wait("x at the right end of its axis, y at the top", || {
+		matches!(&names()[..], [(x, left, down), (y, middle, top)]
+			if x == "x" && y == "y" && left > middle && down > top)
+	})
+	.map_err(|e| format!("{e}: {:?}", names()))?;
 	menu("hide-axes")?;
 	c.wait("axes hidden", || state() == Some((false, true, 0)))?;
+	c.wait("no names of axes", || names().is_empty())?;
 	check(!stored()?.axes, || "Hide Axes is saved".into())?;
 	// The current Grid item is grey, as in TI, and so is the table item that does not apply.
 	let live = |a: &str| w.action_enabled(a);

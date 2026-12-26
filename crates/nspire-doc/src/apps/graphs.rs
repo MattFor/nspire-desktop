@@ -100,6 +100,8 @@ pub struct Graphs {
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
 	pub axes: bool,
+	/// The names at the ends of the axes, `x` and `y` unless the document has others; empty for a hidden one.
+	pub axis_names: [String; 2],
 	/// View ▸ Hide Axes End Values: the end values show (`axes_system/aalh` not 1).
 	pub end_values: bool,
 	/// View ▸ Grid: 0 no grid, 1 dots, 2 lines (`grid/agst` while its `asho` is 1).
@@ -761,7 +763,20 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let flag = |e: Option<&Element>, k: &str| e.and_then(|e| ns.text(e, k)).map(|t| t.trim().to_owned());
 	let axes_system = objs.and_then(|o| ns.child(o, "axes_system"));
 	let grid = objs.and_then(|o| ns.child(o, "grid"));
+	let axis_name = |axis: &str| {
+		let objs = objs?;
+		let axis = objs
+			.elements()
+			.find(|e| ns.is(e, "axis") && ns.child(e, axis).is_some())?;
+		let of = [id_of(axis, ns)?];
+		let mut labels = objs.elements().filter(|e| ns.is(e, "label") && parents(e, ns) == of);
+		let label = labels
+			.next()
+			.filter(|l| flag(Some(l), "asho").as_deref() != Some("0"))?;
+		Some(super::geometry::characters(&ns.text(label, "chrs")?))
+	};
 	Graphs {
+		axis_names: ["xaxis", "yaxis"].map(|a| axis_name(a).unwrap_or_default()),
 		axes: flag(axes_system, "asho").as_deref() != Some("0"),
 		end_values: flag(axes_system, "aalh").as_deref() != Some("1"),
 		grid: match (flag(grid, "asho").as_deref(), flag(grid, "agst").as_deref()) {
@@ -2607,6 +2622,13 @@ mod tests {
 			.children
 			.extend(parsed.root.children);
 		(root, ns)
+	}
+
+	#[test]
+	fn the_axes_have_their_stored_names() {
+		let (root, ns) = page_with("");
+		let page = root.element(&[0, 0]).expect("page");
+		assert_eq!(read(page, &ns).axis_names, ["x", "y"]);
 	}
 
 	#[test]

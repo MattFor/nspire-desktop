@@ -2385,7 +2385,8 @@ starts with `f2(x)=`; Up shows the `f1` of the first page, and Enter draws it on
 for `f1` changes every page that draws it, also when the Calculator stores it.
 Graphs take seven colours in turn: blue, red, black, magenta, green, orange, brown. Each graph
 gets a label `f1(x)=x²` in its colour, as 2D math, next to the curve. The axes show the four end values (`10`,
-`−10`, `6.67`, `−6.67`) and the tick step next to the origin (`1`). Ctrl+A in the entry line also selects the
+`−10`, `6.67`, `−6.67`), the tick step next to the origin (`1`) and the names of the axes at their ends (`x`, `y`, or
+the names that the document stores). Ctrl+A in the entry line also selects the
 prompt.
 
 **Dialogs [TI].**
