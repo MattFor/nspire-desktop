@@ -2915,3 +2915,17 @@ fn corners_and_extrema_beside_each_other_at_large_places() {
 		("fMin((x-10^9)^2*(x-10^9-1)^2,x)", "x=1000000000 or x=1000000001"),
 	]);
 }
+
+#[test]
+fn systems_with_large_roots_beside_each_other() {
+	auto(&[
+		(
+			"solve({y=x^2-2*10^12*x+(10^12)^2-1,y=0},{x,y})",
+			"x=999999999999 and y=0 or x=1000000000001 and y=0",
+		),
+		(
+			"solve({x*y=(10^10)^2-1,x+y=2*10^10},{x,y})",
+			"x=9999999999 and y=10000000001 or x=10000000001 and y=9999999999",
+		),
+	]);
+}

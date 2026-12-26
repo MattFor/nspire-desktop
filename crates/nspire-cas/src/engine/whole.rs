@@ -140,7 +140,19 @@ impl GiacCas {
 		if conds.iter().any(left_out) {
 			return false;
 		}
-		let system = System::new(sides, unknowns, s);
+		// x^2-2*10^12*x+(10^12)^2-1 is far from 0 at its root 10^12+1 in doubles.
+		let rounding = |p: &[f64]| -> Vec<f64> {
+			let there = |d: &MathNode| {
+				(unknowns.iter().zip(p)).fold(d.clone(), |d, (u, v)| match u {
+					MathNode::Symbol(u) => substitute(&d, u, &commands::float(*v)),
+					_ => d,
+				})
+			};
+			(sides.iter())
+				.map(|d| 1e-13 * systems::size_of_terms(&there(d), s))
+				.collect()
+		};
+		let system = System::new(sides.clone(), unknowns, s);
 		let Some(rows) = rows_of(r, unknowns) else { return false };
 		// Not at an end of the bounds: a number does not tell on which side it is.
 		let around: [fn(f64) -> f64; 3] = [|v| v + 1e-6, |v| v - 1e-6, |v| (v * 1e9).round() / 1e9];
@@ -186,7 +198,7 @@ impl GiacCas {
 				let Some(p) = place(row, count, letter) else { continue };
 				let Some(f) = system.at(&p) else { continue };
 				let slack = 1e-5 * (1.0 + p.iter().fold(0.0, |m: f64, v| m.max(v.abs())));
-				if f.iter().any(|v| v.abs() > slack) {
+				if f.iter().zip(rounding(&p)).any(|(v, r)| v.abs() > slack + r) {
 					// A steep side: the place is right when a solution is next to it.
 					if system.near(p.clone()).is_none_or(|q| distance(&p, &q) > slack) {
 						return true;

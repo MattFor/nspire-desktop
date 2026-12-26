@@ -625,7 +625,7 @@ impl GiacCas {
 			let free: Vec<_> = row.iter().zip(&point).filter_map(free).collect();
 			row.iter().zip(&point).all(|(v, at)| {
 				let v = free.iter().fold(v.clone(), |v, (c, at)| substitute(&v, c, at));
-				(solve::value_of(&v, s).zip(*at)).is_some_and(|(a, b)| (a - b).abs() <= 1e-9 * (1.0 + b.abs()))
+				(solve::value_of(&v, s).zip(*at)).is_some_and(|(a, b)| is_one(a, b))
 			})
 		})
 	}
@@ -705,7 +705,7 @@ impl GiacCas {
 				for a in alts.into_iter().filter(|a| *a != MathNode::Constant(Constant::False)) {
 					let at = equal_to(a, &unknowns[k]).and_then(|at| Some((solve::value_of(&at, s)?, at)));
 					let Some((v, at)) = at else { return Ok(None) };
-					if !values.iter().any(|(old, _)| (old - v).abs() <= 1e-9 * (1.0 + v.abs())) {
+					if !values.iter().any(|(old, _)| is_one(*old, v)) {
 						values.push((v, at));
 					}
 				}
@@ -907,8 +907,13 @@ fn with_rows(r: MathNode, more: Vec<Vec<MathNode>>, zeros: bool, unknowns: &[Mat
 	}
 }
 
+/// Whether two values of a root are the same but for rounding; 10^9 and 10^9+1 are two.
+fn is_one(a: f64, b: f64) -> bool {
+	(a - b).abs() <= 1e-9 + 1e-13 * b.abs()
+}
+
 /// The largest term of a sum of numbers.
-fn size_of_terms(n: &MathNode, s: &DisplaySettings) -> f64 {
+pub(super) fn size_of_terms(n: &MathNode, s: &DisplaySettings) -> f64 {
 	match n {
 		MathNode::Binary {
 			op: BinaryOp::Add | BinaryOp::Sub,
