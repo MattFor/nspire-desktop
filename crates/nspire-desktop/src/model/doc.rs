@@ -230,20 +230,20 @@ impl Steps {
 		self.undo.iter().rev().nth(1).copied()
 	}
 
-	/// The newest step was undone.
-	pub fn undid(&mut self) {
-		if let Some(s) = self.undo.pop() {
-			self.redo.push(s);
-		}
+	/// The newest step was undone: its id.
+	pub fn undid(&mut self) -> Option<u64> {
+		let step = self.undo.pop();
+		self.redo.extend(step);
 		self.stepped();
+		step
 	}
 
-	/// The newest undone step was redone.
-	pub fn redid(&mut self) {
-		if let Some(s) = self.redo.pop() {
-			self.undo.push(s);
-		}
+	/// The newest undone step was redone: its id.
+	pub fn redid(&mut self) -> Option<u64> {
+		let step = self.redo.pop();
+		self.undo.extend(step);
 		self.stepped();
+		step
 	}
 
 	fn stepped(&mut self) {
@@ -1140,6 +1140,15 @@ mod tests {
 		assert_eq!(s.maker(s.newest()), Some(7));
 		s.amended();
 		assert_eq!(s.maker(s.newest()), Some(7));
+		// An older step that got more edits has a newer id than the one that Redo brings back.
+		s.did();
+		s.made_in(Some(9));
+		s.undid();
+		s.amended();
+		let redone = s.redid();
+		assert_eq!(s.maker(redone), Some(9));
+		let undone = s.undid();
+		assert_eq!(s.maker(undone), Some(9));
 	}
 
 	#[test]

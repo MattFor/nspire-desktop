@@ -1374,15 +1374,14 @@ impl DocTab {
 		&self,
 		go: fn(&mut Document) -> Option<Vec<Change>>,
 		back: fn(&mut Document) -> Option<Vec<Change>>,
-		count: fn(&mut Steps),
+		count: fn(&mut Steps) -> Option<u64>,
 	) {
 		let changes = go(&mut self.doc.borrow_mut());
 		let Some(changes) = changes else { return };
-		let (before, from) = (self.steps.borrow().places(), self.newest_step());
-		count(&mut self.steps.borrow_mut());
+		let before = self.steps.borrow().places();
+		let step = count(&mut self.steps.borrow_mut());
 		let after = self.steps.borrow().places();
-		// Of two steps in a row the newer one: Undo took it back, or Redo brought it.
-		let maker = self.steps.borrow().maker(from.max(self.newest_step()));
+		let maker = self.steps.borrow().maker(step);
 		let place = model::place_of_step((&before, &after), &changes, maker, self.active_pane());
 		let notes = || match self.doc.borrow().pane(place?).and_then(|p| p.app()) {
 			Ok(App::Notes(n)) if before == after => Some(n),
