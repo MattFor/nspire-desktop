@@ -91,6 +91,8 @@ struct Editor {
 	flat: Cell<bool>,
 	/// [`Editor::mark`] runs soon.
 	marking: Cell<bool>,
+	/// It brings the caret into sight, which waits for the size of the field.
+	to_caret: Cell<bool>,
 	/// `setWordWrapWidth`: 0 is the width of the editor, less is no wrapping.
 	wrap: Cell<i32>,
 	at: Cell<(i32, i32)>,
@@ -429,6 +431,7 @@ impl Editor {
 			inside: RefCell::default(),
 			flat: Cell::default(),
 			marking: Cell::default(),
+			to_caret: Cell::default(),
 			wrap: Cell::default(),
 			at: Cell::default(),
 			size: Cell::default(),
@@ -621,6 +624,9 @@ impl Editor {
 		let Some((width, height)) = self.inner() else {
 			return;
 		};
+		if self.view.height() > 0 && self.to_caret.take() {
+			self.view.scroll_mark_onscreen(&self.view.buffer().get_insert());
+		}
 		for (a, page, before, after) in [
 			(self.frame.vadjustment(), height, "more-top", "more-bottom"),
 			(self.frame.hadjustment(), width, "more-left", "more-right"),
@@ -1010,7 +1016,11 @@ impl Editor {
 		if had {
 			self.grab();
 		}
-		self.view.scroll_mark_onscreen(&b.get_insert());
+		// Without a size yet, each caret is out of sight: `mark` does it then.
+		self.to_caret.set(self.view.height() == 0);
+		if !self.to_caret.get() {
+			self.view.scroll_mark_onscreen(&b.get_insert());
+		}
 		// Lays the line out now, in the time that the script has.
 		self.view.iter_location(&b.iter_at_mark(&b.get_insert()));
 		if let Some(p) = self.page.upgrade().filter(|_| !self.maths.borrow().is_empty()) {
