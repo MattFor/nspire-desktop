@@ -135,6 +135,11 @@ impl GiacCas {
 		let Some(sides) = equations.iter().map(side).collect::<Option<Vec<_>>>() else {
 			return false;
 		};
+		// Of a letter that has a number here.
+		let left_out = |c: &&MathNode| matches!(evaluate(c, &self.env(), s), Ok(Value::Bool(false)));
+		if conds.iter().any(left_out) {
+			return false;
+		}
 		let system = System::new(sides, unknowns, s);
 		let Some(rows) = rows_of(r, unknowns) else { return false };
 		// Not at an end of the bounds: a number does not tell on which side it is.

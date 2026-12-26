@@ -131,6 +131,8 @@ pub struct GiacCas {
 	assumed: Vec<String>,
 	/// The bounds of the unknown while an equation with conditions runs.
 	range: (f64, f64),
+	/// All conditions of that entry.
+	bounds: Vec<MathNode>,
 	/// 1 while the engine works on a whole system, 2 while it works on the cases of one.
 	splits: u8,
 	random: Random,
@@ -193,6 +195,7 @@ impl GiacCas {
 			texts: 0,
 			assumed: Vec::new(),
 			range: search::EVERYWHERE,
+			bounds: Vec::new(),
 			splits: 0,
 			random: Random::default(),
 			warnings: RefCell::default(),
@@ -3607,8 +3610,10 @@ impl GiacCas {
 		};
 		let range = search::range_of(body, conds, self.range, s);
 		let wide = std::mem::replace(&mut self.range, range);
+		let all = conds.iter().map(|c| (*c).clone()).collect();
+		let outer = std::mem::replace(&mut self.bounds, all);
 		let result = self.symbolic(&inner, s);
-		self.range = wide;
+		(self.range, self.bounds) = (wide, outer);
 		let result = result.map(|r| {
 			let conds = conds.iter().map(|c| (*c).clone());
 			let conds = conds.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));

@@ -2118,6 +2118,21 @@ fn powers_beyond_the_numbers_of_a_machine() {
 }
 
 #[test]
+fn systems_with_a_letter_keep_to_their_conditions() {
+	auto(&[
+		("solve(a*x*y=1 and x=y,{x,y})|x>0", "x=1/√(a) and y=1/√(a)"),
+		("solve(x^2=a and y=1,{x,y})|x>0", "x=√(a) and y=1"),
+		("solve(x^2+y^2=a and x=y,{x,y})|x<0", "x=−√(2*a)/2 and y=−√(2*a)/2"),
+		("solve(x*y=a and x+y=0,{x,y})|a>0", "false"),
+		("solve(x*y=a and x=y,{x,y})|a<0", "false"),
+		(
+			"zeros({x^2+y^2-a,y-m*x},{x,y})|x>0",
+			"[[√(a*m^2+a)/(m^2+1),√(a*m^2+a)*m/(m^2+1)]]",
+		),
+	]);
+}
+
+#[test]
 fn systems_of_waves_have_all_points_between_their_bounds() {
 	auto(&[
 		(

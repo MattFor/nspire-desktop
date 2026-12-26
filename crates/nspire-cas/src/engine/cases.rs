@@ -191,7 +191,8 @@ impl GiacCas {
 						put(&n, &[(v.clone(), commands::float(at * (1.0 + 0.37 * k as f64)))])
 					})
 				};
-				me.is_not_whole(&numbers(n), &numbers(r), s)
+				let conds: Vec<MathNode> = me.bounds.iter().map(numbers).collect();
+				me.lacks_solutions(&numbers(n), &numbers(r), &conds.iter().collect::<Vec<_>>(), s)
 			})
 		};
 		// Giac 1.9 has x=0 and y=0 for x/y=a and x*y=0.
