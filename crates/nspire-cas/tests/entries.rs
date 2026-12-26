@@ -2711,3 +2711,19 @@ fn factors_stay_factors_in_the_polar_format() {
 		],
 	);
 }
+
+#[test]
+fn an_equation_that_stays_as_typed_keeps_its_bounds() {
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	session(
+		&exact,
+		&[
+			("solve(ℯ^x=3*x,x)|x>1/2", "ℯ^x-3*x=0 and x>1/2"),
+			("solve((ℯ^x-3*x)*(x-1)=0,x)|x>0", "ℯ^x-3*x=0 and x>0 or x=1"),
+			("solve(x^x=2 and x≠3,x)", "x^x-2=0 and x≠3"),
+		],
+	);
+}

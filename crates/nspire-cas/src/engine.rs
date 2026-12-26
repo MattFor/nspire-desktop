@@ -3667,7 +3667,10 @@ impl GiacCas {
 					&conds.map_or(body.clone(), |c| MathNode::binary(BinaryOp::With, body.clone(), c)),
 				);
 			}
-			r
+			match conds {
+				Some(c) => search::with_bounds_where_open(body, r, &c),
+				None => r,
+			}
 		});
 		self.forget(&assumed);
 		let result = conds.iter().fold(result?, |n, c| match c {

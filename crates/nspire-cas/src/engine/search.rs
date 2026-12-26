@@ -436,6 +436,21 @@ pub(super) fn is_open(n: &MathNode, r: &MathNode) -> bool {
 	!solved && has_equation(n) && *r == periodic::unsolved(n)
 }
 
+/// The answer `r` to `solve` between the bounds `c`: a part that is not solved keeps them, ℯ^x-3*x=0 and x>1/2.
+pub(super) fn with_bounds_where_open(n: &MathNode, r: MathNode, c: &MathNode) -> MathNode {
+	let Some((false, _, x)) = equation_of(n) else { return r };
+	let unknown = MathNode::sym(&x);
+	let mut parts = Vec::new();
+	split_or(&r, &mut parts);
+	let bounded = parts.into_iter().map(|p| match &p {
+		MathNode::Binary {
+			op: BinaryOp::Eq, lhs, ..
+		} if **lhs != unknown && free_names(lhs).contains(&name_key(&x)) => MathNode::binary(BinaryOp::And, p, c.clone()),
+		_ => p,
+	});
+	bounded.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b)).unwrap_or(r)
+}
+
 /// Whether `n` asks for zeros, the function that has to be 0, and the unknown.
 fn equation_of(n: &MathNode) -> Option<(bool, MathNode, String)> {
 	let MathNode::Call { name, args } = n else { return None };
