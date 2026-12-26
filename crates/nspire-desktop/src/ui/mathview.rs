@@ -1263,6 +1263,7 @@ pub async fn wizard_size(parent: &impl IsA<gtk::Window>, wizard: Wizard) -> Opti
 	let spin = |row: i32, label: &str| {
 		let s = gtk::SpinButton::with_range(1.0, 99.0, 1.0);
 		s.set_value(3.0);
+		super::wizards::activates_default(&s);
 		grid.attach(&gtk::Label::builder().label(label).xalign(0.0).build(), 0, row, 1, 1);
 		grid.attach(&s, 1, row, 1, 1);
 		s

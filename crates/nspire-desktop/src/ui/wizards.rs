@@ -207,6 +207,13 @@ pub(super) fn entry(text: &str) -> gtk::Entry {
 		.build()
 }
 
+/// Enter in a number field takes the typed number and presses OK. The field's own property for it needs GTK 4.14.
+pub(super) fn activates_default(spin: &gtk::SpinButton) {
+	if let Some(text) = spin.delegate().and_downcast::<gtk::Text>() {
+		text.set_activates_default(true);
+	}
+}
+
 pub(super) fn choice(labels: Vec<String>, selected: usize) -> gtk::DropDown {
 	let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
 	let d = gtk::DropDown::from_strings(&refs);
@@ -361,7 +368,10 @@ pub(super) async fn form_with(
 			}
 			Input::Text(e, names) => named(e, names.clone()),
 			Input::Plain(e) => e.clone().upcast(),
-			Input::Spin(s) => s.clone().upcast(),
+			Input::Spin(s) => {
+				activates_default(s);
+				s.clone().upcast()
+			}
 			Input::Pick(d, _) => {
 				form_keys(d);
 				d.clone().upcast()

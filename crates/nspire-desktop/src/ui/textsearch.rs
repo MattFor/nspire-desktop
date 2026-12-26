@@ -179,22 +179,7 @@ pub fn show_line(view: &gtk::TextView, line: i32) {
 pub async fn line_number(parent: &impl IsA<gtk::Window>, current: u32, lines: u32) -> Option<u32> {
 	let spin = gtk::SpinButton::with_range(1.0, f64::from(lines.max(1)), 1.0);
 	spin.set_value(f64::from(current));
-	// SpinButton's activates-default needs GTK 4.14: Enter answers OK here.
-	let keys = gtk::EventControllerKey::new();
-	keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-	let s = spin.downgrade();
-	keys.connect_key_pressed(move |_, key, _, _| {
-		let Some(s) = s
-			.upgrade()
-			.filter(|_| matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter))
-		else {
-			return glib::Propagation::Proceed;
-		};
-		s.update();
-		let _ = s.activate_action("default.activate", None);
-		glib::Propagation::Stop
-	});
-	spin.add_controller(keys);
+	super::wizards::activates_default(&spin);
 	let ok = form(parent, "Go to Line", &[("Line Number:", spin.clone().upcast())], &[]).await;
 	spin.update();
 	ok.then(|| u32::try_from(spin.value_as_int()).unwrap_or(1))

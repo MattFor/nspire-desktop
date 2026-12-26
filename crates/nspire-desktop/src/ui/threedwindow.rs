@@ -48,6 +48,7 @@ impl Form {
 	fn spin(&mut self, label: &str, value: u32, low: u32, high: u32) -> gtk::SpinButton {
 		let s = gtk::SpinButton::with_range(low.into(), high.into(), 1.0);
 		s.set_value(value.into());
+		super::wizards::activates_default(&s);
 		s.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
 		self.row(label, s)
 	}

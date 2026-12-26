@@ -2044,6 +2044,16 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 		cells(&v.entry.editor()) == (nspire_math::edit::Kind::Matrix { cols: 3 }, 9),
 		|| format!("{:?}", v.entry.editor().row()),
 	)?;
+	// Enter in the number field takes the typed number and presses OK.
+	v.entry.set_text("");
+	template(15)?.activate();
+	let (size, _) = c.h.dialog("Create a Matrix", 10)?;
+	c.h.focus(&size)?;
+	c.h.xdotool(&["key", "2", "Return"])?;
+	c.wait("a matrix of two rows", || {
+		cells(&v.entry.editor()) == (nspire_math::edit::Kind::Matrix { cols: 3 }, 6)
+	})
+	.map_err(|e| format!("{e}: {:?}", v.entry.editor().row()))?;
 	// Moving the caret keeps the text a field was opened with, so unedited documents save as they were.
 	v.entry.set_text("((a)/(b))");
 	v.entry.set_position(0);
