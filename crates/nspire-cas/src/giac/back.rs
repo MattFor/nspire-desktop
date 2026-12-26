@@ -504,6 +504,19 @@ impl Back<'_> {
 				[Tree::Ident(f), Tree::Vec(1, items)] if f == "lg__" => {
 					MathNode::call("log", items.iter().map(conv).collect::<Result<_, _>>()?)
 				}
+				// The primes of a large whole number, each with its exponent; -1 comes first.
+				[Tree::Ident(f), Tree::Vec(1, items)] if f == "pw__" => {
+					let negative = items.first() == Some(&Tree::Int(-BigInt::one()));
+					let power = |p: &[Tree]| match &p[1] {
+						Tree::Int(e) if e.is_one() => conv(&p[0]),
+						e => Ok(MathNode::binary(BinaryOp::Pow, conv(&p[0])?, conv(e)?)),
+					};
+					let powers = items[if negative { 2 } else { 0 }..].chunks_exact(2).map(power);
+					let powers = powers.collect::<Result<Vec<_>, _>>()?.into_iter();
+					let product = powers.reduce(|a, b| MathNode::binary(BinaryOp::Mul, a, b));
+					let product = product.ok_or_else(|| odd(name))?;
+					if negative { negate_leading(product) } else { product }
+				}
 				// A condition that the prelude leaves open.
 				[Tree::Ident(f), Tree::Vec(1, sides)] if (f == "qe__" || f == "qn__") && sides.len() == 2 => {
 					let op = if f == "qe__" { BinaryOp::Eq } else { BinaryOp::Ne };

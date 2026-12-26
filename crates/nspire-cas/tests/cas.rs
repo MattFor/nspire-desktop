@@ -4,6 +4,7 @@
 use nspire_cas::{Cas, CasError, Definition, GiacCas, locate_giac};
 use nspire_math::format::{AngleMode, Base, CalculationMode, ComplexFormat, DisplaySettings, UnitSystem};
 use nspire_math::{MathNode, Notation, PrintOptions, parse, to_linear_with};
+use num_bigint::BigUint;
 use std::time::{Duration, Instant};
 
 fn plain(n: &MathNode) -> String {
@@ -1461,6 +1462,30 @@ fn define_takes_no_built_in_name() {
 			("Define disp=2", "Error: Syntax error"),
 			("Define e(x)=x+1", "Done"),
 			("sin(0)", "0"),
+		],
+	);
+}
+
+#[test]
+fn large_primes_do_not_end_the_engine() {
+	if !giac() {
+		return;
+	}
+	// The proof for a prime over 151 digits overflows the thread stack of PARI in Giac 2.0 and 2.1.
+	let p = (BigUint::from(1_u8) << 521_u32) - 1_u8;
+	session(
+		&DisplaySettings::default(),
+		&[
+			("isPrime(2^521-1)", "true"),
+			("isPrime({7,2^607-1,2^523-1})", "{true,true,false}"),
+			// Both sides of the size where the test without a proof takes over.
+			("isPrime(10^99+289)", "true"),
+			("isPrime(10^100+267)", "true"),
+			("factor(2^521-1)", &format!("{p}")),
+			("factor((2^521-1)*6)", &format!("2*3*{p}")),
+			("factor((2^521-1)^2*1000000007)", &format!("1000000007*{p}^2")),
+			("factor({12,2^521-1})", &format!("{{2^2*3,{p}}}")),
+			("factor(2^400)", "2^400"),
 		],
 	);
 }

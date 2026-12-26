@@ -806,13 +806,18 @@ impl<'a> Translator<'a> {
 			"zeros" | "czeros" | "csolve" | "solve" if n > 2 => {
 				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
 			}
-			"factor" if matches!(args.first(), Some(MathNode::Number(_))) && n == 1 => format!("ifactor({})", a[0]),
+			// The proof that a number over 151 digits is prime overflows PARI's thread stack and ends Giac 2: over
+			// 100 digits the prelude's fi__ and pm__ take the test without a proof.
+			"factor" if matches!(args.first(), Some(MathNode::Number(_))) && n == 1 => {
+				format!("fi__({},ifactor)", a[0])
+			}
 			// With decimals TI factors at the decimal roots; Giac's own answer to x^4-3. is wrong.
 			"factor" if self.decimal_polynomial(args).is_some() => {
 				let x = self.decimal_polynomial(args).unwrap_or_default();
 				format!("ff__(\"{}\",{x})", self.fractions(&args[0])?)
 			}
 			// Without a variable TI factors over the rationals: x^2-3 stays (collect does not bring in √3).
+			"factor" if n == 1 && crate::engine::free_names(&args[0]).is_empty() => format!("fi__({},collect)", a[0]),
 			"factor" if n == 1 => format!("collect({})", a[0]),
 			// With a variable TI splits each factor at its real roots (oracle sessions R and W): a quadratic over
 			// √ of its discriminant when that is a positive number or monomial (`(2*x+√(5)+1)*(2*x-√(5)+1)/4`,
