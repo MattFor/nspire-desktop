@@ -200,6 +200,11 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 	tv.grab_focus();
 	let hint = || super::find_label(tv.upcast_ref(), HINT).is_some_and(|l| l.is_mapped());
 	check(hint(), || "an empty box says what to do".into())?;
+	// What an input method composes is not in the text yet.
+	tv.emit_by_name::<()>("preedit-changed", &[&"´"]);
+	check(!hint(), || "the hint stays under what is composed".into())?;
+	tv.emit_by_name::<()>("preedit-changed", &[&""]);
+	check(hint(), || "the hint is gone".into())?;
 	tv.buffer().set_text("green \"leaf\"");
 	check(!hint(), || "the hint stays under the answer".into())?;
 	c.h.shot("question-open.png")?;

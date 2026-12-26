@@ -2259,6 +2259,17 @@ impl GraphsView {
 				x.clamp(0.0, (vp.width - lw).max(0.0)),
 				y.clamp(0.0, (vp.height - lh).max(0.0)),
 			);
+			let mut x = x;
+			if l.is_visible() {
+				let over = |x: f64| {
+					let on = |t: &&[f64; 4]| x < t[2] && t[0] < x + lw && y < t[3] && t[1] < y + lh;
+					taken.iter().find(on).map(|t| t[0] - gap - lw)
+				};
+				while let Some(left) = over(x) {
+					x = left;
+				}
+				taken.push([x, y, x + lw, y + lh]);
+			}
 			self.marks.move_(l, x, y);
 		}
 		// Trace's coordinates at the bottom right, in the traced function's colour.
@@ -4618,6 +4629,17 @@ impl GraphsView {
 		let shown = self.axis_names.iter().filter(|l| l.is_visible());
 		let place = |l: &gtk::Label| self.marks.child_position(l);
 		shown.map(|l| (l.label().to_string(), place(l).0, place(l).1)).collect()
+	}
+
+	/// For tests: no name of an axis lies on an end value or a tick label.
+	pub fn names_are_clear(&self) -> bool {
+		let on = |a: &gtk::Label, b: &gtk::Label| {
+			let bounds = a.compute_bounds(&self.marks).zip(b.compute_bounds(&self.marks));
+			bounds.is_some_and(|(a, b)| a.intersection(&b).is_some())
+		};
+		let shown = |l: &&gtk::Label| l.is_mapped();
+		let mut names = self.axis_names.iter().filter(shown);
+		names.all(|n| !self.end_labels.iter().filter(shown).any(|e| on(n, e)))
 	}
 
 	/// For tests: the end values and tick labels as shown.

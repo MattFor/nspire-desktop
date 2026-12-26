@@ -55,6 +55,20 @@ pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 			if x == "x" && y == "y" && left > middle && down > top)
 	})
 	.map_err(|e| format!("{e}: {:?}", names()))?;
+	// In the corner of a first quadrant, the names stand beside the end values.
+	let window = |xmin: f64, xmax: f64, ymin: f64, ymax: f64| {
+		let window = nspire_plot::Window { xmin, xmax, ymin, ymax };
+		t.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::SetWindow(window),
+		})
+	};
+	window(0.0, 10.0, 0.0, 10.0);
+	c.wait("the names clear of the end values", || {
+		t.graphs_view()
+			.is_some_and(|v| v.axis_names().len() == 2 && v.names_are_clear())
+	})?;
+	w.activate("undo");
 	menu("hide-axes")?;
 	c.wait("axes hidden", || state() == Some((false, true, 0)))?;
 	c.wait("no names of axes", || names().is_empty())?;

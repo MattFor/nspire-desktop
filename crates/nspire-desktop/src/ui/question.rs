@@ -282,6 +282,10 @@ impl QuestionView {
 				let hint = gtk::Label::builder().label(HINT).can_target(false).build();
 				hint.add_css_class("dim-label");
 				t.add_overlay(&hint, 0, 0);
+				let composed = hint.clone();
+				t.connect_preedit_changed(move |t, text| {
+					composed.set_visible(text.is_empty() && t.buffer().char_count() == 0);
+				});
 				t.buffer()
 					.connect_changed(move |b| hint.set_visible(b.char_count() == 0));
 				answer.append(&t);

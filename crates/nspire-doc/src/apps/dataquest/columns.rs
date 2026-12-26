@@ -931,6 +931,13 @@ mod tests {
 			list(&root, "run1.condition").as_deref(),
 			Some("{1.5,water,1.*undef,1.*undef}")
 		);
+		// A word of the language is no name: the list stays one that can be read.
+		edit(&mut root, words(1, "And")).unwrap();
+		assert_eq!(
+			list(&root, "run1.condition").as_deref(),
+			Some("{1.5,1.*undef,1.*undef,1.*undef}")
+		);
+		edit(&mut root, words(1, "Water")).unwrap();
 		let strike = VernierEdit::Strike {
 			run: 237,
 			rows: vec![1],

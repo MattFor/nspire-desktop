@@ -622,7 +622,7 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 				(None, _) if c.is_struck(i) => "_".into(),
 				// TI writes words as an expression: one that is a name is that variable.
 				(None, _) => match c.texts.get(&i).map(|t| t.to_lowercase()) {
-					Some(name) if crate::sym::valid_name(&name) => name,
+					Some(name) if crate::sym::free_name(&name) => name,
 					_ => "1.*undef".into(),
 				},
 				(Some(v), Some(t)) if number_of(t).is_some_and(|h| (h - v).abs() <= 5e-10) => t.trim().to_owned(),
