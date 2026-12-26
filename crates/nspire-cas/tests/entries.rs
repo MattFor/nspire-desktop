@@ -2811,3 +2811,26 @@ fn solve_takes_its_bounds_in_every_setting() {
 		],
 	);
 }
+
+/// No sample of the letter lies between the bounds.
+#[test]
+fn a_solution_with_a_letter_stays_where_bounds_are_far_from_zero() {
+	let entries = [
+		("solve(x=a,x)|x>8 and x<9", "x=a"),
+		("zeros(x-a,x)|x>8 and x<9", "{a}"),
+		("solve(x+a=5,x)|x>100 and x<101", "x=5-a"),
+		("solve(x^2=a^2,x)|8<x<9", "x=a or x=−a"),
+		("solve(a*x=1,x)|0<x<0.001", "x=1/a"),
+		("solve(x^3=a,x)|50<x<51", "x=a^(1/3)"),
+		("solve(x=a+b,x)|x>100 and x<101", "x=a+b"),
+		// No letter brings these between the bounds.
+		("solve(x=−a^2,x)|x>8 and x<9", "false"),
+		("solve(x=a,x)|x>8 and x<9 and a>10", "false"),
+	];
+	auto(&entries);
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	session(&exact, &entries[..4]);
+}

@@ -43,6 +43,32 @@ fn put(n: &MathNode, letters: &[String], numbers: &[f64], but: Option<usize>) ->
 		})
 }
 
+/// The bound `c` of `x` with a limit up to 100, which holds where `c` does; `None` for one without that.
+fn wider(c: &MathNode, x: &str) -> Option<MathNode> {
+	let MathNode::Binary { op, lhs, rhs } = c else {
+		return Some(c.clone());
+	};
+	let (op, limit, on_left) = match (lhs.as_ref(), rhs.as_ref()) {
+		(MathNode::Symbol(v), limit) if name_key(v) == name_key(x) => (*op, limit, true),
+		(limit, MathNode::Symbol(v)) if name_key(v) == name_key(x) => (*op, limit, false),
+		_ => return Some(c.clone()),
+	};
+	let Some(v) = value_of(limit, &DisplaySettings::default()).filter(|v| v.abs() > 100.0) else {
+		return Some(c.clone());
+	};
+	let above = matches!(op, BinaryOp::Gt | BinaryOp::Ge) == on_left;
+	(is_relation(op) && above == (v > 0.0)).then(|| {
+		let limit = if v > 0.0 {
+			MathNode::int(100)
+		} else {
+			MathNode::negate(MathNode::int(100))
+		};
+		let x = MathNode::sym(x);
+		let (lhs, rhs) = if on_left { (x, limit) } else { (limit, x) };
+		MathNode::binary(op, lhs, rhs)
+	})
+}
+
 impl GiacCas {
 	/// The answer `r` of solve or zeros without places that are not real, or the entry as typed where `r` is wrong.
 	pub(super) fn unless_solutions_lost(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
@@ -518,8 +544,14 @@ impl GiacCas {
 			let mut known = samples.iter().filter_map(|n| meets(at, own, n)).peekable();
 			count_in(at).is_some() || known.peek().is_none() || known.any(|met| met)
 		};
+		// No sample meets 8<a<9: only a proof takes x=a away.
 		if let MathNode::List(l) = &e.answer {
-			return MathNode::List(l.iter().filter(|at| possible(at, &[])).cloned().collect());
+			let seen: Vec<bool> = l.iter().map(|at| possible(at, &[])).collect();
+			let left = l
+				.iter()
+				.zip(seen)
+				.filter(|(at, seen)| *seen || !self.is_outside(e, at, &[], s));
+			return MathNode::List(left.map(|(at, _)| at.clone()).collect());
 		}
 		let mut alts = Vec::new();
 		split_or(&e.answer, &mut alts);
@@ -528,18 +560,84 @@ impl GiacCas {
 		let one = alts.len() == 1;
 		let possible =
 			|at: &MathNode, own: &[&MathNode]| possible(at, own) || one && meets(at, own, &zeros) == Some(true);
-		alts.retain(|a| {
+		let place = |a: &MathNode| {
 			let mut parts = Vec::new();
 			split_and(a, &mut parts);
-			let Some(k) = parts.iter().position(|p| equal_to((*p).clone(), &x).is_some()) else {
-				return true;
-			};
-			let at = equal_to(parts.remove(k).clone(), &x);
-			at.is_none_or(|at| possible(&at, &parts))
+			let k = parts.iter().position(|p| equal_to((*p).clone(), &x).is_some())?;
+			let at = equal_to(parts.remove(k).clone(), &x)?;
+			Some((at, parts.into_iter().cloned().collect::<Vec<_>>()))
+		};
+		let places: Vec<_> = (alts.iter().map(place))
+			.map(|place| place.filter(|(at, own)| !possible(at, &own.iter().collect::<Vec<_>>())))
+			.collect();
+		let mut places = places.into_iter();
+		alts.retain(|_| {
+			let unseen = places.next().flatten();
+			unseen.is_none_or(|(at, own)| !self.is_outside(e, &at, &own, s))
 		});
 		(alts.into_iter())
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 			.unwrap_or(MathNode::Constant(Constant::False))
+	}
+
+	/// Whether the solution `at` with its own conditions meets the bounds of the entry for no number in its letters, as
+	/// x=−√(a) with x>0: the bounds, solved for a letter, are false.
+	fn is_outside(&mut self, e: &Entry, at: &MathNode, own: &[MathNode], s: &DisplaySettings) -> bool {
+		let bounds: Vec<_> = e.conds.iter().map(unchained).collect();
+		let mut conds = Vec::new();
+		bounds.iter().for_each(|c| split_and(c, &mut conds));
+		let within = |wide: bool| -> Vec<MathNode> {
+			let bounds = (conds.iter()).filter_map(|c| if wide { wider(c, e.x) } else { Some((*c).clone()) });
+			bounds
+				.map(|c| substitute(&c, e.x, at))
+				.chain(own.iter().cloned())
+				.collect()
+		};
+		// A number: the samples are the proof.
+		let given = within(false);
+		let named = |c: &MathNode, k: &String| free_names(c).contains(k);
+		if !e.letters.iter().any(|k| given.iter().any(|c| named(c, k))) {
+			return true;
+		}
+		let mut auto = *s;
+		auto.calculation = CalculationMode::Auto;
+		let (told, cut) = (self.warnings.borrow().clone(), self.cut);
+		let mut never = |given: &[MathNode]| {
+			(e.letters.iter().enumerate()).all(|(k, letter)| {
+				if !given.iter().any(|c| named(c, letter)) {
+					return true;
+				}
+				let mut tried = 0;
+				for numbers in NUMBERS {
+					let numbers: Vec<f64> = (0..e.letters.len()).map(|k| numbers[k % 3] + (k / 3) as f64).collect();
+					let (about, others): (Vec<_>, Vec<_>) = (given.iter())
+						.map(|c| put(c, &e.letters, &numbers, Some(k)))
+						.partition(|c| named(c, letter));
+					let env = self.env();
+					if (others.iter()).any(|c| truth(c, e.x, &env, s.angle).is_some_and(|holds| !holds(0.0))) {
+						continue;
+					}
+					let Some(all) = (about.into_iter()).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) else {
+						return false;
+					};
+					let call = MathNode::call("solve", vec![all, MathNode::sym(letter)]);
+					if !matches!(self.symbolic(&call, &auto), Ok(MathNode::Constant(Constant::False))) {
+						return false;
+					}
+					tried += 1;
+					if tried == ENOUGH || e.letters.len() == 1 {
+						break;
+					}
+				}
+				tried > 0
+			})
+		};
+		// ln(a)>5000 is false among the numbers of a machine.
+		let rational = systems::rational_in(at, &e.letters.iter().map(|k| MathNode::sym(k)).collect::<Vec<_>>());
+		let outside = never(&given) && (rational || never(&within(true)));
+		self.warnings.replace(told);
+		self.cut = cut;
+		outside
 	}
 
 	/// `n` as an equation in one unknown, with the answer `r`; `None` for another entry, and for `r` as typed.
@@ -702,7 +800,24 @@ impl GiacCas {
 			let part = (f64::from(k) * 0.618_034 + 0.53).fract() - 0.5;
 			part * if k % 2 == 0 { 12.0 } else { 3.0 }
 		});
+		// Between the bounds 100<x<101 and beyond x>1000.
+		let mut ends = Vec::new();
+		for c in &entry.conds {
+			visit(c, &mut |c| {
+				if let MathNode::Binary { op, lhs, rhs } = c
+					&& is_relation(*op)
+				{
+					ends.extend([lhs, rhs].into_iter().filter_map(|n| value_of(n, s)));
+				}
+			});
+		}
+		ends.sort_by(f64::total_cmp);
+		let mut between: Vec<f64> = ends.windows(2).map(|e| f64::midpoint(e[0], e[1])).collect();
+		between.extend(ends.first().map(|e| e - 1.0 - e.abs()));
+		between.extend(ends.last().map(|e| e + 1.0 + e.abs()));
+		let places = between.into_iter().chain(places);
 		for x in places.filter(|x| bounds.iter().all(|b| b(*x))).take(6 * ENOUGH) {
+			let wide = WIDE.max(2.0 * x.abs());
 			let of_letters = substitute(&entry.f, v, &commands::float(x));
 			for (k, letter) in entry.letters.iter().enumerate() {
 				let of_one = put(&of_letters, &entry.letters, &numbers, Some(k));
@@ -715,9 +830,9 @@ impl GiacCas {
 				let on_line = |a: f64| (curve.eval(a) - low - step * a).abs() <= 1e-12 * (low.abs() + (step * a).abs());
 				let straight = step != 0.0 && [-WIDE, -7.3, -1.0, 0.37, 2.0, 7.3, WIDE].into_iter().all(on_line);
 				let roots = if straight {
-					Vec::from_iter(Some(-low / step).filter(|a| a.abs() <= WIDE))
+					Vec::from_iter(Some(-low / step).filter(|a| a.abs() <= WIDE || x.abs() > 6.0))
 				} else {
-					root::all_roots(&|a| curve.eval(a), None, (-WIDE, WIDE)).unwrap_or_default()
+					root::all_roots(&|a| curve.eval(a), None, (-wide, wide)).unwrap_or_default()
 				};
 				for a in roots {
 					numbers[k] = a;
