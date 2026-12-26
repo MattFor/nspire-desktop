@@ -842,6 +842,7 @@ fn calculator_left_entry(c: &Ctx) -> Result<(), String> {
 		Ok::<_, String>(gate)
 	};
 	let rows = || t.calc_view().map(|v| v.rows()).unwrap_or_default();
+	let line = || t.calc_view().map(|v| v.entry.text().to_string()).unwrap_or_default();
 	let row = |a: &str, b: &str| (a.to_owned(), b.to_owned());
 	// Left and shown again: it still runs there, and what is typed there stays.
 	let gate = run("123+4")?;
@@ -861,6 +862,15 @@ fn calculator_left_entry(c: &Ctx) -> Result<(), String> {
 		v.entry.text()
 	})?;
 	v.entry.set_text("");
+	// The document has the line in another form: it is the same entry, so the line empties when it ends.
+	let gate = run("2z")?;
+	t.go_to(page(1));
+	t.go_to(page(0));
+	c.wait("the entry on its line", || line() == "2z")
+		.map_err(|e| format!("{e}: {}", line()))?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("an empty line", || rows().len() == 2 && line().is_empty())
+		.map_err(|e| format!("{e}: {}", line()))?;
 	// The page before it goes: the result follows the Calculator.
 	t.go_to(page(1));
 	let gate = run("20+3")?;

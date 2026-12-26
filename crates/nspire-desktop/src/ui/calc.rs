@@ -706,7 +706,15 @@ impl CalcView {
 			.build();
 		let stored = entry_line(calc);
 		let entry = MathEdit::new();
-		entry.set_text(kept_line(tab, pane).as_ref().unwrap_or(&stored));
+		// An entry that runs shows as it was typed: its line empties when it ends.
+		let linear = |t: &str| nspire_math::parse(t).map(|n| nspire_math::to_linear(&n).trim().to_owned());
+		let typed = tab.runs.try_borrow().ok().and_then(|runs| {
+			let own = runs
+				.iter()
+				.find(|r| r.pane == Some(pane) && linear(&r.text).is_ok_and(|t| t == stored));
+			own.map(|r| r.text.clone())
+		});
+		entry.set_text(kept_line(tab, pane).or(typed).as_ref().unwrap_or(&stored));
 		entry.set_hexpand(true);
 		entry.add_css_class("calc-entry");
 		entry.update_property(&[gtk::accessible::Property::Label("Entry line")]);
