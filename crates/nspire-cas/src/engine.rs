@@ -72,6 +72,11 @@ const LONG_VALUE: usize = 64 * 1024;
 /// Stack that functions run here may take before TI's `Low Memory`: a test thread has 2 MiB in all.
 const INLINE_STACK: usize = 1 << 20;
 
+/// Stack that an entry may take for what it evaluates on its way before TI's `Low Memory`: an entry that comes back to
+/// itself ends with an error, not with the process. The rest of [`STACK`](crate::STACK) is for the program that asks
+/// and for a tall answer.
+const ENTRY_STACK: usize = 8 << 20;
+
 /// Address of a local: how far the stack reaches now.
 fn stack_here() -> usize {
 	let x = 0u8;
@@ -1207,6 +1212,9 @@ impl GiacCas {
 
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		if self.stack.abs_diff(stack_here()) > ENTRY_STACK {
+			return Err(CasError::ti(670));
+		}
 		let mut n = not_too_tall(rewrite_constraint(self.resolve(n)?))?;
 		if self.has_steps(&n)
 			&& !matches!(&n, MathNode::Call { args, .. } if matches!(args.get(1), Some(MathNode::Symbol(x)) if self.find(x).is_some()))
@@ -7036,6 +7044,29 @@ mod tests {
 			let got = got.map_or_else(|e| e.display(), |o| nspire_math::to_linear(&o.display));
 			assert!(answer.is_empty() || got == *answer, "{entry}: {got}");
 		}
+	}
+
+	#[test]
+	fn an_entry_that_comes_back_to_itself_ends_with_an_error() {
+		let run = || {
+			let mut cas = GiacCas::with_program(None);
+			let s = DisplaySettings::default();
+			fn again(cas: &mut GiacCas, s: &DisplaySettings, rounds: &mut u32) -> Result<MathNode, CasError> {
+				*rounds += 1;
+				std::hint::black_box([0_u8; 1 << 12]);
+				cas.expression(&MathNode::int(1), s)?;
+				again(cas, s, rounds)
+			}
+			let mut rounds = 0;
+			cas.stack = stack_here();
+			let answer = again(&mut cas, &s, &mut rounds);
+			assert_eq!(answer, Err(CasError::ti(670)));
+			assert!(rounds > 100, "{rounds}");
+			// The next entry starts anew.
+			session(&mut cas, &s, &[("1+1", "2")]);
+		};
+		let run = std::thread::Builder::new().stack_size(crate::STACK).spawn(run);
+		run.unwrap().join().unwrap();
 	}
 
 	/// Stores do not start the engine, and what they queue does not grow; the first entry that needs Giac has all.
