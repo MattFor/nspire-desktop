@@ -29,6 +29,8 @@ fn prelude() -> String {
 	PRELUDE.lines().flat_map(|l| l.chars().chain([end(l)])).collect()
 }
 
+/// The first request: 1 for a Giac before 2.0.
+const BEFORE_2: &str = r#"ifte(inString(version(),"giac 1.")>0,1,0)"#;
 /// How long the child may take to start and read the prelude.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Memory the child may write to after its start: a short expression can ask for hundreds of megabytes a second. Not
@@ -72,6 +74,10 @@ pub(crate) struct GiacProcess {
 	input: Sender<Vec<u8>>,
 	lines: Receiver<Vec<u8>>,
 	next_id: u64,
+	/// Giac 1.9: see [`GiacProcess::worn`].
+	frees_names: bool,
+	/// `next_id` when the table of variables was last looked at.
+	looked: u64,
 }
 
 impl GiacProcess {
@@ -148,12 +154,15 @@ impl GiacProcess {
 			input,
 			lines: rx,
 			next_id: 1,
+			frees_names: false,
+			looked: 0,
 		};
 		let started = process
 			.write_raw(&prelude())
-			.and_then(|()| process.request("1", timeout.min(STARTUP_TIMEOUT), brk));
+			.and_then(|()| process.request(BEFORE_2, timeout.min(STARTUP_TIMEOUT), brk));
 		match started {
-			Ok(Reply::Ok(t)) if t == "1" => {
+			Ok(Reply::Ok(t)) if t == "0" || t == "1" => {
+				process.frees_names = t == "1";
 				#[cfg(target_os = "linux")]
 				process.limit_memory();
 				Ok(process)
@@ -263,6 +272,19 @@ impl GiacProcess {
 				}
 			}
 		}
+	}
+
+	/// Whether the table of variables holds a name that Giac has freed. Giac 1.9 leaves one there after each infinite
+	/// sum. Later requests compare names with freed memory: by chance a function of the prelude or an assumption is
+	/// then not found, and answers are wrong until the process ends.
+	pub(crate) fn worn(&mut self, brk: &AtomicBool) -> bool {
+		if !self.frees_names || self.looked == self.next_id {
+			return false;
+		}
+		let table = self.request("wn__()", STARTUP_TIMEOUT, brk);
+		self.looked = self.next_id;
+		// The second in Approximate mode.
+		!matches!(table, Ok(Reply::Ok(t)) if t == "0" || t == "(f 0)")
 	}
 
 	/// Moves the limit of processor time to `CPU_LEASE` from now.
@@ -480,6 +502,36 @@ mod tests {
 		for k in 0..200 {
 			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));
 		}
+	}
+
+	#[test]
+	fn a_freed_name_in_the_table_is_seen() {
+		let Some(mut g) = giac() else { return };
+		let no = AtomicBool::new(false);
+		let t = Duration::from_secs(10);
+		let table = |g: &mut GiacProcess| g.request("wn__()", t, &no);
+		assert_eq!(table(&mut g), Ok(Reply::Ok("0".into())));
+		g.request("tZa:=5", t, &no).unwrap();
+		g.request("assume(tZx>=2)", t, &no).unwrap();
+		assert_eq!(
+			g.request("sum(1/3^tZk,tZk,1,4)", t, &no),
+			Ok(Reply::Ok("(q 40 81)".into()))
+		);
+		assert_eq!(table(&mut g), Ok(Reply::Ok("0".into())));
+		for mode in [
+			"md__(1,0,1,quote([]))",
+			"md__(0,1,0,quote([]))",
+			"md__(1,0,0,quote([]))",
+		] {
+			g.request(mode, t, &no).unwrap();
+			assert!(!g.worn(&no), "{mode}");
+		}
+		let sum = g.request("sum(1/3^tZk,tZk,1,+infinity)", t, &no);
+		assert_eq!(sum, Ok(Reply::Ok("(q 1 2)".into())));
+		// Only Giac 1.9 leaves one.
+		let left = if g.frees_names { "1" } else { "0" };
+		assert_eq!(table(&mut g), Ok(Reply::Ok(left.into())));
+		assert_eq!(g.worn(&no), g.frees_names);
 	}
 
 	/// Requests of every kind in turn: with and without an end line, each gets its own reply.

@@ -4836,6 +4836,11 @@ impl Cas for GiacCas {
 		};
 		self.brk.clear();
 		self.started = Instant::now();
+		// Here no assumption is alive: a new engine needs the variables only.
+		let brk = self.brk.clone();
+		if self.process.as_mut().is_some_and(|p| p.worn(brk.flag())) {
+			self.process = None;
+		}
 		self.inlined = 0;
 		self.stack = stack_here();
 		self.texts = 0;
@@ -7426,6 +7431,31 @@ mod tests {
 			}
 		}
 		assert!(short > 0);
+	}
+
+	/// Giac 1.9 leaves a freed name in its table after an infinite sum: the next entry has a new engine, with the
+	/// variables. A later Giac keeps its engine.
+	#[test]
+	fn a_worn_engine_is_replaced_before_the_next_entry() {
+		if locate_giac().is_none() {
+			eprintln!("skipped: giac is not installed");
+			return;
+		}
+		let s = DisplaySettings::default();
+		let mut cas = GiacCas::new();
+		session(&mut cas, &s, &[("a:=5", "5"), ("factor(x^2-a^2)", "(x-5)*(x+5)")]);
+		let id = |cas: &GiacCas| cas.process.as_ref().map(GiacProcess::id);
+		let first = id(&cas);
+		session(
+			&mut cas,
+			&s,
+			&[("Σ(1/3^k,k,1,4)", "40/81"), ("factor(x^2-4)", "(x-2)*(x+2)")],
+		);
+		assert_eq!(id(&cas), first);
+		session(&mut cas, &s, &[("Σ(1/3^k,k,1,∞)", "1/2")]);
+		let worn = cas.raw("wn__()").unwrap() != parse_tree("0").unwrap();
+		session(&mut cas, &s, &[("factor(x^2-a^2)", "(x-5)*(x+5)")]);
+		assert_eq!(id(&cas) != first, worn);
 	}
 
 	/// Break or the time limit while the engine takes the variables: the entry fails, the variables stay.

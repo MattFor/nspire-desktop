@@ -97,4 +97,5 @@ su__(r__,f__,k__,a__,b__,g__):={ if (b__==+infinity) { return [ci__(r__,f__,k__,
 zc__(f__,n__):={ if (type(f__)==DOM_IDENT) { return n__; } return f__(); }:;
 cl__(l__):={ if (type(l__)!=DOM_LIST) { throw(code90__); } return l__; }:;
 ml__(m__):={ if (type(m__)!=DOM_LIST) { throw(argument__); } return m__; }:;
+wn__():={ local k__,l__,s__; l__:=VARS(); for k__ from 0 to size(l__)-1 do s__:="_ "+string(l__[k__])+" "; if (!(inString(s__,"__ ")>0 or inString(s__," tZ")>0 or inString(s__," c__")>0 or s__=="_ assumptions ")) { return 1; } od; return 0; }:;
 maple_mode(3)
