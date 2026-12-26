@@ -859,3 +859,28 @@ fn a_page_switches_between_graphing_and_plane_geometry() {
 	);
 	assert_eq!(page(&doc).of_plane().len(), 2);
 }
+
+/// The Graphs view draws a scatter plot with its label, so the figure over it leaves both out.
+#[test]
+fn a_scatter_plot_has_one_label() {
+	let mut doc = Document::new(NewApp::Graphs);
+	for name in ["xs", "ys"] {
+		doc.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new(name, VarKind::List, "{1,2,3}"),
+		})
+		.expect("stored");
+	}
+	let plot = GraphsEdit::SetScatter {
+		name: "s1".into(),
+		x: "xs".into(),
+		y: "ys".into(),
+	};
+	doc.apply(Edit::Graphs { pane: PANE, edit: plot }).expect("plotted");
+	let g = page(&doc);
+	let drawn = g.of_graphs();
+	let own = |o: &&FigObject| o.class == "scatter_plot" || o.class == "label" && o.name.is_none();
+	let own: Vec<u32> = g.objects.iter().filter(own).map(|o| o.id).collect();
+	assert!(own.contains(&25) && own.contains(&26), "{own:?}");
+	assert!(own.iter().all(|id| drawn.contains(id)), "{own:?} {drawn:?}");
+}
