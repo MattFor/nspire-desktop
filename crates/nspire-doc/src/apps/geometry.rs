@@ -348,7 +348,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		.and_then(|t| ns.child(t, "ToolScale"))
 		.and_then(|t| ns.text(t, "vis"))
 		.is_some_and(|v| v.trim() == "1");
-	let graphing = f("mode") == Some(1.0);
+	let mode = fig.and_then(|f| super::graphs::mode(f, ns)).and_then(|m| number(&m));
+	let graphing = mode == Some(1.0);
 	let frame = Page::of(fig.and_then(|f| ns.child(f, "objs")), ns);
 	let mut page = Geometry {
 		scale: if graphing {
@@ -364,7 +365,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		view: f("vpx").zip(f("vpy")).map(|(x, y)| [x, y]),
 		scale_bar,
 		pinned: fig.is_some_and(|f| pin::page_pinned(f, ns, pin::PLANE)),
-		analytic: f("mode") == Some(0.0),
+		analytic: mode == Some(0.0),
 		objects,
 		digits: FLOAT_4,
 		angle: 2,

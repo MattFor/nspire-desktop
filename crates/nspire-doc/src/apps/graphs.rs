@@ -64,7 +64,7 @@ pub const COLOURS: [(u32, u32); 7] = [
 /// Graphs & Geometry (`TI.GeoGrapher`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Graphs {
-	/// `gg:fig/gg:mode` (Geometry pages use 2).
+	/// `gg:fig/gg:mode` as TI's software shows the page (Geometry pages use 2).
 	pub mode: Option<String>,
 	/// The analytic window.
 	pub window: Option<Window>,
@@ -78,6 +78,8 @@ pub struct Graphs {
 	pub entry_line: bool,
 	/// The axes' rectangle on the page (`srfx`, `srfy`, `srfw`, `srfh`; page units, y up).
 	pub surface: Option<[f64; 4]>,
+	/// How many times larger than in the file the page shows (`rscl`); 1 but on pages of older versions.
+	pub scale: f64,
 	/// Points Analyze Graph found.
 	pub points: Vec<PointOfInterest>,
 	/// Numbers Analyze Graph measured: dy/dx, integrals, bounded areas.
@@ -639,6 +641,31 @@ fn axes_of(objs: Option<&Element>, ns: &Ns) -> (Option<Window>, Option<[f64; 4]>
 	(window, surface)
 }
 
+/// [`Graphs::scale`].
+fn page_scale(fig: &Element, ns: &Ns) -> f64 {
+	let scale = ns.text(fig, "rscl").and_then(|t| parse_number(&t));
+	scale.filter(|s| *s > 0.0 && s.is_finite()).unwrap_or(1.0)
+}
+
+/// `gg:mode`: 0 plane geometry with the analytic window, 1 graphing, 2 plane geometry. An older version's page with
+/// 0 whose scale makes the axes as wide as the page is a graphing page: TI writes 1 when it opens one.
+pub(super) fn mode(fig: &Element, ns: &Ns) -> Option<String> {
+	let mode = ns.text(fig, "mode")?;
+	let scale = page_scale(fig, ns);
+	let whole = mode.trim() == "0"
+		&& scale > 1.0
+		&& axes_of(ns.child(fig, "objs"), ns)
+			.1
+			.is_some_and(|s| s[2] * scale > 31.9);
+	Some(if whole { "1".into() } else { mode })
+}
+
+/// [`Graphs::mode`] of a Graphs or Geometry `wdgt`, without its construction.
+pub fn graphs_mode(w: &Element) -> Option<String> {
+	let ns = AppKind::Graphs.ns(w).ok()?;
+	mode(ns.child(w, "fig")?, &ns)
+}
+
 impl Graphs {
 	/// A Graphs pane as it shows with the problem's variables: a graph's conditions decide whether it is visible,
 	/// whatever its tick in the entry line, and which colour it has.
@@ -797,7 +824,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		conics,
 		entry_line,
 		surface,
-		mode: fig.and_then(|f| ns.text(f, "mode")),
+		scale: fig.map_or(1.0, |f| page_scale(f, ns)),
+		mode: fig.and_then(|f| mode(f, ns)),
 		window,
 		functions,
 		objects,
@@ -2355,7 +2383,10 @@ fn set_function(
 	stored: &str,
 	linear: &str,
 ) -> Result<u32, Error> {
-	let window = read(w, ns).window.unwrap_or(Window::STANDARD);
+	let g = read(w, ns);
+	let page = Page::new(g.window, g.surface);
+	let window = page.win;
+	let scale = g.scale;
 	let fig = child_mut(w, ns, "fig").ok_or_else(|| structure("Graphs page without gg:fig"))?;
 	let gcid = ns
 		.text(fig, "gcid")
@@ -2377,7 +2408,7 @@ fn set_function(
 		if let Some(l) = lid.and_then(|l| object_mut(objs, ns, l)) {
 			set_text(l, ns, "chrs", &label_chrs(name, linear));
 		}
-		place_labels(objs, ns, window);
+		place_labels(objs, ns, page, scale);
 		return Ok(shown_colour(colour));
 	}
 	let index = usize::try_from(gcid + 1).unwrap_or(0) % COLOURS.len();
@@ -2390,7 +2421,7 @@ fn set_function(
 	let (e, g, l) = (next, next + 1, next + 2);
 	let (stored_x, name_x) = (xml::escape(stored), xml::escape(name));
 	let step = ti_number((window.xmax - window.xmin) / 26.0);
-	let (t, lx, ly, lw) = label_place(window, expr, name, linear);
+	let (t, lx, ly, lw) = label_place(page, scale, expr, name, linear);
 	let xml_text = format!(
 		"<objs xmlns:{p}=\"{uri}\">\
 		<{p}:expression><{p}:id>{e}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{stored_x}</{p}:expr><{p}:prms>x</{p}:prms>\
@@ -2429,10 +2460,10 @@ fn set_function(
 /// curve is in the window and the label ends left of the axes' right edge, hanging half a unit below the curve and
 /// kept above the bottom. TI 6.3 placed 9 of 12 functions so; it places them again on open.
 // ponytail: TI also keeps clear of the end values and put sin(x)'s label above its maximum; not copied.
-fn label_place(win: Window, expr: &MathNode, name: &str, linear: &str) -> (String, String, String, String) {
-	let width = (name.chars().count() + 4 + linear.chars().count()) as f64 * 0.661;
+fn label_place(page: Page, scale: f64, expr: &MathNode, name: &str, linear: &str) -> (String, String, String, String) {
+	let width = (name.chars().count() + 4 + linear.chars().count()) as f64 * 0.661 / scale;
 	let f = label_curve(expr);
-	let place = label_spot(win, |t| f.as_ref().map(|f| f.eval(t)), width);
+	let place = label_spot(page, scale, |t| f.as_ref().map(|f| f.eval(t)), width);
 	let [t, x, y] = place.unwrap_or_else(|at| at).map(ti_number);
 	(t, x, y, ti_number(width))
 }
@@ -2447,28 +2478,30 @@ fn label_curve(expr: &MathNode) -> Option<nspire_math::eval::CompiledFunction> {
 }
 
 /// The `t`, `x` and `y` of [`label_place`]; an error with a place all the same where the curve is nowhere near.
-fn label_spot(win: Window, f: impl Fn(f64) -> Option<f64>, width: f64) -> Result<[f64; 3], [f64; 3]> {
-	const SRFX: f64 = 33.962_264_150_943_4;
-	const SRFY: f64 = 38.691_823_899_371_1;
-	const SRFW: f64 = 32.0;
-	const SRFH: f64 = 21.333_333_333_333_3;
+fn label_spot(page: Page, scale: f64, f: impl Fn(f64) -> Option<f64>, width: f64) -> Result<[f64; 3], [f64; 3]> {
 	const HEIGHT: f64 = 2.213_836_477_987_4;
-	let page_x = |t: f64| SRFX + (t - win.xmin) / (win.xmax - win.xmin) * SRFW;
-	let page_y = |y: f64| SRFY + (y - win.ymin) / (win.ymax - win.ymin) * SRFH;
+	let (win, [left, bottom, w, h], below) = (page.win, page.s, 0.5 / scale);
+	let page_x = |t: f64| page.to_page([t, 0.0])[0];
 	let y_at = |t: f64| f(t).filter(|y| y.is_finite() && (win.ymin..=win.ymax).contains(y));
 	let found = (-5..=5)
 		.rev()
 		.map(f64::from)
 		.filter(|t| (win.xmin..=win.xmax).contains(t))
-		.find(|&t| y_at(t).is_some() && page_x(t) + width <= SRFX + SRFW);
+		.find(|&t| y_at(t).is_some() && page_x(t) + width <= left + w);
 	let t = found.unwrap_or(2.0f64.clamp(win.xmin, win.xmax));
-	let y = page_y(y_at(t).unwrap_or(0.0f64.clamp(win.ymin, win.ymax))) - 0.5;
-	let at = [t, page_x(t), y.clamp(SRFY + 0.5 + HEIGHT, SRFY + SRFH)];
+	let y = y_at(t).unwrap_or(0.0f64.clamp(win.ymin, win.ymax));
+	let lowest = (bottom + below + HEIGHT / scale).min(bottom + h);
+	let at = [
+		t,
+		page_x(t),
+		(page.to_page([t, y])[1] - below).clamp(lowest, bottom + h),
+	];
 	if found.is_some() { Ok(at) } else { Err(at) }
 }
 
 /// Gives a new place to each label of a function whose curve left the window `win` where the label hangs.
-fn place_labels(objs: &mut Element, ns: &Ns, win: Window) {
+fn place_labels(objs: &mut Element, ns: &Ns, page: Page, scale: f64) {
+	let win = page.win;
 	let labels = by_parent(objs, ns, "label");
 	let moved: HashMap<u32, [f64; 3]> = function_graphs(objs, ns)
 		.filter_map(|(g, e)| {
@@ -2479,7 +2512,10 @@ fn place_labels(objs: &mut Element, ns: &Ns, win: Window) {
 				return None;
 			}
 			let width = ns.text(label, "w").and_then(|w| parse_number(&w)).unwrap_or(0.0);
-			Some((id_of(label, ns)?, label_spot(win, |t| Some(curve.eval(t)), width).ok()?))
+			Some((
+				id_of(label, ns)?,
+				label_spot(page, scale, |t| Some(curve.eval(t)), width).ok()?,
+			))
 		})
 		.collect();
 	for l in objs.children.iter_mut().filter_map(Node::as_element_mut) {
@@ -2499,6 +2535,7 @@ fn place_labels(objs: &mut Element, ns: &Ns, win: Window) {
 /// Writes the window and what TI derives from it: the axis end values, the axes' page extents, the tick steps
 /// and each graph's sampling step.
 pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
+	let scale = ns.child(w, "fig").map_or(1.0, |f| page_scale(f, ns));
 	let objs = objs_mut(w, ns)?;
 	let axes = objs
 		.children
@@ -2563,7 +2600,7 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 		}
 	}
 	set_number_texts(objs, ns, &texts);
-	place_labels(objs, ns, win);
+	place_labels(objs, ns, Page::of(Some(objs), ns), scale);
 	Ok(())
 }
 
@@ -2606,6 +2643,73 @@ mod tests {
 	}
 
 	/// A new page inside a problem root, with `extra` objects appended to its construction.
+	/// A page of an older version, which TI's software shows over the whole page and opens as mode 1: axes half as
+	/// wide, twice the scale. An edit leaves these values and puts the label where a new page has it. TI takes the
+	/// tick steps from the smaller axes.
+	#[test]
+	fn a_scaled_page_of_an_older_version_is_a_graphing_page() {
+		let new = new_widget("g").expect("a new page").to_xml();
+		let values = [
+			("srfx", "33.9622641509434", "42"),
+			("srfy", "38.6918238993711", "42.25"),
+			("srfw", "32", "15.9"),
+			("srfh", "21.3333333333333", "10.6"),
+			("mode", "1", "0"),
+			("rscl", "1", "2.0125786163522"),
+		];
+		let text = |(k, v): (&str, &str)| format!("<gg:{k}>{v}</gg:{k}>");
+		let old = values.iter().fold(new.clone(), |xml, (k, from, to)| {
+			assert!(xml.contains(&text((k, from))), "{k}");
+			xml.replace(&text((k, from)), &text((k, to)))
+		});
+		let page = |xml: &str| {
+			let mut root = xml::parse(&format!("<r><s>{xml}</s></r>")).expect("parses").root;
+			let w = root.element_mut(&[0, 0]).expect("page");
+			let ns = AppKind::Graphs.ns(w).expect("namespace");
+			let expr = nspire_math::parse("x^2").expect("parses");
+			set_function(w, &ns, "f1", &expr, "x^(2)", "x^2").expect("defines");
+			let window = Window {
+				xmin: -4.0,
+				xmax: 6.0,
+				ymin: -2.849_312_961_443_8,
+				ymax: 2.150_687_038_556_2,
+			};
+			set_window(w, &ns, window).expect("sets the window");
+			let label = by_parent(objs(w, &ns).expect("objects"), &ns, "label");
+			let g = read(w, &ns);
+			let label = label[&g.functions[0].id.expect("a graph")];
+			let v = |k: &str| parse_number(&ns.text(label, k).expect(k)).expect("a number");
+			let at = Page::new(g.window, g.surface).to_graph([v("x"), v("y")]);
+			(
+				g.mode.clone(),
+				at,
+				crate::apps::geometry::read(w, &ns).graphing,
+				w.to_xml(),
+			)
+		};
+		let (was, is) = (page(&new), page(&old));
+		assert_eq!((was.0.as_deref(), is.0.as_deref()), (Some("1"), Some("1")));
+		assert!(was.2 && is.2);
+		assert!(
+			(was.1[0] - is.1[0]).abs() < 0.1 && (was.1[1] - is.1[1]).abs() < 0.1,
+			"{:?} {:?}",
+			was.1,
+			is.1
+		);
+		let step = |xml: &str| {
+			let y = xml.split("<gg:axistic><gg:ty>1<").nth(1).expect("the step of y");
+			let num = y.split("<gg:num>").nth(1).expect("its number");
+			num.split('<').next().unwrap_or_default().to_owned()
+		};
+		assert_eq!((step(&was.3).as_str(), step(&is.3).as_str()), ("0.2", "0.5"));
+		for (k, _, to) in values {
+			assert!(is.3.contains(&text((k, to))), "{k}");
+		}
+		// The analytic window of a Geometry page is one still.
+		let window = old.replace("2.0125786163522", "1");
+		assert_eq!(page(&window).0.as_deref(), Some("0"));
+	}
+
 	fn page_with(extra: &str) -> (Element, Ns) {
 		let w = new_widget("g").expect("a new page");
 		let mut root = xml::parse(&format!("<r><s>{}</s></r>", w.to_xml()))

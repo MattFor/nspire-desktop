@@ -47,12 +47,9 @@ pub fn app_name(kind: &AppKind) -> &'static str {
 
 /// `app_name` of a pane, with a Geometry page told from a Graphs page by its mode.
 fn pane_name(pane: &nspire_doc::PaneRef) -> &'static str {
-	fn child<'a>(e: &'a nspire_doc::xml::Element, name: &str) -> Option<&'a nspire_doc::xml::Element> {
-		e.elements().find(|c| c.local_name() == name)
-	}
-	let mode = child(pane.element(), "fig").and_then(|f| child(f, "mode"));
+	let mode = || nspire_doc::apps::graphs_mode(pane.element());
 	match pane.kind() {
-		AppKind::Graphs if mode.is_some_and(|m| matches!(m.text().trim(), "2" | "0")) => "Geometry",
+		AppKind::Graphs if mode().is_some_and(|m| matches!(m.trim(), "2" | "0")) => "Geometry",
 		kind => app_name(&kind),
 	}
 }

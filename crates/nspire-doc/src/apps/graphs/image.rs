@@ -104,7 +104,7 @@ pub(crate) fn set_place(w: &mut Element, ns: &Ns) -> Result<(), Error> {
 		return Ok(());
 	}
 	// The page's own mode: 1 graphing, 2 plane geometry.
-	let mode = ns.child(w, "fig").and_then(|f| ns.text(f, "mode"));
+	let mode = ns.child(w, "fig").and_then(|f| super::mode(f, ns));
 	let mode = mode.as_deref().map_or("1", str::trim);
 	let values = [mode, "0", "0", "0", "0", &x, &y];
 	let list: Vec<(&str, &str)> = PLACE.into_iter().zip(values).collect();

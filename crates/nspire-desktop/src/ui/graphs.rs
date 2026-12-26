@@ -560,6 +560,8 @@ pub struct Inner {
 	window: Cell<Window>,
 	/// The axes' rectangle on the page (page units): its size gives the page unit and the aspect.
 	surface: Cell<Option<[f64; 4]>>,
+	/// The page's scale: 1 but on pages of older versions.
+	scale: Cell<f64>,
 	tool: Cell<Tool>,
 	/// The pointer over the drawing, for Zoom – Box's rectangle.
 	pointer: Cell<Option<(f64, f64)>>,
@@ -662,10 +664,15 @@ fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> String {
 	to_unicode(&nspire_doc::apps::point_text(at, window, digits))
 }
 
-/// A number beside an axis with at most `decimals` decimals; one of eleven digits or more in E notation.
+/// A number beside an axis with at most `decimals` decimals; one of eleven digits or more, or next to 0, in E
+/// notation.
 fn axis_number(v: f64, decimals: usize) -> String {
+	let e_notation = |digits| coordinate_text(v, DisplayDigits::FloatN(digits)).replace(".ᴇ", "ᴇ");
 	if v.abs() >= 1e10 {
-		return coordinate_text(v, DisplayDigits::FloatN(6)).replace(".ᴇ", "ᴇ");
+		return e_notation(6);
+	}
+	if v != 0.0 && v.abs() < 1e-10 {
+		return e_notation(2);
 	}
 	match decimals {
 		2 => nspire_plot::end_label(v),
@@ -675,6 +682,9 @@ fn axis_number(v: f64, decimals: usize) -> String {
 
 /// The end values of an axis, with more decimals where two would make them the same.
 fn end_values(min: f64, max: f64) -> [String; 2] {
+	// What a zoom leaves of a 0.
+	let rest = (max - min) * 1e-12;
+	let [min, max] = [min, max].map(|v| if v.abs() < rest { 0.0 } else { v });
 	let short = [min, max].map(|v| axis_number(v, 2));
 	if short[0] != short[1] {
 		return short;
@@ -1053,6 +1063,7 @@ impl GraphsView {
 			number: tab.app_number(pane),
 			window: Cell::new(Window::STANDARD),
 			surface: Cell::new(None),
+			scale: Cell::new(1.0),
 			tool: Cell::new(Tool::Pointer),
 			pointer: Cell::new(None),
 			by_key: Cell::new(false),
@@ -1256,6 +1267,7 @@ impl GraphsView {
 		let picked = self.picked.take();
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
 		self.surface.set(graphs.surface);
+		self.scale.set(graphs.scale);
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
 		for (l, name) in self.axis_names.iter().zip(&graphs.axis_names) {
 			l.set_label(name);
@@ -1797,8 +1809,10 @@ impl GraphsView {
 		let w = vp.window;
 		let scales = self.scales.borrow();
 		let step = |own: &Scale, span: f64, length: f64| {
-			own.as_ref()
-				.map_or_else(|| nspire_plot::tick_step(span, length / HANDHELD), |s| s.1)
+			own.as_ref().map_or_else(
+				|| nspire_plot::tick_step(span, length / HANDHELD / self.scale.get()),
+				|s| s.1,
+			)
 		};
 		(
 			step(&scales[0], w.xmax - w.xmin, vp.width),
@@ -4744,6 +4758,8 @@ mod tests {
 	fn end_values_of_a_narrow_window_differ() {
 		assert_eq!(end_values(-10.0, 6.6666), ["\u{2212}10", "6.67"]);
 		assert_eq!(end_values(0.009_528, 0.009_548), ["0.00953", "0.00955"]);
+		assert_eq!(end_values(6.794e-19, 1.0068e-16), ["6.8ᴇ\u{2212}19", "1ᴇ\u{2212}16"]);
+		assert_eq!(end_values(-1e-17, 10.0), ["0", "10"]);
 	}
 
 	/// A graph that sums many terms of another one is drawn without the engine, which would write out every term.
