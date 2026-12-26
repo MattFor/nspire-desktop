@@ -2612,9 +2612,7 @@ impl GiacCas {
 		}
 		// The variable of (x-1)^2=2 is isolated (1-√(2)), x^2-2*x=1 takes the quadratic formula (-(√(2)-1)).
 		let formula = |args: &[MathNode]| match args {
-			[eq, x] => free_names(x)
-				.iter()
-				.any(|x| free_names(eq).iter().filter(|n| *n == x).count() > 1),
+			[eq, x] => free_names(x).iter().any(|x| places_of(std::slice::from_ref(x), eq) > 1),
 			_ => false,
 		};
 		if top.as_deref() == Some("polyroots")
@@ -7010,6 +7008,19 @@ pub(crate) fn free_names(n: &MathNode) -> Vec<String> {
 	});
 	names.retain(|x| !bound.contains(x));
 	names
+}
+
+/// In how many places of `n` one of `names` stands: two in x^2-2*x.
+fn places_of(names: &[String], n: &MathNode) -> usize {
+	let free = free_names(n);
+	let mut count = 0;
+	visit(n, &mut |c| {
+		if let MathNode::Symbol(s) = c {
+			let key = name_key(s);
+			count += usize::from(names.contains(&key) && free.contains(&key));
+		}
+	});
+	count
 }
 
 /// The program definition an entry calls, if any.

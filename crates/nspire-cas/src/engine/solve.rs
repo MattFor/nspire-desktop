@@ -307,7 +307,7 @@ impl GiacCas {
 		}
 		let single = equations.len() == 1;
 		let hard = |e: &&MathNode| {
-			let held = free_names(e).iter().filter(|k| unknowns.contains(k)).count();
+			let held = places_of(&unknowns, e);
 			degree(e, &unknowns).map_or(!single, |d| d > 2) && (held > 1 || held == 1 && letter(e))
 		};
 		let quadratic = |e: &&MathNode| degree(e, &unknowns) == Some(2);
