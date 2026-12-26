@@ -1045,7 +1045,8 @@ impl ListsView {
 		});
 	}
 
-	/// Variables ▸ Store Var, on a cell: the variable gets the cell's value, and the two are linked.
+	/// Variables ▸ Store Var, on a cell: the variable gets the cell's value, and the two are linked. The cell keeps its
+	/// formula, unless that reads the variable.
 	fn store_var(&self, p: Pos) {
 		let (Some(column), Some(row)) = (p.column(), p.data_row()) else {
 			return;
@@ -1069,16 +1070,26 @@ impl ListsView {
 			};
 			let Some(tab) = v.tab.upgrade() else { return };
 			let variable = nspire_doc::sym::Variable::new(&name, nspire_doc::sym::VarKind::Number, &value);
+			let readers = model::followers(&v.sheet.borrow(), std::slice::from_ref(&name));
+			let circular = readers.iter().any(|j| match j {
+				model::Job::Cell(c, r, _) | model::Job::Circular(c, r, _) => (*c, *r) == (column, row),
+				_ => false,
+			});
 			let link = ListsEdit::LinkCell {
 				column,
 				row,
 				name: Some(name),
 			};
 			let pane = v.pane;
-			let edits = vec![
+			let mut edits = vec![
 				Edit::SetVariable { problem, variable },
 				Edit::Lists { pane, edit: link },
 			];
+			let formula = v.sheet.borrow().columns.get(column).and_then(|c| c.cell(row).cloned());
+			if let Some(cell) = formula.filter(|c| c.formula != c.data && !circular) {
+				let edit = ListsEdit::SetCell { column, cell };
+				edits.push(Edit::Lists { pane, edit });
+			}
 			tab.store_sheet("Store Var", edits, Some(pane));
 			v.reload(&tab);
 			v.after_link(column, row);

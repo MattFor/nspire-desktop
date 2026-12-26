@@ -977,7 +977,7 @@ impl Document {
 		kind.ns(p.element())
 	}
 
-	/// The edit that links a cell to the number `name`: the cell takes its value, but keeps a formula that has it.
+	/// The edit that links a cell to the number `name`: the cell takes its value.
 	fn link_cell(&self, pane: PaneId, column: usize, row: u32, name: String) -> Result<ListsEdit, Error> {
 		let var = self.problem(pane.problem)?.variable(&name);
 		let var = var
@@ -987,11 +987,6 @@ impl Document {
 			let mut links = (sheet.columns.iter().enumerate()).flat_map(|(i, c)| c.linked.iter().map(move |l| (i, l)));
 			if links.any(|(i, (r, n))| (i, *r) != (column, row) && sym::same_name(n, &name)) {
 				return Err(invalid(apps::LINKED_TWICE));
-			}
-			let cell = sheet.columns.get(column).and_then(|c| c.cell(row));
-			if cell.is_some_and(|c| c.data == var.value) {
-				let name = Some(var.name);
-				return Ok(ListsEdit::LinkCell { column, row, name });
 			}
 		}
 		let cell = apps::Cell {

@@ -383,6 +383,66 @@ pub fn editor_lists_linked_cells(c: &Ctx) -> Result<(), String> {
 	w.activate_with("lists-menu", "link:m");
 	c.h.answer("Data Loss", "Cancel")?;
 	check(stored(&t)?.columns[1].linked.is_empty(), || "B1 was linked".into())?;
+	// Store Var keeps a formula, but not one that reads the variable, also through another cell.
+	let store = |column: i32, row: i32, name: &str| {
+		at(column, row)?;
+		w.activate_with("lists-menu", "store-var");
+		let (d, _) = c.h.dialog("Store Var", 20)?;
+		crate::find_entry(d.upcast_ref()).ok_or("no name field")?.set_text(name);
+		drop(d);
+		c.h.answer("Store Var", "OK").map(|_| ())
+	};
+	store(1, 1, "p")?;
+	at(3, 1)?;
+	focus_main(c)?;
+	type_keys(c, "=m\r=d1+1\r")?;
+	cells(&[(3, 1, "5"), (3, 2, "6")])?;
+	store(3, 2, "m")?;
+	c.wait("the variable", || value("m").as_deref() == Some("6"))?;
+	cells(&[(3, 1, "6"), (3, 2, "6")])?;
+	at(0, 1)?;
+	focus_main(c)?;
+	type_keys(c, "3\r")?;
+	cells(&[(0, 1, "3"), (1, 1, "30")])?;
+	c.wait("the variable follows its formula", || {
+		value("p").as_deref() == Some("30")
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Cells and columns typed while the engine is busy read the values of those typed before them.
+pub fn editor_lists_typed_meanwhile(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let (gate, held) = std::sync::mpsc::channel::<()>();
+	let engine = t.cas(0);
+	gtk::glib::spawn_future_local(async move {
+		engine
+			.call(move |_| {
+				let _ = held.recv_timeout(Duration::from_secs(20));
+			})
+			.await;
+	});
+	focus_main(c)?;
+	type_keys(c, "=2+3\r=a1+1\r=a2+1\r")?;
+	// The first one is typed again: the third keeps to the second, which reads the new value.
+	c.h.xdotool(&["key", "Up", "Up", "Up"])?;
+	type_keys(c, "=4*10\r")?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	let shown = || {
+		stored(&t).map(|s| {
+			(1..=3)
+				.map(|r| model_cell(&s, 0, r).unwrap_or_default())
+				.collect::<Vec<_>>()
+		})
+	};
+	c.wait("the cells", || shown().is_ok_and(|s| s == ["40", "41", "42"]))
+		.map_err(|e| format!("{e}: {:?}", shown()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
