@@ -162,14 +162,19 @@ impl GiacCas {
 			});
 		}
 		let (lower, upper) = bounds_of(&conds, v);
+		// Between two numbers the engine lists the solutions, but for a letter beside x.
+		let plain = |n: &MathNode| free_names(n).iter().all(|k| *k == name_key(v));
+		let listed =
+			lower.is_some() && upper.is_some() && plain(what) && conds.iter().filter(|c| of_x(c)).all(|c| plain(c));
 		if zeros {
-			if lower.is_some() && upper.is_some() || matches!(what, MathNode::List(_)) {
+			if listed || matches!(what, MathNode::List(_)) {
 				return Ok(None);
 			}
 			let zero = MathNode::binary(BinaryOp::Eq, what.clone(), MathNode::int(0));
 			let mut entry = MathNode::call(command, vec![zero, x.clone()]);
-			if let Some(c) = conds.first() {
-				entry = MathNode::binary(BinaryOp::With, entry, (*c).clone());
+			let all = conds.iter().map(|c| (*c).clone());
+			if let Some(all) = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+				entry = MathNode::binary(BinaryOp::With, entry, all);
 			}
 			let Ok(r) = self.engine_answer(&entry, s) else {
 				return Ok(None);
@@ -201,7 +206,7 @@ impl GiacCas {
 			let beside = conds
 				.iter()
 				.any(|c| matches!(c, MathNode::Binary { op: BinaryOp::Ne, .. }));
-			if lower.is_some() && upper.is_some() || lower.is_none() && upper.is_none() && !beside {
+			if listed || lower.is_none() && upper.is_none() && !beside {
 				return if bare && *whole != what_typed {
 					self.symbolic(&MathNode::call(name, vec![whole.clone(), x.clone()]), s)
 						.map(Some)
@@ -212,10 +217,12 @@ impl GiacCas {
 			let Ok(r) = self.engine_answer(&MathNode::call("solve", vec![what.clone(), x.clone()]), s) else {
 				return Ok(None);
 			};
-			return if counted(&r) {
-				self.within(&r, x, &conds, s)
-			} else {
-				Ok(None)
+			if !counted(&r) {
+				return Ok(None);
+			}
+			return match self.within(&r, x, &conds, s)? {
+				Some(r) => self.with_free_factors(r, what, v, s).map(Some),
+				None => Ok(None),
 			};
 		}
 		if let MathNode::Binary {
@@ -467,7 +474,15 @@ impl GiacCas {
 		r: &MathNode,
 		s: &DisplaySettings,
 	) -> Result<Option<MathNode>, CasError> {
-		let MathNode::Call { name, args } = n else {
+		let (body, given) = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				rhs,
+			} => (lhs.as_ref(), Some(rhs.as_ref())),
+			n => (n, None),
+		};
+		let MathNode::Call { name, args } = body else {
 			return Ok(None);
 		};
 		let [what, x @ MathNode::Symbol(v)] = args.as_slice() else {
@@ -477,7 +492,9 @@ impl GiacCas {
 		let complex = name.eq_ignore_ascii_case("csolve");
 		if !(name.eq_ignore_ascii_case("solve") || complex && counted(r))
 			|| !self.assumed.is_empty()
-			|| !self.asks_for_angles(n)
+			|| none && given.is_some()
+			|| *r == unsolved(n)
+			|| !self.asks_for_angles(body)
 		{
 			return Ok(None);
 		}
@@ -507,7 +524,7 @@ impl GiacCas {
 			};
 			return Ok(has_root(&apart, -4.0 * half, 4.0 * half).then(|| unsolved(n)));
 		}
-		if !counted(r) {
+		if !counted(r) && given.is_none() {
 			// sin(x)/cos(x/2)=0 with x=0 alone: what holds once holds in each period.
 			let once = equal_to(r.clone(), x).is_some() && self.period(&what, v, s).is_some();
 			return Ok(once.then(|| unsolved(n)));
@@ -517,11 +534,22 @@ impl GiacCas {
 		let Some(kept) = self.only_solutions(alts.clone(), x, &what, complex, s)? else {
 			return Ok(Some(unsolved(n)));
 		};
-		if kept == alts {
-			return Ok(None);
-		}
+		let same = kept == alts;
 		let left = kept.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
-		Ok(Some(left.map_or_else(|| unsolved(n), |r| sort_solutions(r, s))))
+		let Some(left) = left else {
+			return Ok(Some(unsolved(n)));
+		};
+		if let Some(given) = given
+			&& holds(&left, &|c| equal_to(c.clone(), x).is_some_and(|at| counted(&at)))
+			&& !holds(
+				&left,
+				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) || *op == BinaryOp::Ne),
+			) {
+			let mut conds = Vec::new();
+			split_and(given, &mut conds);
+			return self.within(&left, x, &conds, s);
+		}
+		Ok((!same).then(|| sort_solutions(left, s)))
 	}
 
 	/// abs(sin(x))=1: the engine says false. Each choice of signs is an equation without `abs`; the places are those of
@@ -1336,6 +1364,11 @@ pub(super) fn values_of(solutions: &MathNode, x: &MathNode) -> Option<MathNode> 
 	}
 	let mut alts = Vec::new();
 	split_or(solutions, &mut alts);
+	// a=0 of a*sin(x)=0 is no value of x.
+	let of_x = |a: &&MathNode| holds(a, &|c| c == x);
+	if alts.iter().any(|a| of_x(&a)) {
+		alts.retain(|a| of_x(&a));
+	}
 	let values = alts.into_iter().map(|a| {
 		let mut own = Vec::new();
 		split_and(&a, &mut own);

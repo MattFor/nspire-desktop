@@ -46,6 +46,11 @@ impl GiacCas {
 		}
 		// sin(x)/x^2 comes to 0 beside its place without a value.
 		roots.iter_mut().filter(|r| r.abs() < 1e-50).for_each(|r| *r = 0.0);
+		// Nor has cos(x)/tan(x) one at π/2, where it comes to 0 too.
+		let zero = MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0));
+		if let Some(test) = self.test_of(&zero, &x, false, s) {
+			roots.retain(|r| !test.is_hole(*r, 0.05 * turn));
+		}
 		// 0^0 has no value.
 		roots.retain(|r| {
 			let at = substitute(&f, &x, &commands::float(*r));

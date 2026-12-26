@@ -283,8 +283,19 @@ impl GiacCas {
 		};
 		let mut all = Vec::new();
 		for a in alts.iter().cloned() {
-			let (Some(at), Some(count)) = (equal_to(a.clone(), x), count_in(&a)) else {
+			let Some(at) = equal_to(a.clone(), x) else {
 				all.push(a);
+				continue;
+			};
+			let Some(count) = count_in(&a) else {
+				let value = if letters.is_empty() { self.number(&at, s) } else { None };
+				let hole = |t: f64| {
+					self.test_of(what, v, complex, s)
+						.is_some_and(|test| test.is_hole(t, 1e-5))
+				};
+				if !value.is_some_and(hole) {
+					all.push(a);
+				}
 				continue;
 			};
 			if complex && has_imaginary(&at) {
@@ -613,7 +624,12 @@ impl GiacCas {
 			if matches!((counts.from, counts.to), (Some(a), Some(b)) if a > b) {
 				continue;
 			}
-			parts.push(with_counts(own[0].clone(), &count, &counts));
+			let few = Members {
+				step: 1,
+				first: 0,
+				counts,
+			};
+			parts.extend(self.listed(x, &at, &count, few, s)?);
 		}
 		let all = parts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
 		Ok(Some(all.unwrap_or(MathNode::Constant(Constant::False))))

@@ -1894,9 +1894,33 @@ fn periodic_solutions_beside_bounds() {
 				"solve(sin(x)=a,x)|x>0",
 				"x=sin⁻¹(a)+2*@n1*π and x>0 or x=−sin⁻¹(a)+2*@n1*π+π and x>0",
 			),
+			(
+				"solve(cos(x)=cos(a),x)|0≤x≤1",
+				"x=a+2*@n1*π and x≥0 and x≤1 or x=2*@n1*π-a and x≥0 and x≤1",
+			),
+			("solve(tan(x)=a and x>0 and x<3,x)", "x=tan⁻¹(a)+@n1*π and x>0 and x<3"),
+			(
+				"zeros(sin(x+a),x)|0≤x≤3",
+				"{piecewise(@n1*π-a,@n1*π-a≥0 and @n1*π-a≤3)}",
+			),
+			("solve(sin(x)=0,x)|0≤x≤a", "x=@n1*π and x≥0 and x≤a"),
+			("solve(a*sin(x)=0,x)|0≤x≤4", "x=0 or x=π or a=0"),
+			("solve(a*sin(x)=0,x)|x≥0", "x=@n1*π and @n1≥0 or a=0"),
+			("solve(sin(x)=1/2,x)|0≤x≤3", "x=π/6 or x=5*π/6"),
 			("fMax(sin(x),x)", "x=2*@n1*π+π/2"),
 		],
 	);
+}
+
+#[test]
+fn places_without_a_value_of_tan_are_no_solutions() {
+	auto(&[
+		("solve(cos(x)/tan(x)=0,x)", "cos(x)/(tan(x))=0"),
+		("solve(cos(x)/tan(x)=0,x)|x>0", "cos(x)/(tan(x))=0 and x>0"),
+		("solve(cos(x)/tan(x)=0,x)|0≤x≤7", "cos(x)/(tan(x))=0 and (0≤x and x≤7)"),
+		("zeros(cos(x)/tan(x),x)", "zeros(cos(x)/(tan(x)),x)"),
+		("solve(sin(2*x)/tan(x)=0,x)", "sin(2*x)/(tan(x))=0"),
+	]);
 }
 
 #[test]
@@ -1915,10 +1939,13 @@ fn an_equation_with_a_letter_is_not_false_without_proof() {
 		// One of two solutions is not the answer.
 		("solve(3*x^2-a=abs(x-3),x)", "3*x^2-a=abs(x-3)"),
 		("cSolve(ℯ^(x)=a*x,x)", "ℯ^(x)=a*x"),
+		// −1 is a hole.
+		("zeros((a*x)*((x+1)/((x+1)*(x-3))),x)", "{0}"),
 		("solve(abs(x)=a,x)", "x=−a and a≥0 or x=a and a≥0"),
 		("solve(x^2/(x+a)=x,x)", "x=0 or a=0"),
 		("solve(x^2=a and x>0,x)", "x=√(a)"),
 		("solve(√(x+a)=x,x)", "x=(√(4*a+1)+1)/2 or x=−(√(4*a+1)-1)/2"),
+		("solve(a*(sin(x)-2)=0,x)|x≥0", "a=0"),
 	]);
 }
 
