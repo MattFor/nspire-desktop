@@ -1396,7 +1396,8 @@ impl DocTab {
 			Some((old?, new))
 		});
 		if let Some(p) = place.filter(|_| before != after) {
-			// Pages moved: the page is drawn again anyway.
+			// Pages moved: the page is drawn again anyway. A layout that waits for an application was for the page before.
+			self.pending.set(None);
 			self.page.set(p.page_id());
 			self.active.set(p.pane);
 		}

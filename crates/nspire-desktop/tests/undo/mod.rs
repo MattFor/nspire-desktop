@@ -11,6 +11,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("undo_shows_the_page", undo_shows_the_page),
 	("undo_shows_a_page_that_is_back", undo_shows_a_page_that_is_back),
 	("undo_shows_the_pane", undo_shows_the_pane),
+	("undo_leaves_the_waiting_layout", undo_leaves_the_waiting_layout),
 	("undo_right_after_typing", undo_right_after_typing),
 ];
 
@@ -230,6 +231,37 @@ fn undo_shows_a_page_that_is_back(c: &Ctx) -> Result<(), String> {
 	at("the page in front moves back", page(0, 1), "second")?;
 	drop(t);
 	close_documents(c, &[]);
+	Ok(())
+}
+
+/// A layout that waits for its second application belongs to the page where it was chosen, not to the one that Undo
+/// brings back, also when that one takes its number.
+fn undo_leaves_the_waiting_layout(c: &Ctx) -> Result<(), String> {
+	let page = |page| PageId { problem: 0, page };
+	for gone in [1, 0] {
+		let t = c.w.new_document();
+		t.insert_app(NewApp::Calculator);
+		t.insert_app(NewApp::Notes);
+		c.wait("the second page", || t.page() == page(1))?;
+		t.go_to(page(gone));
+		check(t.delete_page(), || "not deleted".into())?;
+		t.go_to(page(0));
+		t.select_layout(nspire_doc::Layout::LEFT_RIGHT);
+		c.h.pump(100);
+		let free = || {
+			texts(t.content.upcast_ref())
+				.iter()
+				.any(|s| s.contains("Add Calculator"))
+		};
+		check(free(), || "no free pane".into())?;
+		c.w.activate("undo");
+		c.h.pump(300);
+		check(t.page() == page(gone) && !free(), || {
+			format!("page {gone} back: {:?}, free pane {}", t.page(), free())
+		})?;
+		drop(t);
+		close_documents(c, &[]);
+	}
 	Ok(())
 }
 
