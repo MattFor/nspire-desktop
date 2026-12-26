@@ -14,6 +14,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_wide_items", calculator_wide_items),
 	("calculator_long_entry", calculator_long_entry),
 	("calculator_left_entry", calculator_left_entry),
+	("calculator_left_line", calculator_left_line),
 	("calculator_undo_entry", calculator_undo_entry),
 	("calculator_library", calculator_library),
 	("calculator_lock", calculator_lock),
@@ -782,6 +783,38 @@ fn giacs() -> Vec<String> {
 			ours.then(|| name.to_owned())
 		})
 		.collect()
+}
+
+/// Undo takes back a line that was typed and left, and showing its page leaves Redo as it is.
+fn calculator_left_line(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	let page = |page| PageId { problem: 0, page };
+	let line = || t.calc_view().map(|v| v.entry.text().to_string()).unwrap_or_default();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	t.insert_app(NewApp::Calculator);
+	c.wait("the second page", || t.page() == page(1) && t.calc_view().is_some())?;
+	t.go_to(page(0));
+	c.wait("the first page", || t.page() == page(0) && t.calc_view().is_some())?;
+	t.calc_view().ok_or("no Calculator")?.entry.set_text("1+2");
+	t.go_to(page(1));
+	c.wait("the line is in the document", || t.doc.borrow().can_undo())?;
+	w.activate("undo");
+	t.go_to(page(0));
+	c.wait("the line is gone", || t.page() == page(0) && line().is_empty())
+		.map_err(|e| format!("{e}: {}", line()))?;
+	t.go_to(page(1));
+	c.h.pump(100);
+	check(t.doc.borrow().can_redo(), || "Redo is lost".into())?;
+	w.activate("redo");
+	t.go_to(page(0));
+	c.wait("the line again", || line() == "1+2")
+		.map_err(|e| format!("{e}: {}", line()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
 }
 
 /// An entry goes on when its page is left. Its Calculator gets the result, also when pages moved meanwhile.

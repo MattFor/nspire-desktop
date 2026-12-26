@@ -1396,14 +1396,15 @@ impl CalcView {
 		self.detached.set(true);
 	}
 
-	/// Keep the entry line for the view that shows this Calculator next.
+	/// Keep an entry line that the document does not hold, for the view that shows this Calculator next. One that it
+	/// holds comes from there: Undo may have changed it.
 	pub fn keep_line(&self) {
 		let (Some(tab), Some(number)) = (self.tab.upgrade(), self.number) else {
 			return;
 		};
 		let text = self.entry.text().trim().to_owned();
 		let mut lines = tab.calc_lines.borrow_mut();
-		if text.is_empty() {
+		if text.is_empty() || text == *self.stored.borrow() {
 			lines.remove(&number);
 		} else {
 			lines.insert(number, text);
