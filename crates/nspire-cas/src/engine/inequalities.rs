@@ -224,9 +224,8 @@ impl GiacCas {
 			Err(e) if e.code() == 180 => return Err(e),
 			answer => answer,
 		};
-		let right = answer
-			.ok()
-			.filter(|r| self.holds_for_letters(whole, r, &[], (v, letters), s));
+		let answer = answer.ok();
+		let right = (answer.clone()).filter(|r| self.holds_for_letters(whole, r, &[], (v, letters), s));
 		if right.is_none()
 			&& given.is_none()
 			&& let Some(r) = self.by_cases_of_letters(&opened, None, x, letters, s)?
@@ -245,7 +244,25 @@ impl GiacCas {
 				return Ok(r);
 			}
 		}
+		// The engine asks solve(1/x<a,x)|a>0 as solve(1/x<a,x), with the condition kept aside.
+		let right = right.or_else(|| {
+			let conds = self.conditions_on(whole, v, letters);
+			let kept = (conds.into_iter()).fold(whole.clone(), |a, c| MathNode::binary(BinaryOp::And, a, c));
+			answer.filter(|r| kept != *whole && self.holds_for_letters(&kept, r, &[], (v, letters), s))
+		});
 		Ok(right.unwrap_or_else(|| unsolved(n)))
+	}
+
+	/// What an entry asks of its letters alone, also in the bounds of an outer one.
+	fn conditions_on(&self, whole: &MathNode, x: &str, letters: &[String]) -> Vec<MathNode> {
+		let mut all = Vec::new();
+		split_and(whole, &mut all);
+		all.extend(&self.bounds);
+		all.retain(|c| {
+			let names = free_names(c);
+			is_comparison(c) && names.iter().all(|k| *k != name_key(x) && letters.contains(k))
+		});
+		all.into_iter().cloned().collect()
 	}
 
 	/// `r` without the places where a denominator of the entry is 0: x>0 and x≠a for x*(x-a)/(x-a)>0.
@@ -295,9 +312,10 @@ impl GiacCas {
 		}
 		let mut parts = Vec::new();
 		split_or(&r, &mut parts);
+		let conds = self.conditions_on(whole, v, letters);
 		for at in holes {
 			for p in &mut parts {
-				if !self.takes_in(p, v, &at, letters, s) {
+				if !self.takes_in(p, &conds, (v, &at), letters, s) {
 					continue;
 				}
 				let hole = MathNode::binary(BinaryOp::Ne, x.clone(), at.clone());
@@ -311,21 +329,32 @@ impl GiacCas {
 		Ok(all.unwrap_or(r))
 	}
 
-	/// Whether the answer `r` holds at x=`at` for some numbers in the place of the letters.
-	fn takes_in(&self, r: &MathNode, x: &str, at: &MathNode, letters: &[String], s: &DisplaySettings) -> bool {
+	/// Whether the answer `r` holds at `x`=`at` for some numbers in the place of the letters that meet `conds`.
+	fn takes_in(
+		&self,
+		r: &MathNode,
+		conds: &[MathNode],
+		(x, at): (&str, &MathNode),
+		letters: &[String],
+		s: &DisplaySettings,
+	) -> bool {
 		let env = self.env();
-		let mut conds = Vec::new();
-		split_and(r, &mut conds);
-		conds.retain(|c| !free_names(c).contains(&name_key(x)));
+		let mut own = Vec::new();
+		split_and(r, &mut own);
+		own.retain(|c| !free_names(c).contains(&name_key(x)));
+		own.extend(conds);
 		let around = [0.2, -0.2, 0.7, -0.7, 2.3, -2.3, 5.9, -5.9].map(|start| {
 			let numbers = (0..letters.len()).map(|k| start * (1.0 + 0.37 * k as f64));
 			numbers.collect::<Vec<_>>()
 		});
-		let given = self.numbers_for(letters, &conds, r, s);
+		let given = self.numbers_for(letters, &own, r, s);
 		around.iter().chain(&given).any(|numbers| {
 			let put = |n: &MathNode| {
 				(letters.iter().zip(numbers)).fold(n.clone(), |n, (name, v)| substitute(&n, name, &commands::float(*v)))
 			};
+			if (own.iter()).any(|c| truth(&put(c), x, &env, s.angle).is_some_and(|holds| !holds(0.0))) {
+				return false;
+			}
 			let holds = compared(&put(r), x, &env, s.angle, same);
 			value_of(&put(at), s).is_some_and(|t| holds.is_some_and(|h| h(t)))
 		})
@@ -450,7 +479,12 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> bool {
 		// Samples of x do not meet the one place that ≠ leaves out.
-		let unequal = |n: &MathNode| holds(n, &|c| matches!(c, MathNode::Binary { op: BinaryOp::Ne, .. }));
+		let unequal = |n: &MathNode| {
+			let of_x = |c: &MathNode| free_names(c).contains(&name_key(x));
+			holds(n, &|c| {
+				matches!(c, MathNode::Binary { op: BinaryOp::Ne, .. }) && of_x(c)
+			})
+		};
 		if unequal(entry) && !unequal(r) && !matches!(r, MathNode::Constant(_)) || is_rough(entry, r, x) {
 			return false;
 		}

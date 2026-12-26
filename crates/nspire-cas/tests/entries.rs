@@ -2985,3 +2985,15 @@ fn ends_far_from_0_beside_each_other() {
 	]);
 	auto(&[("solve(ℯ^(x)>10^300,x)", "x>300*ln(10)")]);
 }
+
+/// The engine sees such an entry without its condition.
+#[test]
+fn a_fraction_under_a_condition_on_its_letter() {
+	auto(&[
+		("solve(1/x<a,x)|a>0", "x<0 or x>1/a"),
+		("solve(1/x≥a,x)|a>1", "x>0 and x≤1/a"),
+		("solve((x-a)/(x-3)≤0,x)|a>5", "x>3 and x≤a"),
+		("solve(√(x-a)≥2,x)|a>5 and a≠8", "x≥a+4"),
+		("solve(1/x<a,x)", "1/x<a"),
+	]);
+}
