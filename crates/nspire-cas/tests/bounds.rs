@@ -172,3 +172,14 @@ fn a_system_takes_its_bounds_from_both_places() {
 		("solve(x+y=5 and x>0,{x,y})", "x=5-@c1 and y=@c1 and 5-@c1>0"),
 	]);
 }
+
+#[test]
+fn a_system_has_no_points_where_its_equations_are_not_real() {
+	check(&[
+		("solve({y=(x-3)*√(x-5),y=0},{x,y})", "x=5 and y=0"),
+		("solve({y=(x+5)*ln(x),y=0},{x,y})", "x=1 and y=0"),
+		("solve({y=√(x-√(2)),y=0},{x,y})", "x=√(2) and y=0"),
+		("solve({y=1,y=0},{x,y})", "false"),
+		("zeros({y-1,y},{x,y})", "{}"),
+	]);
+}

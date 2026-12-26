@@ -161,7 +161,7 @@ impl GiacCas {
 		places.into_iter().any(|t| a(t) != b(t) && near_a(t) != near_b(t))
 	}
 
-	/// The answer `r` to a system without the rows that are not real: y=√(−√(2)).
+	/// The answer `r` to a system without the rows that are not real: y=√(−√(2)), and x=3 of y=(x-3)*√(x-5).
 	pub(super) fn real_rows(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
 		let body = match n {
 			MathNode::Binary {
@@ -171,23 +171,41 @@ impl GiacCas {
 			} => lhs,
 			n => n,
 		};
-		let asked = matches!(body, MathNode::Call { name, args }
-			if ["solve", "zeros"].contains(&name.to_lowercase().as_str()) && matches!(args.get(1), Some(MathNode::List(_))));
-		if !asked {
+		let MathNode::Call { name, args } = body else {
+			return r;
+		};
+		let [what, MathNode::List(unknowns)] = args.as_slice() else {
+			return r;
+		};
+		if !["solve", "zeros"].contains(&name.to_lowercase().as_str()) {
 			return r;
 		}
 		// An entry as typed keeps its bound.
 		if r == *body || self.is_false_by_a_bound(n, &r, s) {
 			return n.clone();
 		}
-		let mut real = |at: &MathNode| {
-			!has_root(at)
-				|| !free_names(at).is_empty()
-				|| self.number(at, s).is_some()
-				|| !matches!(self.expression(&MathNode::call("approx", vec![at.clone()]), s), Err(e) if e.code() == 800)
+		let whole = self.with_definitions(what, calculus::DEPTH);
+		let mut real = |row: &[(&MathNode, &MathNode)]| {
+			row.iter().all(|(u, at)| {
+				let known = !has_root(at)
+					|| !free_names(at).is_empty()
+					|| self.number(at, s).is_some()
+					|| !matches!(self.expression(&MathNode::call("approx", vec![(*at).clone()]), s), Err(e) if e.code() == 800);
+				let (true, MathNode::Symbol(x)) = (known && **at != MathNode::Constant(Constant::Undef), u) else {
+					return false;
+				};
+				let others = row.iter().filter(|(o, _)| o != u);
+				let there = others.fold(whole.clone(), |n, (o, at)| match o {
+					MathNode::Symbol(o) => substitute(&n, o, at),
+					_ => n,
+				});
+				let alone = free_names(&there).iter().all(|v| *v == name_key(x));
+				let place = self.number(at, s).filter(|_| alone);
+				place.is_none_or(|t| !self.is_not_real(&there, x, (at, t), s))
+			})
 		};
 		if let MathNode::Matrix(mut rows) = r {
-			rows.retain(|row| row.iter().all(&mut real));
+			rows.retain(|row| real(&unknowns.iter().zip(row).collect::<Vec<_>>()));
 			return if rows.is_empty() {
 				MathNode::List(Vec::new())
 			} else {
@@ -208,7 +226,17 @@ impl GiacCas {
 		alts.retain(|a| {
 			let mut parts = Vec::new();
 			split_and(a, &mut parts);
-			(parts.into_iter()).all(|p| !matches!(p, MathNode::Binary { op: BinaryOp::Eq, rhs, .. } if !real(rhs)))
+			let row: Vec<_> = (parts.into_iter())
+				.filter_map(|p| match p {
+					MathNode::Binary {
+						op: BinaryOp::Eq,
+						lhs,
+						rhs,
+					} if unknowns.contains(lhs) => Some((&**lhs, &**rhs)),
+					_ => None,
+				})
+				.collect();
+			real(&row)
 		});
 		(alts.into_iter())
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
