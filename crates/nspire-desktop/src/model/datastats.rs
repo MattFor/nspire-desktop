@@ -368,11 +368,21 @@ pub struct Fit {
 	pub fit: Regression,
 	/// The fitted function of x (`stat.RegEqn`).
 	pub curve: CompiledFunction,
+	/// What `curve` was compiled from.
+	pub source: (MathNode, AngleMode),
 	/// `1.47024*x+2.72024`, in the display digits it was fitted with.
 	pub equation: String,
 	/// `r² = 0.743142`, `R²` for the polynomial fits; `None` for fits without one (Median-Median, Sinusoidal,
 	/// Logistic).
 	pub r2: Option<String>,
+}
+
+impl PartialEq for Fit {
+	/// The same curve and label.
+	fn eq(&self, other: &Fit) -> bool {
+		let parts = |f: &Fit| (f.fit, f.source.clone(), f.equation.clone(), f.r2.clone());
+		parts(self) == parts(other)
+	}
 }
 
 /// The engine's `stat.` variables.
@@ -797,6 +807,7 @@ fn fit_now(cas: &mut impl Cas, fit: Regression, x: &str, y: &str, settings: &Dis
 	Ok(Fit {
 		fit,
 		curve: compiled,
+		source: (curve, settings.angle),
 		equation,
 		r2,
 	})
@@ -3423,6 +3434,17 @@ mod tests {
 		let fits = redraw_fits(&mut cas, &[Regression::LinearMx, Regression::Cubic], "a1", "b1", &s);
 		assert_eq!(fits.len(), 2);
 		assert_eq!(stat_vars(&cas), kept);
+		// The page is drawn again only when the curve is another one, also below the digits of its label.
+		let again = |cas: &mut nspire_cas::GiacCas, s: &_| redraw_fits(cas, &[Regression::LinearMx], "a1", "b1", s);
+		let first = again(&mut cas, &s);
+		assert!(first == again(&mut cas, &s) && first[0] == fits[0] && first != fits);
+		cas.evaluate(&nspire_math::parse("b1[1]:=2.0000001").expect("parse"), &s)
+			.expect("store");
+		let moved = again(&mut cas, &s);
+		assert_eq!(moved[0].equation, first[0].equation);
+		assert!(moved != first);
+		cas.evaluate(&nspire_math::parse("b1[1]:=2").expect("parse"), &s)
+			.expect("store");
 		assert!((fits[0].curve.eval(10.0) - 17.4226190476).abs() < 1e-6);
 		assert!(run_fit(&mut cas, Regression::LinearMx, "a1", "a9", &s).is_err());
 		// Residual squares on the linear fit (run 7): a square per point, the sum in r²'s place.

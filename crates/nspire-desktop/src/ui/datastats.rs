@@ -978,15 +978,15 @@ impl DataStatsView {
 					out.iter_mut().for_each(|f| f.r2 = None);
 				}
 				if let Some(v) = weak.upgrade().map(DataStatsView) {
-					let current = {
+					let changed = {
 						let mut s = v.state.borrow_mut();
-						let current = s.runs == run;
-						if current {
+						let changed = s.runs == run && s.fits != out;
+						if changed {
 							s.fits = out;
 						}
-						current
+						changed
 					};
-					if current {
+					if changed {
 						v.relayout();
 					}
 				}

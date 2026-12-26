@@ -74,6 +74,7 @@
 - Help ▸ About names the author and links to the project page and to Ko-fi.
 - The algebra engine starts faster and answers short questions faster. Stored numbers, lists, formulas and functions go
   to it only when an entry needs them, so programs, sliders and pastes that store many values run faster.
+- Data & Statistics draws a page with a regression a second time only when the regression changed.
 
 ### Fixed
 
