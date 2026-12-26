@@ -683,7 +683,14 @@ impl GiacCas {
 			if !general {
 				return Ok(None);
 			}
-			let found = self.only_solutions(found, x, what, false, s)?;
+			// A case of abs(x) knows its own places without a value only: the whole entry tells all.
+			let bare = found.into_iter().map(|a| {
+				let mut own = Vec::new();
+				split_and(&a, &mut own);
+				let read = count_in(own[0]).is_some_and(|k| families::Counts::read(&own[1..], &k).is_some());
+				if read { own[0].clone() } else { a }
+			});
+			let found = self.only_solutions(bare.collect(), x, what, false, s)?;
 			let common = found.and_then(|f| self.common_form(f, x, &holds_at, s));
 			return Ok(Some(common.unwrap_or(typed)));
 		};

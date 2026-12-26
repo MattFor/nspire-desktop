@@ -2057,6 +2057,17 @@ fn step_functions_have_all_solutions_or_stay() {
 }
 
 #[test]
+fn both_places_without_a_value_beside_abs() {
+	families(
+		&DisplaySettings::default(),
+		&[
+			("solve(cos(x)/(abs(x)-π/2)=0,x)", "x=(2*@n1*π+π)/2 and @n1≠−1 and @n1≠0"),
+			("solve(sin(x)/(abs(x)-π)=0,x)", "x=@n1*π and @n1≠−1 and @n1≠1"),
+		],
+	);
+}
+
+#[test]
 fn integrals_of_steps_and_with_letters() {
 	auto(&[
 		("∫(iPart(x),x,−2,5)", "9"),
