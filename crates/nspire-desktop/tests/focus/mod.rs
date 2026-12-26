@@ -20,6 +20,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("focus_after_capture", focus_after_capture),
 	("focus_in_sorter", focus_in_sorter),
 	("focus_click_in_sorter", focus_click_in_sorter),
+	("focus_quick_keys_in_sorter", focus_quick_keys_in_sorter),
 ];
 
 /// The item `label` of Document Tools, with its group open and the others closed.
@@ -721,6 +722,46 @@ fn focus_in_sorter(c: &Ctx) -> Result<(), String> {
 		}
 	}
 	w.show_toolbox("explorer");
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// Arrow keys right behind a click on a page go on from that page. GTK still uses the row clicked then.
+fn focus_quick_keys_in_sorter(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = keyboard::open_notes(c, 9)?;
+	w.show_toolbox("sorter");
+	focus_main(c)?;
+	c.h.pump(1000);
+	for i in 0..24 {
+		// Two pages that are in sight, one after the other.
+		let to = i % 2;
+		let row = sorter_row(c, &format!("page:0:{to}"))?;
+		let middle = gtk::graphene::Point::new(row.width() as f32 / 2.0, row.height() as f32 / 2.0);
+		let p = row.compute_point(&w.win, &middle).ok_or("no place")?;
+		drop(row);
+		let (x, y) = (p.x().round().to_string(), p.y().round().to_string());
+		// The keys wait in the queue behind the click, so nothing of the app runs between them.
+		c.h.xdotool(&[
+			"mousemove",
+			&x,
+			&y,
+			"click",
+			"1",
+			"key",
+			"--delay",
+			"0",
+			"Down",
+			"Down",
+			"Up",
+		])?;
+		c.wait("the page below the one clicked", || t.page().page == to + 1)
+			.map_err(|e| format!("round {i}: {e}: {}", t.page().page))?;
+		c.h.pump(400);
+		w.sorter.adjustment().ok_or("no adjustment")?.set_value(0.0);
+		c.h.pump(100);
+	}
+	drop(t);
 	close_documents(c, &[]);
 	Ok(())
 }
