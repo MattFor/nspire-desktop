@@ -829,10 +829,11 @@ pub(crate) fn simplified(t: &Tree, group: bool) -> Tree {
 			let mut args: Vec<Tree> = args.iter().map(next).collect();
 			// √(2-√(2)), not √(-(√(2)-2)).
 			if matches!(o.as_str(), "sqrt" | "^")
-				&& matches!(&args[0], Tree::Op(m, _) if m == "-")
-				&& let Some(n) = number(&args[0])
+				&& let Some(first) = args.first_mut()
+				&& matches!(first, Tree::Op(m, _) if m == "-")
+				&& let Some(n) = number(first)
 			{
-				args[0] = written(&n);
+				*first = written(&n);
 			}
 			let t = op(o, args);
 			let Tree::Op(o, args) = &t else { return t };
@@ -875,6 +876,14 @@ mod tests {
 				_ => panic!("{t:?}"),
 			},
 			_ => panic!("{t:?}"),
+		}
+	}
+
+	#[test]
+	fn an_operation_without_arguments_stays() {
+		for name in ["sqrt", "^", "NTHROOT", "*", "/", "-", "inv", "+", "ln"] {
+			let t = op(name, vec![]);
+			assert_eq!(format!("{:?}", simplified(&t, true)), format!("{t:?}"));
 		}
 	}
 

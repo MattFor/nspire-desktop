@@ -20,6 +20,7 @@ fn approximate_mode_keeps_the_answer() {
 		("(x^2)^(1/2)+x|x=−5", "0."),
 		("(x^4)^(1/4)|x=−2", "2."),
 		("d(√(x^2),x)|x=−2", "−1."),
+		("∫(undef^2,x)", "undef"),
 		("polyRemainder(x^3+1,x-2)", "9."),
 		("polyDegree(x^3+1,x)", "3."),
 		("polyCoeffs(3*x^2-2*x+1,x)", "{3.,−2.,1.}"),
