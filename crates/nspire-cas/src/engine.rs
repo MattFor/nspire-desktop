@@ -4684,6 +4684,10 @@ impl Cas for GiacCas {
 		if self.locked.contains(&key) {
 			return Err(CasError::ti(980));
 		}
+		// Before anything changes: what waits for the engine is the old value's.
+		if self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) {
+			return Err(CasError::ti(180));
+		}
 		self.read_decimals(settings);
 		self.decimals.retain(|(k, _)| *k != key);
 		let definition = match exact_definition(&definition).filter(|_| self.exact) {
@@ -4707,9 +4711,6 @@ impl Cas for GiacCas {
 			&& settings.cas != CasMode::Off
 		{
 			if code.len() > LONG_VALUE || is_kept_as_written(&definition) {
-				if self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) {
-					return Err(CasError::ti(180));
-				}
 				self.tell(&key, code);
 			} else {
 				// Giac works this one out, which can take long: Break and the time limit are the store's, not the
@@ -7110,6 +7111,23 @@ mod tests {
 			("factor(g(y)-k-1)", "(y-1)*(y+1)*(y^2+1)"),
 		];
 		session(&mut cas, &s, &uses);
+	}
+
+	/// A store that Break stops leaves the old value, for the engine too.
+	#[test]
+	fn a_break_during_a_store_keeps_the_old_value() {
+		if locate_giac().is_none() {
+			eprintln!("skipped: giac is not installed");
+			return;
+		}
+		let s = DisplaySettings::default();
+		let mut cas = GiacCas::new();
+		session(&mut cas, &s, &[("f(t):=t^2+1", "Done")]);
+		cas.brk.flag().store(true, std::sync::atomic::Ordering::Relaxed);
+		let other = Definition::Value(MathNode::int(5));
+		assert_eq!(cas.define("f", other, &s), Err(CasError::ti(180)));
+		cas.brk.flag().store(false, std::sync::atomic::Ordering::Relaxed);
+		session(&mut cas, &s, &[("expand(f(y+1))", "y^2+2*y+2")]);
 	}
 
 	/// A definition that Giac rejects, or that ends it, does not take the others with it.

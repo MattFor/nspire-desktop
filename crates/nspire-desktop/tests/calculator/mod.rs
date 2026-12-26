@@ -871,6 +871,23 @@ fn calculator_left_entry(c: &Ctx) -> Result<(), String> {
 	gate.send(()).map_err(|e| e.to_string())?;
 	c.wait("an empty line", || rows().len() == 2 && line().is_empty())
 		.map_err(|e| format!("{e}: {}", line()))?;
+	// Such an entry is saved while it runs, and its page is left before it ends.
+	let gate = run("3z")?;
+	c.h.pump(100);
+	let file = nspire_doc::Document::open(&t.bytes()?).map_err(|e| e.to_string())?;
+	match file.pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Calculator(k)) => check(k.entries.len() == 2, || format!("{:?}", k.entries))?,
+		other => return Err(format!("{other:?}")),
+	}
+	t.go_to(page(1));
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the engine is done", || t.settled())?;
+	c.h.pump(100);
+	t.go_to(page(0));
+	c.wait("an empty line on the page that was left", || {
+		rows().len() == 3 && line().is_empty()
+	})
+	.map_err(|e| format!("{e}: {} {:?}", line(), rows()))?;
 	// The page before it goes: the result follows the Calculator.
 	t.go_to(page(1));
 	let gate = run("20+3")?;

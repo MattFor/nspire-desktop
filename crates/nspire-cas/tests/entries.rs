@@ -383,6 +383,24 @@ fn exact_mode_keeps_stored_decimals() {
 	let half = cas.evaluate(&parse("1.5+n").expect("parses"), &exact).expect("answers");
 	assert_eq!(half.display.to_string(), "9/2");
 	assert_eq!(cas.variables(), before);
+	// What is stored in Exact mode is exact for good, as in TI's software; approx gives a decimal in each mode.
+	for entry in ["a:=0.5", "l:={0.5,2.}", "0.25→b", "d:=approx(0.5)"] {
+		cas.evaluate(&parse(entry).expect(entry), &exact).expect(entry);
+	}
+	let auto = DisplaySettings::default();
+	for (entry, shown) in [
+		("a+1", "3/2"),
+		("l", "{1/2,2}"),
+		("b", "1/4"),
+		("d", "0.5"),
+		("stat.resid", "{0.,0.5}"),
+	] {
+		let answer = cas.evaluate(&parse(entry).expect(entry), &auto).expect(entry);
+		assert_eq!(answer.display.to_string(), shown, "{entry}");
+	}
+	let stored = cas.variables();
+	let a = stored.iter().find(|v| v.0 == "a").map(|v| v.1.clone());
+	assert_eq!(a, Some(nspire_cas::Definition::Value(parse("1/2").expect("parses"))));
 }
 
 #[test]

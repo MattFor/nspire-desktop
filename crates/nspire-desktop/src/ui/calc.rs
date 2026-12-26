@@ -74,7 +74,7 @@ impl Run {
 					if let Ok(App::Calculator(c)) = p.app()
 						&& same(&c)
 					{
-						found = found.max(Some((entry_line(&c) == self.text, p.id() == pane, p.id())));
+						found = found.max(Some((same_line(&entry_line(&c), &self.text), p.id() == pane, p.id())));
 					}
 				}
 			}
@@ -114,7 +114,7 @@ pub fn undo_run(tab: &DocTab) -> bool {
 		|| kept_line(tab, pane).unwrap_or_else(|| stored_line(&tab.doc.borrow(), pane)),
 		|v| v.entry.text().trim().to_owned(),
 	);
-	if line == run.text {
+	if same_line(&line, &run.text) {
 		run.discard(tab);
 	} else {
 		// Something else is in the line: the entry goes to the history as after Break, so its text stays.
@@ -132,7 +132,7 @@ pub fn undo_run(tab: &DocTab) -> bool {
 pub fn with_runs(tab: &DocTab, doc: &Document) -> Option<Document> {
 	let mut copy = None;
 	for run in tab.runs.borrow().iter() {
-		let Some(pane) = run.pane.filter(|p| stored_line(doc, *p) != run.text) else {
+		let Some(pane) = run.pane.filter(|p| !same_line(&stored_line(doc, *p), &run.text)) else {
 			continue;
 		};
 		let node = nspire_math::parse(&run.text).ok();
@@ -150,6 +150,12 @@ fn entry_line(c: &Calculator) -> String {
 	c.entry_line_expr()
 		.map(|n| nspire_math::to_linear(&n).trim().to_owned())
 		.unwrap_or_default()
+}
+
+/// Whether `line`, as typed or as the document has it, is the entry `typed`: `2z` is stored as `2*z`.
+fn same_line(line: &str, typed: &str) -> bool {
+	let linear = |n| nspire_math::to_linear(&n).trim() == line;
+	line == typed || nspire_math::parse(typed).is_ok_and(linear)
 }
 
 /// [`entry_line`] of the Calculator `pane`.
@@ -707,11 +713,10 @@ impl CalcView {
 		let stored = entry_line(calc);
 		let entry = MathEdit::new();
 		// An entry that runs shows as it was typed: its line empties when it ends.
-		let linear = |t: &str| nspire_math::parse(t).map(|n| nspire_math::to_linear(&n).trim().to_owned());
 		let typed = tab.runs.try_borrow().ok().and_then(|runs| {
 			let own = runs
 				.iter()
-				.find(|r| r.pane == Some(pane) && linear(&r.text).is_ok_and(|t| t == stored));
+				.find(|r| r.pane == Some(pane) && same_line(&stored, &r.text));
 			own.map(|r| r.text.clone())
 		});
 		entry.set_text(kept_line(tab, pane).or(typed).as_ref().unwrap_or(&stored));
@@ -1371,7 +1376,7 @@ impl CalcView {
 		} else {
 			self.stored.borrow().clone()
 		};
-		let stale = line == ran || empties && !line.is_empty() && !self.detached.get();
+		let stale = same_line(&line, ran) || empties && !line.is_empty() && !self.detached.get();
 		// The stored entry line empties in the same step, so Undo takes back both.
 		if stale {
 			edits.push(Edit::Calculator {
