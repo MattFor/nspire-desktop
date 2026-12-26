@@ -133,3 +133,13 @@ fn systems_of_roots_with_a_letter_say_for_which_numbers_they_have_solutions() {
 		("solve({y=√(x),y=2},{x,y})", "x=4 and y=2"),
 	]);
 }
+
+#[test]
+fn a_family_with_a_hole_is_cut_to_the_bounds() {
+	check(&[
+		("solve(sin(1/x)=0,x)|0.2≤x≤1", "x=1/π"),
+		("solve(sin(1/x)=0 and 1/10≤x≤1,x)", "x=1/π or x=1/(2*π) or x=1/(3*π)"),
+		("solve(tan(1/x)=0,x)|0.2<x", "x=1/π"),
+		("solve(x*sin(π/x)=0,x)|1/3≤x≤4", "x=1 or x=1/2 or x=1/3"),
+	]);
+}

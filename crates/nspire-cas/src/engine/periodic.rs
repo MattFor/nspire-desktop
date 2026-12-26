@@ -552,12 +552,15 @@ impl GiacCas {
 		let Some(left) = left else {
 			return Ok(Some(unsolved(n)));
 		};
+		// x>0 beside the solution: the bounds are in it.
+		let bounded = |c: &MathNode| {
+			matches!(c, MathNode::Binary { op, .. } if is_relation(*op) || *op == BinaryOp::Ne)
+				&& free_names(c).contains(&name_key(v))
+		};
 		if let Some(given) = given
 			&& holds(&left, &|c| equal_to(c.clone(), x).is_some_and(|at| counted(&at)))
-			&& !holds(
-				&left,
-				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) || *op == BinaryOp::Ne),
-			) {
+			&& !holds(&left, &bounded)
+		{
 			let mut conds = Vec::new();
 			split_and(given, &mut conds);
 			return self.within(&left, x, &conds, s);
