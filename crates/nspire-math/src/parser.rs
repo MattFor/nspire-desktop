@@ -366,6 +366,9 @@ impl<'a> Parser<'a> {
 					self.pos += 1;
 					self.tall = 0;
 					let indices = self.items(&Tok::RBracket, "Missing ]")?;
+					if indices.is_empty() {
+						return self.error("Syntax error");
+					}
 					height = height.max(self.tall);
 					lhs = MathNode::Index {
 						base: Box::new(lhs),
@@ -1009,6 +1012,7 @@ mod tests {
 		assert_eq!(parse("[[1,2]").unwrap_err().message, "Missing ]");
 		assert_eq!(parse("[1,2;3").unwrap_err().message, "Missing ]");
 		assert!(parse("[1,2;]").is_err() && parse("[]").is_err() && parse("{1;2}").is_err());
+		assert_eq!(parse("2c[]").unwrap_err().message, "Syntax error");
 		// The short form of a matrix is the same matrix.
 		assert_eq!(parse("[1,2;3,4]"), parse("[[1,2][3,4]]"));
 		assert_eq!(parse("det([1,x+1;3,4])"), parse("det([[1,x+1][3,4]])"));
