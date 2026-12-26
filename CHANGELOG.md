@@ -12,9 +12,8 @@
 - Data & Statistics: Window/Zoom, Residual Plot, histogram scales and bins, Normal PDF, Shade Under Function, Sort,
   summary lists, colours and captions. Graph Trace works on every plot.
 - Lists & Spreadsheet: copy and paste of cells, Summary Plot, Draw in the Stat Tests, and Link To. The function table
-  has a cursor and its own menu, and works beside a graph.
-- Program Editor: TI's whole menu. Programs draw on a screen over the page. TI-Innovator Hub commands run as with no hub
-  connected.
+  has a cursor and more of its menu, such as Choose and Edit Expression, and takes typed values of x.
+- Program Editor: TI's whole menu. Programs draw on a screen over the page.
 - Calculator: `For`, `While`, `If` and `Try` on the entry line, and conversions to compound units, such as
   `36*_km/_hr▶_m/_s`.
 - Notes: copy and paste of math boxes and images. A math box takes the statistics dialogs and the Finance Solver.
@@ -24,7 +23,8 @@
 - Insert ▸ Vernier DataQuest: type data, compute columns, strike readings, and play a run back. Pages collect live data
   from Go!Temp, Go!Link and Go!Motion. This is experimental: it was tested with simulated sensors only, and the sensors
   need the udev rule of nspire-driver 1.1.0.
-- Question pages take every answer type of TI's, and Check Answer marks the answers.
+- Question pages take every answer type of TI's. Check Answer marks expressions, equations, numbers, points and picture
+  labels too.
 - The keypad's `scratch` key opens the Scratchpad: a Calculator and a Graphs page outside the documents.
 - F6 goes to Document Tools and back, and Alt with a letter opens a menu. Screen captures can be saved as GIF and TIFF.
 - Document Settings ▸ Make Default keeps the settings for new documents.
@@ -36,7 +36,8 @@
 - A Calculator entry can run longer than 30 seconds, with a Break button. It can use at most 2 GB of memory.
 - The Calculator shows its whole history, and a wide entry scrolls.
 - `ClearAZ` also deletes functions and programs with one-letter names.
-- Math boxes show the input in blue and the result in green. Those with a result run again when a document opens.
+- Math boxes show the input in blue and the result in green. When a document opens, the boxes that define variables run
+  again if the stored values differ from their results.
 - Graphs show the names of their axes, and labels round decimals to the page's Display Digits.
 - A line or ray on a Geometry page is as long as the document says, as in TI's software. Drag an end to change that.
 - A page copied to another problem brings the variables it uses. It is refused when that would change a value there.
@@ -49,7 +50,8 @@
 
 - Save no longer replaces a write-protected file, and asks before it replaces the changes of another program. Rename
   never replaces another file. A copy or save that fails leaves the old file as it was.
-- Large documents open again after a save, also those saved by 1.0.1.
+- Documents with many large photos or very full spreadsheets open again after a save, also those saved by 1.0.1. The
+  limit is 1 GiB in all, and 128 MiB for the pages without their pictures.
 - Save and Undo keep an entry or a cell that is still being computed. Pages keep text typed without Enter.
 - Spreadsheet values stay with their cells, and a result with its Calculator, when cells or pages move or variables
   change while they are computed.
@@ -63,8 +65,8 @@
 
 - `solve` finds the solutions of more equations with decimals, trigonometric functions, `abs`, `max` and `floor`:
   `solve(abs(sin(x))=1,x)` was `false`.
-- Systems of equations with `sin`, `cos` and `tan` give all solutions between bounds, and conditions with `or` count.
-  A warning comes with each list of decimal solutions that can be incomplete.
+- Systems of equations with `sin`, `cos` and `tan` give more solutions between bounds, and conditions with `or` count.
+  More lists of decimal solutions that can be incomplete come with a warning.
 - Equations and systems keep solutions that they lost: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`, and
   `solve(sin(2*x)=1-cos(x),x)|0≤x≤π` only `x=0`. Solutions at the end of a closed bound count too.
 - A bound joined with `and`, as in `solve(x^3=abs(x+2) and x>0,x)`, counts like a bound after `|`; this one was `false`.
@@ -78,7 +80,9 @@
 - Decimals reach from 10^−999 to 10^1000: `ℯ^(1000.)` was 0.
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)`.
 - `isPrime` and `factor` answer for primes of more than 151 digits: `isPrime(2^521-1)` gave an internal error.
-- Decimal powers with a fraction as exponent are right to the last digit: `floor(64^(1/3))` was 3.
+- `zeros` leaves out a place where the function has no value: `zeros((x^2-4)/(x-2),x)` was `{−2,2}`.
+- `√(x)*√(1/x)` stays as typed; it was 1, which is right for `x>0` only. `approx(−∞)` is `−∞`; it was undefined.
+- Decimal powers with a fraction as exponent are right to the last digit: `floor(64.^(1/3))` was 3.
 - One-Variable Statistics takes several lists, and fills a spreadsheet column for each. `MedMed` keeps points with the
   same x value in one group.
 
@@ -102,7 +106,6 @@
 - Enter in a number field of a dialog presses OK, and Escape closes each dialog.
 - Check Syntax & Store refuses text after a word that takes nothing, such as `EndIf r`, as TI's software does. For `->`
   the message says how to type the sign `→`, and the line counter shows the line of the error.
-- The Program Editor keeps the first lines of a program in sight while the page has room for them.
 - Print and PDF hold the graphs and drawings of pages that were not shown yet, and show the labels of graphs in their
   colours.
 - The Python Shell wraps a long line. Before, the end of an error message was out of sight. The empty fields of a menu
@@ -114,8 +117,8 @@
 
 #### Speed and stability
 
-- Programs, sliders and pastes that store many values are much faster. So are programs that read a long list, cells that
-  read a long range, and graphs with many intersection points. Large relations use several processors.
+- Programs that store many values are much faster. So are programs that read a long list, and cells that read a long
+  range. Large relations use several processors.
 - Slow scripts, slow graphs and long function tables no longer block the window. A busy computer no longer stops a script
   too early.
 - Large expressions, typing on a page just before a click, and arrow keys right after a click in the Page Sorter no

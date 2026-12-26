@@ -163,8 +163,8 @@ pub fn about(parent: &impl IsA<gtk::Window>) -> gtk::Window {
 		 Instruments.",
 	));
 	body.append(&text(
-		"Computer algebra: Giac, licensed under the GNU GPL 3. Nspire Desktop runs the giac program installed on this \
-		 computer as a separate process and does not link it.",
+		"Computer algebra: Giac, licensed under the GNU GPL 3. Nspire Desktop runs the giac program as a separate \
+		 process and does not link it.",
 	));
 	body.append(&text(
 		"Python: MicroPython 1.29.0, \u{a9} 2013-2026 Damien P. George, released under the MIT licence.",

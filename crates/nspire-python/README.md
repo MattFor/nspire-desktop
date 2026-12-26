@@ -35,8 +35,8 @@ crates/nspire-python/micropython/build.sh --install /app/libexec/nspire-desktop
    - variant `micropython/nspire/`;
    - our C module `micropython/cmodules/nshost/` (`_nshost`, the interpreter's only I/O).
 
-`build.rs` does no network access and no C build: the interpreter is a separate artifact. You need `gcc`, `make`,
-`curl` and `patch`. The build takes about 30 s at `-j6`.
+`build.rs` does no network access and no C build: the interpreter is a separate artifact. Its build needs
+`gcc`, `make`, `curl` and `patch`, and takes about 30 s at `-j6`.
 
 **`nspire-config.patch`** is small:
 
@@ -114,7 +114,7 @@ So `from mylib import *` works and a document's `math.py` cannot shadow `math`, 
 
 ## Sandbox
 
-A `.tns` someone sends you must never run commands or touch files. Three layers enforce this. Each one is tested.
+A `.tns` from another person must never run commands or touch files. Three layers enforce this. Each one is tested.
 
 **1. The interpreter has no way out.** These are build-time guarantees:
 

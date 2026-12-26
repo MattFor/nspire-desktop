@@ -485,7 +485,7 @@ different end statement`, `Missing If..Then`, … `[guide RG p.259-260]`), and `
 
 **Two gaps against TI.**
 
-- **Security.** `import os; os.system` works in the stock build, so a `.tns` someone sends you could run commands.
+- **Security.** `import os; os.system` works in the stock build, so a `.tns` from another person could run commands.
 - **Compatibility.** f-strings work in 1.28 but not on TI **[inferred]**.
 
 **Our runtime: `nspire-python`, a MicroPython build** (vendored source, MIT):

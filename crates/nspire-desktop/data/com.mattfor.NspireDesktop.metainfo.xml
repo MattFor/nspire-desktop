@@ -68,7 +68,7 @@
           <li>The Program Editor has TI's whole menu, and Lua scripts have TI's whole scripting API</li>
           <li>Equations, inequalities and integrals give the right answer in more cases</li>
           <li>Save asks before it replaces the changes of another program</li>
-          <li>Programs and sliders that store many values are much faster</li>
+          <li>Programs that store many values are much faster</li>
         </ul>
       </description>
     </release>
