@@ -221,7 +221,7 @@ pub struct Inner {
 	contents: gtk::Label,
 	pub(super) tab: WeakTab,
 	pane: PaneId,
-	sheet: RefCell<Spreadsheet>,
+	pub(super) sheet: RefCell<Spreadsheet>,
 	sel: Cell<Selection>,
 	/// First data row and first column shown.
 	top: Cell<i32>,

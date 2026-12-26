@@ -1,7 +1,9 @@
 //! Stores of a Lists & Spreadsheet page: the engine computes their values, then they go into the document as one step.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, TryRecvError};
@@ -43,22 +45,74 @@ struct Waiting {
 	stored: Option<Vec<ListsEdit>>,
 }
 
+/// Values that a run computed, by column and row.
+type Values = HashMap<(usize, u32), String>;
+
+/// The values of a run under way, and those of its cells that another run may read.
+type Earlier = (Arc<Mutex<Values>>, HashSet<(usize, u32)>);
+
 /// A store under way.
 pub struct Pending {
 	answer: Receiver<Answer>,
 	pane: PaneId,
 	view: Weak<Inner>,
 	waiting: RefCell<Option<Waiting>>,
+	/// The formulas it computes; row 0 is the column's.
+	formulas: Vec<(usize, u32, String)>,
+	/// Its values, once the engine has them: a run that started meanwhile reads them.
+	values: Arc<Mutex<Values>>,
+}
+
+/// What the runs of the page that are still under way compute for `sheet`: their values, and the cells (row 0: the
+/// column) that hold the same formula still.
+fn under_way(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> Vec<Earlier> {
+	let holds = |c: usize, row: u32, formula: &str| {
+		sheet.columns.get(c).is_some_and(|col| match row {
+			0 => col.formula.as_deref() == Some(formula),
+			_ => col.cell(row).is_some_and(|x| x.formula == formula),
+		})
+	};
+	(tab.stores.borrow().iter().filter(|s| s.pane == pane))
+		.map(|s| {
+			let same = s.formulas.iter().filter(|(c, row, f)| holds(*c, *row, f));
+			(s.values.clone(), same.map(|(c, row, _)| (*c, *row)).collect())
+		})
+		.collect()
+}
+
+/// The values of `edits`, a run's result.
+fn computed(edits: &[ListsEdit]) -> Values {
+	let mut out = Values::new();
+	for e in edits {
+		match e {
+			ListsEdit::SetCell { column, cell } => {
+				out.insert((*column, cell.row), cell.data.clone());
+			}
+			ListsEdit::SetColumnValues { column, values } => {
+				out.extend((1..).zip(values).map(|(row, v)| ((*column, row), v.clone())));
+			}
+			_ => {}
+		}
+	}
+	out
 }
 
 /// Computes a run on the problem's engine; its results go into the document with its edits as one step, even when
 /// the view is gone by then (page changed). Edits that change nothing are dropped.
 pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::Run) {
 	let settings = tab.doc.borrow().display_settings();
+	let earlier = match view.upgrade() {
+		_ if !tab.stores.borrow().iter().any(|s| s.pane == pane) => Vec::new(),
+		Some(v) => under_way(tab, pane, &v.sheet.borrow()),
+		None => match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+			Ok(App::Lists(s)) => under_way(tab, pane, &s),
+			_ => Vec::new(),
+		},
+	};
 	let model::Run {
 		names,
 		jobs,
-		values,
+		mut values,
 		edits,
 		test,
 		live,
@@ -81,7 +135,24 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		edits,
 		stored: None,
 	};
+	let formulas = jobs.iter().filter_map(|j| match j {
+		model::Job::Cell(c, row, f) => Some((*c, *row, f.clone())),
+		model::Job::Column(c, f) | model::Job::Results(c, f) | model::Job::Follow(c, f) => Some((*c, 0, f.clone())),
+		_ => None,
+	});
+	let formulas = formulas.collect();
+	let shared = Arc::new(Mutex::new(Values::new()));
+	let done = shared.clone();
 	let answer = tab.cas(pane.problem).start(move |c| {
+		// One engine works for the page: the runs before this one have ended.
+		for (found, cells) in earlier {
+			let found = found.lock().unwrap_or_else(PoisonError::into_inner);
+			values.retain(|k, _| !(cells.contains(&(k.0, 0)) && found.contains_key(&(k.0, 1))));
+			let taken = found
+				.iter()
+				.filter(|(k, _)| cells.contains(k) || cells.contains(&(k.0, 0)));
+			values.extend(taken.map(|(k, v)| (*k, v.clone())));
+		}
 		// A statistics column stores stat., its StatN. copy and the function of Save RegEqn to in the problem, as TI
 		// does. The lists of the page go into the document with its cells.
 		let own: Vec<String> = names.iter().map(|n| n.1.clone()).collect();
@@ -95,6 +166,9 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 			(t, held)
 		});
 		let result = model::compute(c, &names, jobs, values, &settings);
+		if let Ok(edits) = &result {
+			*done.lock().unwrap_or_else(PoisonError::into_inner) = computed(edits);
+		}
 		Answer {
 			result,
 			before,
@@ -108,6 +182,8 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		pane,
 		view,
 		waiting: RefCell::new(Some(waiting)),
+		formulas,
+		values: shared,
 	});
 	tab.stores.borrow_mut().push(store.clone());
 	let tab = tab.downgrade();
