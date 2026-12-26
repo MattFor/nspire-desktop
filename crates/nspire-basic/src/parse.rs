@@ -149,6 +149,12 @@ fn keyword(text: &str) -> Option<String> {
 	((WORDS.contains(&word.as_str()) || draw::arity(&word).is_some()) && !assigned).then_some(word)
 }
 
+/// The words that take nothing: TI refuses `EndIf r`, `Else If a=1 Then` and `Stop()`.
+const BARE: &[&str] = &[
+	"else", "endif", "endfor", "endwhile", "endloop", "endtry", "loop", "try", "exit", "cycle", "stop", "clrerr",
+	"passerr",
+];
+
 /// A block the compiler is inside, with the jumps still to patch.
 enum Block {
 	/// `If … Then`: the jump past the current arm (`None` in the `Else` arm) and the jumps to the end.
@@ -204,7 +210,7 @@ struct Compiler {
 	labels: Vec<(String, usize)>,
 	gotos: Vec<(usize, String)>,
 	slots: usize,
-	/// A definition, not a run: a program of an older version of the app that has a name TI refuses still runs.
+	/// A definition, not a run: a program of an older version of the app that TI refuses still runs.
 	new: bool,
 }
 
@@ -216,7 +222,8 @@ pub fn compile(lines: &[String]) -> Result<Code, Error> {
 	build(lines, false)
 }
 
-/// [`compile`] for a definition: also the names and the ways out of a `Try` that TI refuses there.
+/// [`compile`] for a definition: also the names, the text after an end word and the ways out of a `Try` that TI
+/// refuses there.
 pub(crate) fn compile_new(lines: &[String]) -> Result<Code, Error> {
 	build(lines, true)
 }
@@ -238,6 +245,9 @@ fn build(lines: &[String], new: bool) -> Result<Code, Error> {
 		let (line, text) = (r.line, r.text.clone());
 		c.pos += 1;
 		c.statement(line, &text)?;
+		if new && keyword(&text).is_some_and(|w| BARE.contains(&w.as_str()) && text.len() > w.len()) {
+			return Err(at(line, error::syntax("")));
+		}
 	}
 	if let Some(open) = c.blocks.last() {
 		return Err(at(c.end_line, open.end().1));
@@ -762,6 +772,56 @@ mod tests {
 	fn message(src: &str) -> (Option<usize>, String) {
 		let e = compile(&lines(src)).expect_err(src);
 		(e.line, e.error.display())
+	}
+
+	/// As TI's software answers.
+	#[test]
+	fn words_that_take_nothing() {
+		for src in [
+			"If a Then\nDisp 1\nEndIf r",
+			"If a Then\nDisp 1\nEndIf 3",
+			"If a Then\nDisp 1\nEndIf ()",
+			"If a Then\nDisp 1\nEndIf=1",
+			"If a Then\nDisp 1\nElse If b Then\nDisp 2\nEndIf",
+			"If a Then\nDisp 1\nElse 7\nDisp 2\nEndIf",
+			"For k,1,3\nEndFor k",
+			"For k,1,3\nCycle k\nEndFor",
+			"While a\nEndWhile a",
+			"Loop\nExit\nEndLoop q",
+			"Loop q\nExit\nEndLoop",
+			"Loop\nExit()\nEndLoop",
+			"Try x:=1\nElse\nClrErr\nEndTry",
+			"Try\nx:=1\nElse\nClrErr()\nEndTry",
+			"Try\nx:=1\nElse\nPassErr q\nEndTry",
+			"Try\nx:=1\nElse\nClrErr\nEndTry q",
+			"Stop q",
+			"Stop()",
+		] {
+			let e = compile_new(&lines(src)).expect_err(src);
+			assert_eq!(e.error.display(), "Error: Syntax error", "{src}");
+			assert!(compile(&lines(src)).is_ok(), "a stored program still runs: {src}");
+		}
+		for src in [
+			"If a Then:Disp 1:EndIf  :Disp 2",
+			"If a Then\nDisp 1\nEndIf ©r\nLoop ©q\nExit\nEndLoop",
+			"Try\nx:=1\nElse ©no\nPassErr\nEndTry\nStop",
+		] {
+			assert!(compile_new(&lines(src)).is_ok(), "{src}");
+		}
+		// The missing block comes first.
+		for (src, message) in [
+			("EndIf q", "Error: Missing If..Then"),
+			(
+				"Loop\nExit\nEndIf q\nEndLoop",
+				"Error: Expected EndLoop but found a different End statement",
+			),
+		] {
+			assert_eq!(
+				compile_new(&lines(src)).expect_err(src).error.display(),
+				message,
+				"{src}"
+			);
+		}
 	}
 
 	#[test]

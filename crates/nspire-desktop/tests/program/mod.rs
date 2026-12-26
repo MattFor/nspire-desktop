@@ -45,6 +45,32 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	check(b.iter_at_mark(&b.get_insert()).line() == 2, || {
 		"cursor on the EndWhile line".into()
 	})?;
+	// The message says how to store, and the counter shows the line, also with the caret in the parameters before.
+	focus_main(c)?;
+	b.set_text("Disp \"a->b\"\n5->x\nDisp x");
+	common::find_class(v.root.upcast_ref(), "program-params")
+		.ok_or("parameters")?
+		.grab_focus();
+	c.h.pump(100);
+	let counter = |at: &str| texts(v.root.upcast_ref()).iter().any(|s| s == at);
+	check(counter("0/3"), || "the caret is not in the parameters".into())?;
+	w.activate("program-store");
+	let text = c.h.answer("Error", "OK")?;
+	check(
+		text.contains("Syntax error\nTo store a value, type =: for the sign →."),
+		|| text.clone(),
+	)?;
+	focus_main(c)?;
+	check(b.iter_at_mark(&b.get_insert()).line() == 1 && counter("2/3"), || {
+		texts(v.root.upcast_ref()).join("\n")
+	})?;
+	b.set_text("5=:x\nIf x=5 Then\nDisp x\nEndIf r");
+	w.activate("program-store");
+	let text = c.h.answer("Error", "OK")?;
+	check(
+		text.contains("Syntax error") && !text.contains("=:") && counter("4/4"),
+		|| text.clone(),
+	)?;
 	// Typed with real keys: Enter indents inside the block.
 	b.set_text("For k,1,3");
 	b.place_cursor(&b.end_iter());

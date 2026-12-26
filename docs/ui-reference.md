@@ -3058,6 +3058,8 @@ lighter shades of these colours in a dark theme.
 
 **Check Syntax & Store [TI].** Ctrl+B stores; the header then reads `"name" stored successfully`. `Check Syntax`
 alone reads `No syntax errors found`. An error opens a dialog with TI's message and puts the cursor on the line.
+Text after a word that takes nothing is `Syntax error`: `EndIf r`, `EndFor k`, `Exit()`, `Else q`, `Try q`, `Stop q`.
+A missing or wrong block word comes first.
 
 **Menu [TI].** `1 Actions`, `2 Check Syntax & Store`, `3 Define Variables`, `4 Control`, `5 Transfers`, `6 I/O`,
 `7 Mode`, `8 Hub`, `9 Draw` (phoenix menu tree, labels from `phoenix/pged`). Inserts seen: `If...Then...Else...EndIf`

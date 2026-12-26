@@ -643,17 +643,15 @@ impl ProgramView {
 				v.colour(0, i32::MAX);
 			}
 		});
-		let focus = gtk::EventControllerFocus::new();
-		for signal in ["enter", "leave"] {
+		// Not a focus controller: its signals come before the field has or loses the keyboard.
+		if let Some(text) = v.params.delegate() {
 			let weak = Rc::downgrade(&v.0);
-			focus.connect_local(signal, false, move |_| {
+			text.connect_has_focus_notify(move |_| {
 				if let Some(v) = weak.upgrade().map(ProgramView) {
 					v.show_position();
 				}
-				None
 			});
 		}
-		v.params.add_controller(focus);
 		// A click under the last line goes on at the end of the program.
 		let click = gtk::GestureClick::new();
 		let weak = Rc::downgrade(&v.0);
@@ -747,7 +745,7 @@ impl ProgramView {
 
 	/// TI's line counter: the caret's body line (`0` in the `Define` line) and the number of body lines.
 	fn show_position(&self) {
-		let at = if self.params.has_focus() || self.params.focus_child().is_some() {
+		let at = if self.params.delegate().is_some_and(|text| text.has_focus()) {
 			0
 		} else {
 			self.buffer.iter_at_mark(&self.buffer.get_insert()).line() + 1
@@ -926,7 +924,12 @@ impl ProgramView {
 				}
 				self.view.grab_focus();
 				let message = e.error.display();
-				let message = message.strip_prefix("Error: ").unwrap_or(&message).to_owned();
+				let mut message = message.strip_prefix("Error: ").unwrap_or(&message).to_owned();
+				// Not TI's: the arrow of the keyboard looks right and is no sign of TI-Basic.
+				let outside_strings = |l: &String| l.split('"').step_by(2).any(|s| s.contains("->"));
+				if e.line.and_then(|l| p.body.get(l)).is_some_and(outside_strings) {
+					message += "\nTo store a value, type =: for the sign →.";
+				}
 				super::dialogs::show_error(w.win.upcast_ref(), message);
 				false
 			}
