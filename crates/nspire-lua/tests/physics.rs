@@ -343,8 +343,13 @@ fn a_scene_cannot_run_or_grow_for_ever() {
 	}
 
 	let full = "error: script:1: memory exhausted, script stopped";
+	// So many small bodies reach one limit or the other.
+	let out = run("local list = {} for i = 1, 1e6 do list[i] = p.Body(1, 1) end");
+	assert!(
+		out == full || out == "error: script:1: the script ran too long",
+		"{out}"
+	);
 	for work in [
-		"for i = 1, 1e6 do list[i] = p.Body(1, 1) end",
 		"for i = 1, 1e6 do list[i] = p.Space() end",
 		"list[1] = p.Space():resizeActiveHash(1, 1e9)",
 		"local s = p.Space() for i = 1, 3000 do local b = p.Body(1, 1) s:addBody(b):addShape(p.CircleShape(b, 9, V(0, 0))) end s:step(1)",
