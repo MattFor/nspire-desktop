@@ -378,23 +378,25 @@ fn undo_during_a_drag(c: &Ctx) -> Result<(), String> {
 	let (x, y, _) = v.dots()[2];
 	undo_in_drag(c, &t, v.area.upcast_ref(), (x, y), (0, -40)).map_err(|e| format!("point: {e}"))?;
 
-	// The last step is on page 2, the divider on page 3.
+	// The last step is on page 1, the divider that moves on page 3. Both pages have two panes.
+	let halves = |page| {
+		let pane = PaneId {
+			problem: 0,
+			page,
+			pane: 1,
+		};
+		t.apply(Edit::InsertApp {
+			pane,
+			app: NewApp::Calculator,
+		});
+		let layout = nspire_doc::Layout::LEFT_RIGHT;
+		let page = PageId { problem: 0, page };
+		t.apply(Edit::SetLayout { page, layout });
+	};
+	halves(0);
 	t.insert_app(NewApp::Notes);
 	c.wait("page 3", || t.page().page == 2)?;
-	let pane = PaneId {
-		problem: 0,
-		page: 2,
-		pane: 1,
-	};
-	t.apply(Edit::InsertApp {
-		pane,
-		app: NewApp::Calculator,
-	});
-	let layout = nspire_doc::Layout::LEFT_RIGHT;
-	t.apply(Edit::SetLayout {
-		page: PageId { problem: 0, page: 2 },
-		layout,
-	});
+	halves(2);
 	t.go_to(PageId { problem: 0, page: 0 });
 	let notes = t.notes_view().ok_or("no Notes page")?;
 	notes.buffer().insert_at_cursor("typed");
