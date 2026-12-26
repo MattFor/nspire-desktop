@@ -1,5 +1,8 @@
 //! GUI cases for live collection, with simulated sensors.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gtk::prelude::*;
 use nspire_desktop::ui::dataquest::simulate_sensors;
 use nspire_doc::Edit;
@@ -289,12 +292,19 @@ fn sensor_refit(c: &Ctx) -> Result<(), String> {
 			"Collection Setup",
 			&[("Interval (seconds/sample):", "0.05"), ("Duration (seconds):", "0.5")],
 		)?;
+		// Half a second can begin and end between two looks on a busy machine: the button's label tells.
+		let started = Rc::new(Cell::new(false));
+		let seen = started.clone();
+		v.start.connect_label_notify(move |b| {
+			seen.set(seen.get() || b.label().is_some_and(|l| l == "Stop Collection"));
+		});
 		let collect = |answer: Option<&str>| {
+			started.set(false);
 			v.start.emit_clicked();
 			if let Some(answer) = answer {
 				c.h.answer("Unsaved Data", answer)?;
 			}
-			c.wait("collecting", || v.is_collecting())?;
+			c.wait("collecting", || started.get())?;
 			c.wait("the end", || !v.is_collecting())
 		};
 		let fit = || {
