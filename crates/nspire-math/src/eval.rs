@@ -769,7 +769,10 @@ impl Evaluator<'_> {
 		// 1≤x<3 is 1≤x and x<3.
 		let mut middle: Option<Value> = None;
 		for (op, rhs) in spine.into_iter().rev() {
-			let b = self.eval(rhs)?;
+			let b = match op {
+				Pow | DotPow => self.exponent(rhs)?,
+				_ => self.eval(rhs)?,
+			};
 			let next = is_order(op).then(|| b.clone());
 			acc = match middle.take() {
 				Some(m) if is_order(op) => {
@@ -781,6 +784,59 @@ impl Evaluator<'_> {
 			middle = next;
 		}
 		Ok(acc)
+	}
+
+	/// An exponent with all the digits of an `f64`: with the 14 of a result, 64.^(1/3) is 3.9999999999999.
+	fn exponent(&mut self, n: &MathNode) -> Result<Value, EvalError> {
+		let force = std::mem::take(&mut self.force_approx);
+		let v = self.all_digits(n, force);
+		self.force_approx = force;
+		if !force {
+			return v;
+		}
+		map1(v?, &|x| match x {
+			Value::Number(Num::Exact(r)) => match r.to_f64() {
+				Some(x) if x.is_normal() => Ok(Value::Number(Num::Approx(x))),
+				_ => approx_ratio(&r),
+			},
+			other => Ok(other),
+		})
+	}
+
+	/// [`Self::exponent`] with exact numbers where it has them; `force` is for the rest.
+	fn all_digits(&mut self, n: &MathNode, force: bool) -> Result<Value, EvalError> {
+		use BinaryOp::*;
+		self.depth += 1;
+		let v = match n {
+			MathNode::Number(_) | MathNode::Symbol(_) => self.eval(n),
+			// Past this depth the loop of `binary` takes the rest.
+			MathNode::Prefix { op: PrefixOp::Neg, arg } if self.depth < 150 => {
+				self.all_digits(arg, force).and_then(|v| map1(v, &neg))
+			}
+			MathNode::List(items) => (items.iter().rev())
+				.map(|i| self.all_digits(i, force))
+				.collect::<Result<Vec<_>, _>>()
+				.map(|v| list(v.into_iter().rev().collect())),
+			MathNode::Binary {
+				op: op @ (Add | Sub | Mul | Div),
+				lhs,
+				rhs,
+			} if self.depth < 150 => self.all_digits(lhs, force).and_then(|a| {
+				let b = self.all_digits(rhs, force)?;
+				match (&a, &b) {
+					(Value::Matrix(_), _) | (_, Value::Matrix(_)) => self.apply_binary(*op, a, b),
+					_ => map2(a, b, &|a, b| unrounded(*op, a, b)),
+				}
+			}),
+			_ => {
+				self.force_approx = force;
+				let v = self.eval(n);
+				self.force_approx = false;
+				v
+			}
+		};
+		self.depth -= 1;
+		v
 	}
 
 	fn apply_binary(&self, op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
@@ -904,8 +960,11 @@ impl Evaluator<'_> {
 			_ => {
 				let e = by.to_f64();
 				if bx.is_negative() && e.fract() != 0.0 {
-					// TI's real mode takes odd roots of negatives; leave the choice to the CAS.
-					return Err(CAS);
+					// TI's real mode takes odd roots of negatives; the CAS knows the rest.
+					let odd = odd_root(&by).filter(|_| self.s.complex == ComplexFormat::Real);
+					let odd = odd.ok_or(CAS)?;
+					let v = self.pow(neg(x)?, y)?;
+					return if odd { neg(v) } else { Ok(v) };
 				}
 				if !bx.is_zero() {
 					self.decimal_power(&bx, e)
@@ -1138,7 +1197,9 @@ impl Evaluator<'_> {
 					[x, n] => (x, n.clone()),
 					_ => return Err(ARGUMENT),
 				};
-				map2(x.clone(), n, &|x, n| self.pow(x, div(Value::int(1), n)?))
+				map2(x.clone(), n, &|x, n| {
+					self.pow(x, unrounded(BinaryOp::Div, Value::int(1), n)?)
+				})
 			}
 			"exp" => map1(one()?, &|x| match x.as_num()? {
 				n if n.is_zero() => Ok(Value::int(1)),
@@ -1557,6 +1618,40 @@ fn div(a: Value, b: Value) -> Result<Value, EvalError> {
 		return Ok(Value::Undef);
 	}
 	num_op(&a, &b, |x, y| x / y, |x, y| x / y, true)
+}
+
+/// `a op b` with all the digits of an `f64`; a whole number and an exact one stay as they are.
+fn unrounded(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
+	let (x, y) = (a.as_num()?.to_f64(), b.as_num()?.to_f64());
+	let (rounded, v) = match op {
+		BinaryOp::Add => (add(a, b)?, x + y),
+		BinaryOp::Sub => (add(a, neg(b)?)?, x - y),
+		BinaryOp::Mul => (mul(a, b)?, x * y),
+		_ => (div(a, b)?, x / y),
+	};
+	Ok(match rounded {
+		Value::Number(Num::Approx(r)) if r.fract() != 0.0 && v.is_normal() => Value::Number(Num::Approx(v)),
+		r => r,
+	})
+}
+
+/// Whether an exponent p/q with an odd q has an odd p too: then the power of a negative number is negative. TI takes a
+/// decimal for the ratio that has its 14 digits, so 0.2 is 1/5.
+fn odd_root(e: &Num) -> Option<bool> {
+	if let Num::Exact(r) = e {
+		return r.denom().is_odd().then(|| r.numer().is_odd());
+	}
+	let x = e.to_f64().abs();
+	let (mut p, mut q, mut before, mut rest) = (1.0, 0.0, (0.0, 1.0), x);
+	while q < 1e6 && p < 1e15 {
+		let whole = f64::floor(rest);
+		(before, (p, q)) = ((p, q), (whole * p + before.0, whole * q + before.1));
+		if round14(p / q) == round14(x) {
+			return (q % 2.0 == 1.0).then_some(p % 2.0 == 1.0);
+		}
+		rest = 1.0 / (rest - whole);
+	}
+	None
 }
 
 /// `+`: element-wise, except that a scalar added to a square matrix goes onto the diagonal, as on TI.
@@ -2487,9 +2582,18 @@ impl Compiler<'_> {
 			}));
 		}
 		let e = self.compile(rhs)?;
+		// So does 1/n with a variable n, or 0.2. An exponent with x in it has no such points beside each other.
+		let odd = (self.fixed(rhs))
+			.then(|| odd_root(&Num::Approx(e(&vec![0.0; 1 + self.params.len()]))))
+			.flatten();
 		Ok(Box::new(move |x| {
 			let (b, e) = (base(x), e(x));
-			if b == 0.0 && e < 0.0 { f64::NAN } else { b.powf(e) }
+			match odd {
+				_ if b == 0.0 && e < 0.0 => f64::NAN,
+				Some(true) if b < 0.0 => -(-b).powf(e),
+				Some(false) if b < 0.0 => (-b).powf(e),
+				_ => b.powf(e),
+			}
 		}))
 	}
 
@@ -2805,11 +2909,27 @@ impl Compiler<'_> {
 		Ok(f)
 	}
 
+	/// Whether `name` is the variable of the graph or a parameter.
+	fn own(&self, name: &str) -> bool {
+		let name = name_key(name);
+		name == self.var || self.params.iter().any(|(k, _)| *k == name)
+	}
+
+	/// Whether `n` is made of numbers and the variables of the document: the same value at each point.
+	fn fixed(&self, n: &MathNode) -> bool {
+		match n {
+			MathNode::Number(_) => true,
+			MathNode::Symbol(name) => !self.own(name) && self.env.formula(name).is_none(),
+			MathNode::Prefix { op: PrefixOp::Neg, arg } => self.fixed(arg),
+			MathNode::Binary { lhs, rhs, .. } => self.fixed(lhs) && self.fixed(rhs),
+			_ => false,
+		}
+	}
+
 	/// `p/q` in lowest terms for an exact constant exponent (`2`, `−1`, `1/3`, `2/6`, or `n` with `n:=1/3`).
 	fn rational_exponent(&self, n: &MathNode) -> Option<(i64, i64)> {
-		let own = |name: &str| *name == self.var || self.params.iter().any(|(k, _)| k == name);
 		let r = match n {
-			MathNode::Symbol(name) if own(&name_key(name)) => return None,
+			MathNode::Symbol(name) if self.own(name) => return None,
 			MathNode::Symbol(name) => match self.env.variable(name)? {
 				Value::Number(Num::Exact(r)) => r,
 				_ => return None,
@@ -3200,6 +3320,78 @@ mod tests {
 		ok("{1,2,3}[2]", "2");
 		ok("[[1,2][3,4]][2,1]", "3");
 		ok("1/0", "undef");
+	}
+
+	#[test]
+	fn a_root_is_right_to_its_last_digit() {
+		let s = |calculation| DisplaySettings {
+			calculation,
+			..DisplaySettings::default()
+		};
+		let (auto, decimal) = (s(CalculationMode::Auto), s(CalculationMode::Approximate));
+		for (k, q) in (1..=40).flat_map(|k: i64| (2..=9).map(move |q| (k, q))) {
+			for (text, s) in [
+				(format!("({k}^{q})^(1/{q})-{k}"), &decimal),
+				(format!("root({k}.^{q},{q})-{k}"), &auto),
+				(format!("({k}.^{q})^(1/{q}.)-{k}"), &auto),
+				(format!("approx(({k}^{q})^(1/{q}))-{k}"), &auto),
+				(format!("({k}.^{q})^(-1/{q})-1/{k}"), &auto),
+				(format!("(({k}^{q})^(1/n)|n={q})-{k}"), &decimal),
+			] {
+				assert_eq!(run_with(&text, &NoEnvironment, s).as_deref(), Ok("0."), "{text}");
+			}
+		}
+		for (text, want) in [
+			("floor(64^(1/3))", "4."),
+			("int({64,216,125}^(1/3))", "{4.,6.,5.}"),
+			("iPart(1000^(1/3))", "10."),
+			("floor(32^(2/5))", "4."),
+			("floor(8^(1+1/3))", "16."),
+			("1000^(1/3+1/3)-100", "0."),
+			("64^{1/3,1/2}-{4,8}", "{0.,0.}"),
+			("[[8,64][216,1000]].^(1/3)-[[2,4][6,10]]", "[[0.,0.][0.,0.]]"),
+			("(-64)^(1/3)+4", "0."),
+			// A decimal with the 14 digits of a ratio is that ratio for a negative number, as in TI.
+			("(-8.)^(1/3.)", "-2."),
+			("(-32.)^0.2", "-2."),
+			("(-32.)^0.4", "4."),
+			("(-8.)^(-1/3)", "-0.5"),
+			("root(-8.,3.)", "-2."),
+			("sum(seq((k^3)^(1/3)-k,k,1,50))", "0."),
+		] {
+			assert_eq!(
+				run_with(text, &NoEnvironment, &decimal).as_deref(),
+				Ok(want.replace('-', "\u{2212}").as_str()),
+				"{text}"
+			);
+		}
+		for text in ["(-8.)^0.5", "(-8.)^0.3333333333", "(-8.)^π"] {
+			assert_eq!(
+				run_with(text, &NoEnvironment, &decimal),
+				Err(EvalError::NeedsCas),
+				"{text}"
+			);
+		}
+	}
+
+	#[test]
+	fn a_graph_takes_the_odd_root_of_an_exponent_in_a_variable() {
+		let n = |v| Vars(HashMap::from([("n".to_owned(), Value::Number(v))]), HashMap::new());
+		let at = |t: &str, env: &Vars, x| {
+			(compile(&parse(t).expect("valid"), "x", env, AngleMode::Radian).expect("compiles")).eval(x)
+		};
+		for three in [Num::Approx(3.0), Num::Exact(BigRational::from_integer(3.into()))] {
+			let env = n(three);
+			assert_eq!(at("x^(1/n)", &env, -8.0), -2.0);
+			assert!((at("x^(2/n)", &env, -8.0) - 4.0).abs() < 1e-14);
+			assert_eq!(at("x^(1/n)", &env, 8.0), 2.0);
+		}
+		let env = n(Num::Approx(2.0));
+		assert!(at("x^(1/n)", &env, -4.0).is_nan());
+		assert!(at("x^(-0.2)", &env, 0.0).is_nan());
+		assert_eq!(at("x^0.2", &env, -32.0), -2.0);
+		// Single points of a curve that is not there.
+		assert!(at("x^x", &env, -0.2).is_nan());
 	}
 
 	#[test]

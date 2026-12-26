@@ -126,6 +126,20 @@ pub(super) fn function(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathN
 		return Err(CasError::ti(260));
 	}
 	let size = rows.len();
+	// The engine's own 1000.^(1/3) is 9.9999999999999.
+	let code = match written {
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} if code == "z__^b__" => match (lhs.as_ref(), rhs.as_ref()) {
+			(MathNode::Number(Number::Integer(p)), MathNode::Number(Number::Integer(q))) if p.max(q).bits() < 6 => {
+				format!("when(round({code})^{q}==z__^{p},round({code}),{code})")
+			}
+			_ => code.into(),
+		},
+		_ => code.to_owned(),
+	};
 	match inner(
 		host,
 		"mf__",

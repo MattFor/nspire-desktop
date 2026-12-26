@@ -1,7 +1,7 @@
 //! Approximate mode gives the decimal value of the exact answer, not the answer to another question.
 
 use nspire_cas::{Cas, GiacCas, locate_giac};
-use nspire_math::format::{CalculationMode, DisplaySettings};
+use nspire_math::format::{CalculationMode, ComplexFormat, DisplaySettings};
 use nspire_math::{parse, to_linear};
 
 #[test]
@@ -89,6 +89,50 @@ fn a_matrix_to_a_whole_power_ends() {
 			if got != right {
 				wrong.push(format!("{entry} gives {got}, not {right}"));
 			}
+		}
+	}
+	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Also beside a name, in a matrix and as a principal value, where the engine works out the power.
+#[test]
+fn a_root_is_right_to_its_last_digit() {
+	if locate_giac().is_none() {
+		return;
+	}
+	let mut cas = GiacCas::new();
+	let mut wrong = Vec::new();
+	let (approximate, auto) = (CalculationMode::Approximate, CalculationMode::Auto);
+	let (real, rectangular) = (ComplexFormat::Real, ComplexFormat::Rectangular);
+	for (calculation, complex, entry, right) in [
+		(approximate, real, "y*64^(1/3)", "4.*y"),
+		(approximate, real, "y+1000^(1/3)", "y+10."),
+		(approximate, real, "y*(−64)^(1/3)", "−4.*y"),
+		(approximate, real, "{y,216^(1/3)}", "{y,6.}"),
+		(approximate, real, "[[64,0][0,1000]]^(1/3)", "[[4.,0.][0.,10.]]"),
+		(approximate, real, "[[64,0][0,1000]]^(2/3)", "[[16.,0.][0.,100.]]"),
+		(auto, real, "y*(−64.)^(2/3)+x", "x+16.*y"),
+		(auto, real, "[y,64.^(1/3)]", "[[y,4.]]"),
+		(auto, real, "approx({64,216,1000}^(1/3))", "{4.,6.,10.}"),
+		(auto, real, "[[216.,0][0,125]]^(1/3)", "[[6.,0.][0.,5.]]"),
+		(auto, real, "y*64^(1/3)", "4*y"),
+		(auto, rectangular, "(−64.)^(1/3)-(2+2*√(3)*𝒊)", "0."),
+		(auto, rectangular, "(−4.)^(3/2)", "−8.*\u{F02F}"),
+		(auto, rectangular, "(−64)^(1/3)", "2+2*√(3)*\u{F02F}"),
+		(approximate, rectangular, "(−1000)^(1/3)-(5+5*√(3)*𝒊)", "0."),
+	] {
+		let s = DisplaySettings {
+			calculation,
+			complex,
+			..DisplaySettings::default()
+		};
+		// 14 digits, where the display shows 6.
+		let got = match cas.evaluate(&parse(entry).unwrap(), &s) {
+			Ok(o) => to_linear(&o.value),
+			Err(e) => e.display(),
+		};
+		if got != right {
+			wrong.push(format!("{entry} gives {got}, not {right}"));
 		}
 	}
 	assert!(wrong.is_empty(), "{}", wrong.join("\n"));

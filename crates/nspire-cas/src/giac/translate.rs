@@ -220,6 +220,40 @@ impl<'a> Translator<'a> {
 		r
 	}
 
+	/// `b^e` of numbers in decimals, for an `e` that is no whole number: Giac's own loses the last digit of 64.^(1/3).
+	fn decimal_power(&mut self, b: &MathNode, e: &MathNode) -> Option<String> {
+		let mode = self.settings.calculation;
+		let decimal = mode == CalculationMode::Approximate
+			|| mode == CalculationMode::Auto && [b, e].into_iter().any(crate::engine::contains_float);
+		if self.whole || !decimal || has_symbol(b) || has_symbol(e) || matches!(e, MathNode::Number(Number::Integer(_)))
+		{
+			return None;
+		}
+		let value = |n: &MathNode, s: &DisplaySettings| match evaluate(n, &NoEnvironment, s) {
+			Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
+			_ => None,
+		};
+		if let Some(v) = value(&MathNode::binary(BinaryOp::Pow, b.clone(), e.clone()), self.settings) {
+			return self.expr(&crate::commands::float(v)).ok();
+		}
+		// The principal value of a root of a negative number.
+		if self.settings.complex == ComplexFormat::Real || value(b, self.settings)? >= 0.0 {
+			return None;
+		}
+		let size = value(
+			&MathNode::binary(BinaryOp::Pow, MathNode::negate(b.clone()), e.clone()),
+			self.settings,
+		)?;
+		let mut auto = *self.settings;
+		auto.calculation = CalculationMode::Auto;
+		let (sin, cos) = (value(e, &auto)? * std::f64::consts::PI).sin_cos();
+		let mut part = |x: f64| {
+			let x = if x.abs() < 1e-14 { 0.0 } else { size * x };
+			self.expr(&crate::commands::float(x)).ok()
+		};
+		Some(format!("({}+{}*sqrt(-1))", part(cos)?, part(sin)?))
+	}
+
 	/// `n` with its decimals as fractions, for a Giac string: read in Approximate mode it would lose digits.
 	fn fractions(&self, n: &MathNode) -> Res {
 		let mut exact = *self.settings;
@@ -353,6 +387,11 @@ impl<'a> Translator<'a> {
 		}
 		if let Some(items) = beside_void(op, lhs, rhs) {
 			return self.expr(&MathNode::List(items));
+		}
+		if op == Pow
+			&& let Some(v) = self.decimal_power(lhs, rhs)
+		{
+			return Ok(v);
 		}
 		let l = as_list(lhs, self.expr(lhs)?);
 		// The 2 of x^2 stays whole in Approximate mode: √(x^2.) would be x, and x^3.+1. no polynomial.
