@@ -80,7 +80,7 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	check(v.captions() == (prompt.clone(), prompt.clone()), || {
 		format!("{:?}", v.captions())
 	})?;
-	check(v.caption_text().as_deref() == Some("Caption: num2"), || {
+	check(v.caption_text().as_deref() == Some("Caption: zcat"), || {
 		format!("{:?}", v.caption_text())
 	})?;
 	c.h.shot("datastats-case-plot.png")?;

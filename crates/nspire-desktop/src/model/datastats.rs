@@ -1285,7 +1285,7 @@ pub struct Scene {
 	pub lit: Vec<(Mark, f64)>,
 	/// The residual plot's title beside its axis and the height of its centre.
 	pub side: Option<(String, f64)>,
-	/// The case plot's caption list (`Caption: NAME`).
+	/// The case plot's caption list (`Caption: NAME`), `<none>` without one.
 	pub caption: Option<String>,
 	/// The problem has no list.
 	pub empty: bool,
@@ -1664,8 +1664,13 @@ pub fn layout(
 		.push((0.0, bottom, width, if residual { foot * unit } else { height - bottom }));
 	if x.is_none() && y.is_none() {
 		// The case plot: a dot per case, labelled with its value in the caption list.
-		let caption = find(columns, page.and_then(DataStats::caption)).or(columns.first());
-		s.caption = caption.map(|c| c.name.clone());
+		// Without a list of its own TI takes the first of words, never one of numbers.
+		let words = columns
+			.iter()
+			.filter(|c| c.items.iter().any(|i| matches!(i, Item::Cat(_))));
+		let caption =
+			find(columns, page.and_then(DataStats::caption)).or_else(|| words.min_by_key(|c| c.name.to_lowercase()));
+		s.caption = Some(caption.map_or_else(|| "<none>".into(), |c| c.name.clone()));
 		let n = columns.iter().map(|c| c.items.len()).max().unwrap_or(0);
 		let r = s.radius;
 		let labelled = caption.filter(|_| n <= MAX_NOTES);
@@ -4261,7 +4266,13 @@ mod tests {
 		let s = layout(&cols, Some(&page(None, None)), &[], None, 636.0, 424.0);
 		assert_eq!(
 			(s.dots.len(), s.notes.len(), s.caption.as_deref()),
-			(8, 8, Some("num2"))
+			(8, 8, Some("zcat"))
+		);
+		let numbers = &cols[..1];
+		let s = layout(numbers, Some(&page(None, None)), &[], None, 636.0, 424.0);
+		assert_eq!(
+			(s.dots.len(), s.notes.len(), s.caption.as_deref()),
+			(8, 0, Some("<none>"))
 		);
 	}
 
