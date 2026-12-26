@@ -2877,3 +2877,13 @@ fn a_large_root_beside_a_wave_with_abs_stays() {
 	let entry = "solve(abs(sin(x))*(ℯ^(x)-10^9)=0,x)";
 	auto(&[(entry, "x=9*ln(10) or x=@n1*π")]);
 }
+
+/// The polynomials are rounded to 0 between their roots.
+#[test]
+fn integrals_of_a_sign_between_large_roots() {
+	auto(&[
+		("∫(sign(x^2-200000001*x+10000000100000000),x,10^8-1,10^8+2)", "1"),
+		("∫(sign(x^2-2*10^8*x+10^16-2),x,10^8-3,10^8+3)", "6-4*√(2)"),
+		("∫(sign(√(x-5)-1),x,0,10)", "Error 800"),
+	]);
+}

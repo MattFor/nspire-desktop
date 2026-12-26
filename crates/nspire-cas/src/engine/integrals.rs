@@ -156,11 +156,36 @@ impl GiacCas {
 		{
 			return false;
 		}
-		let (Some(a), Some(b), Some(g)) = (self.number(a, s), self.number(b, s), self.sampled(f, x, s)) else {
+		let (Some(low), Some(high), Some(g)) = (self.number(a, s), self.number(b, s), self.sampled(f, x, s)) else {
 			return false;
 		};
-		let nothing = |k: i32| g.eval(a + (b - a) * (f64::from(k) + 0.5) / 32.0).is_nan();
-		(b - a).is_finite() && (0..31).any(|k| nothing(k) && nothing(k + 1))
+		// x^2-200000001*x+10000000100000000 is rounded to 0 around 10^8, where sign and ln have no value.
+		let nothing = |k: i32| {
+			g.eval(low + (high - low) * (f64::from(k) + 0.5) / 32.0).is_nan() && {
+				let part = MathNode::binary(
+					BinaryOp::Div,
+					commands::integer(i64::from(2 * k + 1)),
+					MathNode::int(64),
+				);
+				let width = MathNode::binary(BinaryOp::Sub, b.clone(), a.clone());
+				let at = MathNode::binary(BinaryOp::Mul, width, part);
+				let at = MathNode::binary(BinaryOp::Add, a.clone(), at);
+				let exact = self.with_exact_parts(&self.with_definitions(f, calculus::DEPTH), x, &at, s);
+				self.number(&exact, s).is_none()
+			}
+		};
+		(high - low).is_finite() && (0..31).any(|k| nothing(k) && nothing(k + 1))
+	}
+
+	/// `f` at x=`at`, its polynomials and fractions worked out without rounding.
+	fn with_exact_parts(&self, f: &MathNode, x: &str, at: &MathNode, s: &DisplaySettings) -> MathNode {
+		if let Some(part) = solve::fractions(f).filter(|p| systems::rational_in(p, &[MathNode::sym(x)])) {
+			let mut auto = *s;
+			auto.calculation = CalculationMode::Auto;
+			let value = evaluate(&substitute(&part, x, at), &self.env(), &auto);
+			return value.map_or_else(|_| substitute(f, x, at), |v| v.to_node());
+		}
+		map_children(f, |c| Ok(self.with_exact_parts(c, x, at, s))).unwrap_or_else(|_| substitute(f, x, at))
 	}
 
 	/// Whether the engine has a wrong value for a definite integral with a letter: it lets the antiderivative of
