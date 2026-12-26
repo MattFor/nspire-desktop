@@ -612,9 +612,17 @@ fn editor_python_choices(c: &Ctx) -> Result<(), String> {
 		s.entry.select_region(0, -1);
 		activate_with(c, "python-menu", "set_pen(\"\u{E05E}\",\"\u{E056}\")\r")?;
 		c.h.pump(400);
+		let list_open = || {
+			let focus = s.entry.root().and_then(|r| r.focus());
+			focus.is_some_and(|f| f.ancestor(gtk::Popover::static_type()).is_some())
+		};
+		c.wait("the first list", list_open)?;
 		c.h.xdotool(&["key", "Down", "Return"])?;
+		c.wait("the first value", || s.entry.text().starts_with("set_pen(\"medium"))?;
+		c.wait("the second list", list_open)?;
 		c.h.pump(400);
 		c.h.xdotool(&["key", close])?;
+		c.wait("no list", || !list_open())?;
 		c.h.pump(200);
 		c.h.xdotool(&["type", "x"])?;
 		c.wait("the second field typed over", || {

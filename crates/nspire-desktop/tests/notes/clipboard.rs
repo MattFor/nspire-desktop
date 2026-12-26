@@ -155,7 +155,8 @@ pub(super) fn editor_notes_clipboard(c: &Ctx) -> Result<(), String> {
 	if clip.is_ok_and(|s| s.success()) {
 		// Its formats come after the change of owner.
 		c.wait("the other program's clipboard", || {
-			v.view.clipboard().formats().contain_mime_type("image/png")
+			let now = v.view.clipboard();
+			!now.is_local() && now.formats().contain_mime_type("image/png")
 		})?;
 		c.h.xdotool(&["key", "ctrl+v"])?;
 		c.wait("picture of another process pasted", || {
