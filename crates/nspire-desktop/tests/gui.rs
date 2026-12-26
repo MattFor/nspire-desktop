@@ -4269,6 +4269,30 @@ const GROUP_STARTS: &[&str] = &[
 	"frame_cancel_inside_file",
 ];
 
+/// Cases that share the files of the Explorer and one simulated handheld: one of them brings those before it along.
+const EXPLORER_CHAIN: &[&str] = &[
+	"startup_layout",
+	"sorting_and_filter",
+	"navigation",
+	"new_folder_and_rename",
+	"copy_paste_same_folder",
+	"rename_clash",
+	"delete_to_trash",
+	"hotplug_and_browse",
+	"send_and_replace",
+	"unsupported_skipped",
+	"exit_test_mode_refused",
+	"receive_from_handheld",
+	"drops",
+	"handheld_file_ops",
+	"capture",
+	"preview",
+	"os_install",
+	"info_and_about",
+	"os_update_online",
+	"drag_out",
+];
+
 /// Cases that share one document: each uses what the ones before it left there, so that one of them brings those along.
 /// Before any other case every document is closed.
 const DOCUMENT_CHAIN: &[&str] = &[
@@ -4547,8 +4571,12 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var(common::ONLY).ok();
 	let named = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
-	let link = |n: &str| DOCUMENT_CHAIN.iter().position(|x| *x == n);
-	let wanted = |n: &str| named(n) || link(n).is_some_and(|i| DOCUMENT_CHAIN[i..].iter().any(|x| named(x)));
+	let link = |chain: &[&str], n: &str| chain.iter().position(|x| *x == n);
+	let wanted = |n: &str| {
+		named(n)
+			|| ([EXPLORER_CHAIN, DOCUMENT_CHAIN].iter())
+				.any(|chain| link(chain, n).is_some_and(|i| chain[i..].iter().any(|x| named(x))))
+	};
 	// Every window a test opens must be freed once it closes; a handler holding its own window keeps it.
 	let toplevels = gtk::Window::toplevels();
 	let opened: std::rc::Rc<RefCell<Vec<glib::WeakRef<gtk::Window>>>> = std::rc::Rc::default();
@@ -4589,7 +4617,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 			}
 			eprintln!("running {name}");
 			common::case_started();
-			if link(name).is_none_or(|i| i == 0) {
+			if link(DOCUMENT_CHAIN, name).is_none_or(|i| i == 0) {
 				close_documents(&c, &[]);
 			}
 			let docs: Vec<gtk::Box> = c.w.tabs().iter().map(|t| t.root.clone()).collect();
