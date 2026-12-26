@@ -172,7 +172,8 @@ const CONTENT_CSS: &str = r"
 .doc-tools button.flat:disabled { background-color: transparent; }
 .doc-tools expander-widget { background-color: transparent; }
 .doc-tools expander-widget > box > title { min-height: 24px; padding: 5px 4px; }
-.page-content check:not(:checked), .page-content radio:not(:checked) { border: 1px solid alpha(currentColor, 0.6); }
+checkbutton > check:not(:checked):not(:indeterminate), checkbutton > radio:not(:checked):not(:indeterminate) {
+	color: inherit; border: 1px solid alpha(currentColor, 0.6); }
 .paper { background-color: #ffffff; color: #000000; }
 .paper *:not(label) { background-color: transparent; background-image: none; box-shadow: none;
 	border-color: alpha(currentColor, 0.25); outline-color: transparent; transition: none; }
