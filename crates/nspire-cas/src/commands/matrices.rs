@@ -72,9 +72,23 @@ pub(super) fn function(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathN
 	if rows.iter().any(|r| r.len() != rows.len()) {
 		return Err(CasError::ti(232));
 	}
+	let written = other;
 	let other = host.evaluate(other)?;
 	if code == "z__^b__" {
 		if let Some(k) = whole(&other) {
+			// The engine takes [x]^2 for the product of two vectors.
+			if let [row] = rows.as_slice()
+				&& let [x] = row.as_slice()
+			{
+				let mut power = MathNode::binary(BinaryOp::Pow, x.clone(), MathNode::int(k.unsigned_abs()));
+				if k < 0 {
+					power = MathNode::binary(BinaryOp::Div, MathNode::int(1), power);
+				}
+				return match host.evaluate(if k == 0 { &one } else { &power })? {
+					MathNode::Constant(Constant::Undef) if k < 0 => Err(CasError::ti(890)),
+					x => Ok(Some(MathNode::Matrix(vec![vec![x]]))),
+				};
+			}
 			// The engine finds an exact inverse, and says when there is none.
 			let approximate = host.settings().calculation == CalculationMode::Approximate;
 			if k < 0 && !approximate && !contains_float(&value) {
@@ -83,7 +97,8 @@ pub(super) fn function(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathN
 			if k < 0 {
 				return inner(host, "iv__", vec![value, MathNode::int(k.unsigned_abs())]);
 			}
-			if !contains_float(&other) {
+			// In Approximate mode the value of 2 is 2. again.
+			if !contains_float(&other) || matches!(written, MathNode::Number(Number::Integer(_))) {
 				return Ok(None);
 			}
 			// M^2. is M^2.
