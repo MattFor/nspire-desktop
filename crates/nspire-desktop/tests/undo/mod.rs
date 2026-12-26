@@ -334,10 +334,30 @@ fn undo_puts_the_caret_in_a_program(c: &Ctx) -> Result<(), String> {
 		c.h.pump(300);
 		seen.push(of(&view()?.view));
 	}
-	drop(t);
+	// More lines than the page shows.
+	let v = view()?;
+	v.buffer().insert_at_cursor(&"\nDisp 3".repeat(60));
+	v.flush();
+	drop(v);
+	for action in ["undo", "redo"] {
+		c.w.activate(action);
+		c.h.pump(800);
+	}
+	let v = view()?;
+	let caret = v.view.iter_location(&v.buffer().iter_at_mark(&v.buffer().get_insert()));
+	let (_, y) = (v.view).buffer_to_window_coords(gtk::TextWindowType::Widget, caret.x(), caret.y());
+	let room = v
+		.view
+		.ancestor(gtk::ScrolledWindow::static_type())
+		.map_or(0, |s| s.height());
+	drop((v, t));
 	close_documents(c, &[]);
 	let wanted = [("Disp 1".to_owned(), 6, true), ("Disp 1\nDisp 2".to_owned(), 13, true)];
 	check(seen == wanted, || format!("{seen:?}"))?;
+	// The last line may end a pixel below the page.
+	check(y >= 0 && y + caret.height() <= room + 2, || {
+		format!("the caret is at {y} of {room}")
+	})?;
 	// Python, with the caret elsewhere before Undo.
 	focus_main(c)?;
 	let t = c.w.new_document();

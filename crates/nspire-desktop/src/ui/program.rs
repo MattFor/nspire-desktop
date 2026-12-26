@@ -526,6 +526,7 @@ pub(super) fn caret_to_change(view: &gtk::TextView, old: &str, new: &str) {
 	b.place_cursor(&b.iter_at_offset(i32::try_from(end).unwrap_or(i32::MAX)));
 	view.grab_focus();
 	view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
+	laid_out(view, |v| v.scroll_mark_onscreen(&v.buffer().get_insert()));
 }
 
 fn fixed_label(text: &str) -> gtk::Label {
