@@ -4878,7 +4878,8 @@ impl Cas for GiacCas {
 			return Err(CasError::ti(INVALID_LIST));
 		}
 		self.ans = Some(value.clone());
-		let shown = if settings.complex == ComplexFormat::Polar && !contains_float(&value) && !converts(entry) {
+		let as_it_is = converts(entry) || keeps_factors(entry);
+		let shown = if settings.complex == ComplexFormat::Polar && !contains_float(&value) && !as_it_is {
 			let mut host = EngineHost { cas: self, settings };
 			commands::convert::polar_form(&mut host, &value).unwrap_or_else(|_| value.clone())
 		} else {
@@ -6955,6 +6956,18 @@ fn converts(n: &MathNode) -> bool {
 			..
 		}
 	)
+}
+
+/// The Polar format would multiply the factors of x^2+1 again.
+fn keeps_factors(n: &MathNode) -> bool {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			..
+		} => keeps_factors(lhs),
+		n => matches!(top_call(n).as_deref(), Some("factor" | "cfactor")),
+	}
 }
 
 /// A list or matrix with a list or matrix inside: TI has none (equal lists already made a matrix), it refuses

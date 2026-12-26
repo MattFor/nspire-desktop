@@ -2694,3 +2694,20 @@ fn a_call_of_an_undefined_function_without_arguments_stays() {
 		("zq2(1)", "4"),
 	]);
 }
+
+#[test]
+fn factors_stay_factors_in_the_polar_format() {
+	let polar = DisplaySettings {
+		complex: ComplexFormat::Polar,
+		..DisplaySettings::default()
+	};
+	session(
+		&polar,
+		&[
+			("factor(x^2-4*x+6,x)", "(x-2+√(2)*𝒊)*(x-2-√(2)*𝒊)"),
+			("factor(x^2+a,x)|a=1", "(x-𝒊)*(x+𝒊)"),
+			("cFactor(x^2+1)", "(x-𝒊)*(x+𝒊)"),
+			("cFactor(x^2+1)|x=2", "5"),
+		],
+	);
+}
