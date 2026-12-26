@@ -1159,7 +1159,7 @@ pub fn frame_notes_huge_image(c: &Ctx) -> Result<(), String> {
 	let mut items = notes.paragraphs[index].items.clone();
 	for i in &mut items {
 		if let Inline::Image(r) = i {
-			*r = r.with_size(4_000_000_000, 4_000_000_000);
+			*r = r.with_size(4_000_000_000, 4_000_000_000, 305.0);
 		}
 	}
 	let paragraph = Paragraph::new(items);

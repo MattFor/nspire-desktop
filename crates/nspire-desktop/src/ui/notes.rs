@@ -430,7 +430,7 @@ pub struct Inner {
 	in_box: Cell<bool>,
 	/// The shape whose text had the keyboard last, until the page's text or a box has it.
 	in_shape: RefCell<Option<ShapeText>>,
-	/// The page width that the math boxes are fitted to.
+	/// The page width that the math boxes and images are fitted to.
 	fitted: Cell<f64>,
 	/// The format bar; the answer of a Q&A page shares the question's.
 	bar: RefCell<Option<Rc<Bar>>>,
@@ -2084,12 +2084,29 @@ impl NotesView {
 			return None;
 		};
 		self.texture_of(&i.name)?;
-		Some((i.clone(), image_size(i.shown_size().0, i.shown_size().1).0))
+		Some((i.clone(), self.size_of(i).0))
+	}
+
+	/// The width of the text in handheld pixels, as TI counts it: 305 on a whole page, 145 on half of one.
+	fn text_width(&self) -> f64 {
+		const FRAME: f64 = 2.0;
+		let page = match self.fitted.get() {
+			w if w > 0.0 => w + FRAME,
+			_ => f64::from(super::zoom::BASE.0),
+		};
+		(page / 1.5 - 15.0).max(1.0)
+	}
+
+	/// The page size of an image in this pane.
+	fn size_of(&self, image: &ImageRef) -> (i32, i32) {
+		let (w, h) = image.size_in(self.text_width());
+		image_size(w, h)
 	}
 
 	/// Images side by side as one drawing in the text, standing on the line.
+	// shortcut: a strip keeps its size when the pane gets another width, draw it again if such pages exist.
 	fn insert_strip(&self, it: &mut gtk::TextIter, strip: Vec<ImageRef>) {
-		let sizes = strip.iter().map(|i| image_size(i.shown_size().0, i.shown_size().1));
+		let sizes = strip.iter().map(|i| self.size_of(i));
 		let sizes: Vec<(f32, f32)> = sizes.map(|(w, h)| (w as f32, h as f32)).collect();
 		let height = sizes.iter().fold(0.0, |most: f32, s| most.max(s.1));
 		let s = gtk::Snapshot::new();
@@ -2122,7 +2139,7 @@ impl NotesView {
 		let w: gtk::Widget = match (&inline, image) {
 			(Inline::Image(i), Some(img)) => {
 				let p = gtk::Picture::for_paintable(img);
-				let (w, h) = image_size(i.shown_size().0, i.shown_size().1);
+				let (w, h) = self.size_of(i);
 				p.set_can_shrink(true);
 				p.set_content_fit(gtk::ContentFit::Fill);
 				p.set_size_request(w, h);
@@ -2214,14 +2231,15 @@ impl NotesView {
 	/// Stores the image at `anchor` shown at `width` × `height` handheld pixels.
 	fn resize_image(&self, anchor: &gtk::TextChildAnchor, width: u32, height: u32) {
 		{
+			let area = self.text_width();
 			let mut anchors = self.anchors.borrow_mut();
 			let Some((_, Anchor::Keep(Inline::Image(i)))) = anchors.iter_mut().find(|(a, _)| a == anchor) else {
 				return;
 			};
-			if i.shown_size() == (width, height) {
+			if i.size_in(area) == (width, height) {
 				return;
 			}
-			*i = i.with_size(width, height);
+			*i = i.with_size(width, height, area);
 		}
 		self.store();
 	}
@@ -2393,21 +2411,33 @@ impl NotesView {
 		entry
 	}
 
-	/// Fits the boxes again when the page has another width.
+	/// Fits the boxes and images again when the page has another width.
 	fn connect_fit(&self) {
 		let weak = Rc::downgrade(&self.0);
 		let refit = move |a: &gtk::Adjustment| {
 			let (weak, width) = (weak.clone(), a.page_size());
 			// Not while the page is laid out.
 			glib::idle_add_local_once(move || {
-				let Some(v) = weak.upgrade().filter(|v| v.fitted.replace(width) != width) else {
+				let Some(v) = weak.upgrade().map(NotesView) else { return };
+				if v.fitted.replace(width) == width {
 					return;
-				};
-				for (_, a) in v.anchors.borrow().iter() {
-					if let Anchor::Math { result, .. } = a
-						&& let Some(b) = result.parent().and_downcast::<gtk::Box>()
-					{
-						fit(&b);
+				}
+				for (at, a) in v.anchors.borrow().iter() {
+					match a {
+						Anchor::Math { result, .. } => {
+							if let Some(b) = result.parent().and_downcast::<gtk::Box>() {
+								fit(&b);
+							}
+						}
+						Anchor::Keep(Inline::Image(i)) => {
+							let (w, h) = v.size_of(i);
+							let pictures = at
+								.widgets()
+								.into_iter()
+								.filter_map(|p| p.downcast::<gtk::Picture>().ok());
+							pictures.for_each(|p| p.set_size_request(w, h));
+						}
+						_ => {}
 					}
 				}
 			});
@@ -2673,12 +2703,13 @@ impl NotesView {
 				Piece::Math { original, .. } if !same => *original = original.take().map(|m| m.without_formats()),
 				Piece::Keep(Inline::Image(i)) => {
 					if let Some(new) = names.get(i.name.as_str()) {
-						let (own, shown) = ((i.width, i.height), i.shown_size());
+						let area = self.text_width();
+						let (own, shown) = ((i.width, i.height), i.size_in(area));
 						let new = ImageRef::new(new, own.0, own.1);
 						*i = if own == shown {
 							new
 						} else {
-							new.with_size(shown.0, shown.1)
+							new.with_size(shown.0, shown.1, area)
 						};
 					}
 				}

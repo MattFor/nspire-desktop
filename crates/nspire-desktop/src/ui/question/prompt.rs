@@ -14,6 +14,8 @@ use crate::ui::zoom::BASE;
 const MAX_PICTURES: usize = 20;
 /// The band's padding, left and right together.
 const PADDING: i32 = 24;
+/// The width of the text that a picture's share is of, as TI counts it, in handheld pixels.
+const TEXT_WIDTH: f64 = 301.0;
 
 /// The picture `name` of the document, `width` × `height` handheld pixels but not wider than the page; its name when
 /// it cannot be read.
@@ -129,7 +131,7 @@ pub(super) fn build(tab: &DocTab, q: &Question) -> (gtk::Box, gtk::Label) {
 	};
 	for (line, image) in q.pictures.iter().take(MAX_PICTURES) {
 		add((line + 1).min(lines.len()));
-		band.append(&picture(tab, &image.name, image.shown_size()));
+		band.append(&picture(tab, &image.name, image.size_in(TEXT_WIDTH)));
 	}
 	add(lines.len());
 	(band, first.unwrap_or_default())

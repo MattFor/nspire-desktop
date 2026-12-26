@@ -235,6 +235,22 @@ fn editor_notes_image_resize(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("edge drag undone", || shown(&t) == Some(before))
 		.map_err(|e| format!("{e}: {:?}", shown(&t)))?;
+	// In half of the page it keeps its share of the text's width, and its shape.
+	let size = || {
+		let p = t.notes_view().and_then(|v| v.pictures().pop());
+		p.map(|p| (p.width(), p.height())).unwrap_or_default()
+	};
+	let whole = size();
+	t.select_layout(nspire_doc::Layout::LEFT_RIGHT);
+	c.wait("smaller in half of the page", || {
+		let (w, h) = size();
+		w > 0 && (w * 2 - whole.0).abs() <= whole.0 / 10 && (h * 2 - whole.1).abs() <= whole.1 / 10
+	})
+	.map_err(|e| format!("{e}: {whole:?} {:?}", size()))?;
+	c.h.shot("notes-image-half-page.png")?;
+	t.select_layout(nspire_doc::Layout::SINGLE);
+	c.wait("as before on the whole page", || size() == whole)
+		.map_err(|e| format!("{e}: {whole:?} {:?}", size()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

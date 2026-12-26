@@ -879,7 +879,8 @@ impl ImageRef {
 		}
 	}
 
-	/// The size the page shows the image at (`baseWidth` × `baseHeight`); its own size until it is resized.
+	/// The size the image had in the window that saved it (`baseWidth` × `baseHeight`); its own size until it is
+	/// resized.
 	pub fn shown_size(&self) -> (u32, u32) {
 		let get = |k: &str| {
 			self.element
@@ -894,20 +895,39 @@ impl ImageRef {
 		)
 	}
 
-	/// The image shown at `width` × `height`, stored as TI stores a resize: `baseWidth` and `baseHeight`, the scale
-	/// against its own size and the share of the 305 × 212 text area; its own size and crop stay **[files]**.
-	pub fn with_size(&self, width: u32, height: u32) -> ImageRef {
+	/// The size a text area `area` handheld pixels wide shows the image at: a resized image keeps its share of the
+	/// width (`ratiow`) in every pane, and its shape.
+	pub fn size_in(&self, area: f64) -> (u32, u32) {
+		let (width, height) = self.shown_size();
+		let ratio = |k: &str| -> Option<f64> {
+			let w = self.element.as_ref()?.child("wdgt")?;
+			w.child(k)?.text().trim().parse().ok()
+		};
+		let share = ratio("ratiow").filter(|r| *r > 0.0 && r.is_finite());
+		// An image as it was put in has 1 and 1 at any size.
+		let Some(share) = share.filter(|r| *r != 1.0 || ratio("ratioh") != Some(1.0)) else {
+			return (width, height);
+		};
+		let shown = share * area;
+		let side = |v: f64| v.round().max(1.0) as u32;
+		(side(shown), side(shown * f64::from(height) / f64::from(width.max(1))))
+	}
+
+	/// The image shown at `width` × `height` in a text area `area` wide, stored as TI stores a resize: `baseWidth`
+	/// and `baseHeight`, the scale against its own size and the share of the text area (212 high on a whole page);
+	/// its own size and crop stay **[files]**.
+	pub fn with_size(&self, width: u32, height: u32, area: f64) -> ImageRef {
 		let (width, height) = (width.max(1), height.max(1));
 		let mut leaf = self.write();
 		leaf.set_attr("baseWidth", &width.to_string());
 		leaf.set_attr("baseHeight", &height.to_string());
-		let ratio = |a: u32, b: u32| format!("{:.6}", f64::from(a) / f64::from(b.max(1)));
+		let ratio = |a: u32, b: f64| format!("{:.6}", f64::from(a) / b.max(1.0));
 		if let Some(w) = child_mut(&mut leaf, "wdgt") {
 			for (k, v) in [
-				("scfactorw", ratio(width, self.width)),
-				("scfactorh", ratio(height, self.height)),
-				("ratiow", ratio(width, 305)),
-				("ratioh", ratio(height, 212)),
+				("scfactorw", ratio(width, self.width.into())),
+				("scfactorh", ratio(height, self.height.into())),
+				("ratiow", ratio(width, area)),
+				("ratioh", ratio(height, 212.0)),
 			] {
 				if let Some(c) = child_mut(w, k) {
 					c.set_text(&v);
@@ -2063,8 +2083,12 @@ mod tests {
 		// TI's corner drag of a 64 × 48 image (_study/notes zzobs-notes6, facts/notes.md run 6).
 		let i = ImageRef::new("A.BMP", 64, 48);
 		assert_eq!(i.shown_size(), (64, 48));
-		let r = i.with_size(81, 60);
+		let r = i.with_size(81, 60, 305.0);
 		assert_eq!((r.shown_size(), r.width, r.height), ((81, 60), 64, 48));
+		// The same share of a narrower pane; one as it was put in has its own size in each.
+		assert_eq!([305.0, 145.0].map(|w| r.size_in(w)), [(81, 60), (39, 29)]);
+		assert_eq!([305.0, 145.0].map(|w| i.size_in(w)), [(64, 48); 2]);
+		assert_eq!(i.with_size(136, 92, 145.0).size_in(145.0), (136, 92));
 		let xml = r.write().to_xml();
 		for part in [
 			"baseWidth=\"81\"",
@@ -2079,7 +2103,7 @@ mod tests {
 			assert!(xml.contains(part), "{part}: {xml}");
 		}
 		// A drag of the right edge: only the width fields change.
-		let e = i.with_size(81, 48).write().to_xml();
+		let e = i.with_size(81, 48, 305.0).write().to_xml();
 		assert!(
 			e.contains("<scfactorh>1.000000</scfactorh>") && e.contains("baseHeight=\"48\""),
 			"{e}"
