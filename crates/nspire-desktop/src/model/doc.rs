@@ -568,6 +568,42 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 	key(a) == key(b)
 }
 
+/// The first place where `new` differs from `old`: from which character to which, as a text view counts them, with
+/// a line break after each paragraph and one character for a box or an image. `None` when they are the same.
+pub fn changed_part(old: &Notes, new: &Notes) -> Option<(usize, usize)> {
+	#[derive(PartialEq)]
+	enum Unit {
+		Text(char, TextFormat),
+		Other(Box<Piece>),
+		End,
+	}
+	let units = |notes: &Notes| -> Vec<Unit> {
+		let mut out = Vec::new();
+		for p in &notes.paragraphs {
+			for piece in pieces_of(notes, p) {
+				match piece {
+					Piece::Text { text, format, .. } => out.extend(text.chars().map(|c| Unit::Text(c, format))),
+					other => out.push(Unit::Other(Box::new(other))),
+				}
+			}
+			out.push(Unit::End);
+		}
+		out
+	};
+	let (old, new) = (units(old), units(new));
+	let same = |i: &usize| old.get(*i) == new.get(*i);
+	let start = (0..old.len().max(new.len())).find(|i| !same(i))?;
+	let end = if old.len() == new.len() {
+		// A box and those that follow it change in one step: the first of them.
+		(start..new.len()).find(same).unwrap_or(new.len())
+	} else {
+		let most = old.len().min(new.len()) - start;
+		let tail = old.iter().rev().zip(new.iter().rev()).take(most);
+		new.len() - tail.take_while(|(a, b)| a == b).count()
+	};
+	Some((start, end))
+}
+
 /// Builds a paragraph from pieces. Formats the note does not have yet get new ids and are added to `added`
 /// (to be created with `NotesEdit::AddFormat` before the paragraph is stored). With `explicit`, text in the
 /// default format names the first format entry, as TI writes every run once a note has a `formatManager`.
@@ -1347,6 +1383,39 @@ mod tests {
 			false,
 		);
 		assert!(matches!(&p.items[0], Inline::Math(m) if m.text() == "y+1" && m.setting("iomode") == Some("3")));
+	}
+
+	#[test]
+	fn the_part_of_a_page_that_changed() {
+		let page = |lines: &[&str]| Notes {
+			paragraphs: lines
+				.iter()
+				.map(|l| {
+					Paragraph::new(match l.strip_prefix('=') {
+						Some(math) => vec![Inline::Math(MathBox::from_text(math))],
+						None => vec![Inline::Text(TextRun {
+							text: (*l).to_owned(),
+							format: None,
+						})],
+					})
+				})
+				.collect(),
+			legacy: false,
+			formats: Vec::new(),
+			answer: None,
+			template: nspire_doc::apps::Template::Default,
+			answer_hidden: false,
+		};
+		let part = |old: &[&str], new: &[&str]| changed_part(&page(old), &page(new));
+		assert_eq!(part(&["ab", "=1"], &["ab", "=1"]), None);
+		// Typed at the end of a line, and taken back.
+		assert_eq!(part(&["ab", "c"], &["abxy", "c"]), Some((2, 4)));
+		assert_eq!(part(&["abxy", "c"], &["ab", "c"]), Some((2, 2)));
+		// A line that went, and one that came back.
+		assert_eq!(part(&["a", "b", "c"], &["a", "c"]), Some((2, 2)));
+		assert_eq!(part(&["a", "c"], &["a", "b", "c"]), Some((2, 4)));
+		// Of two boxes that changed, the first.
+		assert_eq!(part(&["a", "=1", "=2"], &["a", "=3", "=4"]), Some((2, 3)));
 	}
 
 	#[test]

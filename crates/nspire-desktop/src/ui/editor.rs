@@ -1351,11 +1351,7 @@ impl DocTab {
 		if (typing && *self.steps.borrow() == steps) || calc::undo_run(self) {
 			return;
 		}
-		let changes = self.doc.borrow_mut().undo();
-		if let Some(c) = changes {
-			self.steps.borrow_mut().undid();
-			self.changed(&c, None, false, Follow::Nothing);
-		}
+		self.turn(Document::undo, Document::redo, Steps::undid);
 	}
 
 	/// Redo the last undone step.
@@ -1365,10 +1361,34 @@ impl DocTab {
 		}
 		self.flush_views(false);
 		super::sheetstore::settle(self);
-		let changes = self.doc.borrow_mut().redo();
-		if let Some(c) = changes {
-			self.steps.borrow_mut().redid();
-			self.changed(&c, None, false, Follow::Nothing);
+		self.turn(Document::redo, Document::undo, Steps::redid);
+	}
+
+	/// Undo or Redo of a step: `go` takes the document over it and `back` to where it was.
+	fn turn(
+		&self,
+		go: fn(&mut Document) -> Option<Vec<Change>>,
+		back: fn(&mut Document) -> Option<Vec<Change>>,
+		count: fn(&mut Steps),
+	) {
+		let changes = go(&mut self.doc.borrow_mut());
+		let Some(changes) = changes else { return };
+		count(&mut self.steps.borrow_mut());
+		let pane = self.active_pane();
+		let notes = || match self.doc.borrow().pane(pane).and_then(|p| p.app()) {
+			Ok(App::Notes(n)) => Some(n),
+			_ => None,
+		};
+		// The step holds no text to compare with: the document shows it when it goes back for a moment.
+		let texts = notes().and_then(|new| {
+			back(&mut self.doc.borrow_mut());
+			let old = notes();
+			go(&mut self.doc.borrow_mut());
+			Some((old?, new))
+		});
+		self.changed(&changes, None, false, Follow::Nothing);
+		if let (Some((old, new)), Some(v)) = (texts, self.notes_view()) {
+			v.show_change(&old, &new);
 		}
 	}
 

@@ -2492,6 +2492,42 @@ impl NotesView {
 		self.view.add_controller(keys);
 	}
 
+	/// The math box at `at`, when its input shows.
+	fn box_at(&self, at: &gtk::TextIter) -> Option<MathEdit> {
+		let anchor = at.child_anchor()?;
+		let anchors = self.anchors.borrow();
+		let entry = anchors.iter().find_map(|(a, k)| match k {
+			Anchor::Math { entry, .. } if *a == anchor => Some(entry.clone()),
+			_ => None,
+		});
+		entry.filter(WidgetExt::is_visible)
+	}
+
+	/// After Undo and Redo: the caret goes behind what the step changed, or into the math box that it changed. The
+	/// page had `old` before and has `new` now.
+	pub(super) fn show_change(&self, old: &Notes, new: &Notes) {
+		let Some((start, end)) = model::changed_part(old, new) else {
+			if let (Some(v), Some(old), Some(new)) = (&self.answer, &old.answer, &new.answer) {
+				v.show_change(old, new);
+			}
+			return;
+		};
+		let at = |i: usize| i32::try_from(i).unwrap_or(i32::MAX);
+		while self.rest().is_some_and(|r| r.offset() < at(end)) {
+			self.build_more();
+		}
+		self.buffer.place_cursor(&self.buffer.iter_at_offset(at(end)));
+		let changed = (end == start + 1).then(|| self.box_at(&self.buffer.iter_at_offset(at(start))));
+		if let Some(entry) = changed.flatten() {
+			entry.grab_focus();
+			entry.edit(|e| e.end());
+		} else {
+			self.view.grab_focus();
+		}
+		self.view
+			.scroll_to_mark(&self.buffer.get_insert(), 0.0, false, 0.0, 0.0);
+	}
+
 	/// Left and Right in the text go into a math box, not over it.
 	fn connect_arrows(&self) {
 		let keys = gtk::EventControllerKey::new();
@@ -2514,12 +2550,7 @@ impl NotesView {
 			if !right && !at.backward_char() {
 				return glib::Propagation::Proceed;
 			}
-			let anchor = at.child_anchor();
-			let entry = v.anchors.borrow().iter().find_map(|(a, k)| match k {
-				Anchor::Math { entry, .. } if Some(a) == anchor.as_ref() => Some(entry.clone()),
-				_ => None,
-			});
-			let Some(entry) = entry.filter(WidgetExt::is_visible) else {
+			let Some(entry) = v.box_at(&at) else {
 				return glib::Propagation::Proceed;
 			};
 			entry.grab_focus();
