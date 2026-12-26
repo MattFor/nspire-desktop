@@ -315,8 +315,10 @@ impl Panes {
 			}
 		});
 		let weak = self.downgrade();
-		drag.connect_drag_end(move |_, _, _| {
-			if let Some(p) = weak.upgrade()
+		drag.connect_drag_end(move |g, _, _| {
+			// Without a start the page was drawn again below the pointer.
+			if g.start_point().is_some()
+				&& let Some(p) = weak.upgrade()
 				&& let Some(f) = p.imp().on_moved.borrow().as_ref()
 			{
 				f(p.layout());

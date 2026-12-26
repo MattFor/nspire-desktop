@@ -3,6 +3,7 @@
 use nspire_doc::apps::{
 	App, AxisVar, Cell, DataStatsEdit, GeometryEdit, GraphsEdit, ListsEdit, PlotKind, PlotSpec, VernierEdit,
 };
+use nspire_doc::sym::{VarKind, Variable};
 
 use super::*;
 
@@ -13,6 +14,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("undo_shows_the_pane", undo_shows_the_pane),
 	("undo_leaves_the_waiting_layout", undo_leaves_the_waiting_layout),
 	("undo_right_after_typing", undo_right_after_typing),
+	("undo_during_a_drag", undo_during_a_drag),
 ];
 
 /// A change of the page `pane`, which stands in front.
@@ -353,4 +355,83 @@ fn undo_right_after_typing(c: &Ctx) -> Result<(), String> {
 		close_documents(c, &[]);
 	}
 	Ok(())
+}
+
+/// Undo while the mouse holds a point of a plot, or the divider of a page, takes back the last step; letting go
+/// changes nothing after it, and Redo stays.
+fn undo_during_a_drag(c: &Ctx) -> Result<(), String> {
+	focus_main(c)?;
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Notes);
+	for (n, l) in [("xs", "{1,2,3,4,5}"), ("ys", "{1,4,9,16,25}")] {
+		let variable = Variable::new(n, VarKind::List, l);
+		t.apply(Edit::SetVariable { problem: 0, variable });
+	}
+	t.insert_app(NewApp::DataStats);
+	c.wait("Data & Statistics", || t.datastats_view().is_some())?;
+	let v = t.datastats_view().ok_or("no plot")?;
+	v.set_variable(true, Some("xs".into()));
+	c.h.pump(300);
+	v.set_variable(false, Some("ys".into()));
+	c.wait("five points", || v.dots().len() == 5 && v.captions().1 == "ys")?;
+	c.h.pump(300);
+	let (x, y, _) = v.dots()[2];
+	undo_in_drag(c, &t, v.area.upcast_ref(), (x, y), (0, -40)).map_err(|e| format!("point: {e}"))?;
+
+	// The last step is on page 2, the divider on page 3.
+	t.insert_app(NewApp::Notes);
+	c.wait("page 3", || t.page().page == 2)?;
+	let pane = PaneId {
+		problem: 0,
+		page: 2,
+		pane: 1,
+	};
+	t.apply(Edit::InsertApp {
+		pane,
+		app: NewApp::Calculator,
+	});
+	let layout = nspire_doc::Layout::LEFT_RIGHT;
+	t.apply(Edit::SetLayout {
+		page: PageId { problem: 0, page: 2 },
+		layout,
+	});
+	t.go_to(PageId { problem: 0, page: 0 });
+	let notes = t.notes_view().ok_or("no Notes page")?;
+	notes.buffer().insert_at_cursor("typed");
+	notes.flush();
+	t.go_to(PageId { problem: 0, page: 2 });
+	c.h.pump(500);
+	let divider = find_named(t.root.upcast_ref(), "divider").ok_or("no divider")?;
+	let middle = (f64::from(divider.width()) / 2.0, f64::from(divider.height()) / 2.0);
+	undo_in_drag(c, &t, &divider, middle, (60, 0)).map_err(|e| format!("divider: {e}"))?;
+	drop((v, notes, divider, t));
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// Presses at `at` of `w`, moves by `by`, Undo, and lets go.
+fn undo_in_drag(c: &Ctx, t: &DocTab, w: &gtk::Widget, at: (f64, f64), by: (i32, i32)) -> Result<(), String> {
+	let mouse = |by: (i32, i32), more: &[&str]| {
+		let from = gtk::graphene::Point::new(at.0 as f32, at.1 as f32);
+		let p = w.compute_point(&c.w.win, &from).ok_or("no place")?;
+		let (x, y) = (p.x().round() as i32 + by.0, p.y().round() as i32 + by.1);
+		c.h.xdotool(&[&["mousemove", &x.to_string(), &y.to_string()], more].concat())?;
+		c.h.pump(80);
+		Ok::<_, String>((x, y))
+	};
+	let held = || format!("{:?}", t.doc.borrow().problem(0).map(|p| p.element().clone()));
+	mouse((0, 0), &[])?;
+	mouse((0, 0), &["mousedown", "1"])?;
+	let mut end = (0, 0);
+	for i in 1..=5 {
+		end = mouse((by.0 * i / 5, by.1 * i / 5), &[])?;
+	}
+	c.w.activate("undo");
+	c.h.pump(300);
+	let undone = held();
+	let redo = t.can_undo_redo().1;
+	c.h.xdotool(&["mousemove", &end.0.to_string(), &end.1.to_string(), "mouseup", "1"])?;
+	c.h.pump(500);
+	check(redo && t.can_undo_redo().1, || "no Redo".into())?;
+	check(held() == undone, || "letting go changed the document".into())
 }

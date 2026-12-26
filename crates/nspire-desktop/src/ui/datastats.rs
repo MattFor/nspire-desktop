@@ -769,10 +769,15 @@ impl DataStatsView {
 			}
 		});
 		let weak = Rc::downgrade(&v.0);
-		drag.connect_drag_end(move |_, _, _| {
-			if let Some(v) = weak.upgrade() {
-				DataStatsView(v).end_drag();
+		drag.connect_drag_end(move |g, _, _| {
+			let Some(v) = weak.upgrade() else { return };
+			// Without a start the page was drawn again below the pointer: nothing was let go.
+			if g.start_point().is_none() {
+				let mut s = v.state.borrow_mut();
+				(s.drag, s.point, s.text, s.rubber) = (None, None, None, None);
+				return;
 			}
+			DataStatsView(v).end_drag();
 		});
 		v.root.add_controller(drag);
 		let weak = Rc::downgrade(&v.0);

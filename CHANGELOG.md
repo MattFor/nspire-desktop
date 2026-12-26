@@ -36,7 +36,7 @@
 - A Calculator entry can run longer than 30 seconds, with a Break button. It can use at most 2 GB of memory.
 - The Calculator shows its whole history, and a wide entry scrolls.
 - `ClearAZ` also deletes functions and programs with one-letter names.
-- Math boxes show the input in blue and the result in green. They run again when a document opens.
+- Math boxes show the input in blue and the result in green. Those with a result run again when a document opens.
 - Graphs show the names of their axes, and labels round decimals to the page's Display Digits.
 - A line or ray on a Geometry page is as long as the document says, as in TI's software. Drag an end to change that.
 - A page copied to another problem brings the variables it uses. It is refused when that would change a value there.
