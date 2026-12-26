@@ -246,7 +246,7 @@ fn big_polygons_and_image_chains_come_quickly() {
 	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
 
-/// A locus pays for the corners it copies: big regular polygons before it leave room for few loci (defects row 71).
+/// A locus pays for the corners it copies: big regular polygons before it leave room for few loci.
 #[test]
 fn loci_pay_for_the_polygons_before_them() {
 	let (mut f, p) = points(&[(0.0, 0.0), (1.0, 0.0)]);

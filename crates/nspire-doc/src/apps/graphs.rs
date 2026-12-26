@@ -2647,7 +2647,7 @@ mod tests {
 		assert!(apply(&mut root, [0, 0], &ns, polar).is_err());
 	}
 
-	/// Row 52 of the review: each point's numbers were found by a scan of the whole page.
+	/// Each point's numbers were once found by a scan of the whole page.
 	#[test]
 	fn many_analyze_points_read_in_linear_time() {
 		let n = 4000;

@@ -240,7 +240,7 @@ mod tests {
 		let pole = |x: f64| 1.0 / (x - 2.0);
 		assert_eq!(locate(Interest::Zero, &pole, None, 1.0, 3.0), None);
 		assert_eq!(locate(Interest::Zero, &|_| f64::NAN, None, 1.0, 3.0), None);
-		// Nor does a jump (defects row 73): floor(x) − 0.5, a step from −1e-6 to 1, floor(x) against 0.5.
+		// Nor does a jump: floor(x) − 0.5, a step from −1e-6 to 1, floor(x) against 0.5.
 		let step = |x: f64| x.floor() - 0.5;
 		assert_eq!(locate(Interest::Zero, &step, None, 0.5, 1.5), None);
 		let small = |x: f64| if x < 1.0 { -1e-6 } else { 1.0 };
@@ -254,7 +254,7 @@ mod tests {
 		assert_eq!(locate(Interest::Zero, &|x: f64| 1.0 / x, None, -1.0, 1.0), None);
 	}
 
-	/// Zeros steeper than a cube root are still zeros (defects row 79): fifth, seventh and ninth roots of x − 2,
+	/// Zeros steeper than a cube root are still zeros: fifth, seventh and ninth roots of x − 2,
 	/// and tan at π.
 	#[test]
 	fn steep_zeros() {

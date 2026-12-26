@@ -20,7 +20,7 @@ pub fn find(text: &str, needle: &str, from: usize, case: bool, whole: bool) -> O
 		.map(|i| (i, i + n.len()))
 }
 
-/// Every match of `needle`, left to right and not overlapping, as char ranges, in one pass (defect row 76).
+/// Every match of `needle`, left to right and not overlapping, as char ranges, in one pass.
 pub fn find_all(text: &str, needle: &str, case: bool, whole: bool) -> Vec<(usize, usize)> {
 	let (t, n) = (chars(text), chars(needle));
 	let mut out = Vec::new();

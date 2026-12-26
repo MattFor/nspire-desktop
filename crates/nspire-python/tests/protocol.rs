@@ -299,7 +299,7 @@ fn user_code_cannot_reach_the_runner() {
 			.kind,
 		"AttributeError"
 	);
-	// The built-in itself (defect row 75): the boot code took its functions, so it gives nothing more.
+	// The built-in itself: the boot code took its functions, so it gives nothing more.
 	let o = h.run(&format!(
 		"{CHANNEL}print([n for n in ('send', 'recv', 'new_module', 'format_exc') if hasattr(_nshost, n)])"
 	));

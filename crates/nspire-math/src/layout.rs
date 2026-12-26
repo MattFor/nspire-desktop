@@ -1431,7 +1431,7 @@ mod tests {
 
 	#[test]
 	fn a_defined_program_shows_one_line_per_block_line() {
-		// Defect row 38: the colons of `\r:` were drawn under the line, clipped by the history row.
+		// The colons of `\r:` were once drawn under the line, where the history row clips them.
 		let one = lay("Define f(x)=x^2");
 		let l = lay("Define spin()=Prgm:Loop:EndLoop:EndPrgm");
 		assert_eq!(texts(&l), ["Define ", "spin", "=", "Prgm", "Loop:EndLoop", "EndPrgm"]);
