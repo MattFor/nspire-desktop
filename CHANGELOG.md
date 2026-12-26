@@ -77,6 +77,9 @@
   replaces the first page's function.
 - A drag of a selection in Notes no longer deletes its math boxes and images.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
+- An arrow key that a page has no use for keeps the keyboard in the page. Before, it went to a document tab and then to
+  the status bar.
+- The Page Sorter scrolls to a pasted page, and keeps the keyboard after Undo and Redo.
 - The Program Editor keeps the first lines of a program in sight while the page has room for them.
 - Print and PDF hold the graphs and drawings of pages that were not shown yet.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.

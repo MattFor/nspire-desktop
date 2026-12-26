@@ -375,6 +375,27 @@ impl DocTab {
 		content.set_vexpand(true);
 		content.set_hexpand(true);
 		content.add_css_class("page-content");
+		// GTK takes an arrow key to what is next in the window: a tab, then the status bar. One that the page has no
+		// use for moves the keyboard inside the page only.
+		let arrows = gtk::EventControllerKey::new();
+		arrows.connect_key_pressed(|c, key, _, state| {
+			use gtk::gdk::{Key, ModifierType};
+			let to = match key {
+				Key::Left | Key::KP_Left => gtk::DirectionType::Left,
+				Key::Right | Key::KP_Right => gtk::DirectionType::Right,
+				Key::Up | Key::KP_Up => gtk::DirectionType::Up,
+				Key::Down | Key::KP_Down => gtk::DirectionType::Down,
+				_ => return glib::Propagation::Proceed,
+			};
+			if state.intersects(ModifierType::CONTROL_MASK | ModifierType::ALT_MASK) {
+				return glib::Propagation::Proceed;
+			}
+			if let Some(page) = c.widget() {
+				page.child_focus(to);
+			}
+			glib::Propagation::Stop
+		});
+		content.add_controller(arrows);
 		let page_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		page_area.set_vexpand(true);
 		page_area.set_hexpand(true);
@@ -2875,11 +2896,12 @@ impl DocTab {
 			if !t.laid_out.replace(true) || waits() {
 				return glib::ControlFlow::Continue;
 			}
-			if t.sorter_at.replace(Some(t.page.get())) != Some(t.page.get())
-				&& let (Some(r), Some(a)) = (list.selected_row(), list.adjustment())
-				&& let Some(b) = r.compute_bounds(list)
+			// Not the list's own adjustment: the next layout would go back to where the row with the keyboard was.
+			if list.is_mapped()
+				&& t.sorter_at.replace(Some(t.page.get())) != Some(t.page.get())
+				&& let (Some(r), Some(v)) = (list.selected_row(), list.parent().and_downcast::<gtk::Viewport>())
 			{
-				a.clamp_page(b.y().into(), (b.y() + b.height()).into());
+				v.scroll_to(&r, None);
 			}
 			let start = std::time::Instant::now();
 			while t.draw_row(list) {

@@ -1183,12 +1183,14 @@ impl Window {
 		let view = gtk::Button::builder()
 			.label("View it.")
 			.action_name("win.capture-window")
+			.focus_on_click(false)
 			.build();
 		view.add_css_class("link");
 		view.add_css_class("flat");
 		let close = gtk::Button::builder()
 			.icon_name("window-close-symbolic")
 			.action_name("win.hide-toast")
+			.focus_on_click(false)
 			.valign(gtk::Align::Start)
 			.css_classes(["flat", "circular"])
 			.tooltip_text("Close")
@@ -1221,7 +1223,7 @@ impl Window {
 		let id = glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || {
 			if let Some(w) = weak.upgrade() {
 				w.toast.timer.borrow_mut().take();
-				w.toast.widget.set_visible(false);
+				w.hide_toast();
 			}
 		});
 		*self.toast.timer.borrow_mut() = Some(id);
@@ -1232,7 +1234,12 @@ impl Window {
 		if let Some(t) = self.toast.timer.borrow_mut().take() {
 			t.remove();
 		}
+		// GTK would give the keyboard of its buttons to the first one of the toolbar.
+		let inside = GtkWindowExt::focus(&self.win).is_some_and(|f| f.is_ancestor(&self.toast.widget));
 		self.toast.widget.set_visible(false);
+		if inside && let Some(t) = self.current_tab() {
+			t.focus_page();
+		}
 	}
 
 	/// Register `win.<name>`; the closure gets the window.
@@ -1286,8 +1293,8 @@ impl Window {
 			});
 		});
 		self.add_doc_action("document-settings", |_, t| docsettings::show(t));
-		self.add_doc_action("undo", |_, t| t.undo());
-		self.add_doc_action("redo", |_, t| t.redo());
+		self.add_doc_action("undo", |w, t| w.keep_sorter(|| t.undo()));
+		self.add_doc_action("redo", |w, t| w.keep_sorter(|| t.redo()));
 		self.add_doc_action("prev-page", |_, t| t.step(-1));
 		self.add_doc_action("next-page", |_, t| t.step(1));
 		self.add_doc_action("insert-problem", |_, t| t.insert_problem());
@@ -1983,6 +1990,15 @@ impl Window {
 		}
 	}
 
+	/// Runs `step`, which makes the page anew and gives it the keyboard; the Page Sorter keeps it when it had it.
+	fn keep_sorter(&self, step: impl FnOnce()) {
+		let keep = self.sorter_tab().is_some();
+		step();
+		if keep {
+			self.focus_sorter();
+		}
+	}
+
 	fn copy_page(&self, t: &DocTab) {
 		if let Some(clip) = t.copy_page() {
 			*self.page_clip.borrow_mut() = Some(clip);
@@ -2000,11 +2016,7 @@ impl Window {
 	}
 
 	fn delete_problem(&self, t: &DocTab) {
-		let keep = self.sorter_focus.get();
-		t.delete_problem();
-		if keep {
-			self.focus_sorter();
-		}
+		self.keep_sorter(|| t.delete_problem());
 	}
 
 	fn cut_problem(&self, t: &DocTab) {
@@ -2032,15 +2044,11 @@ impl Window {
 
 	fn paste_page(&self, t: &DocTab) {
 		let (page, problem) = (self.page_clip.borrow().clone(), self.problem_clip.borrow().clone());
-		let keep = self.sorter_focus.get();
-		match (page, problem) {
+		self.keep_sorter(|| match (page, problem) {
 			(_, Some(clip)) => t.paste_problem(clip),
 			(Some(clip), None) => t.paste_page(clip),
-			(None, None) => return,
-		}
-		if keep {
-			self.focus_sorter();
-		}
+			(None, None) => {}
+		});
 	}
 
 	fn delete_page(&self, t: &DocTab) {

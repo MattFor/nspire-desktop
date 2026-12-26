@@ -16,6 +16,9 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("focus_tool_at_once", focus_tool_at_once),
 	("focus_after_menus", focus_after_menus),
 	("focus_elsewhere_at_once", focus_elsewhere_at_once),
+	("focus_arrows_stay", focus_arrows_stay),
+	("focus_after_capture", focus_after_capture),
+	("focus_in_sorter", focus_in_sorter),
 ];
 
 /// The item `label` of Document Tools, with its group open and the others closed.
@@ -542,6 +545,181 @@ fn focus_after_menus(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("no entry", || p.rename_entry().is_none())?;
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// Arrow keys that a page has no use for leave the keyboard in the page: after a colour from the menu of a graph, and
+/// after a second click on an axis label closed its list of variables.
+fn focus_arrows_stay(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let click = |on: &gtk::Widget, x: f32, y: f32| -> Result<(), String> {
+		let at = gtk::graphene::Point::new(x * on.width() as f32, y * on.height() as f32);
+		let p = on.compute_point(&w.win, &at).ok_or("no place")?;
+		let (x, y) = (p.x().round().to_string(), p.y().round().to_string());
+		c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+		c.h.pump(300);
+		Ok(())
+	};
+	let stays = |t: &DocTab, what: &str| -> Result<(), String> {
+		c.h.xdotool(&["key", "Down", "Down", "Down"])?;
+		c.h.pump(300);
+		let now = GtkWindowExt::focus(&w.win);
+		check(now.as_ref().is_some_and(|f| f.is_ancestor(&t.content)), || {
+			format!("{what}: the keys left the page for {now:?}")
+		})
+	};
+	let pane = pane(0, 0, 0);
+	let t = w.new_document();
+	t.insert_app(NewApp::Graphs);
+	t.apply(nspire_doc::Edit::Graphs {
+		pane,
+		edit: nspire_doc::apps::GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr: nspire_math::parse("x/2").map_err(|e| e.to_string())?,
+		},
+	});
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	c.wait("the graph", || v.is_drawn() && v.drawn_colours().len() == 1)?;
+	v.show_entry(false, true);
+	focus_main(c)?;
+	c.h.pump(500);
+	let blue = v.drawn_colours();
+	// (4, 2) in the standard window.
+	click(v.area.upcast_ref(), 0.7, 0.5 - 2.0 / 13.34)?;
+	check(v.has_picked(), || "no graph picked".into())?;
+	let had = GtkWindowExt::focus(&w.win);
+	c.h.xdotool(&["click", "3"])?;
+	let item = |label: &str| {
+		let here = |l: &gtk::Widget| {
+			l.downcast_ref::<gtk::Label>()
+				.is_some_and(|l| l.label() == label && l.is_mapped())
+		};
+		fn find(w: &gtk::Widget, here: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+			let mut below = std::iter::successors(w.first_child(), WidgetExt::next_sibling);
+			here(w)
+				.then(|| w.clone())
+				.or_else(|| below.find_map(|c| find(&c, here)))
+		}
+		find(open_popover(w.win.upcast_ref())?.upcast_ref(), &here)?.ancestor(glib::Type::from_name("GtkModelButton")?)
+	};
+	for label in ["Color", "Line Color", "Red"] {
+		c.wait(label, || item(label).is_some())?;
+		c.h.pump(400);
+		check(item(label).is_some_and(|i| i.activate()), || label.into())?;
+	}
+	c.wait("a red graph", || v.drawn_colours() != blue)?;
+	c.h.pump(500);
+	let now = GtkWindowExt::focus(&w.win);
+	check(now == had, || format!("Red: the keys are at {now:?}, not at {had:?}"))?;
+	stays(&t, "Red")?;
+	close_documents(c, &[]);
+
+	let t = w.new_document();
+	t.insert_app(NewApp::DataStats);
+	t.apply(nspire_doc::Edit::SetVariable {
+		problem: 0,
+		variable: nspire_doc::sym::Variable::new("num2", nspire_doc::sym::VarKind::List, "{2,3,1,4,5,3,6,7}"),
+	});
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("the points", || v.dots().len() == 8)?;
+	c.h.pump(300);
+	click(v.y_caption.upcast_ref(), 0.5, 0.5)?;
+	check(v.picking(), || "no list of variables".into())?;
+	click(v.y_caption.upcast_ref(), 0.5, 0.5)?;
+	check(!v.picking(), || "the list stays".into())?;
+	stays(&t, "y label")?;
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// `View it.` opens the Screen Capture window, and when that closes the keys are where they were before.
+fn focus_after_capture(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("a page", || t.notes_view().is_some())?;
+	focus_main(c)?;
+	t.focus_page();
+	c.h.pump(300);
+	let had = GtkWindowExt::focus(&w.win);
+	let shown = w.captures.window().clone();
+	for by_key in [false, true] {
+		c.h.xdotool(&["key", "ctrl+j"])?;
+		c.wait("the popup", || w.toast_visible())?;
+		c.h.pump(300);
+		let view = common::find_button(w.win.upcast_ref(), "View it.").ok_or("no View it.")?;
+		if by_key {
+			view.grab_focus();
+			c.h.xdotool(&["key", "Return"])?;
+		} else {
+			let b = view.compute_bounds(&w.win).ok_or("no place")?;
+			let (x, y) = (b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
+			let (x, y) = (x.round().to_string(), y.round().to_string());
+			c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+		}
+		c.wait("the window", || shown.is_visible())?;
+		c.h.pump(300);
+		shown.activate_action("cap.close", None).map_err(|e| e.to_string())?;
+		c.wait("no window", || !shown.is_visible())?;
+		focus_main(c)?;
+		c.h.pump(300);
+		let now = GtkWindowExt::focus(&w.win);
+		check(now == had && had.is_some(), || {
+			format!("by key {by_key}: the keys are at {now:?}, not at {had:?}")
+		})?;
+	}
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// The Page Sorter shows the current page, a pasted one too, and keeps the keys after Paste, Undo and Redo.
+fn focus_in_sorter(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	for _ in 0..12 {
+		t.insert_app(NewApp::Notes);
+		t.insert_page();
+	}
+	t.insert_app(NewApp::Notes);
+	w.show_toolbox("sorter");
+	focus_main(c)?;
+	c.h.pump(500);
+	let last = page_count(&t, 0) - 1;
+	let in_sight = |page: usize| -> Result<(), String> {
+		c.wait(&format!("page {page} in sight"), || {
+			let Ok(row) = sorter_row(c, &format!("page:0:{page}")) else {
+				return false;
+			};
+			let Some(scroll) = row.ancestor(gtk::ScrolledWindow::static_type()) else {
+				return false;
+			};
+			let b = row.compute_bounds(&scroll);
+			b.is_some_and(|b| b.height() > 0.0 && b.y() >= -1.0 && b.y() + b.height() <= scroll.height() as f32 + 1.0)
+		})
+	};
+	for page in [0, last] {
+		w.sorter.select_row(Some(&sorter_row(c, &format!("page:0:{page}"))?));
+		c.wait("the page", || t.page().page == page)?;
+		in_sight(page)?;
+		if page == 0 {
+			c.h.xdotool(&["key", "ctrl+c"])?;
+			c.h.pump(100);
+		}
+	}
+	for (key, pages) in [("ctrl+v", last + 2), ("ctrl+z", last + 1), ("ctrl+y", last + 2)] {
+		c.h.xdotool(&["key", key])?;
+		c.wait(key, || page_count(&t, 0) == pages)?;
+		c.h.pump(500);
+		check(in_sorter(c), || {
+			format!("{key}: the keys are at {:?}", GtkWindowExt::focus(&w.win))
+		})?;
+		if key == "ctrl+v" {
+			in_sight(last + 1)?;
+			c.h.shot("focus-sorter-pasted.png")?;
+		}
+	}
+	w.show_toolbox("explorer");
 	close_documents(c, &[]);
 	Ok(())
 }
