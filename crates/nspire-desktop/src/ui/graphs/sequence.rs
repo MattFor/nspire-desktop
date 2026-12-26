@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gtk::glib;
 use gtk::prelude::*;
-use nspire_doc::apps::{Graphs, GraphsEdit, SEQUENCE_RANGE, label_body};
+use nspire_doc::apps::{Graphs, GraphsEdit, SEQUENCE_RANGE, label_body, with_digits};
 use nspire_doc::sym::Variable;
 use nspire_math::MathNode;
 use nspire_math::eval::{Environment, NoEnvironment, compile};
@@ -140,7 +140,7 @@ impl GraphsView {
 						let body = nspire_math::parse(&s.expr).ok()?;
 						let look = self.look(s.id.unwrap_or(0));
 						let text = format!("{}(n)={}", s.name, label_body(&body, "n", look, vars));
-						(body, nspire_math::parse(&text).ok())
+						(body, nspire_math::parse(&with_digits(&text, self.digits.get())).ok())
 					}
 				};
 				let label = MathView::new(shown.as_ref());

@@ -45,7 +45,7 @@ pub use graphs::{
 	PageImage, ParamGraph, PointOfInterest, Points, Relation, SEQUENCE_RANGE, Scale, ScatterPlot, Sequence, Solution,
 	Start, TraceStep, Window, attributes, coordinate_text, curve_names, function_label, graph_label, graph_named,
 	graph_pinned, graph_settings, is_relation, label_body, palette_colour, point_text, relation_body, relation_label,
-	scale_text, shown_colour, ti_number,
+	scale_text, shown_colour, ti_number, with_digits,
 };
 pub use lists::{
 	CELL_ERROR, COLUMNS, Cell, Column, ColumnKind, DEFAULT_HEIGHT, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_HEIGHT,

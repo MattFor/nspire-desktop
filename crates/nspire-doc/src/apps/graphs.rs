@@ -24,7 +24,7 @@ mod sequence;
 pub(crate) use attributes::set_attributes;
 pub use attributes::{
 	Attribute, Look, MAX_POINTS, Points, attributes, curve_label as graph_label, function_label, graph_named,
-	label_body,
+	label_body, with_digits,
 };
 pub(super) use colour::object_colour;
 pub use colour::{GRID_COLOUR, palette_colour, shown_colour};

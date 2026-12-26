@@ -19,7 +19,7 @@ use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
 	App, CURVE_RANGE, Conditions, ConicPart, GRID_COLOUR, Graphs, GraphsEdit, Interest, Look, MAX_EQUATIONS,
 	MAX_POINTS, Measure, MeasureKind, PALETTE, PointOfInterest, Scale, TraceStep, Window, coordinate_text, curve_names,
-	function_label, function_table, graph_label, graph_settings, palette_colour, point_text, shown_colour,
+	function_label, function_table, graph_label, graph_settings, palette_colour, point_text, shown_colour, with_digits,
 };
 use nspire_doc::{Edit, Layout, PaneId};
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, Slot, UserFunction, Value};
@@ -1269,7 +1269,10 @@ impl GraphsView {
 				let body = nspire_math::parse(&f.expr).ok()?;
 				let colour = colour_of(f.colour, dark);
 				let (compiled, drawn, label) = kept(&f.name, &body);
-				let text = function_label(&f.name, &body, self.look(f.id.unwrap_or(0)), &vars);
+				let text = with_digits(
+					&function_label(&f.name, &body, self.look(f.id.unwrap_or(0)), &vars),
+					settings.digits,
+				);
 				let shown = nspire_math::parse(&text).ok();
 				let label = label.filter(|l| l.0 == colour && l.1.node() == shown).map_or_else(
 					|| {
@@ -1318,7 +1321,10 @@ impl GraphsView {
 					.map(|e| nspire_math::parse(e).ok())
 					.collect::<Option<_>>()?;
 				// TI's label: `r1(θ)=…`, or `x1(t)=…` over `y1(t)=…` in a system template.
-				let text = graph_label(&c.names, &c.var, &bodies, self.look(c.id.unwrap_or(0)), &vars);
+				let text = with_digits(
+					&graph_label(&c.names, &c.var, &bodies, self.look(c.id.unwrap_or(0)), &vars),
+					settings.digits,
+				);
 				let label = MathView::new(nspire_math::parse(&text).ok().as_ref());
 				let rgb = shown_colour(c.colour);
 				if rgb != 0 {

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use nspire_math::format::{DisplayDigits, DisplaySettings};
 use nspire_math::{MathNode, to_linear};
 
 use super::{
@@ -283,6 +284,28 @@ pub fn with_values(linear: &str, vars: &[Variable], own: &str) -> String {
 	out
 }
 
+/// `linear` with its decimal numbers at the page's Display Digits, as TI's labels have them: `0.5313*x^2`.
+pub fn with_digits(linear: &str, digits: DisplayDigits) -> String {
+	let s = DisplaySettings {
+		digits,
+		..Default::default()
+	};
+	let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+	let mut out = String::new();
+	let mut rest = linear;
+	while let Some(c) = rest.chars().next() {
+		let end = rest.find(|c| !word(c)).unwrap_or(rest.len()).max(c.len_utf8());
+		let (token, after) = rest.split_at(end);
+		let decimal = token.contains('.') && token.chars().all(|c| c.is_ascii_digit() || c == '.');
+		match token.parse().ok().filter(|_| decimal) {
+			Some(v) => out += &to_linear(&nspire_math::format::format_float(v, &s)),
+			None => out += token,
+		}
+		rest = after;
+	}
+	out
+}
+
 /// `body` as a label shows it: with values in place of names where `look` asks for them. `own` is the graph's own
 /// variable.
 pub fn label_body(body: &MathNode, own: &str, look: Look, vars: &[Variable]) -> String {
@@ -365,6 +388,19 @@ pub(super) fn relabel(w: &mut Element, ns: &Ns, vars: &[Variable], also: Option<
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn labels_have_the_digits_of_the_page() {
+		let at = |text: &str, digits| with_digits(text, digits);
+		let four = DisplayDigits::FloatN(4);
+		// TI's label of this function, the page at Float 4.
+		assert_eq!(
+			at("f2(x)=0.53125*x^2-2.09375*x-0.90625", four),
+			"f2(x)=0.5313*x^2-2.094*x-0.9063"
+		);
+		assert_eq!(at("f1(x)=123456*x+a1.b", four), "f1(x)=123456*x+a1.b");
+		assert_eq!(at("y=2.5*x", DisplayDigits::Fix(2)), "y=2.50*x");
+	}
 
 	#[test]
 	fn values_stand_in_the_place_of_names() {
