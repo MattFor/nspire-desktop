@@ -663,6 +663,23 @@ impl GiacCas {
 		let mut found = Vec::new();
 		let mut places: Vec<(MathNode, f64)> = Vec::new();
 		let mut everywhere = Vec::new();
+		let near_equal = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs().max(b.abs()));
+		let insides = (inner.iter())
+			.map(|(_, u)| nspire_math::eval::compile(u, v, &self.env(), s.angle).ok())
+			.collect::<Option<Vec<_>>>();
+		let Some(insides) = insides else {
+			return Ok(Some(typed));
+		};
+		// ℯ^(x)-10^9 is not 0 in doubles at ln(10^9): a root counts where each abs has the sign of its case, but for the
+		// rounding of the root.
+		let is_root = |signs: u32, at: f64| {
+			insides.iter().enumerate().all(|(k, u)| {
+				let sign = if signs >> k & 1 == 0 { 1.0 } else { -1.0 };
+				[0.0, -8.0, 8.0]
+					.iter()
+					.any(|d| sign * u.eval(at + d * f64::EPSILON * at.abs()) >= 0.0)
+			})
+		};
 		for signs in 0..1u32 << inner.len() {
 			let signed = |k: usize, u: &MathNode| match signs >> k & 1 {
 				0 => u.clone(),
@@ -676,19 +693,23 @@ impl GiacCas {
 			match r {
 				MathNode::Constant(Constant::False) => {}
 				MathNode::Constant(Constant::True) => everywhere.push(signs),
-				r if whole.is_none() => split_or(&r, &mut found),
+				r if whole.is_none() => {
+					let mut more = Vec::new();
+					split_or(&r, &mut more);
+					more.retain(|a| {
+						let at = equal_to(a.clone(), x).filter(|at| count_in(at).is_none());
+						at.and_then(|at| self.number(&at, s))
+							.is_none_or(|at| is_root(signs, at))
+					});
+					found.extend(more);
+				}
 				r => match self.places(v, &r, turn, s) {
-					Some(more) => places.extend(more),
+					Some(more) => places.extend(more.into_iter().filter(|(_, at)| is_root(signs, *at))),
 					None => return Ok(Some(typed)),
 				},
 			}
 		}
 		self.constants = numbered;
-		let near_equal = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs().max(b.abs()));
-		let env = self.env();
-		let Some(holds_at) = compared(what, v, &env, s.angle, near_equal) else {
-			return Ok(Some(typed));
-		};
 		let Some((period, _)) = whole else {
 			let general = found.iter().any(counted);
 			if !general {
@@ -702,10 +723,9 @@ impl GiacCas {
 				if read { own[0].clone() } else { a }
 			});
 			let found = self.only_solutions(bare.collect(), x, what, false, s)?;
-			let common = found.and_then(|f| self.common_form(f, x, &holds_at, s));
+			let common = found.and_then(|f| self.common_form(f, x, s));
 			return Ok(Some(common.unwrap_or(typed)));
 		};
-		places.retain(|(_, at)| holds_at(*at));
 		places.sort_by(|a, b| a.1.total_cmp(&b.1));
 		places.dedup_by(|a, b| (a.1 - b.1).abs() < 1e-9 * turn);
 		// abs(sin(x))=sin(x) holds where sin(x)≥0.
@@ -714,7 +734,7 @@ impl GiacCas {
 		{
 			let op = if signs == 0 { BinaryOp::Ge } else { BinaryOp::Le };
 			let stretch = MathNode::binary(op, u.clone(), MathNode::int(0));
-			let Some(within) = compared(&stretch, v, &env, s.angle, near_equal) else {
+			let Some(within) = compared(&stretch, v, &self.env(), s.angle, near_equal) else {
 				return Ok(Some(typed));
 			};
 			if places.iter().all(|p| within(p.1)) {
@@ -749,28 +769,15 @@ impl GiacCas {
 			.map(Some)
 	}
 
-	/// The solutions `found` of an equation without a period, abs(sin(x))*(x-1)=0, each one time; a single one only where
-	/// the entry holds.
-	fn common_form(
-		&self,
-		found: Vec<MathNode>,
-		x: &MathNode,
-		holds_at: &dyn Fn(f64) -> bool,
-		s: &DisplaySettings,
-	) -> Option<MathNode> {
+	/// The solutions `found` of an equation without a period, abs(sin(x))*(x-1)=0, each one time.
+	fn common_form(&self, found: Vec<MathNode>, x: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
 		let mut kept: Vec<(MathNode, Vec<f64>, Vec<MathNode>)> = Vec::new();
 		for a in found {
 			let mut own = Vec::new();
 			split_and(&a, &mut own);
 			let at = equal_to(own[0].clone(), x)?;
 			let (values, conds): (Vec<f64>, Vec<MathNode>) = match count_in(&at) {
-				None => {
-					let value = self.number(&at, s)?;
-					if !holds_at(value) {
-						continue;
-					}
-					(vec![value], Vec::new())
-				}
+				None => (vec![self.number(&at, s)?], Vec::new()),
 				Some(count) => {
 					let place = |k| {
 						let k = MathNode::binary(BinaryOp::Sub, MathNode::int(k), MathNode::int(3));

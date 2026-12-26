@@ -2863,3 +2863,17 @@ fn an_equation_with_a_letter_and_bounds_in_one_entry_is_solved() {
 		("solve(x+a>3 and x=2,x)", "x+a>3 and x=2"),
 	]);
 }
+
+/// The left side is not 0 in doubles at these roots, and almost 0 where x=−3 is no root.
+#[test]
+fn a_large_root_beside_a_wave_with_abs_stays() {
+	auto(&[
+		(
+			"solve(abs(sin(x))*(x^2-3*10^10)=0,x)",
+			"x=@n1*π or x=100000*√(3) or x=−100000*√(3)",
+		),
+		("solve(abs(cos(x))*(abs(x-3)-2*x)/10^12=0,x)", "x=(2*@n1*π+π)/2 or x=1"),
+	]);
+	let entry = "solve(abs(sin(x))*(ℯ^(x)-10^9)=0,x)";
+	auto(&[(entry, "x=9*ln(10) or x=@n1*π")]);
+}
