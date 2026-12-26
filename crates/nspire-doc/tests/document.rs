@@ -2212,6 +2212,10 @@ fn a_linked_cell_and_its_variable_follow_each_other() {
 	lists(&mut doc, link(1, 2, None)).unwrap();
 	lists(&mut doc, type_in(1, "5", "5")).unwrap();
 	assert_eq!(var(&doc).as_deref(), Some("8"));
+	// Store Var: the variable has the cell's value already, and the formula stays.
+	lists(&mut doc, type_in(1, "=4*2", "8")).unwrap();
+	lists(&mut doc, link(1, 2, Some("a"))).unwrap();
+	assert_eq!(shown(&doc), Some(("=4*2".into(), "8".into())));
 }
 
 /// Clearing the last cell of a named column empties its list; a named formula column stores its values.
