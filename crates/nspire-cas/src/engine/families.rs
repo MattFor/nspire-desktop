@@ -51,7 +51,15 @@ impl Test {
 
 	/// Whether the entry has no value at `t`: cos(x)/tan(x) at π/2.
 	pub(super) fn is_hole(&self, t: f64, near: f64) -> bool {
-		(self.never_zero.iter()).any(|f| Test::zero(&|t| f.eval(t), t, near) == Some(true))
+		(self.never_zero.iter()).any(|f| {
+			// x-10^12-1 is −1 at 10^12, which is small beside its values around it but no rounding of 10^12. A place that a
+			// search found is less exact.
+			let step = 1e-8 + 1e-14 * t.abs();
+			let change = [-step, step].map(|d| (f.eval(t + d) - f.eval(t)).abs());
+			let change = change.into_iter().fold(f64::NAN, f64::max);
+			let rounded = change.is_nan() || f.eval(t).abs() <= 8.0 * change;
+			rounded && Test::zero(&|t| f.eval(t), t, near) == Some(true)
+		})
 	}
 
 	/// Whether `f` is 0 at `t`, as its values at the distance `near` tell.
@@ -142,6 +150,11 @@ struct Members {
 	step: i64,
 	first: i64,
 	counts: Counts,
+}
+
+/// How far apart two numbers of this size can be that are one: 10^9 is not 10^9+1.
+fn rounding(size: f64) -> f64 {
+	1e-9 + 2e-15 * size
 }
 
 fn whole(n: &MathNode) -> Option<i64> {
@@ -586,7 +599,7 @@ impl GiacCas {
 			}
 		}
 		let env = self.env();
-		let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs().max(b.abs()));
+		let near = |a: f64, b: f64| (a - b).abs() < rounding(a.abs().max(b.abs()));
 		let mut kept: Vec<(Vec<MathNode>, Vec<MathNode>)> = Vec::new();
 		for (row, own) in rows {
 			let mut asked: Vec<(String, Vec<Truth>)> = Vec::new();
@@ -746,7 +759,7 @@ impl GiacCas {
 				MathNode::binary(BinaryOp::And, a, c)
 			})
 		};
-		let near = |t: f64, bound: f64| (t - bound).abs() < 1e-9 * (1.0 + bound.abs());
+		let near = |t: f64, bound: f64| (t - bound).abs() < rounding(bound.abs());
 		let meets = |t: f64| {
 			let on_its_side = |(bound, above, strict): &(f64, bool, bool)| {
 				if near(t, *bound) {

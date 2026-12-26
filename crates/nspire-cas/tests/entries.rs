@@ -2887,3 +2887,20 @@ fn integrals_of_a_sign_between_large_roots() {
 		("∫(sign(√(x-5)-1),x,0,10)", "Error 800"),
 	]);
 }
+
+#[test]
+fn a_root_beside_a_bound_or_a_pole_at_large_places() {
+	auto(&[
+		("solve((x-10^12)/(x-10^12-1)=0,x)", "x=1000000000000"),
+		("solve(1/(x-10^12)=1/2,x)", "x=1000000000002"),
+		("zeros((x-10^12)/(x-10^12-1),x)", "{1000000000000}"),
+		("solve((x-10^12)*(x-5)/(x-10^12)=0,x)", "x=5"),
+		("solve((x-1/3)*(x-5)/(x-1/3)=0,x)", "x=5"),
+	]);
+	auto(&[("solve(sin(x)*(x-10^9)=0,x)|x≠10^9+1", "x=@n1*π or x=1000000000")]);
+	auto(&[("solve(sin(x)*(x-10^9)=0,x)|x≠10^9", "x=@n1*π")]);
+	auto(&[(
+		"solve(sin(x)*(x-10^9)=0,x)|x<10^9+1",
+		"x=@n1*π and @n1≤318309886 or x=1000000000",
+	)]);
+}
