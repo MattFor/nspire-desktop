@@ -67,6 +67,13 @@ impl GiacCas {
 			MathNode::binary(BinaryOp::And, what.clone(), c.clone())
 		});
 		let whole = self.with_definitions(&whole, DEPTH);
+		// x<1.ᴇ400 has no end among the numbers of a machine.
+		if holds(
+			&whole,
+			&|c| matches!(c, MathNode::Number(nspire_math::Number::Float(d)) if d.to_f64().is_infinite()),
+		) {
+			return Ok(Some(unsolved(n)));
+		}
 		let mut relations = Vec::new();
 		let shape = shape(&whole, v, &mut relations);
 		// An equation of a function with a condition inside is an equation.
@@ -75,47 +82,8 @@ impl GiacCas {
 		}
 		let letters: Vec<String> = free_names(&whole).into_iter().filter(|f| *f != name_key(v)).collect();
 		if !letters.is_empty() {
-			let mut opened = self.with_definitions(what, DEPTH);
-			let mut given = conds.map(|c| self.with_definitions(c, DEPTH));
-			// solve(a*x<b and a<0,x): what says nothing of x is a condition.
-			let mut parts = Vec::new();
-			split_and(&opened, &mut parts);
-			let (about, others): (Vec<_>, Vec<_>) =
-				parts.into_iter().partition(|p| free_names(p).contains(&name_key(v)));
-			if let ([one], false) = (about.as_slice(), others.is_empty()) {
-				let all = given.into_iter().chain(others.into_iter().cloned());
-				given = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
-				opened = (*one).clone();
-			}
-			if let Some(given) = &given
-				&& let Some(r) = self.by_cases_of_letters(&opened, Some(given), x, &letters, s)?
-			{
-				return Ok(Some(r));
-			}
-			let answer = match self.engine_answer_unchecked(n, s) {
-				Err(e) if e.code() == 180 => return Err(e),
-				answer => answer,
-			};
-			let right = answer
-				.ok()
-				.filter(|r| self.holds_for_letters(&whole, r, v, &letters, s));
-			if right.is_none()
-				&& given.is_none()
-				&& let Some(r) = self.by_cases_of_letters(&opened, None, x, &letters, s)?
-			{
-				return Ok(Some(r));
-			}
-			if right.is_none() {
-				let mut parts = Vec::new();
-				if let Some(c) = &given {
-					split_and(c, &mut parts);
-				}
-				let given: Vec<_> = parts.into_iter().cloned().collect();
-				if let Some(r) = self.letter_cases(&opened, &given, x, s)? {
-					return Ok(Some(r));
-				}
-			}
-			return Ok(Some(right.unwrap_or_else(|| unsolved(n))));
+			let answer = self.inequality_in_letters(n, (what, conds), &whole, x, &letters, s)?;
+			return self.without_holes(answer, n, &whole, x, &letters, s).map(Some);
 		}
 		let Some(shape) = shape else { return Ok(None) };
 		// x≠−2 and x≠2, not the parts of the line.
@@ -147,8 +115,17 @@ impl GiacCas {
 			let holds = |me: &Self, r: &MathNode| {
 				me.same_truth(&whole, r, v, (-60.0, 60.0), s) && me.right_at_its_ends(r, &shape, &sides, v, s)
 			};
-			if !known || answer.as_ref().is_ok_and(|r| holds(self, r)) {
-				return answer.map(Some);
+			let mut cut = None;
+			match &answer {
+				Ok(r) if known && holds(self, r) => {
+					let all = self.without_holes(r.clone(), n, &whole, x, &[], s)?;
+					if all == *r {
+						return Ok(Some(all));
+					}
+					cut = Some(all);
+				}
+				_ if !known => return answer.map(Some),
+				_ => {}
 			}
 			let found = match self.critical_points(&mut relations, x, None, s)? {
 				Some(roots) => self
@@ -156,7 +133,7 @@ impl GiacCas {
 					.map(|parts| written(&parts, &roots, x, unequal)),
 				None => None,
 			};
-			let found = found.filter(|r| holds(self, r));
+			let found = found.filter(|r| holds(self, r)).or(cut);
 			let found = found.or_else(|| self.searched_between(n, s));
 			return Ok(Some(found.unwrap_or_else(|| unsolved(n))));
 		}
@@ -174,6 +151,134 @@ impl GiacCas {
 			return answer.map(Some);
 		};
 		Ok(Some(written(&parts, &roots, x, unequal)))
+	}
+
+	/// The answer to an inequality in `x` with `letters`: `what` under `conds`, or the entry as typed.
+	fn inequality_in_letters(
+		&mut self,
+		n: &MathNode,
+		(what, conds): (&MathNode, Option<&MathNode>),
+		whole: &MathNode,
+		x: &MathNode,
+		letters: &[String],
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let MathNode::Symbol(v) = x else { return Ok(unsolved(n)) };
+		let mut opened = self.with_definitions(what, DEPTH);
+		let mut given = conds.map(|c| self.with_definitions(c, DEPTH));
+		// solve(a*x<b and a<0,x): what says nothing of x is a condition.
+		let mut parts = Vec::new();
+		split_and(&opened, &mut parts);
+		let (about, others): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| free_names(p).contains(&name_key(v)));
+		if let ([one], false) = (about.as_slice(), others.is_empty()) {
+			let all = given.into_iter().chain(others.into_iter().cloned());
+			given = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+			opened = (*one).clone();
+		}
+		if let Some(given) = &given
+			&& let Some(r) = self.by_cases_of_letters(&opened, Some(given), x, letters, s)?
+		{
+			return Ok(r);
+		}
+		let answer = match self.engine_answer_unchecked(n, s) {
+			Err(e) if e.code() == 180 => return Err(e),
+			answer => answer,
+		};
+		let right = answer.ok().filter(|r| self.holds_for_letters(whole, r, v, letters, s));
+		if right.is_none()
+			&& given.is_none()
+			&& let Some(r) = self.by_cases_of_letters(&opened, None, x, letters, s)?
+		{
+			return Ok(r);
+		}
+		if right.is_none() {
+			let mut parts = Vec::new();
+			if let Some(c) = &given {
+				split_and(c, &mut parts);
+			}
+			let given: Vec<_> = parts.into_iter().cloned().collect();
+			if let Some(r) = self.letter_cases(&opened, &given, x, s)? {
+				return Ok(r);
+			}
+		}
+		Ok(right.unwrap_or_else(|| unsolved(n)))
+	}
+
+	/// `r` without the places where a denominator of the entry is 0: x>0 and x≠a for x*(x-a)/(x-a)>0.
+	fn without_holes(
+		&mut self,
+		r: MathNode,
+		n: &MathNode,
+		whole: &MathNode,
+		x: &MathNode,
+		letters: &[String],
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let MathNode::Symbol(v) = x else { return Ok(r) };
+		if r == MathNode::Constant(Constant::False) || r == unsolved(n) {
+			return Ok(r);
+		}
+		let mut below = Vec::new();
+		visit(whole, &mut |c| {
+			if let MathNode::Binary {
+				op: BinaryOp::Div, rhs, ..
+			} = c
+				&& free_names(rhs).contains(&name_key(v))
+				&& !below.contains(rhs)
+			{
+				below.push(rhs.clone());
+			}
+		});
+		let mut holes = Vec::new();
+		for d in below {
+			let zero = MathNode::binary(BinaryOp::Eq, *d, MathNode::int(0));
+			let mut found = Vec::new();
+			split_or(
+				&self.symbolic(&MathNode::call("solve", vec![zero, x.clone()]), s)?,
+				&mut found,
+			);
+			found.retain(|a| *a != MathNode::Constant(Constant::False));
+			for a in found {
+				let mut parts = Vec::new();
+				split_and(&a, &mut parts);
+				let Some(at) = parts.into_iter().find_map(|p| equal_to(p.clone(), x)) else {
+					return Ok(unsolved(n));
+				};
+				if !holes.contains(&at) {
+					holes.push(at);
+				}
+			}
+		}
+		let mut parts = Vec::new();
+		split_or(&r, &mut parts);
+		for at in holes {
+			for p in &mut parts {
+				if !self.takes_in(p, v, &at, letters, s) {
+					continue;
+				}
+				let hole = MathNode::binary(BinaryOp::Ne, x.clone(), at.clone());
+				*p = match &*p {
+					MathNode::Constant(_) => hole,
+					p => MathNode::binary(BinaryOp::And, p.clone(), hole),
+				};
+			}
+		}
+		let all = parts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+		Ok(all.unwrap_or(r))
+	}
+
+	/// Whether the answer `r` holds at x=`at` for some numbers in the place of the letters.
+	fn takes_in(&self, r: &MathNode, x: &str, at: &MathNode, letters: &[String], s: &DisplaySettings) -> bool {
+		let env = self.env();
+		[0.7, -0.7, 2.3, -2.3, 5.9, -5.9].iter().any(|start| {
+			let put = |n: &MathNode| {
+				(letters.iter().enumerate()).fold(n.clone(), |n, (k, name)| {
+					substitute(&n, name, &commands::float(start * (1.0 + 0.37 * k as f64)))
+				})
+			};
+			let holds = compared(&put(r), x, &env, s.angle, same);
+			value_of(&put(at), s).is_some_and(|t| holds.is_some_and(|h| h(t)))
+		})
 	}
 
 	/// `a*x>1` with a condition on `a`: the sides of the roots that hold for each `a` in it, as `x>1/a and a>0`. Without a
@@ -396,14 +501,21 @@ impl GiacCas {
 				}
 				continue;
 			}
-			let sides = if is_polynomial(&r.side, v) {
-				vec![(r.side.clone(), false)]
-			} else {
-				vec![
-					(MathNode::call("getNum", vec![r.side.clone()]), false),
-					(MathNode::call("getDenom", vec![r.side.clone()]), true),
-				]
-			};
+			let mut sides = vec![(r.side.clone(), false)];
+			if !is_polynomial(&r.side, v) {
+				let top = |n: &MathNode| MathNode::call("getNum", vec![n.clone()]);
+				sides = vec![(top(&r.side), false)];
+				// Each denominator as typed: x*(x-3)/(x-3) has no value at 3.
+				visit(&r.side, &mut |c| {
+					if let MathNode::Binary {
+						op: BinaryOp::Div, rhs, ..
+					} = c
+						&& !sides.iter().any(|(d, _)| *d == top(rhs))
+					{
+						sides.push((top(rhs), true));
+					}
+				});
+			}
 			for (side, pole) in sides {
 				let side = match self.engine_answer_unchecked(&MathNode::call("expand", vec![side]), s) {
 					Err(e) if e.code() == 180 => return Err(e),

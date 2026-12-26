@@ -1703,3 +1703,25 @@ fn equations_with_abs_of_a_wave() {
 	};
 	session(&degree, &[("solve(abs(sin(x))=1,x)|0≤x≤360", "x=90 or x=270")]);
 }
+
+#[test]
+fn a_place_without_a_value_is_no_solution() {
+	auto(&[
+		("solve(x*(x-3)/(x-3)>0,x)", "0<x<3 or x>3"),
+		("solve(x*(x-3)/(x-3)≥0,x)", "0≤x<3 or x>3"),
+		("solve((x^2-4)/(x-2)>0,x)", "−2<x<2 or x>2"),
+		("solve((x^2-4)/(x-2)>0,x)|x<10", "−2<x<2 or 2<x<10"),
+		("solve((x^2-4)/(x-2)>0 and x<10,x)", "−2<x<2 or 2<x<10"),
+		("solve((x^2-x)/x<0,x)", "0<x<1 or x<0"),
+		("solve((x-1)/(x^2-1)>0,x)", "−1<x<1 or x>1"),
+		("solve((x^2-1)/(x-1)>0,x)", "−1<x<1 or x>1"),
+		("solve((x^2-1)/(x-1)≥0,x)", "−1≤x<1 or x>1"),
+		("solve(1/(1/x+1)>0,x)", "x<−1 or x>0"),
+		("solve(abs(x)*(x-3)/(x-3)>0,x)", "x≠0 and x≠3"),
+		("solve(√(x)*(x-3)/(x-3)>0,x)", "0<x<3 or x>3"),
+		("solve(x*(x-a)/(x-a)>0,x)", "x>0 and x≠a"),
+		("solve(a*x*(x-1)/(x-1)>0,x)|a>0", "x>0 and a>0 and x≠1"),
+		("solve(x/x>0,x)", "x≠0"),
+		("solve((x^2-4)/(x-2)=4,x)", "false"),
+	]);
+}
