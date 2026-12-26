@@ -116,6 +116,8 @@ flowboxchild:selected .capture-tile { border-color: @theme_selected_bg_color; }
 flowboxchild:selected { background: none; color: @theme_fg_color; }
 .fix-text { font-family: monospace; }
 .preview-page-title { font-weight: bold; font-size: larger; }
+textview.in-box { caret-color: transparent; }
+textview.in-box > * { caret-color: currentColor; }
 .notes-title { font-weight: bold; font-size: x-large; }
 .notes-subhead { font-weight: bold; font-size: larger; }
 .page-header { padding: 2px 4px; background-color: alpha(currentColor, 0.10);

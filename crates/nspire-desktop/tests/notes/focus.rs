@@ -158,6 +158,50 @@ pub(super) fn editor_notes_click_in_box(c: &Ctx) -> Result<(), String> {
 	close(c)
 }
 
+/// While the caret is in a box, the text draws none of its own beside the box.
+pub(super) fn editor_notes_one_caret(c: &Ctx) -> Result<(), String> {
+	let (_, v) = new_page(c)?;
+	v.view.grab_focus();
+	let m = v.insert_math_box().ok_or("no math box")?;
+	m.grab_focus();
+	c.h.xdotool(&["type", "1+1"])?;
+	c.wait("typed", || m.text() == "1+1")?;
+	// A caret blinks: whether one of several pictures has black in `w`, or in the 40 pixels `behind` it.
+	let black = |w: &gtk::Widget, behind: bool| -> Result<bool, String> {
+		let b = w.compute_bounds(&c.w.win).ok_or("no place in the window")?;
+		let (left, width) = if behind {
+			(b.x() + b.width() + 4.0, 40.0)
+		} else {
+			(b.x(), b.width())
+		};
+		let (left, width, top) = (left as usize, width as usize, b.y() as usize);
+		for _ in 0..8 {
+			let shot = c.h.shot("notes-one-caret.png")?;
+			let t = gtk::gdk::Texture::from_filename(shot).map_err(|e| e.to_string())?;
+			let stride = t.width() as usize * 4;
+			let mut data = vec![0; stride * t.height() as usize];
+			t.download(&mut data, stride);
+			let dark = |x: usize, y: usize| data[y * stride + x * 4..][..3].iter().all(|c| *c < 60);
+			if (top..top + b.height() as usize).any(|y| (left..left + width).any(|x| dark(x, y))) {
+				return Ok(true);
+			}
+		}
+		Ok(false)
+	};
+	check(!black(m.upcast_ref(), true)?, || "a second caret in the text".into())?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the text has the keyboard", || v.view.has_focus())?;
+	check(black(m.upcast_ref(), true)?, || "no caret in the text".into())?;
+	// The name in a shape is a field in the text and has its own caret.
+	let name = v.insert_shape(0).ok_or("no shape")?;
+	name.set_text("");
+	name.grab_focus();
+	c.wait("the shape has the keyboard", || name.has_focus())?;
+	check(black(name.upcast_ref(), false)?, || "no caret in the shape".into())?;
+	drop((m, name, v));
+	close(c)
+}
+
 /// Enter in the last box of a page opens an empty one below it, Backspace removes an empty box, and Esc and Tab leave a
 /// box to its right.
 pub(super) fn editor_notes_box_enter(c: &Ctx) -> Result<(), String> {

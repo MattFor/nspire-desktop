@@ -54,6 +54,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	),
 	("editor_notes_tool_after_typing", focus::editor_notes_tool_after_typing),
 	("editor_notes_click_in_box", focus::editor_notes_click_in_box),
+	("editor_notes_one_caret", focus::editor_notes_one_caret),
 	("editor_notes_box_enter", focus::editor_notes_box_enter),
 	("editor_notes_undo_caret", undo::editor_notes_undo_caret),
 	("editor_notes_wrap", wrap::editor_notes_wrap),

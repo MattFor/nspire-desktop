@@ -1600,6 +1600,12 @@ impl NotesView {
 		// `has-focus`, not a focus controller's `enter`: the boxes are children of the text view.
 		let weak = Rc::downgrade(&self.0);
 		self.view.connect_has_focus_notify(move |t| {
+			// GTK draws the caret of the text also while a box in it has the keyboard, which shows its own.
+			if t.has_focus() {
+				t.remove_css_class("in-box");
+			} else {
+				t.add_css_class("in-box");
+			}
 			if let Some(v) = weak.upgrade()
 				&& t.has_focus()
 			{
