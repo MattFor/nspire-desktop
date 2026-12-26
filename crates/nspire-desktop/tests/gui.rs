@@ -2927,7 +2927,9 @@ fn editor_python(c: &Ctx) -> Result<(), String> {
 	c.h.wait("finished", 10, || !t.python.running())?;
 	shell.entry.set_text("n + 1");
 	shell.entry.emit_activate();
-	c.h.wait("shell expression", 20, || t.python.transcript().ends_with("21\n"))?;
+	c.h.wait("shell expression", 20, || {
+		t.python.transcript().ends_with("21\n") && !t.python.running()
+	})?;
 	shell.entry.set_text("undefined_name");
 	shell.entry.emit_activate();
 	c.h.wait("error shown", 20, || t.python.transcript().contains("NameError"))?;
@@ -3155,7 +3157,9 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 	check(shell.entry.text() == "x", || shell.entry.text().to_string())?;
 	shell.entry.set_text("f()");
 	shell.entry.emit_activate();
-	c.h.wait("f()", 20, || t.python.transcript().ends_with("42\n"))?;
+	c.h.wait("f()", 20, || {
+		t.python.transcript().ends_with("42\n") && !t.python.running()
+	})?;
 	focus_main(c)?;
 	shell.entry.grab_focus();
 	c.h.xdotool(&["key", "Up"])?;
