@@ -176,6 +176,7 @@ pub(super) fn editor_notes_one_caret(c: &Ctx) -> Result<(), String> {
 		};
 		let (left, width, top) = (left as usize, width as usize, b.y() as usize);
 		for _ in 0..8 {
+			c.h.pump(100);
 			let shot = c.h.shot("notes-one-caret.png")?;
 			let t = gtk::gdk::Texture::from_filename(shot).map_err(|e| e.to_string())?;
 			let stride = t.width() as usize * 4;
