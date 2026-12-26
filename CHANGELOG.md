@@ -72,6 +72,7 @@
 - Document Settings ▸ Restore asks before it changes the settings.
 - `ClearAZ` also deletes one-letter functions and programs, and keeps letters such as é.
 - Help ▸ About names the author and links to the project page and to Ko-fi.
+- The algebra engine starts faster and answers short questions faster.
 
 ### Fixed
 

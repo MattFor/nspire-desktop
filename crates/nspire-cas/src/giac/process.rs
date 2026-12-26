@@ -5,11 +5,12 @@
 //! which the CLI prints as one quoted line. Prompts, echoes and diagnostics are other lines and are skipped, so
 //! the reader only has to find the line that starts with `"@<id> `. The tree and the message are pure ASCII
 //! (strings travel as byte codes), so no quoting or encoding issues can reach us. A second line, `"!<id>"`, follows
-//! each request: the CLI reads it only once the request is done, so its echo ends the wait even when Giac returned
-//! an error that `ev__`'s `catch` never saw. The CLI prints a long string as `Done`, so `ev__` print()s a long
-//! reply as one unquoted line on stderr and returns `@<id> L`; the reader then waits for that line, which can come
-//! after the end line. Writes go through a thread of their own: a child that stops reading (a full pipe) must
-//! not hold the wait past its time limit or Break.
+//! a request without a reply after [`POLL`]: the CLI reads it only once the request is done, so its echo ends the
+//! wait even when Giac returned an error that `ev__`'s `catch` never saw. Not after each one: the CLI takes a
+//! millisecond or more for a line, whatever it holds. The CLI prints a long string as `Done`, so `ev__` print()s a long
+//! reply as one unquoted line on stderr and returns `@<id> L<length>`; the reader then waits for the line of that
+//! length, which can come after the end line. Writes go through a thread of their own: a child that stops reading (a
+//! full pipe) must not hold the wait past its time limit or Break.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,12 @@ use std::time::{Duration, Instant};
 
 /// The serializer prelude, written in Giac's own language (Xcas syntax, read before `maple_mode(3)`).
 pub(crate) const PRELUDE: &str = include_str!("prelude.giac");
+
+/// [`PRELUDE`] with neighbouring definitions on one line, as the CLI takes a millisecond or more for each line.
+fn prelude() -> String {
+	let end = |l: &str| if l.contains(":=") { ' ' } else { '\n' };
+	PRELUDE.lines().flat_map(|l| l.chars().chain([end(l)])).collect()
+}
 
 /// How long the child may take to start and read the prelude.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -143,7 +150,7 @@ impl GiacProcess {
 			next_id: 1,
 		};
 		let started = process
-			.write_raw(PRELUDE)
+			.write_raw(&prelude())
 			.and_then(|()| process.request("1", timeout.min(STARTUP_TIMEOUT), brk));
 		match started {
 			Ok(Reply::Ok(t)) if t == "1" => {
@@ -193,14 +200,16 @@ impl GiacProcess {
 		}
 		let id = self.next_id;
 		self.next_id += 1;
-		let line = format!("ev__({id},\"{}\")\n\"!{id}\"\n", code.replace('"', "\"\""));
+		let line = format!("ev__({id},\"{}\")\n", code.replace('"', "\"\""));
 		self.write_raw(&line)?;
 		let tag = format!("@{id} ");
 		let end = format!("\"!{id}\"");
 		// What the CLI printed for this request in place of a reply.
 		let mut printed = Vec::new();
-		// The reply is long and comes on stderr.
-		let mut long = false;
+		// The length of a reply that comes on stderr, and the lines there with the tag: print() can write one too.
+		let mut long = None;
+		let mut tagged: Vec<String> = Vec::new();
+		let mut end_sent = false;
 		let deadline = Instant::now() + timeout;
 		let mut renew = Instant::now();
 		loop {
@@ -223,14 +232,24 @@ impl GiacProcess {
 					let text = String::from_utf8_lossy(&bytes);
 					let text = text.trim_end();
 					// The CLI prints a long result as `Done`: the prelude print()s those, without quotes.
-					let unquoted = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
-					match unquoted.unwrap_or(text).strip_prefix(&tag) {
-						Some("L") => long = true,
-						Some(rest) => return parse_reply(rest),
-						None if text == end && !long => return Ok(Reply::Err(escaped_error(&printed))),
+					let quoted = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+					match quoted.unwrap_or(text).strip_prefix(&tag) {
+						Some(_) if quoted.is_none() => tagged.push(text.to_owned()),
+						Some(rest) => match rest.strip_prefix('L') {
+							Some(length) => long = length.parse().ok(),
+							None => return parse_reply(rest),
+						},
+						None if text == end && long.is_none() => return Ok(Reply::Err(escaped_error(&printed))),
 						None if text != end => printed.push(text.to_owned()),
 						None => {}
 					}
+					if let Some(reply) = tagged.iter().find(|t| Some(t.len()) == long) {
+						return parse_reply(&reply[tag.len()..]);
+					}
+				}
+				Err(RecvTimeoutError::Timeout) if !end_sent => {
+					self.write_raw(&format!("{end}\n"))?;
+					end_sent = true;
 				}
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => {
@@ -461,6 +480,46 @@ mod tests {
 		for k in 0..200 {
 			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));
 		}
+	}
+
+	/// Requests of every kind in turn: with and without an end line, each gets its own reply.
+	#[test]
+	fn each_request_gets_its_own_reply() {
+		let Some(mut g) = giac() else { return };
+		let no = AtomicBool::new(false);
+		let t = Duration::from_secs(20);
+		for k in 0..8 {
+			// Longer than POLL.
+			let slow = format!("irem(nextprime(10^150+{k})-10^150,2)");
+			assert_eq!(g.request(&slow, t, &no), Ok(Reply::Ok("1".into())));
+			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));
+			assert!(matches!(g.request("diff(x^2,\"a\")", t, &no), Ok(Reply::Err(m)) if m.contains("Bad Argument")));
+			// What Giac prints is no reply, though it looks like one.
+			for forged in ["O 5", "E .104.105.", "L"] {
+				let print = format!("print(\"@{} {forged}\")", g.next_id);
+				assert_eq!(g.request(&print, t, &no), Ok(Reply::Ok("0".into())));
+			}
+			let long = g.request("expand((x+1)^400)", t, &no);
+			assert!(matches!(long, Ok(Reply::Ok(tree)) if tree.len() > 10_000));
+			let escaped = Ok(Reply::Err("Uninitialized local variable r__".into()));
+			assert_eq!(g.request("normal(\"a\">0)", t, &no), escaped);
+			let forged = format!("[print(\"@{} O 5\"),expand((x+1)^400)]", g.next_id);
+			assert!(matches!(g.request(&forged, t, &no), Ok(Reply::Ok(tree)) if tree.len() > 10_000));
+		}
+	}
+
+	#[test]
+	fn a_child_that_ends_at_work_is_reported() {
+		let Some(mut g) = giac() else { return };
+		let pid = g.id().to_string();
+		let t = std::thread::spawn(move || {
+			std::thread::sleep(Duration::from_millis(200));
+			Command::new("kill").args(["-9", &pid]).status()
+		});
+		let no = AtomicBool::new(false);
+		let answer = g.request("nextprime(10^1500)", Duration::from_secs(60), &no);
+		assert_eq!(answer, Err(Failure::Died));
+		let _ = t.join();
 	}
 
 	#[test]
