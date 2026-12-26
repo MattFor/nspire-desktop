@@ -82,6 +82,14 @@ impl GiacCas {
 			} => lhs,
 			n => n,
 		};
+		if !entry.complex
+			&& !entry.unequal
+			&& entry.letters.is_empty()
+			&& self.asks_for_angles(call)
+			&& let Some(whole) = self.with_missing_waves(n, &entry.f, &entry.conds, &entry.answer, s)
+		{
+			return whole;
+		}
 		let checked = entry.letters.is_empty() && (entry.complex || self.asks_for_angles(call));
 		if checked || self.loses_a_solution(&entry, s) != Some(true) {
 			return entry.answer;
@@ -842,7 +850,7 @@ impl GiacCas {
 	}
 
 	/// Whether the answer `r` has the solution `t`, of ≠ the place `t` that it leaves out. What cannot be read has it.
-	fn gives(&self, r: &MathNode, v: &str, t: f64, unequal: bool, s: &DisplaySettings) -> bool {
+	pub(super) fn gives(&self, r: &MathNode, v: &str, t: f64, unequal: bool, s: &DisplaySettings) -> bool {
 		let env = self.env();
 		let is_x = |n: &MathNode| matches!(n, MathNode::Symbol(u) if name_key(u) == name_key(v));
 		let near = |at: &MathNode| {

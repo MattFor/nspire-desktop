@@ -2436,6 +2436,54 @@ fn equal_sizes_are_solved_between_bounds() {
 }
 
 #[test]
+fn waves_keep_their_solutions_without_a_form() {
+	auto(&[
+		("solve(sin(2*x)=1-cos(x),x)|0≤x≤π", "x=0 or x=1.21556"),
+		("solve(sin(2*x)=1-cos(x) and 0<x≤2*π,x)", "x=1.21556 or x=2*π"),
+		("zeros(1+cos(x)-tan(x),x)|0<x<2*π", "{0.99597,π}"),
+		("solve(tan(x)=1-cos(x),x)|−1≤x≤4", "x=0"),
+		("solve(1-cos(x)=0,x)|0<x<2*π", "false"),
+		(
+			"solve(1-cos(2*x)=cos(2*x) and 7*π/6≤x≤13*π/6,x)",
+			"x=7*π/6 or x=11*π/6 or x=13*π/6",
+		),
+		("solve(1-cos(2*x)=cos(2*x) and 7*π/6<x<13*π/6,x)", "x=11*π/6"),
+		(
+			"solve(2*cos(x)*sin(x)=sin(2*x),x)|0≤x≤5",
+			"0≤x≤5 ∥ 2*cos(x)*sin(x)=sin(2*x) and (0≤x and x≤5)",
+		),
+	]);
+	let degree = DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(
+		&degree,
+		&[
+			("solve(sin(2*x)=1-cos(x),x)|0≤x≤180", "x=0 or x=69.6466"),
+			(
+				"solve({y=1-cos(x),y=sin(2*x)},{x,y})|0≤x≤180",
+				"x=0 and y=0 or x=69.6466 and y=0.65219",
+			),
+		],
+	);
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	session(
+		&exact,
+		&[
+			(
+				"solve(sin(2*x)=1-cos(x),x)|0≤x≤π",
+				"sin(2*x)=1-cos(x) and (0≤x and x≤π)",
+			),
+			("solve(1-cos(2*x)=cos(2*x) and 7*π/6≤x≤2*π,x)", "x=7*π/6 or x=11*π/6"),
+		],
+	);
+}
+
+#[test]
 fn a_solution_at_an_open_end_is_none() {
 	auto(&[
 		("solve(sin(2*x-π/6)=−√(3)/2,x)|π/2<x<3*π/4", "false"),

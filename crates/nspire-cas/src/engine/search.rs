@@ -146,6 +146,146 @@ impl GiacCas {
 		self.range = wide;
 		found.map(|r| self.filter_solutions(r, &call, &bounds, s))
 	}
+
+	/// The answer `r` to an equation of waves with the solutions that it leaves out: the engine gives x=0 alone for
+	/// sin(2*x)=1-cos(x) and 0≤x≤π. The entry as typed where there are no decimals, and where all places solve it.
+	/// `None`: `r` can stay.
+	pub(super) fn with_missing_waves(
+		&mut self,
+		n: &MathNode,
+		f: &MathNode,
+		conds: &[MathNode],
+		r: &MathNode,
+		s: &DisplaySettings,
+	) -> Option<MathNode> {
+		let call = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => lhs,
+			n => n,
+		};
+		let MathNode::Call { name, args } = call else {
+			return None;
+		};
+		let [_, x @ MathNode::Symbol(v)] = args.as_slice() else {
+			return None;
+		};
+		let zeros = name.eq_ignore_ascii_case("zeros");
+		let places = |r: &MathNode| -> Option<Vec<MathNode>> {
+			match r {
+				MathNode::Constant(Constant::False) => Some(Vec::new()),
+				MathNode::List(l) if zeros => Some(l.clone()),
+				r => {
+					let mut alts = Vec::new();
+					split_or(r, &mut alts);
+					alts.into_iter().map(|a| periodic::equal_to(a, x)).collect()
+				}
+			}
+		};
+		// x=−π/2+2*@n1*π alone for √(2)*cos(x)=2*sin(x)*(1+sin(x))
+		let counted = periodic::counted(r);
+		let known = if counted { Vec::new() } else { places(r)? };
+		let mut at: Vec<f64> = known.iter().map(|k| self.number(k, s)).collect::<Option<_>>()?;
+		let test = self.test_of(
+			&MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0)),
+			v,
+			false,
+			s,
+		)?;
+		let (low, high) = range_of(call, &conds.iter().collect::<Vec<_>>(), self.range, s);
+		let (low, high) = (low.max(high.min(0.0) - 7.0), high.min(low.max(0.0) + 7.0));
+		// 1+cos(x)=cos(x) has the same difference everywhere.
+		let minus = |n: &MathNode| match n {
+			MathNode::Binary {
+				op: BinaryOp::Sub, lhs, ..
+			} => Some(lhs.as_ref().clone()),
+			_ => None,
+		};
+		let side = minus(f).map(|side| if zeros { minus(&side).unwrap_or(side) } else { side })?;
+		let side = self.test_of(&MathNode::binary(BinaryOp::Eq, side, MathNode::int(0)), v, false, s)?;
+		let some = || (1..8).map(|k| low + (high - low) * f64::from(k) * 0.123);
+		let rounding = 1e-14 * some().map(|t| side.difference(t).abs()).fold(0.0, f64::max);
+		let first = test.difference(low + (high - low) * 0.123);
+		if low < high && some().all(|t| (test.difference(t) - first).abs() <= rounding) {
+			return (first.abs() <= rounding).then(|| periodic::unsolved(n));
+		}
+		let told = self.warnings.borrow().clone();
+		let decimals = DisplaySettings {
+			calculation: CalculationMode::Auto,
+			..*s
+		};
+		let turn = match s.angle {
+			AngleMode::Radian => 1.0,
+			AngleMode::Degree => 180.0 / std::f64::consts::PI,
+			AngleMode::Gradian => 200.0 / std::f64::consts::PI,
+		};
+		// Some turns show whether a family is left out.
+		let some = (-13.0 * turn, 13.0 * turn);
+		let wide = self.range;
+		self.range = if counted { some } else { wide };
+		let mut found = self
+			.searched_between(n, &decimals)
+			.and_then(|r| places(&r))
+			.unwrap_or_default();
+		self.range = wide;
+		// The search comes only near a double root: not beside a known one, nor beside an end or a hole of the bounds.
+		let near = 1e-3 * turn;
+		let mut ends = Vec::new();
+		for c in conds {
+			let MathNode::Binary { lhs, rhs, .. } = c else { continue };
+			let end = if **lhs == *x { rhs } else { lhs };
+			let Some(t) = self.number(end, s).filter(|t| test.difference(*t).abs() < 1e-12) else {
+				continue;
+			};
+			let same = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs());
+			let inside = conds
+				.iter()
+				.all(|c| periodic::compared(c, v, &self.env(), s.angle, same).is_some_and(|holds| holds(t)));
+			if inside && !counted && test.holds(t, near) == Some(true) && at.iter().all(|k| (k - t).abs() > 10.0 * near)
+			{
+				ends.extend(self.engine_answer_unchecked(end, s).ok());
+			}
+			at.push(t);
+		}
+		let crosses = |t: f64| {
+			let (before, after) = (test.difference(t - near), test.difference(t + near));
+			before * after < 0.0 && before.abs().min(after.abs()) > 1e-6
+		};
+		let lost = |m: &MathNode| {
+			self.number(m, s).is_some_and(|t| {
+				at.iter().all(|k| (k - t).abs() > 10.0 * near)
+					&& test.holds(t, near) == Some(true)
+					&& (!counted || crosses(t) && !self.gives(r, v, t, false, s))
+			})
+		};
+		let missing: Vec<MathNode> = found.iter().filter(|m| lost(m)).cloned().collect();
+		if missing.is_empty() {
+			self.warnings.replace(told);
+			if ends.is_empty() {
+				return None;
+			}
+		} else if s.calculation == CalculationMode::Exact {
+			return Some(periodic::unsolved(n));
+		}
+		if counted {
+			found = self.searched_between(n, s).and_then(|r| places(&r))?;
+		}
+		let mut all: Vec<_> = (known
+			.into_iter()
+			.chain(ends)
+			.chain(if counted { found } else { missing }))
+		.filter_map(|m| Some((self.number(&m, s)?, m)))
+		.collect();
+		all.sort_by(|a, b| a.0.total_cmp(&b.0));
+		let all = all.into_iter().map(|(_, at)| at);
+		if zeros {
+			return Some(MathNode::List(all.collect()));
+		}
+		(all.map(|at| MathNode::binary(BinaryOp::Eq, x.clone(), at)))
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+	}
 }
 
 /// The number that a root found by steps stands for: 2 for 1.9999999999999.
