@@ -76,6 +76,8 @@
   to it only when an entry needs them, so programs, sliders and pastes that store many values run faster.
 - Data & Statistics draws a page with a regression a second time only when the regression changed.
 - A Graphs page with many intersection points follows a pan, a zoom or an edit faster.
+- Several processors draw the relations of a Graphs page. A function table with many typed values ends its old work when
+  something changes.
 
 ### Fixed
 

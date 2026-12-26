@@ -4,6 +4,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, graphene, pango};
@@ -96,7 +98,7 @@ pub struct Inner {
 	widening: Cell<Option<u32>>,
 	editing: Cell<bool>,
 	/// The last [`TableView::refresh`]; an older one's answer is dropped.
-	generation: Cell<u32>,
+	generation: Arc<AtomicU32>,
 }
 
 impl std::ops::Deref for TableView {
@@ -267,7 +269,7 @@ impl TableView {
 			base: Cell::new(place.1 - SPAN / 2),
 			widening: Cell::new(None),
 			editing: Cell::new(false),
-			generation: Cell::new(0),
+			generation: Arc::default(),
 		}));
 		let weak = v.weak();
 		v.grid.on_draw(move |w, s| {
@@ -461,8 +463,15 @@ impl TableView {
 			})
 			.collect();
 		*self.table.borrow_mut() = t;
-		let generation = self.generation.get().wrapping_add(1);
-		self.generation.set(generation);
+		let generation = self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+		// Until the next refresh, and as long as the page is open.
+		let latest = Arc::downgrade(&self.generation);
+		let wanted = move || {
+			latest
+				.upgrade()
+				.is_some_and(|g| g.load(Ordering::Relaxed) == generation)
+		};
+		let asked = wanted.clone();
 		let cas = tab.cas(self.pane.problem);
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
@@ -479,6 +488,9 @@ impl TableView {
 						Ok(o) => Some(to_linear(&format_result(&o.value, &settings))),
 						Err(_) => Some("undef".to_owned()),
 					};
+					if !asked() {
+						return Vec::new();
+					}
 					let terms = super::graphs::with_sequences(c, &sequences, settings.angle, |s| s.terms());
 					jobs.into_iter()
 						.map(|j| {
@@ -504,6 +516,7 @@ impl TableView {
 								typed: j
 									.typed
 									.iter()
+									.take_while(|_| asked())
 									.filter_map(|(r, _, t)| Some((*r, value(c, t)?)))
 									.collect(),
 								body: j.body,
@@ -513,7 +526,7 @@ impl TableView {
 				})
 				.await;
 			if let (Some(v), Some(shown)) = (weak.upgrade().map(TableView), shown)
-				&& v.generation.get() == generation
+				&& wanted()
 			{
 				*v.shown.borrow_mut() = shown;
 				v.go(v.spot());

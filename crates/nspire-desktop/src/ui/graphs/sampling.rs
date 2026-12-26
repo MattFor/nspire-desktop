@@ -1,6 +1,6 @@
 //! What the page draws of its curves and relations, kept for the view it was made for. A redraw makes for itself what
-//! takes a few milliseconds; the rest a thread makes, one graph after the other, while the page shows the pictures of
-//! the last view in their place. The next view or definition stops the thread.
+//! takes a few milliseconds; the rest threads make, each one graph after the other, while the page shows the pictures
+//! of the last view in their place. The next view or definition stops the threads.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -91,12 +91,28 @@ impl<T> Kept<T> {
 	}
 }
 
-/// The work on a thread; without it, it stops.
+/// The work on the threads; without it, they stop.
 pub(super) struct Job {
 	view: Viewport,
 	stop: Arc<AtomicBool>,
-	/// The thread ended without its pictures: nothing waits for them, and only another view asks again.
+	/// The threads that still work.
+	threads: Cell<usize>,
+	/// A thread ended without its pictures: nothing waits for them, and only another view asks again.
 	failed: Cell<bool>,
+}
+
+impl Job {
+	/// A thread ended; whether all pictures are there.
+	fn ended(&self, failed: bool) -> bool {
+		self.threads.set(self.threads.get() - 1);
+		self.failed.set(self.failed.get() || failed);
+		self.threads.get() == 0 && !self.failed.get()
+	}
+}
+
+thread_local! {
+	/// One clone for each thread of all pages.
+	static THREADS: Rc<()> = Rc::default();
 }
 
 impl Drop for Job {
@@ -350,10 +366,13 @@ impl GraphsView {
 		if left.is_empty() {
 			return;
 		}
+		let busy = THREADS.with(Rc::strong_count) - 1;
+		let threads = nspire_geo::processors().saturating_sub(busy).clamp(1, left.len());
 		let stop = Arc::new(AtomicBool::new(false));
 		*self.sampling.borrow_mut() = Some(Job {
 			view: *vp,
 			stop: stop.clone(),
+			threads: Cell::new(threads),
 			failed: Cell::default(),
 		});
 		let task = |(item, work)| {
@@ -364,9 +383,27 @@ impl GraphsView {
 			};
 			Task { item, work, cell }
 		};
-		let mut left: VecDeque<Task> = left.into_iter().map(task).collect();
-		let (weak, vp) = (Rc::downgrade(&self.0), *vp);
+		// Every thread has graphs of its own, so the pictures of one come in order.
+		let mut shares: Vec<VecDeque<Task>> = (0..threads).map(|_| VecDeque::new()).collect();
+		for (i, t) in left.into_iter().map(task).enumerate() {
+			shares[i % threads].push_back(t);
+		}
+		for share in shares {
+			self.sample_share(share, *vp, (limit, parts), stop.clone());
+		}
+	}
+
+	/// Makes the pictures of `left` on a thread, unless `stop` says that they are not wanted any more.
+	fn sample_share(
+		&self,
+		mut left: VecDeque<Task>,
+		vp: Viewport,
+		(limit, parts): (Duration, usize),
+		stop: Arc<AtomicBool>,
+	) {
+		let (weak, counted) = (Rc::downgrade(&self.0), THREADS.with(Rc::clone));
 		glib::spawn_future_local(async move {
+			let _counted = counted;
 			while !left.is_empty() {
 				let stopped = stop.clone();
 				let run = move || batch(left, &vp, limit, parts, &|| stopped.load(Ordering::Relaxed));
@@ -377,7 +414,7 @@ impl GraphsView {
 				};
 				let Ok(Some((made, more))) = done else {
 					if let Some(job) = &*v.sampling.borrow() {
-						job.failed.set(true);
+						job.ended(true);
 					}
 					return;
 				};
@@ -388,8 +425,11 @@ impl GraphsView {
 				left = more;
 			}
 			if let Some(v) = weak.upgrade().filter(|_| !stop.load(Ordering::Relaxed)) {
-				v.sampling.take();
-				GraphsView(v).tell_blank();
+				let all = v.sampling.borrow().as_ref().is_some_and(|j| j.ended(false));
+				if all {
+					v.sampling.take();
+					GraphsView(v).tell_blank();
+				}
 			}
 		});
 	}
@@ -397,7 +437,7 @@ impl GraphsView {
 	/// Whether the page still waits for the engine or for pictures of its view.
 	pub fn is_sampling(&self) -> bool {
 		match &*self.sampling.borrow() {
-			Some(job) => !job.failed.get(),
+			Some(job) => job.threads.get() > 0,
 			None => {
 				let to_do = || !self.to_sample(&self.viewport(), false).is_empty();
 				self.area.is_mapped() && (self.compiling.get() || to_do())
