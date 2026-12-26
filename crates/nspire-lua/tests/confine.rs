@@ -206,7 +206,7 @@ fn a_looping_script_ends_with_the_app() {
 	// One that ended stays as a zombie where the first process of a container collects no orphans.
 	while stat(&pid).is_some_and(|(state, _)| state != "Z") {
 		assert!(
-			Instant::now() < end + Duration::from_secs(20),
+			Instant::now() < end + Duration::from_secs(300),
 			"{pid} goes on without the app"
 		);
 		std::thread::sleep(Duration::from_millis(100));

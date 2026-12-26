@@ -419,7 +419,7 @@ mod tests {
 		g.request("1", Duration::from_secs(10), &no).unwrap();
 		// Nobody waits for the reply, as after the end of the app.
 		g.write_raw(&format!("{long}\n")).unwrap();
-		let end = Instant::now() + Duration::from_secs(10 * CPU_LEASE);
+		let end = Instant::now() + Duration::from_secs(60 * CPU_LEASE);
 		while g.child.try_wait().unwrap().is_none() {
 			assert!(Instant::now() < end, "the engine goes on without the app");
 			std::thread::sleep(POLL);

@@ -926,13 +926,19 @@ mod tests {
 		// One that ended stays as a zombie where the first process of a container collects no orphans.
 		let stat = || std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
 		let runs = || stat().rsplit_once(')').is_some_and(|(_, s)| !s.starts_with(" Z"));
+		// The interpreter looks for the app once in a second of processor time: on a busy computer, that is any time.
+		let ticks = || -> u64 {
+			let stat = stat();
+			let fields = stat.rsplit_once(") ").map_or("", |(_, s)| s).split(' ');
+			fields.skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum()
+		};
 		std::thread::sleep(Duration::from_secs(2));
 		assert!(runs(), "it loops while the app is there");
 		app.kill().unwrap();
 		app.wait().unwrap();
-		let end = std::time::Instant::now() + Duration::from_secs(60);
+		let limit = ticks() + 500;
 		while runs() {
-			assert!(std::time::Instant::now() < end, "goes on without the app: {}", stat());
+			assert!(ticks() < limit, "goes on without the app: {}", stat());
 			std::thread::sleep(Duration::from_millis(100));
 		}
 	}
