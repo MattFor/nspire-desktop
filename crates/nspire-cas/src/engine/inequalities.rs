@@ -150,9 +150,9 @@ impl GiacCas {
 			let sides = relations.iter().map(|r| (r.op, r.side.clone())).collect::<Vec<_>>();
 			let holds = |me: &Self, r: &MathNode| {
 				!is_rough(&whole, r, v)
-					&& me.same_truth(&whole, r, v, (-60.0, 60.0), s)
+					&& me.same_truth(&whole, r, v, (-60.0, 60.0), &[], s)
 					// (x-1000)*ℯ^(−x)>0, of which the engine finds none.
-					&& me.same_truth(&whole, r, v, (-4000.0, 4000.0), s)
+					&& me.same_truth(&whole, r, v, (-4000.0, 4000.0), &[], s)
 					&& me.right_at_its_ends(r, &shape, &sides, v, s)
 			};
 			let mut cut = None;
@@ -224,14 +224,18 @@ impl GiacCas {
 			Err(e) if e.code() == 180 => return Err(e),
 			answer => answer,
 		};
-		let right = answer.ok().filter(|r| self.holds_for_letters(whole, r, v, letters, s));
+		let right = answer
+			.ok()
+			.filter(|r| self.holds_for_letters(whole, r, &[], (v, letters), s));
 		if right.is_none()
 			&& given.is_none()
 			&& let Some(r) = self.by_cases_of_letters(&opened, None, x, letters, s)?
 		{
 			return Ok(r);
 		}
-		if right.is_none() {
+		// a*x≤100 with a≥0 has no case for a<0.
+		let has_cases = |r: &MathNode| holds(r, &|c| is_comparison(c) && !free_names(c).contains(&name_key(v)));
+		if right.as_ref().is_none_or(|r| given.is_some() && has_cases(r)) {
 			let mut parts = Vec::new();
 			if let Some(c) = &given {
 				split_and(c, &mut parts);
@@ -310,11 +314,17 @@ impl GiacCas {
 	/// Whether the answer `r` holds at x=`at` for some numbers in the place of the letters.
 	fn takes_in(&self, r: &MathNode, x: &str, at: &MathNode, letters: &[String], s: &DisplaySettings) -> bool {
 		let env = self.env();
-		[0.2, -0.2, 0.7, -0.7, 2.3, -2.3, 5.9, -5.9].iter().any(|start| {
+		let mut conds = Vec::new();
+		split_and(r, &mut conds);
+		conds.retain(|c| !free_names(c).contains(&name_key(x)));
+		let around = [0.2, -0.2, 0.7, -0.7, 2.3, -2.3, 5.9, -5.9].map(|start| {
+			let numbers = (0..letters.len()).map(|k| start * (1.0 + 0.37 * k as f64));
+			numbers.collect::<Vec<_>>()
+		});
+		let given = self.numbers_for(letters, &conds, r, s);
+		around.iter().chain(&given).any(|numbers| {
 			let put = |n: &MathNode| {
-				(letters.iter().enumerate()).fold(n.clone(), |n, (k, name)| {
-					substitute(&n, name, &commands::float(start * (1.0 + 0.37 * k as f64)))
-				})
+				(letters.iter().zip(numbers)).fold(n.clone(), |n, (name, v)| substitute(&n, name, &commands::float(*v)))
 			};
 			let holds = compared(&put(r), x, &env, s.angle, same);
 			value_of(&put(at), s).is_some_and(|t| holds.is_some_and(|h| h(t)))
@@ -411,9 +421,10 @@ impl GiacCas {
 			_ => return Ok(None),
 		}
 		let whole = and(what.clone(), conds);
+		let marks: Vec<_> = ends.iter().map(|end| side(BinaryOp::Eq, end)).collect();
 		// Nowhere, as with a root that is not real, or everywhere.
 		for r in [MathNode::Constant(Constant::False), conds.clone()] {
-			if self.holds_for_letters(&whole, &r, v, letters, s) {
+			if self.holds_for_letters(&whole, &r, &marks, (v, letters), s) {
 				return Ok(Some(r));
 			}
 		}
@@ -421,7 +432,7 @@ impl GiacCas {
 			let Some(r) = parts.into_iter().map(|p| and(p, conds)).reduce(or) else {
 				continue;
 			};
-			if self.holds_for_letters(&whole, &r, v, letters, s) {
+			if self.holds_for_letters(&whole, &r, &marks, (v, letters), s) {
 				return Ok(Some(r));
 			}
 		}
@@ -429,12 +440,13 @@ impl GiacCas {
 	}
 
 	/// Whether the answer `r` holds where the entry does, with numbers for the other names: a*x>1 is not x>1/a.
+	/// `marks`: x=1/a, where the entry can have an end that `r` does not have.
 	fn holds_for_letters(
 		&self,
 		entry: &MathNode,
 		r: &MathNode,
-		x: &str,
-		letters: &[String],
+		marks: &[MathNode],
+		(x, letters): (&str, &[String]),
 		s: &DisplaySettings,
 	) -> bool {
 		// Samples of x do not meet the one place that ≠ leaves out.
@@ -450,24 +462,30 @@ impl GiacCas {
 		// Others for a condition like a>5.
 		const MORE: [f64; 12] = [0.3, -0.4, 1.1, -1.6, 3.7, -4.2, 7.3, -8.1, 13.0, -14.5, 31.0, -37.0];
 		let more = (0..24).map(|i| [MORE[i % 12], MORE[(5 * i + 3) % 12], MORE[(7 * i + 5 + i / 12) % 12]]);
+		let samples = (first.into_iter().chain(more)).map(|numbers| {
+			// A unit is positive: 1 is enough to compare.
+			let value = |(k, name): (usize, &String)| match units::is_base(name) {
+				true => 1.0,
+				false => numbers[k % 3] + (k / 3) as f64,
+			};
+			letters.iter().enumerate().map(value).collect()
+		});
+		let given = match letters.iter().any(|name| units::is_base(name)) {
+			true => Vec::new(),
+			false => self.numbers_for(letters, &conditions, entry, s),
+		};
 		let mut inside = false;
-		for numbers in first.into_iter().chain(more) {
+		for numbers in given.into_iter().chain(samples) {
 			let with = |n: &MathNode| {
-				letters.iter().enumerate().fold(n.clone(), |n, (k, name)| {
-					// A unit is positive: 1 is enough to compare.
-					let value = if units::is_base(name) {
-						1.0
-					} else {
-						numbers[k % 3] + (k / 3) as f64
-					};
-					substitute(&n, name, &commands::float(value))
-				})
+				(letters.iter().zip(&numbers))
+					.fold(n.clone(), |n, (name, v)| substitute(&n, name, &commands::float(*v)))
 			};
 			let outside = |c: &&MathNode| truth(&with(c), x, &env, s.angle).is_some_and(|t| !t(0.0));
 			if conditions.iter().any(outside) {
 				continue;
 			}
-			if !self.same_truth(&with(entry), &with(r), x, (-60.0, 60.0), s) {
+			let marks: Vec<_> = marks.iter().map(with).collect();
+			if !self.same_truth(&with(entry), &with(r), x, (-60.0, 60.0), &marks, s) {
 				return false;
 			}
 			// Each of them counts: abs(x-a)<x-4 has solutions for a>4 alone, and x<a is no answer to x<a and x≤5.
@@ -544,7 +562,8 @@ impl GiacCas {
 				}
 				continue;
 			}
-			let mut sides = vec![(r.side.clone(), false)];
+			let mut sides = Vec::new();
+			factors_of(&r.side, &mut sides);
 			if !is_polynomial(&r.side, v) {
 				let top = |n: &MathNode| MathNode::call("getNum", vec![n.clone()]);
 				sides = vec![(top(&r.side), false)];
@@ -742,15 +761,18 @@ impl GiacCas {
 				ends.extend([lhs, rhs].into_iter().filter_map(|e| value_of(e, s)));
 			}
 		});
-		ends.into_iter().all(|t| {
+		ends.iter().all(|&t| {
+			// √(x-10^8)<1 holds from 10^8 to 10^8+1.
+			let others = ends.iter().map(|e| (e - t).abs()).filter(|gap| *gap > 0.0);
+			let step = others.map(|gap| gap / 4.0).fold(1e-8 * (1.0 + t.abs()), f64::min);
 			let holds = |k: usize| {
 				let (op, f) = (sides[k].0, &functions[k]);
 				let mut value = f.eval(t);
 				// A root: the value is small beside those a little further on.
-				let step = 1e-8 * (1.0 + t.abs());
 				// Rounding puts the end −2/3 of √(3*x+2) in its domain or out of it. ln has no value there.
 				let beside = |d: f64| [t - d, t + d].map(|t| f.eval(t));
-				let (far, near) = (beside(step), beside(step * 1e-5));
+				let edge = step.min(4e-3);
+				let (far, near) = (beside(edge), beside(edge * 1e-5));
 				if far[0].is_nan() != far[1].is_nan() {
 					let inside = usize::from(far[0].is_nan());
 					if (far[inside] - near[inside]).abs() > 0.1 {
@@ -861,6 +883,26 @@ pub(super) fn shape(n: &MathNode, x: &str, relations: &mut Vec<Relation>) -> Opt
 		poles: Vec::new(),
 	});
 	Some(Shape::Relation(relations.len() - 1))
+}
+
+/// The factors of a side of 0, none of them a pole: the roots of (x-10^8-√(2))*(x-10^8-√(3)) are lost in its sum.
+fn factors_of(n: &MathNode, all: &mut Vec<(MathNode, bool)>) {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Sub,
+			lhs,
+			rhs,
+		} if **rhs == MathNode::int(0) => factors_of(lhs, all),
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => {
+			factors_of(lhs, all);
+			factors_of(rhs, all);
+		}
+		n => all.push((n.clone(), false)),
+	}
 }
 
 fn is_fraction(n: &MathNode, x: &str) -> bool {

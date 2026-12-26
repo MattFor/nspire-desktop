@@ -134,7 +134,7 @@ impl GiacCas {
 		let steps = integrals::steps_in(&e.f, &name_key(e.x));
 		let right = |me: &Self, r: &MathNode| {
 			if steps {
-				me.same_truth(&whole, r, e.x, (-60.0, 60.0), s)
+				me.same_truth(&whole, r, e.x, (-60.0, 60.0), &[], s)
 			} else {
 				!me.differs(&whole, r, e.x, s)
 			}

@@ -2,6 +2,7 @@
 //! for all, with an arbitrary integer as TI writes it, after a comparison with the entry at many points.
 
 use super::calculus::{AngleUse, DEPTH, angle_use, angular, half_turn, holds, is_integral, to_radians};
+use super::places::{Places, far_out};
 use super::*;
 
 /// An interval of solutions, or a single one.
@@ -282,7 +283,7 @@ impl GiacCas {
 			// x+sin(x)>0 stays: its end 0 would come as 2.6ᴇ−27.
 			Ok(r)
 				if (contains_float(whole) || !contains_float(&r))
-					&& self.same_truth(whole, &r, v, (-60.0, 60.0), s) =>
+					&& self.same_truth(whole, &r, v, (-60.0, 60.0), &[], s) =>
 			{
 				Ok(Some(r))
 			}
@@ -1284,13 +1285,14 @@ impl GiacCas {
 		Ok(if gaps { with(all, beside(true, true)) } else { all })
 	}
 
-	/// Whether two relations of `x` hold at the same points of a range.
+	/// Whether two relations of `x` hold at the same places: many in a range, and those by the ends that they and `marks` have.
 	pub(super) fn same_truth(
 		&self,
 		a: &MathNode,
 		b: &MathNode,
 		x: &str,
 		(lo, hi): (f64, f64),
+		marks: &[MathNode],
 		s: &DisplaySettings,
 	) -> bool {
 		let env = self.env();
@@ -1317,6 +1319,8 @@ impl GiacCas {
 			return false;
 		};
 		let unit = if s.angle == AngleMode::Radian { 1.0 } else { 57.0 };
+		// An answer with some of its integers tells nothing past the range.
+		let known = if counts.is_empty() { f64::INFINITY } else { unit * hi };
 		let mut places = (0..SAMPLES).map(|k| unit * (lo + (hi - lo) * (f64::from(k) * 0.618_034).fract()));
 		if places.any(|t| a(t) != b(t)) {
 			return false;
@@ -1343,8 +1347,26 @@ impl GiacCas {
 		});
 		// Its places without a value are taken out later.
 		let has_value = |t: f64| sides.iter().all(|f| f.eval(t).is_finite());
-		let mut beside = quarters.flat_map(|q| [q - 1e-5, q, q + 1e-5]);
-		!beside.any(|t| a(t) != b(t) && near_a(t) != near_b(t) && (a(t) || has_value(t)))
+		let differs = |t: f64| a(t) != b(t) && near_a(t) != near_b(t) && (a(t) || has_value(t));
+		if quarters.flat_map(|q| [q - 1e-5, q, q + 1e-5]).any(differs) {
+			return false;
+		}
+		// The end a+100 of x>a+100 can be anywhere.
+		let nodes = [entry, answer];
+		let sides = self.relations_of(&nodes, x, s);
+		let unsure = |t: f64| sides.iter().any(|d| d.unsure(t));
+		let mut ends = self.ends_in(&nodes.into_iter().chain(marks).collect::<Vec<_>>(), x, s);
+		ends.retain(|e| {
+			let step = 1e-5 * (1.0 + e.abs());
+			e.abs() <= known && !unsure(e - step) && !unsure(e + step)
+		});
+		let places = Places::of(ends);
+		let far = far_out().flat_map(|t| [t, -t]);
+		let mut beside = places.beside.into_iter().chain(far).filter(|t| t.abs() <= known);
+		!places.at.into_iter().any(differs)
+			&& !beside.any(|t| a(t) != b(t) && !unsure(t))
+			// What rounding hides here is not proved.
+			&& !(places.inside.into_iter().filter(|t| t.abs() <= known)).any(|t| a(t) != b(t) || unsure(t))
 	}
 }
 

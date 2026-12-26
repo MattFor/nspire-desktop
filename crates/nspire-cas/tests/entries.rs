@@ -2933,3 +2933,51 @@ fn systems_with_large_roots_beside_each_other() {
 		),
 	]);
 }
+
+/// The ends are far outside the places where most entries have theirs.
+#[test]
+fn inequalities_with_a_letter_and_an_end_far_from_0() {
+	auto(&[
+		("solve(x>a+100,x)|a>0", "x>a+100 and a>0"),
+		("solve(x>a-1000,x)|a>0", "x>a-1000 and a>0"),
+		("solve(x<a+1000 and a>0,x)", "x<a+1000 and a>0"),
+		("solve(a*x<1000,x)|a>0 and a<2", "x<1000/a and a>0 and a<2"),
+		("solve(2*x-a>300,x)|0<a<1", "x>(a+300)/2 and 0<a and a<1"),
+		("solve(x+a+b>1000,x)|a>0 and b>0", "x>−a-b+1000 and a>0 and b>0"),
+		("solve(ln(x)>a,x)|a>10", "x>ℯ^a and a>10"),
+		("solve((x-a)*(x-a-1)<0,x)|a>10^10", "a<x<a+1 and a>10^10"),
+		("solve(1/(x-a)>1,x)|a>10^6", "x>a and x<a+1"),
+		("solve(abs(x-a)<x-400,x)", "abs(x-a)<x-400"),
+	]);
+	auto(&[(
+		"solve((x-a)*(x-7)>0,x)|a>5",
+		"x>(abs(a-7)+a+7)/2 or x<(−(abs(a-7)-a-7))/2",
+	)]);
+}
+
+#[test]
+fn the_condition_on_a_letter_chooses_its_numbers() {
+	auto(&[
+		("solve(x*(x-a)/(x-a)>0,x)|a>100", "x>0 and a>100 and x≠a"),
+		("solve(a*x≤100,x)|a≥0", "x≤100/a and a>0 or a=0"),
+	]);
+}
+
+#[test]
+fn ends_far_from_0_beside_each_other() {
+	auto(&[
+		(
+			"solve((x-10^8-√(2))*(x-10^8-√(3))<0,x)",
+			"√(2)+100000000<x<√(3)+100000000",
+		),
+		(
+			"solve((x-10^8-√(2))*(x-10^8-√(3))≥0,x)",
+			"x≤√(2)+100000000 or x≥√(3)+100000000",
+		),
+		("solve(√(x-10^8)<1,x)", "100000000≤x<100000001"),
+		("solve(√(x-10^8)≤100,x)", "100000000≤x≤100010000"),
+		("solve(floor(x)=10^4,x)|x<10^4", "false"),
+		("solve(floor(x)=10^4,x)|x≤10^4", "x=10000"),
+	]);
+	auto(&[("solve(ℯ^(x)>10^300,x)", "x>300*ln(10)")]);
+}

@@ -907,7 +907,7 @@ fn rounded_roots(n: &MathNode) -> MathNode {
 
 /// `n` with powers that numbers can hold: ℯ^(−1000) would be 0 and ℯ^(1000) infinite, and each has a sign.
 pub(super) fn in_range(n: &MathNode, x: &str, env: &Env<'_>) -> MathNode {
-	const MOST: f64 = 600.0;
+	const MOST: f64 = 700.0;
 	let key = name_key(x);
 	if !free_names(n).contains(&key) {
 		return n.clone();

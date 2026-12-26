@@ -50,6 +50,7 @@ mod lost;
 mod ode;
 mod periodic;
 mod pieces;
+mod places;
 mod relations;
 mod roots;
 mod search;
