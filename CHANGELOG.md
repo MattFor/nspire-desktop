@@ -115,7 +115,8 @@
   read a long range, and graphs with many intersection points. Large relations use several processors.
 - Slow scripts, slow graphs and long function tables no longer block the window. A busy computer no longer stops a script
   too early.
-- Large expressions, and typing on a page just before a click, no longer close or stop the app.
+- Large expressions, typing on a page just before a click, arrow keys right after a click in the Page Sorter, and
+  Preview in the print dialog no longer close or stop the app.
 - Calculations, Python programs and Lua scripts end with the app, also when it is ended from outside.
 
 ## [1.0.1] - 23:24 CET 19-12-2026
