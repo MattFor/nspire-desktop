@@ -12,7 +12,7 @@ use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
 	Body3d, Camera, ColourBy, Conditions, Edit3d, Format3d, Graph3d, Look3d, MAX_GRAPHS_3D, Met, Part3d, Space,
-	Trace3d, View3d, coordinate_text, graph_settings, view_3d,
+	Trace3d, View3d, graph_settings, view_3d,
 };
 use nspire_doc::sym::{VarKind, Variable, same_name};
 use nspire_doc::{Edit, PaneId};
@@ -20,6 +20,7 @@ use nspire_math::MathNode;
 use nspire_plot::space::{Colouring, Item, Look, Mesh, Picture, Plane, Solid, picture};
 
 use super::editor::{DocTab, WeakTab, action_menu};
+use super::graphs::coordinate_text;
 use super::mathview::{MathEdit, MathView};
 use super::surface::{self, Formula};
 use super::{conditions, dialogs, threedwindow};

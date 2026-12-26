@@ -13,6 +13,7 @@ use nspire_doc::apps::{
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
+use nspire_math::chars::to_unicode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value, decimal_value};
 use nspire_math::format::{AngleMode, DisplaySettings};
 pub use shade::{Shading, curve_at, inside, shade, shade_target};
@@ -1180,15 +1181,17 @@ fn signed(equation: &str) -> String {
 	equation.replace("+\u{2212}", "\u{2212}")
 }
 
-/// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus.
+/// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus, `ᴇ` for the exponent sign.
 fn shown(text: &str) -> String {
 	// TI sets every power raised (run 5); the label raises only the polynomial's x², x³, x⁴.
-	text.replace('*', "\u{B7}")
+	let text = text
+		.replace('*', "\u{B7}")
 		.replace('-', "\u{2212}")
 		.replace(nspire_math::chars::EULER, "e")
 		.replace("x^2", "x\u{B2}")
 		.replace("x^3", "x\u{B3}")
-		.replace("x^4", "x\u{2074}")
+		.replace("x^4", "x\u{2074}");
+	to_unicode(&text)
 }
 
 /// A number to six significant digits, as TI labels a fitted line (`2.03101`), minus as U+2212.
@@ -2372,11 +2375,6 @@ pub fn curve(page: &DataStats, vars: &[Variable]) -> Option<Curve> {
 	})
 }
 
-/// TI's F (U+F021) as a plain F: the page's fonts have no glyph for it.
-fn plain_f(text: &str) -> String {
-	text.replace('\u{F021}', "F")
-}
-
 /// TI's `Area:` text: six significant digits without the 0 before the point (`Area: .539788`, run 8).
 pub fn area_text(v: f64) -> String {
 	let s = significant(v);
@@ -2392,7 +2390,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 	// A z test's axis reads z, a normal density's x.
 	let caption = match (c.test, c.subtype) {
 		(true, 14) => Some("z".to_owned()),
-		_ => StatCurve::names(c.subtype).map(|n| plain_f(n.4)),
+		_ => StatCurve::names(c.subtype).map(|n| to_unicode(n.4)),
 	};
 	let mut s = Scene {
 		x_caption: caption,
@@ -2447,7 +2445,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 	} else {
 		(width * 189.0 / PAGE.0, height * 97.0 / PAGE.1)
 	};
-	s.anchored.push((plain_f(&c.label), place.0, place.1, 0.0, 0.0));
+	s.anchored.push((to_unicode(&c.label), place.0, place.1, 0.0, 0.0));
 	s
 }
 
@@ -3428,6 +3426,10 @@ mod tests {
 		assert_eq!(
 			shown(&signed(cases[0].1)),
 			"\u{2212}0.044435\u{B7}x\u{B3}+0.401573\u{B7}x\u{B2}+2.00357\u{B7}x\u{2212}0.778766"
+		);
+		assert_eq!(
+			shown("1.*x+\u{2212}1.24695\u{F000}\u{2212}29"),
+			"1.\u{B7}x+\u{2212}1.24695ᴇ\u{2212}29"
 		);
 		// The fit drawn for a redraw leaves the engine's stat. variables as they were.
 		let kept = stat_vars(&cas);

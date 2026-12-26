@@ -9,13 +9,11 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use nspire_cas::Cas;
 use nspire_doc::Edit;
-use nspire_doc::apps::{
-	App, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, coordinate_text, graph_settings, point_text,
-};
+use nspire_doc::apps::{App, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, graph_settings};
 use nspire_math::MathNode;
 use nspire_math::eval::CompiledFunction;
 
-use super::{GraphsView, value_of};
+use super::{GraphsView, coordinate_text, point_text, value_of};
 use crate::ui::editor::DocTab;
 
 /// What the CAS works a measured number out from: `bodies` are the graphs' expressions, `xs` the point or bounds.

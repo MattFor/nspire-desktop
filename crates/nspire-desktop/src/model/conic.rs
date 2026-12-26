@@ -127,7 +127,9 @@ pub fn point(p: Pt, centre: Pt) -> Option<String> {
 
 /// [`exact`], else four digits.
 fn number(v: f64, centre: f64, size: f64) -> String {
-	exact(v, centre, size).unwrap_or_else(|| coordinate_text(v, DisplayDigits::FloatN(4)).replace('-', "\u{2212}"))
+	exact(v, centre, size).unwrap_or_else(|| {
+		nspire_math::chars::to_unicode(&coordinate_text(v, DisplayDigits::FloatN(4))).replace('-', "\u{2212}")
+	})
 }
 
 /// `v` as TI's Auto writes it: a fraction with a small denominator, or such a root beside `centre`: `√(13)/3`,

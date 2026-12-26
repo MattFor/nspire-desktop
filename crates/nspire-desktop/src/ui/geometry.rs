@@ -1334,7 +1334,8 @@ impl GeometryView {
 		// The first bytes of a text are a name in `tag`: TI draws one in italics, and one of a linked variable bold.
 		let mut put = |text: &str, at: Pt, (name, tag): (usize, &str), id: Option<u32>, faint: bool| {
 			let (name, rest) = text.split_at(name);
-			let [name, rest] = [name, rest].map(glib::markup_escape_text);
+			// The page's font has no glyph for TI's private characters.
+			let [name, rest] = [name, rest].map(|t| glib::markup_escape_text(&nspire_math::chars::to_unicode(t)));
 			let markup = if name.is_empty() {
 				rest.to_string()
 			} else {

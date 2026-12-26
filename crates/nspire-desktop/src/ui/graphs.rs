@@ -18,10 +18,11 @@ use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
 	App, CURVE_RANGE, Conditions, ConicPart, GRID_COLOUR, Graphs, GraphsEdit, Interest, Look, MAX_EQUATIONS,
-	MAX_POINTS, Measure, MeasureKind, PALETTE, PointOfInterest, Scale, TraceStep, Window, coordinate_text, curve_names,
-	function_label, function_table, graph_label, graph_settings, palette_colour, point_text, shown_colour, with_digits,
+	MAX_POINTS, Measure, MeasureKind, PALETTE, PointOfInterest, Scale, TraceStep, Window, curve_names, function_label,
+	function_table, graph_label, graph_settings, palette_colour, shown_colour, with_digits,
 };
 use nspire_doc::{Edit, Layout, PaneId};
+use nspire_math::chars::to_unicode;
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, Slot, UserFunction, Value};
 use nspire_math::format::{AngleMode, DisplayDigits};
 use nspire_math::{BinaryOp, MathNode};
@@ -649,6 +650,16 @@ fn rgba(rgb: u32) -> gdk::RGBA {
 /// Light text means a dark page.
 pub(super) fn is_dark(fg: &gdk::RGBA) -> bool {
 	0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5
+}
+
+/// A coordinate in characters that the page's font has.
+pub(super) fn coordinate_text(v: f64, digits: DisplayDigits) -> String {
+	to_unicode(&nspire_doc::apps::coordinate_text(v, digits))
+}
+
+/// A point's coordinates in characters that the page's font has.
+fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> String {
+	to_unicode(&nspire_doc::apps::point_text(at, window, digits))
 }
 
 /// The end values of an axis, with more decimals where two would make them the same.
@@ -4666,6 +4677,14 @@ mod tests {
 		let one = data_window([(5.0, 5.0)].into_iter()).expect("one dot");
 		assert!(one.xmin < 5.0 && one.xmax > 5.0, "{one:?}");
 		assert!(data_window(std::iter::empty()).is_none());
+	}
+
+	#[test]
+	fn small_and_large_numbers_have_the_exponent_sign_of_the_font() {
+		assert_eq!(
+			coordinate_text(-1.5e-7, DisplayDigits::FloatN(4)),
+			"\u{2212}1.5ᴇ\u{2212}7"
+		);
 	}
 
 	#[test]

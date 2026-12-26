@@ -3,11 +3,11 @@
 
 use gtk::prelude::*;
 use nspire_doc::Edit;
-use nspire_doc::apps::{ConicMark, ConicPart, Graphs, GraphsEdit, coordinate_text, point_text, shown_colour};
+use nspire_doc::apps::{ConicMark, ConicPart, Graphs, GraphsEdit, shown_colour};
 use nspire_geo::{Conic, Pt};
 use nspire_plot::Viewport;
 
-use super::{GraphsView, HANDHELD, MathView, Tool, gdk, pen};
+use super::{GraphsView, HANDHELD, MathView, Tool, coordinate_text, gdk, pen, point_text};
 use crate::model::conic::{self, Shapes};
 
 /// A mark as drawn.

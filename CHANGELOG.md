@@ -133,6 +133,7 @@
 #### Pages
 
 - The first-term dot of a sequence graph no longer stays at its old place after a window change
+- Labels of regressions, points and measurements show the exponent sign `ᴇ`, not a box
 - Perpendicular and Parallel take an axis
 - Collection Setup of a DataQuest page gives a message for a wrong rate
 - A function or variable cannot take the name of a built-in function, also not from a script: `sin(x)` keeps working.
