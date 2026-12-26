@@ -96,7 +96,7 @@ impl Run {
 }
 
 /// Undo while an entry runs. When nothing was done after it, the entry is what Undo takes back: it stops, and its
-/// text is in the entry line again. False when no such entry runs.
+/// text is in the entry line again, which shows. False when no such entry runs.
 pub fn undo_run(tab: &DocTab) -> bool {
 	let newest = tab.newest_step();
 	let mut runs = tab.runs.borrow_mut();
@@ -124,6 +124,7 @@ pub fn undo_run(tab: &DocTab) -> bool {
 	if let Some(v) = view {
 		v.show_run();
 	}
+	tab.show_pane(pane);
 	true
 }
 

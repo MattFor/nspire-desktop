@@ -1056,6 +1056,7 @@ impl DocTab {
 		// The variables that the engine has already.
 		let known: HashSet<_> = edits.iter().filter(|_| cas_sync).filter_map(set).collect();
 		let mut places = self.steps.borrow().places();
+		let maker = origin.and_then(|p| self.app_number(p));
 		let result = {
 			let mut doc = self.doc.borrow_mut();
 			doc.begin(label);
@@ -1091,6 +1092,9 @@ impl DocTab {
 				// A step that the document does not have would make the next Undo take back the wrong one.
 				let moved = places != self.steps.borrow().places();
 				self.steps.borrow_mut().place(places, &self.doc.borrow(), recorded);
+				if recorded {
+					self.steps.borrow_mut().made_in(maker);
+				}
 				self.changed(&changes, origin, cas_sync, follow);
 				if moved && changes.is_empty() {
 					self.render();
@@ -1364,7 +1368,8 @@ impl DocTab {
 		self.turn(Document::redo, Document::undo, Steps::redid);
 	}
 
-	/// Undo or Redo of a step: `go` takes the document over it and `back` to where it was.
+	/// Undo or Redo of a step, and the application that it changed: `go` takes the document over the step
+	/// and `back` to where it was.
 	fn turn(
 		&self,
 		go: fn(&mut Document) -> Option<Vec<Change>>,
@@ -1373,10 +1378,14 @@ impl DocTab {
 	) {
 		let changes = go(&mut self.doc.borrow_mut());
 		let Some(changes) = changes else { return };
+		let (before, from) = (self.steps.borrow().places(), self.newest_step());
 		count(&mut self.steps.borrow_mut());
-		let pane = self.active_pane();
-		let notes = || match self.doc.borrow().pane(pane).and_then(|p| p.app()) {
-			Ok(App::Notes(n)) => Some(n),
+		let after = self.steps.borrow().places();
+		// Of two steps in a row the newer one: Undo took it back, or Redo brought it.
+		let maker = self.steps.borrow().maker(from.max(self.newest_step()));
+		let place = model::place_of_step((&before, &after), &changes, maker, self.active_pane());
+		let notes = || match self.doc.borrow().pane(place?).and_then(|p| p.app()) {
+			Ok(App::Notes(n)) if before == after => Some(n),
 			_ => None,
 		};
 		// The step holds no text to compare with: the document shows it when it goes back for a moment.
@@ -1386,7 +1395,15 @@ impl DocTab {
 			go(&mut self.doc.borrow_mut());
 			Some((old?, new))
 		});
+		if let Some(p) = place.filter(|_| before != after) {
+			// Pages moved: the page is drawn again anyway.
+			self.page.set(p.page_id());
+			self.active.set(p.pane);
+		}
 		self.changed(&changes, None, false, Follow::Nothing);
+		if let Some(p) = place {
+			self.show_pane(p);
+		}
 		if let (Some((old, new)), Some(v)) = (texts, self.notes_view()) {
 			v.show_change(&old, &new);
 		}
@@ -1590,6 +1607,21 @@ impl DocTab {
 			self.active.set(0);
 			self.pending.set(None);
 			self.render();
+		}
+	}
+
+	/// Shows the application on `p` with the keyboard. Unlike [`DocTab::go_to`] it stores nothing, which would end
+	/// Redo: a line without Enter waits for its page.
+	pub(super) fn show_pane(&self, p: PaneId) {
+		if p.page_id() != self.page.get() {
+			self.keep_picture();
+			self.page.set(p.page_id());
+			self.active.set(p.pane);
+			self.pending.set(None);
+			self.render();
+		} else if p.pane != self.active.get() {
+			self.set_active(p.pane);
+			self.focus_page();
 		}
 	}
 

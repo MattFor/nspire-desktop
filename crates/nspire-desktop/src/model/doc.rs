@@ -8,9 +8,9 @@ use nspire_doc::apps::{
 };
 use nspire_doc::image::Image;
 use nspire_doc::sym::{self, VarKind, Variable};
-use nspire_doc::{Document, Edit, Layout, PageId, PaneId};
+use nspire_doc::{Change, Document, Edit, Layout, PageId, PaneId};
 use nspire_math::{BlockKind, MathNode, to_linear};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// TI's name for the n-th new document (`untitledDocument` + n).
@@ -113,6 +113,8 @@ pub struct Steps {
 	places: Places,
 	/// The places after each step, and first those before all steps.
 	after: HashMap<Option<u64>, Places>,
+	/// The application where each step was made, by step.
+	makers: HashMap<u64, u64>,
 	/// The newest number of an application.
 	apps: u64,
 }
@@ -175,6 +177,16 @@ impl Steps {
 		self.after.insert(self.newest(), self.places.clone());
 	}
 
+	/// The newest step was made in the application with the number `app`.
+	pub fn made_in(&mut self, app: Option<u64>) {
+		self.makers.extend(self.newest().zip(app));
+	}
+
+	/// The application where step `id` was made.
+	pub fn maker(&self, id: Option<u64>) -> Option<u64> {
+		self.makers.get(&id?).copied()
+	}
+
 	/// Whether step `id` was done and is not undone.
 	pub fn stands(&self, id: u64) -> bool {
 		self.undo.contains(&id)
@@ -189,15 +201,22 @@ impl Steps {
 	pub fn join(&mut self, with: Option<u64>) -> bool {
 		let before = self.undo.len().checked_sub(2);
 		let at = before.filter(|i| with.is_some_and(|w| self.undo[*i] == w));
-		at.map(|i| self.undo.remove(i)).is_some()
+		// The first is the one that the user made.
+		let Some(first) = at.map(|i| self.undo.remove(i)) else {
+			return false;
+		};
+		self.made_in(self.maker(Some(first)));
+		true
 	}
 
 	/// The newest step got more edits; its id is new, as the document is not the one saved at it.
 	pub fn amended(&mut self) {
 		self.next += 1;
+		let maker = self.maker(self.newest());
 		if let Some(id) = self.undo.last_mut() {
 			*id = self.next;
 		}
+		self.made_in(maker);
 		self.after.insert(self.newest(), self.places.clone());
 	}
 
@@ -237,6 +256,7 @@ impl Steps {
 		self.redo.clear();
 		self.saved = Some(u64::MAX);
 		self.after = HashMap::from([(None, self.places.clone())]);
+		self.makers.clear();
 	}
 
 	/// The document was written.
@@ -259,6 +279,64 @@ impl Steps {
 	pub fn dirty(&self) -> bool {
 		self.touched || self.newest() != self.saved
 	}
+}
+
+/// The application to show after Undo or Redo made `changes` and took the applications from `before` to `after`: one
+/// that is back, else the one where the step was made (`maker`) or one that changed, `shown` or another on its page
+/// first. `None` leaves the page as it is.
+pub fn place_of_step(
+	(before, after): (&Places, &Places),
+	changes: &[Change],
+	maker: Option<u64>,
+	shown: PaneId,
+) -> Option<PaneId> {
+	// Each page with the numbers of its applications.
+	let pages = |places: &Places| -> Vec<(PageId, Vec<u64>)> {
+		let all = places.iter().enumerate();
+		all.flat_map(|(problem, pages)| {
+			let pages = pages.iter().enumerate();
+			pages.map(move |(page, apps)| (PageId { problem, page }, apps.clone()))
+		})
+		.collect()
+	};
+	let (old, new) = (pages(before), pages(after));
+	let find = |wanted: &dyn Fn(u64) -> bool| {
+		new.iter().find_map(|(p, apps)| {
+			let pane = apps.iter().position(|n| wanted(*n))?;
+			let PageId { problem, page } = *p;
+			Some(PaneId { problem, page, pane })
+		})
+	};
+	let maker = maker.and_then(|m| find(&|n| n == m));
+	let page = shown.page_id();
+	if before != after {
+		let had: HashSet<u64> = old.iter().flat_map(|p| p.1.iter().copied()).collect();
+		// An empty page has no number: it is where the pages differ first.
+		let empty = || {
+			let at = (0..new.len()).find(|i| old.get(*i).map(|p| &p.1) != Some(&new[*i].1));
+			let PageId { problem, page } = new[at.filter(|_| new.len() > old.len())?].0;
+			Some(PaneId { problem, page, pane: 0 })
+		};
+		let back = find(&|n| !had.contains(&n)).or_else(empty);
+		// What drew itself a new application keeps the keyboard.
+		let by = maker.filter(|m| back.is_some_and(|b| b.page_id() == m.page_id()));
+		let own = old.iter().find(|p| p.0 == page);
+		let own = own.and_then(|p| p.1.get(shown.pane).copied());
+		return by.or(back).or_else(|| find(&|n| Some(n) == own));
+	}
+	let changed = changes.iter().filter_map(|c| match c {
+		Change::Pane(p) => Some(*p),
+		Change::Page(p) => Some(PaneId {
+			problem: p.problem,
+			page: p.page,
+			pane: if *p == page { shown.pane } else { 0 },
+		}),
+		_ => None,
+	});
+	let places: Vec<PaneId> = maker.into_iter().chain(changed).collect();
+	let near = |p: &&PaneId| p.page_id() == page;
+	let place = places.iter().find(|p| **p == shown);
+	place.or_else(|| places.iter().find(near)).or(places.first()).copied()
 }
 
 /// Moves the numbers of the applications as `edit` moves the applications: new ones are 0. `None` when the edit does
@@ -1020,6 +1098,48 @@ mod tests {
 		assert!(s.join(Some(first)) && s.stands_or_joined(first));
 		s.undid();
 		assert!(!s.stands_or_joined(first));
+	}
+
+	#[test]
+	fn a_step_shows_where_it_was_made() {
+		let at = |page, pane| PaneId { problem: 0, page, pane };
+		let places = |pages: &[&[u64]]| Rc::new(vec![pages.iter().map(|p| p.to_vec()).collect()]);
+		let now: Places = places(&[&[1, 2], &[3]]);
+		let show = |changes: &[Change], maker, shown| place_of_step((&now, &now), changes, maker, shown);
+		let sheet = [Change::Pane(at(1, 0))];
+		assert_eq!(
+			show(&sheet, Some(1), at(0, 0)),
+			Some(at(0, 0)),
+			"a plot moved the sheet"
+		);
+		assert_eq!(
+			show(&sheet, Some(1), at(0, 1)),
+			Some(at(0, 0)),
+			"the other half of its page"
+		);
+		assert_eq!(show(&sheet, Some(1), at(1, 0)), Some(at(1, 0)), "the sheet itself");
+		assert_eq!(show(&sheet, None, at(0, 1)), Some(at(1, 0)));
+		assert_eq!(show(&[Change::Settings], None, at(0, 1)), None);
+		let less = places(&[&[1, 2]]);
+		let back = |maker, shown| place_of_step((&less, &now), &[], maker, shown);
+		assert_eq!(back(None, at(0, 1)), Some(at(1, 0)), "a page that is back");
+		assert_eq!(back(Some(1), at(0, 1)), Some(at(1, 0)), "made from another page");
+		let one = places(&[&[1], &[3]]);
+		let drawn = |maker| place_of_step((&one, &now), &[], maker, at(0, 0));
+		assert_eq!(drawn(Some(1)), Some(at(0, 0)), "it drew the other one");
+		assert_eq!(drawn(None), Some(at(0, 1)));
+
+		// The step that follows from another one is the user's.
+		let mut s = Steps::default();
+		s.did();
+		s.made_in(Some(7));
+		let first = s.newest();
+		s.did();
+		s.made_in(Some(8));
+		assert!(s.join(first));
+		assert_eq!(s.maker(s.newest()), Some(7));
+		s.amended();
+		assert_eq!(s.maker(s.newest()), Some(7));
 	}
 
 	#[test]

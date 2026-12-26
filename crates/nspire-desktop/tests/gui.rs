@@ -43,6 +43,7 @@ mod session;
 mod sheet;
 mod slider;
 mod statvars;
+mod undo;
 mod utilities;
 mod ux;
 mod walk;
@@ -4465,6 +4466,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			walk::TESTS,
 			kept::TESTS,
 			compose::TESTS,
+			undo::TESTS,
 			keyboard::TESTS,
 			large::TESTS,
 			lua::TESTS,
