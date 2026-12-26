@@ -218,8 +218,8 @@ fn append(tab: &DocTab, text: &str) {
 	for v in tab.shell_views() {
 		match &trimmed {
 			Some(all) => {
-				v.buffer.set_text(all);
-				v.scroll_to_end();
+				v.buffer.set_text("");
+				v.append(all);
 			}
 			None => v.append(text),
 		}
@@ -1344,8 +1344,66 @@ impl Field {
 	}
 }
 
+/// `entry` with the hint word drawn over each empty snippet field: an entry holds no paintables, so its text leaves
+/// the word's room.
+fn hinted(entry: &gtk::Entry) -> gtk::Overlay {
+	/// Of each field its place in characters and in bytes, and its word.
+	fn words(entry: &gtk::Entry) -> Vec<(usize, std::ops::Range<usize>, pango::Layout)> {
+		(entry.text().char_indices().enumerate())
+			.filter_map(|(i, (byte, c))| {
+				let word = crate::model::pymenu::hint(c)?;
+				Some((i, byte..byte + c.len_utf8(), entry.create_pango_layout(Some(word))))
+			})
+			.collect()
+	}
+	let area = gtk::DrawingArea::builder().can_target(false).build();
+	let weak = entry.downgrade();
+	area.set_draw_func(move |area, cr, _, _| {
+		let Some(entry) = weak.upgrade() else { return };
+		let Some(text) = entry.delegate().and_downcast::<gtk::Text>() else {
+			return;
+		};
+		cr.set_source_color(&faint(&entry));
+		for (i, _, word) in words(&entry) {
+			let at = text.compute_cursor_extents(i).0;
+			if let Some(p) = text.compute_point(area, &graphene::Point::new(at.x(), at.y())) {
+				cr.move_to(f64::from(p.x()), f64::from(p.y()));
+				pangocairo::functions::show_layout(cr, &word);
+			}
+		}
+	});
+	let weak = area.downgrade();
+	entry.connect_changed(move |entry| {
+		let room = pango::AttrList::new();
+		for (_, bytes, word) in words(entry) {
+			let (ink, logical) = word.extents();
+			let base = word.baseline();
+			let up = |r: pango::Rectangle| pango::Rectangle::new(r.x(), r.y() - base, r.width(), r.height());
+			let mut shape = pango::AttrShape::new(&up(ink), &up(logical));
+			shape.set_start_index(bytes.start as u32);
+			shape.set_end_index(bytes.end as u32);
+			room.insert(shape);
+		}
+		entry.set_attributes(&room);
+		if let Some(area) = weak.upgrade() {
+			area.queue_draw();
+		}
+	});
+	if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
+		let weak = area.downgrade();
+		text.connect_scroll_offset_notify(move |_| {
+			if let Some(area) = weak.upgrade() {
+				area.queue_draw();
+			}
+		});
+	}
+	let both = gtk::Overlay::builder().child(entry).hexpand(true).build();
+	both.add_overlay(&area);
+	both
+}
+
 /// The grey of TI's hint words and indentation marks: the text colour of `view`, faint.
-fn faint(view: &gtk::TextView) -> gdk::RGBA {
+fn faint(view: &impl IsA<gtk::Widget>) -> gdk::RGBA {
 	let c = view.color();
 	gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * 0.45)
 }
@@ -2292,6 +2350,7 @@ pub struct ShellInner {
 	pub screen: gtk::DrawingArea,
 	stack: gtk::Stack,
 	buffer: gtk::TextBuffer,
+	view: gtk::TextView,
 	scroll: gtk::ScrolledWindow,
 }
 
@@ -2307,7 +2366,6 @@ impl ShellView {
 	/// The Shell of `tab` on `pane`.
 	pub fn new(tab: &DocTab, _pane: PaneId) -> ShellView {
 		let buffer = gtk::TextBuffer::new(None);
-		buffer.set_text(&tab.python.transcript());
 		let view = monospace_view(&buffer);
 		view.set_editable(false);
 		view.set_cursor_visible(false);
@@ -2326,7 +2384,7 @@ impl ShellView {
 		prompt.add_css_class("monospace");
 		prompt.add_css_class("python-text");
 		line.append(&prompt);
-		line.append(&entry);
+		line.append(&hinted(&entry));
 		let shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		shell.append(&scroll);
 		shell.append(&line);
@@ -2349,8 +2407,10 @@ impl ShellView {
 			screen,
 			stack,
 			buffer,
+			view,
 			scroll,
 		}));
+		v.append(&tab.python.transcript());
 		v.setup_screen(tab);
 		let (weak, prompt) = (tab.downgrade(), v.prompt.downgrade());
 		v.entry.connect_activate(move |e| {
@@ -2405,7 +2465,6 @@ impl ShellView {
 			glib::Propagation::Stop
 		});
 		v.entry.add_controller(keys);
-		v.scroll_to_end();
 		v
 	}
 
@@ -2626,8 +2685,7 @@ impl ShellView {
 	}
 
 	fn append(&self, text: &str) {
-		let mut end = self.buffer.end_iter();
-		self.buffer.insert(&mut end, text);
+		insert_program(&self.view, &mut self.buffer.end_iter(), text);
 		self.scroll_to_end();
 	}
 

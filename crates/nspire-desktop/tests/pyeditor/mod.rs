@@ -5,6 +5,7 @@ use super::*;
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_python_fields", editor_python_fields),
+	("editor_shell_fields", editor_shell_fields),
 	("editor_python_choices", editor_python_choices),
 	("editor_python_edit", editor_python_edit),
 	("editor_python_undo", editor_python_undo),
@@ -512,6 +513,59 @@ fn editor_python_fields(c: &Ctx) -> Result<(), String> {
 		format!("field {size} px, letter {letter} px, {:?}", p.source())
 	})?;
 	c.h.shot("python-fields-reopened.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// The empty fields of a snippet show their hint words in the Shell too, in its input line and in a line entered with
+/// one: the font has no glyph for their characters.
+fn editor_shell_fields(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::PythonShell);
+	c.wait("Shell page", || t.shell_view().is_some())?;
+	focus_main(c)?;
+	let s = t.shell_view().ok_or("shell")?;
+	let line = s
+		.entry
+		.delegate()
+		.and_downcast::<gtk::Text>()
+		.ok_or("the line's text")?;
+	activate_with(c, "python-menu", "for \u{E008} in range(\u{E003}):\r@\u{E001}")?;
+	c.h.pump(300);
+	let width = |i: usize| (line.compute_cursor_extents(i + 1).0.x() - line.compute_cursor_extents(i).0.x()).round();
+	let (letter, index, size) = (width(0), width(4), width(15));
+	check((index, size) == (5.0 * letter, 4.0 * letter), || {
+		format!("index {index} px, size {size} px, a letter {letter} px")
+	})?;
+	c.h.shot("shell-fields.png")?;
+	c.h.xdotool(&["type", "i"])?;
+	c.wait("the first field typed over", || {
+		s.entry.text() == "for i in range(\u{E003}):"
+	})
+	.map_err(|e| format!("{e}: {:?}", s.entry.text()))?;
+	c.h.xdotool(&["key", "Tab"])?;
+	c.wait("the second field selected", || {
+		s.entry.selection_bounds() == Some((15, 16))
+	})?;
+	c.h.pump(200);
+	c.h.shot("shell-fields-second.png")?;
+	// The fields in view as the line scrolls.
+	s.entry.set_text(&format!("{}\u{E003}", "x = 1234567890 + ".repeat(20)));
+	s.entry.set_position(-1);
+	c.h.pump(200);
+	c.h.shot("shell-fields-scrolled.png")?;
+	s.entry.set_text("abs(\u{E009})");
+	s.entry.emit_activate();
+	c.h.wait("the line ran", 20, || {
+		!t.python.running() && t.python.transcript().contains("Error")
+	})?;
+	c.h.shot("shell-fields-entered.png")?;
+	check(s.entry.attributes().is_none_or(|a| a.attributes().is_empty()), || {
+		"room in the empty line".into()
+	})?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
