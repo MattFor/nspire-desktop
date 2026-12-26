@@ -526,6 +526,9 @@ impl GiacCas {
 			}
 		};
 		let answer = put(&e.answer);
+		if at.is_none() && self.is_no_identity(&put(&e.f), &answer, e, &meets, s) {
+			return Some(Some(true));
+		}
 		// −1 is no zero of a*x*(x+1)/((x+1)*(x-3)).
 		let hole = |at: &MathNode| {
 			count_in(at).is_none()
@@ -576,6 +579,34 @@ impl GiacCas {
 				&& !test.is_hole(t, 0.05)
 				&& !self.gives(&answer, e.x, t, e.unequal, s)
 		})))
+	}
+
+	/// Whether `answer` calls an equation true that has places where it is not, √(a^2*x^2)=a*x, or leaves out places
+	/// where one holds that does so wherever it has a value, √(a*x)=√(a)*√(x).
+	fn is_no_identity(
+		&self,
+		f: &MathNode,
+		answer: &MathNode,
+		e: &Entry,
+		meets: &dyn Fn(f64) -> bool,
+		s: &DisplaySettings,
+	) -> bool {
+		let MathNode::Binary { lhs, rhs, .. } = f else {
+			return false;
+		};
+		let sides = MathNode::binary(BinaryOp::Eq, lhs.as_ref().clone(), rhs.as_ref().clone());
+		let Some(sides) = self.test_of(&sides, e.x, false, s).filter(|_| !e.unequal) else {
+			return false;
+		};
+		let places = (-160..=160).map(|k| f64::from(k) / 4.0).filter(|t| meets(*t));
+		let known: Vec<_> = places.filter_map(|t| Some((t, sides.equal(t)?))).collect();
+		if *answer == MathNode::Constant(Constant::True) {
+			return known.iter().any(|(_, equal)| !equal);
+		}
+		known.len() > 8
+			&& known.iter().all(|(_, equal)| *equal)
+			&& !matches!(answer, MathNode::List(_))
+			&& known.iter().any(|(t, _)| !self.gives(answer, e.x, *t, false, s))
 	}
 
 	/// Whether the answer `r` has the solution `t`, of ≠ the place `t` that it leaves out. What cannot be read has it.

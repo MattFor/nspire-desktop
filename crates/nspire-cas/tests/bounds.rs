@@ -77,3 +77,31 @@ fn an_equation_with_a_root_without_a_form_has_its_decimals() {
 		("zeros(x^2-4,x)|x>1 and x<-1", "{}"),
 	]);
 }
+
+#[test]
+fn an_absolute_value_is_its_own_argument_on_a_whole_range() {
+	check(&[
+		("solve(abs(a*x)=a*x,x)", "x≥0 and a>0 or x≤0 and a<0 or a=0"),
+		("solve(abs(a*x)=-a*x,x)", "x≥0 and a<0 or x≤0 and a>0 or a=0"),
+		("solve(√(a^2*x^2)=a*x,x)", "x≥0 and a>0 or x≤0 and a<0 or a=0"),
+		("solve(abs(a*x-1)=a*x-1,x)", "x≥1/a and a>0 or x≤1/a and a<0"),
+		("solve(abs(x-a)-(x-a)=0,x)", "x≥a"),
+		("solve(abs(x^2-1)=x^2-1,x)", "x≤-1 or x≥1"),
+		("solve(abs(ln(x))=ln(x),x)", "x≥1"),
+		("solve(abs(x)=x,x)|x≠0", "x>0"),
+		("solve(√(x)=x,x)", "x=0 or x=1"),
+		("solve(√(x^4)=x^2,x)", "true"),
+	]);
+}
+
+/// The engine calls the first two true or false for every number.
+#[test]
+fn an_equation_that_holds_in_places_is_neither_true_nor_false() {
+	check(&[
+		("solve(2*√(a^2*x^2)=2*a*x,x)", "2*√(a^2*x^2)=2*a*x"),
+		("solve(3*√(a*x)=3*√(a)*√(x),x)", "3*√(a*x)=3*√(a)*√(x)"),
+		("solve(sin(x)^2+cos(x)^2=1,x)", "true"),
+		("solve((a+x)^2=a^2+2*a*x+x^2,x)", "true"),
+		("solve(1.6ᴇ-19*x=3.2ᴇ-17,x)", "x=200."),
+	]);
+}

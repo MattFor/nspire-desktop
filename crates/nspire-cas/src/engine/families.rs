@@ -27,6 +27,12 @@ impl Test {
 		self.left.eval(t) - self.right.eval(t)
 	}
 
+	/// Whether the sides are equal at `t` but for rounding; `None` where one has no value.
+	pub(super) fn equal(&self, t: f64) -> Option<bool> {
+		let (a, b) = (self.left.eval(t), self.right.eval(t));
+		(a.is_finite() && b.is_finite()).then(|| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()))
+	}
+
 	/// `near`: a distance that is small beside that to the next solution.
 	pub(super) fn holds(&self, t: f64, near: f64) -> Option<bool> {
 		if self.is_hole(t, near) {

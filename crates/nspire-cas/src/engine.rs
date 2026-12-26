@@ -1224,6 +1224,9 @@ impl GiacCas {
 			let r = self.expression(&asked, s)?;
 			return Ok(if r == asked { periodic::unsolved(&asked) } else { r });
 		}
+		if let Some(bound) = self.where_a_root_is_right(&n, s) {
+			return self.expression(&bound, s);
+		}
 		let product = match &n {
 			MathNode::Call { name, .. } => matches!(self.find(name), Some(Definition::Function { .. })),
 			n => matches!(

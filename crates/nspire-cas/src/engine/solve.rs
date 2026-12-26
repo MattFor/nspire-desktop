@@ -167,6 +167,63 @@ impl GiacCas {
 		))
 	}
 
+	/// `solve(abs(a*x)=a*x,x)` as `solve(a*x≥0,x)`, √(u^2)=u and abs(a)*abs(x)=a*x too: the engine has x=0 alone.
+	pub(super) fn where_a_root_is_right(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let (asked, given) = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				rhs,
+			} => (lhs.as_ref(), Some(rhs.as_ref())),
+			n => (n, None),
+		};
+		let MathNode::Call { name, args } = asked else {
+			return None;
+		};
+		let [equation, x @ MathNode::Symbol(v)] = args.as_slice() else {
+			return None;
+		};
+		if !name.eq_ignore_ascii_case("solve") || !is_equation(equation) || self.find(v).is_some() {
+			return None;
+		}
+		let MathNode::Binary { lhs, rhs, .. } = self.with_definitions(equation, calculus::DEPTH) else {
+			return None;
+		};
+		let (left, right) = match (*lhs, *rhs) {
+			// abs(x)-x=0
+			(
+				MathNode::Binary {
+					op: BinaryOp::Sub,
+					lhs,
+					rhs,
+				},
+				zero,
+			) if zero == MathNode::int(0) => (*lhs, *rhs),
+			sides => sides,
+		};
+		let square = |n: &MathNode| MathNode::binary(BinaryOp::Pow, n.clone(), MathNode::int(2));
+		for (root, side) in [(&left, &right), (&right, &left)] {
+			// √(x^4)=x^2 is true.
+			let square_too =
+				matches!(side, MathNode::Binary { op: BinaryOp::Pow, rhs, .. } if **rhs == MathNode::int(2));
+			let known = never_negative(side) || square_too;
+			if !never_negative(root) || known || !free_names(root).contains(&name_key(v)) {
+				continue;
+			}
+			let difference = MathNode::binary(BinaryOp::Sub, square(root), square(side));
+			if self.expression(&difference, s) != Ok(MathNode::int(0)) {
+				continue;
+			}
+			let bound = MathNode::binary(BinaryOp::Ge, side.clone(), MathNode::int(0));
+			let call = MathNode::call(name, vec![bound, x.clone()]);
+			return Some(match given {
+				Some(given) => MathNode::binary(BinaryOp::With, call, given.clone()),
+				None => call,
+			});
+		}
+		None
+	}
+
 	/// The equation as typed in place of `false` when it holds a letter and is of a kind for which the engine finds no
 	/// roots (`x^3+a*x+1=0 and y=x`).
 	pub(super) fn unless_lost(&self, n: &MathNode, r: MathNode) -> MathNode {
@@ -758,6 +815,19 @@ fn is_polynomial_equation(eq: &MathNode, x: &str) -> bool {
 			rhs,
 		} => is_polynomial(lhs, x) && is_polynomial(rhs, x),
 		f => is_polynomial(f, x),
+	}
+}
+
+/// Whether `n` is an absolute value, a root, or a product of absolute values.
+fn never_negative(n: &MathNode) -> bool {
+	match n {
+		MathNode::Call { name, args } => args.len() == 1 && ["abs", "√"].contains(&name.to_lowercase().as_str()),
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => [lhs, rhs].iter().all(|n| never_negative(n) && !mentions_call(n, "√")),
+		_ => false,
 	}
 }
 
