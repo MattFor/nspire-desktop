@@ -549,7 +549,8 @@ fn line(t: &DocTab, typed: Option<&str>) -> Option<String> {
 }
 
 /// `text` typed on the middle one of three pages of `app` is there after each step on the pages and in them, after its
-/// Undo and after its Redo, and on no other page.
+/// Undo and after its Redo, and on no other page. A whole entry of a Calculator is a step of its own when its page is
+/// left: Undo takes it back.
 fn line_kept(c: &Ctx, app: &NewApp, change: &dyn Fn(&DocTab), text: &str) -> Result<Vec<String>, String> {
 	let w = &c.w;
 	let page = |page| PageId { problem: 0, page };
@@ -566,6 +567,7 @@ fn line_kept(c: &Ctx, app: &NewApp, change: &dyn Fn(&DocTab), text: &str) -> Res
 		("delete a page before", 0, &|t| delete(t, 0), Some(0)),
 		("delete its page", 1, &|t| delete(t, 1), None),
 	];
+	let own_step = matches!(app, NewApp::Calculator) && nspire_math::parse(text).is_ok();
 	let mut lost = Vec::new();
 	for (name, from, act, after) in steps {
 		for (when, keys) in [("done", 0), ("undone", 1), ("redone", 2)] {
@@ -576,7 +578,8 @@ fn line_kept(c: &Ctx, app: &NewApp, change: &dyn Fn(&DocTab), text: &str) -> Res
 			t.go_to(page(*from));
 			act(&t);
 			["undo", "redo"][..keys].iter().for_each(|k| w.activate(k));
-			let at = if keys == 1 { Some(1) } else { *after };
+			let undone = (*name != "leave the page" || !own_step).then_some(1);
+			let at = if keys == 1 { undone } else { *after };
 			// The page shown first: a visit of the others stores what they hold.
 			let shown = t.page().page;
 			let pages = t.doc.borrow().problems().next().map_or(0, |p| p.page_count());
