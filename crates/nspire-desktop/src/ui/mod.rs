@@ -142,6 +142,10 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 const CONTENT_CSS: &str = r"
 .math-box { border: 1px solid alpha(currentColor, 0.35); border-radius: 2px; padding: 0 2px; }
 .math-box.deactivated { background-color: alpha(currentColor, 0.15); }
+.math-box.evaluated > .math-input { color: mix(currentColor, #3050ff, 0.65); }
+.math-box.evaluated > .math-result { color: mix(currentColor, #009a00, 0.65); }
+.math-box.evaluated > .math-result > * { color: inherit; }
+.warning-sign { color: #c88800; }
 .template-icon { border: none; background: none; box-shadow: none; outline: none; padding: 0; min-height: 0;
 	min-width: 0; }
 .template-grid flowboxchild:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }

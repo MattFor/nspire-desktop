@@ -22,6 +22,8 @@ use crate::printer::{PrintOptions, Printer, Sink, TextKind};
 pub struct TextStyle {
 	/// Italic (variables).
 	pub italic: bool,
+	/// Bold (names that hold a value, [`FontMetrics::known`]).
+	pub bold: bool,
 }
 
 /// Size of a measured text run.
@@ -39,6 +41,11 @@ pub struct TextExtent {
 pub trait FontMetrics {
 	/// The extent of `text` in `style` at font size `size`.
 	fn measure(&self, text: &str, style: TextStyle, size: f64) -> TextExtent;
+
+	/// Whether a name in an editor's row holds a value: it is then bold, as in a math box of TI's Notes.
+	fn known(&self, _name: &str) -> bool {
+		false
+	}
 }
 
 /// One thing to draw.
@@ -819,7 +826,7 @@ impl Ctx<'_> {
 	/// An editor row at `path`, with a caret stop before each element and at the end.
 	fn edit_row(self, row: &[Elem], path: &[(usize, usize)], width: Option<f64>) -> LBox {
 		let mut boxes: Vec<LBox> = Vec::with_capacity(row.len());
-		let looks = looks(row);
+		let looks = looks(row, &|name| self.m.known(name));
 		for (k, e) in row.iter().enumerate() {
 			let b = match e {
 				Elem::Char('*') if looks[k] != Look::Quoted => self.plain("·").splits(Split::Operator),
@@ -828,6 +835,7 @@ impl Ctx<'_> {
 						&chars::to_unicode(c.encode_utf8(&mut [0; 4])),
 						TextStyle {
 							italic: looks[k] == Look::Variable,
+							bold: looks[k] == Look::Known,
 						},
 					)
 					.splits(match c {
@@ -1033,6 +1041,8 @@ enum Look {
 	Plain,
 	/// Part of a variable's name: italic.
 	Variable,
+	/// Part of a name that holds a value: bold.
+	Known,
 	/// Inside quotes: as typed.
 	Quoted,
 }
@@ -1046,8 +1056,8 @@ fn upright(name: &str) -> bool {
 }
 
 /// The look of each element of an editor row: names of variables are italic; functions (a bracket follows), commands
-/// (an argument follows after a space), units and quoted text are upright.
-fn looks(row: &[Elem]) -> Vec<Look> {
+/// (an argument follows after a space), units and quoted text are upright. A `known` name is bold.
+fn looks(row: &[Elem], known: &dyn Fn(&str) -> bool) -> Vec<Look> {
 	let char_at = |i: usize| match row.get(i) {
 		Some(Elem::Char(c)) => Some(*c),
 		_ => None,
@@ -1082,7 +1092,9 @@ fn looks(row: &[Elem]) -> Vec<Look> {
 				let command = char_at(e) == Some(' ')
 					&& char_at(e + 1).is_some_and(|c| starts(c) || c.is_ascii_digit() || c == '"')
 					&& !matches!(word(e + 1).as_str(), "and" | "or" | "xor");
-				if !(call || command || upright(&word(i))) {
+				if known(&word(i)) {
+					out[i..e].fill(Look::Known);
+				} else if !(call || command || upright(&word(i))) {
 					out[i..e].fill(Look::Variable);
 				}
 				e
@@ -1182,6 +1194,7 @@ impl Sink for RowSink<'_> {
 		};
 		let style = TextStyle {
 			italic: kind == TextKind::Variable && !upright(s),
+			bold: false,
 		};
 		let split = if kind == TextKind::Operator {
 			Split::Operator
@@ -1283,6 +1296,26 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(italic, vec![false, false, true, false, false]);
+	}
+
+	#[test]
+	fn a_name_with_a_value_is_bold() {
+		struct Holds;
+		impl FontMetrics for Holds {
+			fn measure(&self, text: &str, style: TextStyle, size: f64) -> TextExtent {
+				Mono.measure(text, style, size)
+			}
+			fn known(&self, name: &str) -> bool {
+				matches!(name, "ab" | "f")
+			}
+		}
+		let row: Vec<Elem> = "f(a)+ab*\"ab\"".chars().map(Elem::Char).collect();
+		let l = layout_edit(&row, &Holds, 10.0);
+		let bold = l.items.iter().filter_map(|i| match i {
+			Item::Text { text, style, .. } if style.bold => Some(text.as_str()),
+			_ => None,
+		});
+		assert_eq!(bold.collect::<String>(), "fab");
 	}
 
 	#[test]

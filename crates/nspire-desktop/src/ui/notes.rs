@@ -420,6 +420,8 @@ pub struct Inner {
 	refreshed: Cell<usize>,
 	/// The boxes whose stored result is of older values, for the `refreshed` they were looked up at.
 	outdated: RefCell<Option<(usize, Vec<MathBox>)>>,
+	/// The names of the problem's variables, which math boxes show in bold.
+	known: RefCell<Rc<BTreeSet<String>>>,
 	/// Runs of Enter that go on: Esc stops them.
 	running: Cell<usize>,
 	/// Edits stored before the next paragraph changes (an inserted image's attachment).
@@ -724,10 +726,18 @@ fn mark_active(entry: &MathEdit, active: bool) {
 /// The room for a math box's frame, in pixels.
 const BOX_FRAME: i32 = 12;
 
-/// A math box's result area showing `symbol` and `w`, or nothing.
+/// A math box's result area showing `symbol` and `w`, or nothing. With a result the box gets TI's colours: the input
+/// blue and the result green.
 fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 	while let Some(c) = r.first_child() {
 		r.remove(&c);
+	}
+	if let Some(b) = r.parent() {
+		if w.as_ref().is_some_and(|w| w.widget_name() != ERROR) {
+			b.add_css_class("evaluated");
+		} else {
+			b.remove_css_class("evaluated");
+		}
 	}
 	if let Some(w) = w {
 		let symbol = gtk::Label::new(Some(symbol));
@@ -1377,6 +1387,7 @@ impl NotesView {
 			drawn: RefCell::default(),
 			refreshed: Cell::default(),
 			outdated: RefCell::default(),
+			known: RefCell::default(),
 			running: Cell::new(0),
 			pending: RefCell::new(Vec::new()),
 			in_box: Cell::new(false),
@@ -1444,15 +1455,7 @@ impl NotesView {
 	fn show_results(&self, from: usize) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let stale = tab.vars_changed.get();
-		let names: BTreeSet<String> = tab
-			.doc
-			.borrow()
-			.problem(self.pane.problem)
-			.map(|p| p.variables())
-			.unwrap_or_default()
-			.iter()
-			.map(|v| nspire_math::name_key(&v.name))
-			.collect();
+		let names = self.know_names(&tab);
 		for (entry, result, active) in self.boxes(from) {
 			let stored = self.show_stored(&entry, &result);
 			let Some(m) = self.box_of(&entry).filter(|m| active && m.evaluated()) else {
@@ -1462,6 +1465,22 @@ impl NotesView {
 				self.evaluate_box(&entry, &result, None);
 			}
 		}
+	}
+
+	/// Shows the names that the problem gives a value in bold in every math box.
+	fn know_names(&self, tab: &DocTab) -> Rc<BTreeSet<String>> {
+		let doc = tab.doc.borrow();
+		let variables = doc
+			.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default();
+		let names: Rc<BTreeSet<_>> = Rc::new(variables.iter().map(|v| nspire_math::name_key(&v.name)).collect());
+		if self.known.replace(names.clone()) != names {
+			for (entry, ..) in self.boxes(0) {
+				entry.set_known(&names);
+			}
+		}
+		names
 	}
 
 	/// The math boxes built since the page had `from` anchors, with their result areas and whether they are active.
@@ -2226,8 +2245,11 @@ impl NotesView {
 		entry.set_text(text);
 		entry.set_editable(self.view.is_editable());
 		entry.add_css_class("flat");
+		entry.set_known(&self.known.borrow());
+		entry.add_css_class("math-input");
 		entry.update_property(&[gtk::accessible::Property::Label("Math Box")]);
 		let result = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		result.add_css_class("math-result");
 		// A result drawn from the top of a taller box sat above the input.
 		result.set_valign(gtk::Align::Center);
 		let b = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -2246,7 +2268,7 @@ impl NotesView {
 			.has_frame(false)
 			.focus_on_click(false)
 			.tooltip_text("Show Warning Info")
-			.css_classes(["warning"])
+			.css_classes(["warning-sign"])
 			.visible(false)
 			.build();
 		let (weak, e) = (Rc::downgrade(&self.0), entry.downgrade());
@@ -3190,6 +3212,9 @@ impl NotesView {
 		// A box further down may define what others use: the rest of the page is built, and so evaluated, step by step.
 		self.refreshed.set(self.refreshed.get() + 1);
 		self.whole.set(true);
+		if let Some(tab) = self.tab.upgrade() {
+			self.know_names(&tab);
+		}
 		self.build_soon();
 		if !self.detached.get() && self.drawn.borrow().load(Ordering::Relaxed) {
 			self.drawn.take();

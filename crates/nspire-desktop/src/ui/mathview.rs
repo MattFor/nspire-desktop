@@ -3,7 +3,7 @@
 //! editor over `nspire_math::edit`, and [`template_palette`] is Utilities ▸ Math Templates.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -23,6 +23,8 @@ const SHRUNK_WIDTH: i32 = 48;
 
 mod imp {
 	use std::cell::{Cell, OnceCell, RefCell};
+	use std::collections::BTreeSet;
+	use std::rc::Rc;
 	use std::sync::OnceLock;
 
 	use glib::subclass::Signal;
@@ -93,6 +95,8 @@ mod imp {
 		pub im: OnceCell<Im>,
 		/// How wide a line may be, for an expression that wraps.
 		pub wrap: Cell<Option<i32>>,
+		/// The names that hold a value, as [`nspire_math::name_key`] gives them: they are bold.
+		pub known: RefCell<Rc<BTreeSet<String>>>,
 	}
 
 	impl Default for MathEdit {
@@ -108,6 +112,7 @@ mod imp {
 				faint: Cell::new(false),
 				im: OnceCell::new(),
 				wrap: Cell::new(None),
+				known: RefCell::default(),
 			}
 		}
 	}
@@ -237,8 +242,9 @@ mod imp {
 				}
 			}
 			draw(obj.upcast_ref(), snapshot, &l, x0, top, Look::Text);
-			// TI shows the empty entry line as a field while a history item has the keyboard.
-			if editor.row().is_empty() && !obj.is_focus() && obj.has_css_class("calc-entry") {
+			// TI shows the empty entry line as a field while a history item has the keyboard, and so an empty math box.
+			let field = || ["calc-entry", "math-input"].iter().any(|c| obj.has_css_class(c));
+			if editor.row().is_empty() && !obj.is_focus() && field() {
 				let em = font_px(obj.upcast_ref());
 				let cr = snapshot.append_cairo(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
 				cr.set_source_rgba(
@@ -431,7 +437,7 @@ fn text_layout(w: &gtk::Widget, text: &str, style: TextStyle, size: f64, bold: b
 	if style.italic {
 		desc.set_style(pango::Style::Italic);
 	}
-	if bold {
+	if bold || style.bold {
 		desc.set_weight(pango::Weight::Bold);
 	}
 	pl.set_font_description(Some(&desc));
@@ -443,7 +449,8 @@ struct Metrics<'a> {
 	widget: &'a gtk::Widget,
 	/// Icons are bold.
 	bold: bool,
-	seen: RefCell<HashMap<(String, bool, u64), TextExtent>>,
+	known: Rc<BTreeSet<String>>,
+	seen: RefCell<HashMap<(String, bool, bool, u64), TextExtent>>,
 }
 
 impl Metrics<'_> {
@@ -451,6 +458,7 @@ impl Metrics<'_> {
 		Metrics {
 			widget,
 			bold,
+			known: Rc::default(),
 			seen: RefCell::default(),
 		}
 	}
@@ -461,7 +469,7 @@ impl FontMetrics for Metrics<'_> {
 		*self
 			.seen
 			.borrow_mut()
-			.entry((text.to_owned(), style.italic, size.to_bits()))
+			.entry((text.to_owned(), style.italic, style.bold, size.to_bits()))
 			.or_insert_with(|| {
 				let pl = text_layout(self.widget, text, style, size, self.bold);
 				let (_, logical) = pl.pixel_extents();
@@ -472,6 +480,10 @@ impl FontMetrics for Metrics<'_> {
 					descent: f64::from(logical.y() + logical.height()) - base,
 				}
 			})
+	}
+
+	fn known(&self, name: &str) -> bool {
+		self.known.contains(&nspire_math::name_key(name))
 	}
 }
 
@@ -709,10 +721,20 @@ impl MathEdit {
 			l
 		} else {
 			let width = self.imp().wrap.get().map(|w| f64::from(w) - 2.0 * PAD - 1.0);
-			nspire_math::layout::layout_edit_lines(&row, &Metrics::new(w, false), font_px(w), width)
+			let mut metrics = Metrics::new(w, false);
+			metrics.known = self.imp().known.borrow().clone();
+			nspire_math::layout::layout_edit_lines(&row, &metrics, font_px(w), width)
 		};
 		*self.imp().layout.borrow_mut() = Some(l.clone());
 		l
+	}
+
+	/// The names that hold a value are bold here.
+	pub fn set_known(&self, names: &Rc<BTreeSet<String>>) {
+		if self.imp().known.replace(names.clone()) != *names {
+			self.imp().layout.borrow_mut().take();
+			self.queue_resize();
+		}
 	}
 
 	/// `own` with the text that is being composed at its caret, while there is some: what the field shows.

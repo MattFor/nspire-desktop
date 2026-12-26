@@ -2269,7 +2269,8 @@ Student Software 6.3.0.119, read from the program and not seen on its screen, un
 
 Student Software 6.3.0.119, Handheld page size, 2026-12-21.
 
-- **An evaluated math box** shows its input in blue and its result in green.
+- **An evaluated math box** shows its input in blue and its result in green. A name that holds a value is bold and
+  upright. This app does the same, in shades that also read well on a dark page.
 - **Keys of a box.** Right in the text before a box goes into it, and Right behind its last character leaves it. Tab and
   Escape leave it to the right too. Left at the start of a box that starts a line goes to the end of the line above. Up
   goes into the box of the line above. Enter in a box with nothing after it runs it and opens an empty box in a new
@@ -2290,8 +2291,9 @@ Student Software 6.3.0.119, Handheld page size, 2026-12-21.
   result of now.
 - **Commands in a box.** `DelVar c`, `OneVar {1,2,3}` and a program call run and show `Done`. The notices of 12.13.2 have
   the title `Error`.
+- **An empty box** shows a dashed rectangle, as an empty field does.
 - **A result with a warning** has a yellow triangle behind it, inside the box: `ln(x)-ln(x) ▸ 0`. A click on it opens the
-  dialog `Warning` with the text and `OK`, as `Show Warning Info...` does. `1/0` is `undef` without a warning.
+  dialog `Warning` with the text and `OK`, as `Show Warning Info...` does. `1/0` is `undef` without a warning. In the Calculator the triangle stands left of the entry.
 - **Copy** gives other programs plain text: ` ▸ 0` follows an evaluated box, `1/4` is `((1)/(4))`, `x²` is `x^(2)`.
   A result copied in the Calculator and pasted in Notes text is a math box, and in a box it is part of its input. Plain
   text of another program stays text; in a box its lines are joined. A picture of another program comes in at its size.

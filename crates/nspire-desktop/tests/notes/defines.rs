@@ -173,6 +173,16 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	c.wait("Notes page reopened", || t.notes_view().is_some())?;
 	is(&t, &[("a", "10"), ("b", "11"), ("n", "16")])?;
 	check(!t.dirty(), || "opening the page changed the document".into())?;
+	// A box with a result has its input blue and its result green, as in TI's Notes.
+	let colours = || {
+		let entry = t.notes_view()?.math_boxes().into_iter().next()?;
+		let result = entry.next_sibling()?.first_child()?;
+		Some((entry.color(), result.color()))
+	};
+	c.wait("a blue input and a green result", || {
+		colours().is_some_and(|(input, result)| input.blue() > input.red() + 0.3 && result.green() > result.red() + 0.3)
+	})
+	.map_err(|e| format!("{e}: {:?}", colours()))?;
 	let f = t.doc.borrow().problem(0).map_err(|e| e.to_string())?.variable("f");
 	check(
 		f.and_then(|f| f.access()) == Some(nspire_math::LibraryAccess::Public),
