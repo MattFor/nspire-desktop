@@ -364,6 +364,28 @@ fn roots_in_the_order_of_ti() {
 }
 
 #[test]
+fn exact_mode_keeps_stored_decimals() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	let mut cas = GiacCas::new();
+	for (name, value) in [("stat.m", "3."), ("stat.resid", "{0.,0.5}"), ("n", "3")] {
+		let value = nspire_cas::Definition::Value(parse(value).expect(value));
+		cas.restore((name.into(), value, None, false), &DisplaySettings::default())
+			.expect(name);
+	}
+	let before = cas.variables();
+	let half = cas.evaluate(&parse("1.5+n").expect("parses"), &exact).expect("answers");
+	assert_eq!(half.display.to_string(), "9/2");
+	assert_eq!(cas.variables(), before);
+}
+
+#[test]
 fn decimals_are_fractions_in_exact_mode() {
 	let exact = DisplaySettings {
 		calculation: CalculationMode::Exact,

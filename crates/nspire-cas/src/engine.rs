@@ -224,14 +224,10 @@ impl GiacCas {
 
 	/// [`Cas::definitions`] with the library access and the lock of each.
 	pub fn variables(&self) -> Vec<crate::Variable> {
-		let all = self.vars.iter();
+		let all = self.definitions().into_iter();
 		all.map(|(k, d)| {
-			(
-				k.clone(),
-				d.clone(),
-				self.access.get(k).copied(),
-				self.locked.contains(k),
-			)
+			let (access, locked) = (self.access.get(&k).copied(), self.locked.contains(&k));
+			(k, d, access, locked)
 		})
 		.collect()
 	}
