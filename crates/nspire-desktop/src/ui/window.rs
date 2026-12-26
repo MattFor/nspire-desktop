@@ -1938,11 +1938,15 @@ impl Window {
 				return;
 			}
 			if let (Some(t), Some(page)) = (w.current_tab(), super::editor::row_page(row.upcast_ref())) {
+				// GTK takes the keyboard from an open field next.
+				t.flush();
 				// The page gets a new row, but GTK still makes this one its cursor. So the change waits until GTK is
 				// done, and comes before the next key, which would read a freed row.
+				let row = row.clone();
 				glib::idle_add_local_full(glib::Priority::HIGH, move || {
 					t.go_to(page);
 					w.focus_sorter();
+					let _until_now = &row;
 					glib::ControlFlow::Break
 				});
 			}
