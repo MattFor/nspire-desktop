@@ -4,8 +4,8 @@
 
 ### Added
 
-- Graphs: the whole Geometry menu, sequences, differential equations with their slope field, templates for lines and
-  conics, Analyze Conics, and 3D graphs of functions and parametric surfaces.
+- Graphs: the whole Geometry menu, sequences, differential equations with their slope field, and templates for lines
+  and conics. Also Analyze Conics, and 3D graphs of functions and parametric surfaces.
 - Graphs and Geometry: domains such as `x^2|x>0`, relations such as `x>1 and y<2`, MathDraw, Path Plot, Set Conditions,
   texts, and pictures behind the page. The keyboard alone works every tool.
 - Sliders, with animation, on Graphs, Geometry, Notes and Data & Statistics pages.
@@ -65,12 +65,11 @@
   `solve(abs(sin(x))=1,x)` was `false`.
 - Systems of equations with `sin`, `cos` and `tan` give all solutions between bounds, and conditions with `or` count.
   A warning comes with each list of decimal solutions that can be incomplete.
-- Equations and systems keep all their solutions: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`, and
+- Equations and systems keep solutions that they lost: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`, and
   `solve(sin(2*x)=1-cos(x),x)|0≤x≤π` only `x=0`. Solutions at the end of a closed bound count too.
 - A bound joined with `and`, as in `solve(x^3=abs(x+2) and x>0,x)`, counts like a bound after `|`; this one was `false`.
 - A condition that ends with an error no longer counts for the entries after it: `solve(x^2=4,x)` could then give only
   `x=2`.
-- When a time limit cuts the search for solutions short, the answer has the warning that more solutions may exist.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
@@ -97,8 +96,8 @@
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - An arrow key that a page has no use for keeps the keyboard in the page. Before, it went to a document tab and then to
   the status bar.
-- The Page Sorter scrolls to a pasted page, stays where it is after a click, and keeps the keyboard after a click, Undo
-  and Redo.
+- The Page Sorter scrolls to a pasted page and stays where it is after a click. It keeps the keyboard after a click,
+  Undo and Redo.
 - Enter in a number field of a dialog presses OK, and Escape closes each dialog.
 - Check Syntax & Store refuses text after a word that takes nothing, such as `EndIf r`, as TI's software does. For `->`
   the message says how to type the sign `→`, and the line counter shows the line of the error.
@@ -118,8 +117,9 @@
   read a long range, and graphs with many intersection points. Large relations use several processors.
 - Slow scripts, slow graphs and long function tables no longer block the window. A busy computer no longer stops a script
   too early.
-- Large expressions, typing on a page just before a click, arrow keys right after a click in the Page Sorter, and
-  Preview in the print dialog no longer close or stop the app.
+- Large expressions, typing on a page just before a click, and arrow keys right after a click in the Page Sorter no
+  longer close or stop the app.
+- Preview in the print dialog opens the pages as a PDF. With GTK 4.20 or newer, it ended the app.
 - Calculations, Python programs and Lua scripts end with the app, also when it is ended from outside.
 
 ## [1.0.1] - 23:24 CET 19-12-2026

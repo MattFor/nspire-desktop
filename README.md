@@ -16,7 +16,7 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
   menus and dialogs. Giac computes the results, shown in TI's forms.
 - Python pages in a sandboxed MicroPython. Lua pages and widgets, with TI's `physics` library, in a confined Lua 5.1.
 - Question pages that can be answered, and DataQuest pages with recorded, typed or live data.
-- Lossless saving: what you did not edit is written back byte for byte.
+- Lossless saving: parts of a document without edits are written back byte for byte.
 - A GTK 4 window in TI's classic layout that follows the system theme.
 
 TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none

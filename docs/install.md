@@ -64,7 +64,7 @@ The PKGBUILDs are in `packaging/arch/`. AUR packages (`nspire-desktop`, `nspire-
 
 ## Void Linux
 
-The template is not in void-packages. Build it with your own checkout of void-packages:
+The template is not in void-packages. Build it in a local checkout of void-packages:
 
 ```sh
 mkdir -p srcpkgs/nspire-desktop
@@ -120,10 +120,10 @@ runtime and GL extensions, matched to its GTK, and runs on every distribution an
 
 ## Calculator access
 
-Do this once per computer. The packages of nspire-driver do it for you; the Flatpak and the tarball need it by
+Do this once per computer. The packages of nspire-driver include this setup; the Flatpak and the tarball need it by
 hand.
 
-1. Install the udev rule, so you can open the calculator without root. Take `70-ti-nspire.rules` from
+1. Install the udev rule, which lets the app open the calculator without root. Take `70-ti-nspire.rules` from
    [nspire-driver](https://github.com/MattFor/nspire-driver/tree/master/packaging/udev):
 
    ```sh
@@ -139,11 +139,11 @@ Without the rule the app shows the rule and these commands when it cannot open t
 ## Live sensors
 
 DataQuest pages can read Vernier's Go!Temp, Go!Link and Go!Motion on a USB port (Linux only). This is experimental: it
-is tested with a simulated sensor only, not yet with a real one. If you own one of these sensors, please
-[report](https://github.com/MattFor/nspire-desktop/issues) how it works, good or bad.
+is tested with a simulated sensor only, not yet with a real one. Owners of these sensors can
+[report](https://github.com/MattFor/nspire-desktop/issues) how they work, good or bad.
 
 The udev rule above covers the sensors too, from version 1.1.0 of nspire-driver. Without it,
-the page says that you may not open the sensor. After you install the rule, plug the sensor in again.
+the page says that the sensor may not be opened. After the rule is installed, plug the sensor in again.
 
 The collection modes Photogate Timing and Drop Counting need a digital sensor on a Lab Cradle, so they stay grey.
 
@@ -202,7 +202,7 @@ the app, where the app looks for it after `$NSPIRE_PYTHON_INTERPRETER`.
 that it is not installed, and a Python page says how to build the interpreter.
 
 Build the interpreter and the app from the same commit: the runner and the interpreter must match. Delete an
-older `crates/nspire-python/micropython/build/` folder before you build a new interpreter.
+older `crates/nspire-python/micropython/build/` folder before a build of a new interpreter.
 
 The [app's README](../crates/nspire-desktop/README.md) covers how handhelds are found, where settings are kept, and
 the table of what matches TI-Nspire CX CAS Student Software, what differs on purpose and which menu items are left
@@ -222,8 +222,7 @@ packaging/distro/run fedora:latest   # the same in a container of another distri
 ```
 
 The tests need no handheld: they run against `nspire-sim`, the simulator in nspire-driver. What the GUI suite, the
-Python tests and the Calculator steps need is in [CONTRIBUTING.md](../CONTRIBUTING.md). CI checks out nspire-driver
-next to this repo, as the path dependencies expect.
+Python tests and the Calculator steps need is in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Crates
 

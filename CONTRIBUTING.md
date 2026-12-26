@@ -16,7 +16,7 @@ cargo test --workspace
 The tests run against `nspire-sim`, the simulator in nspire-driver, so they need no handheld.
 
 - The GUI suite (`crates/nspire-desktop/tests/gui.rs`) starts a private Xvfb display, D-Bus session and scratch home,
-  so it never touches your screen, session bus or settings. It needs `Xvfb`, `dbus-daemon`, `xdotool` and
+  so it never touches the real screen, session bus or settings. It needs `Xvfb`, `dbus-daemon`, `xdotool` and
   ImageMagick's `import`. Narrow it with `NSPIRE_GUI_ONLY=capture,preview`. A full run splits the cases into groups,
   each with its own app and display, and runs up to four side by side; `NSPIRE_GUI_JOBS=1` runs one after the other.
 - The Python tests and the editor's Python steps need the interpreter:

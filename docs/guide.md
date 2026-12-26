@@ -45,10 +45,10 @@ If the handheld does not show:
 - Ctrl+I adds a page. Ctrl+Page Up and Ctrl+Page Down move between pages.
 - The Page Sorter tab shows every page. Select a page there to cut, copy, paste or delete it.
 - The Keypad tab is the handheld's keypad. Its keys act on the page that has the focus.
-- The keypad's scratch key opens the Scratchpad: a Calculator page and a Graphs page outside your documents. The
-  Scratchpad keeps its contents until you close the app. Save copies them to a document.
+- The keypad's scratch key opens the Scratchpad: a Calculator page and a Graphs page outside the documents. The
+  Scratchpad keeps its contents until the app closes. Save copies them to a document.
 - F6 goes to the Document Tools of the page and back. There, the digit or letter before an item takes it.
-- Ctrl+S saves. Parts of a document that you did not change are saved byte for byte as they were.
+- Ctrl+S saves. Parts of a document without changes are saved byte for byte as they were.
 - Save to Handheld sends the open document to a connected handheld.
 
 ## Results and programs
@@ -61,9 +61,9 @@ If the handheld does not show:
 ## Screen capture and OS updates
 
 - Ctrl+J captures the current page. Tools ▸ Screen Capture ▸ Capture Selected Handheld captures the handheld's
-  screen. The Screen Capture window keeps the captures until you save them.
+  screen. The Screen Capture window keeps the captures until they are saved.
 - Help ▸ Check for OS Updates compares the handheld's OS with TI's latest one. Tools ▸ Install OS sends an OS file
-  that you select. The app checks the handheld type, the version and the free space first.
+  from the computer. The app checks the handheld type, the version and the free space first.
 
 ## Settings
 

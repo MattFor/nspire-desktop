@@ -18,7 +18,7 @@
       <li>Graphs, Geometry, Lists &amp; Spreadsheet, Data &amp; Statistics, Notes and TI-Basic program pages</li>
       <li>Python and Lua pages that run in a sandbox</li>
       <li>Question pages, and Vernier DataQuest pages with typed, recorded or live data (sensors are experimental)</li>
-      <li>Lossless saving: what you did not edit is written back byte for byte</li>
+      <li>Lossless saving: parts of a document without edits are written back byte for byte</li>
     </ul>
     <p><em>A connected handheld needs a one-time udev rule.</em> The app shows the rule and the commands that apply it
       when the handheld cannot be opened.</p>
