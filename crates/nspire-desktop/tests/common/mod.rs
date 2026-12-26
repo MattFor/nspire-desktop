@@ -468,7 +468,8 @@ impl Harness {
 	/// Pump until `cond` holds, at most `secs` seconds.
 	pub fn wait(&self, what: &str, secs: u64, mut cond: impl FnMut() -> bool) -> Result<(), String> {
 		step(format!("waiting for {what}"));
-		let end = Instant::now() + Duration::from_secs(secs);
+		// A shared CI runner or a busy machine is much slower than a free one, and no case measures speed here.
+		let end = Instant::now() + Duration::from_secs(secs) * 3;
 		let ctx = glib::MainContext::default();
 		loop {
 			// As in pump: a main loop that never runs dry must not hide the condition or the time limit.
