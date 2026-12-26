@@ -1218,7 +1218,8 @@ fn large_parameters() {
 	]);
 }
 
-/// A condition with `or`: the answer when it is the same for each value, else the condition is left out, as in TI.
+/// A condition with `or`: the answer when it is the same for each value, else the condition is left out, as in TI. But
+/// it counts for the unknown of solve and zeros.
 #[test]
 fn a_condition_with_or() {
 	auto(&[
@@ -1237,6 +1238,15 @@ fn a_condition_with_or() {
 		("x^2|x=1 or x=2 and y=1", "x^2"),
 		("x|x>0 or x<−1", "x"),
 		("solve(x^2=4,x)|x=2 or x=5", "x=−2 or x=2"),
+		("solve(x^2=4,x)|x<−3 or x>1", "x=2"),
+		("solve(x^2=4,x)|x<5 or x>1", "x=−2 or x=2"),
+		("solve(x^2=4,x)|(x<−3 or x>1) and x<2", "false"),
+		("solve(x^2>4,x)|x<−3 or x>5", "x<−3 or x>5"),
+		("solve(floor(x)=2,x)|x<5/2 or x>10", "floor(x)=2 and (x<5/2 or x>10)"),
+		("zeros(x^3-x,x)|x<−1/2 or x>1/2", "{−1,1}"),
+		("cZeros(x^2-4,x)|x<−3 or x>1", "{2}"),
+		("fMin(x^2,x)|x<−3 or x>1", "Error 200"),
+		("nSolve(x^2=4,x)|x<−3 or x>1", "Error 200"),
 		("x:=7", "7"),
 		("x^2|x=−2 or x=2", "4"),
 		("x+1|x=1 or x=2", "8"),

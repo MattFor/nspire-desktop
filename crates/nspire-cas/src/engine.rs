@@ -4356,6 +4356,48 @@ impl GiacCas {
 		held
 	}
 
+	/// `solve(x^2=4,x)|x<−3 or x>1`, with the `or` in `conds[k]`: the solutions under each of its sides.
+	#[inline(never)]
+	fn solved_in_parts(
+		&mut self,
+		expr: &MathNode,
+		conds: &[&MathNode],
+		k: usize,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let under = |c: &MathNode| {
+			let all = (conds.iter().enumerate()).map(|(i, one)| if i == k { c.clone() } else { (*one).clone() });
+			let all = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+			MathNode::binary(BinaryOp::With, expr.clone(), all.unwrap_or(c.clone()))
+		};
+		let mut sides = Vec::new();
+		split_or(conds[k], &mut sides);
+		let (mut lists, mut found) = (false, Vec::new());
+		for side in sides {
+			let n = under(&side);
+			let r = self.expression(&n, s)?;
+			let mut more = Vec::new();
+			match r {
+				r if r == periodic::unsolved(&n) => return Ok(periodic::unsolved(&under(conds[k]))),
+				MathNode::Constant(Constant::False) => {}
+				MathNode::List(l) => {
+					lists = true;
+					more = l;
+				}
+				r => split_or(&r, &mut more),
+			}
+			more.retain(|a| !found.contains(a));
+			found.append(&mut more);
+		}
+		if lists {
+			let at = |n: &MathNode| self.number(n, s).unwrap_or(f64::NEG_INFINITY);
+			found.sort_by(|a, b| at(a).total_cmp(&at(b)));
+			return Ok(MathNode::List(found));
+		}
+		let all = found.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+		Ok(all.map_or(MathNode::Constant(Constant::False), |r| sort_solutions(r, s)))
+	}
+
 	/// `expr|x=5`: TI works out the right sides with the stored values, then they count in place of these while it
 	/// works out `expr`, in the functions that it calls too: `factor(t^2-x)|x=4` is `(t-2)*(t+2)`. A value with a
 	/// name in it, and one for a variable of a command (`d(…,x)|x=5`), goes into the answer instead; one with a
@@ -4388,6 +4430,24 @@ impl GiacCas {
 			parts
 		};
 		let few = conds.iter().map(|c| parts_of(c).len()).fold(1, usize::saturating_mul) <= 16;
+		if let MathNode::Call { name, args } = expr
+			&& let Some(unknown) = args.get(1).map(free_names)
+			&& let Some(k) = conds.iter().position(|c| {
+				matches!(c, MathNode::Binary { op: BinaryOp::Or, .. })
+					&& free_names(c).iter().any(|v| unknown.contains(v))
+			}) {
+			let lower = name.to_lowercase();
+			if few && ["solve", "csolve", "zeros", "czeros"].contains(&lower.as_str()) {
+				return self.solved_in_parts(expr, &conds, k, s).map(Some);
+			}
+			if [
+				"fmin", "fmax", "nsolve", "nfmin", "nfmax", "solve", "csolve", "zeros", "czeros",
+			]
+			.contains(&lower.as_str())
+			{
+				return Err(CasError::ti(200));
+			}
+		}
 		if few
 			&& let Some(k) = conds.iter().position(|c| {
 				let parts = parts_of(c);
