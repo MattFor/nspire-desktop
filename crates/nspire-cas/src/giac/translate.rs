@@ -817,8 +817,8 @@ impl<'a> Translator<'a> {
 				format!("ff__(\"{}\",{x})", self.fractions(&args[0])?)
 			}
 			// Without a variable TI factors over the rationals: x^2-3 stays (collect does not bring in √3).
-			"factor" if n == 1 && crate::engine::free_names(&args[0]).is_empty() => format!("fi__({},collect)", a[0]),
-			"factor" if n == 1 => format!("collect({})", a[0]),
+			"factor" if n == 1 && crate::engine::free_names(&args[0]).is_empty() => format!("fi__({},co__)", a[0]),
+			"factor" if n == 1 => format!("co__({})", a[0]),
 			// With a variable TI splits each factor at its real roots (oracle sessions R and W): a quadratic over
 			// √ of its discriminant when that is a positive number or monomial (`(2*x+√(5)+1)*(2*x-√(5)+1)/4`,
 			// `(x+√(a))*(x-√(a))`), x^3-c and x^4-c at their radical roots, degree 5 and up at decimal roots.

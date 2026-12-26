@@ -3406,7 +3406,7 @@ impl GiacCas {
 			MathNode::Binary { op, .. } if is_relation(*op) || matches!(op, BinaryOp::Ne) => return None,
 			other => other.clone(),
 		};
-		if !is_polynomial(&f, x) {
+		if !is_polynomial(&f, x) || free_names(&f).len() < 2 {
 			return None;
 		}
 		let (fx, xv) = (Translator::new(s).expr(&f).ok()?, mangle(x));
