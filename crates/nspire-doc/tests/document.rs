@@ -35,6 +35,80 @@ fn reopen(doc: &Document) -> Document {
 	back
 }
 
+/// A list question as TI's software saves it: its sheet follows the answer, Undo and Redo give the same bytes back,
+/// and a copy of the page has its own answer.
+#[test]
+fn a_list_answer_in_the_sheet_undoes_and_copies() {
+	use nspire_doc::apps::{Answer, QuestionEdit};
+	let column =
+		"<tb:column type=\"cell-column\"><tb:columnWidth>140</tb:columnWidth><tb:cells></tb:cells></tb:column>";
+	let xml = format!(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\" ver=\"1.0\" pbname=\"\"><sym></sym>\
+		 <card clay=\"0\"><wdgt xmlns:qn=\"urn:TI.QuestionApp\" type=\"TI.QuestionApp\" ver=\"1.0\"><qn:guid>\
+		 33F7C25075CC47B2A03B3C86D18DDF8A</qn:guid><qn:ques tmpl=\"17\" vers=\"2.0\"><qn:list nlst=\"1\"></qn:list>\
+		 <qn:srsp><qn:frsp>list({{}},\"Organ\")</qn:frsp></qn:srsp><qn:wdgt xmlns:tb=\"urn:tabulator\" type=\"tabulator\" \
+		 ver=\"1.0\"><tb:guid>709F50A7BD2E49F190F62F3DFD66FEE4</tb:guid><tb:table><tb:columns>{column}</tb:columns></tb:table></qn:wdgt></qn:ques></wdgt></card></prob>"
+	);
+	let mut pkg = nspire_tns::Package::read(&Document::new(NewApp::Notes).save().unwrap()).unwrap();
+	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
+	let header = e.cipher_header();
+	e.set_xml(&xml, header).unwrap();
+	let mut doc = Document::open(&pkg.write().unwrap()).unwrap();
+	let page = PageId { problem: 0, page: 0 };
+	let answer = |page: usize, text: &str| Edit::Question {
+		pane: PaneId { page, ..P0 },
+		edit: QuestionEdit::Answer(Answer::Fields(vec![text.into()])),
+	};
+	let empty = doc.save().unwrap();
+	doc.apply(answer(0, "1,\"two\"")).unwrap();
+	let first = doc.save().unwrap();
+	doc.apply(Edit::Question {
+		pane: P0,
+		edit: QuestionEdit::Clear,
+	})
+	.unwrap();
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), first);
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), empty);
+	doc.redo().unwrap();
+	assert_eq!(doc.save().unwrap(), first);
+
+	let clip = doc.copy_page(page).unwrap();
+	doc.apply(Edit::PastePage {
+		at: PageId { problem: 0, page: 1 },
+		page: clip,
+	})
+	.unwrap();
+	doc.apply(answer(1, "3")).unwrap();
+	let doc = reopen(&doc);
+	let held = |page: usize| match app(&doc, PaneId { page, ..P0 }) {
+		App::Question(q) => (q.answer(), q.variable.unwrap()),
+		other => panic!("{other:?}"),
+	};
+	for (page, text, value) in [(0, "1,\"two\"", "{1,\"two\"}"), (1, "3", "{3}")] {
+		let (answer, name) = held(page);
+		assert_eq!(answer, Some(Answer::Fields(vec![text.into()])));
+		assert_eq!(doc.problem(0).unwrap().variable(&name).unwrap().value, value);
+	}
+	let pkg = nspire_tns::Package::read(&doc.save().unwrap()).unwrap();
+	let xml = pkg
+		.entries
+		.iter()
+		.find(|e| e.name == "Problem1.xml")
+		.unwrap()
+		.xml()
+		.unwrap();
+	assert_eq!(xml.matches("<tb:rowId>1</tb:rowId>").count(), 2);
+	assert_eq!(xml.matches("<tb:guid>").count(), 2);
+	assert_eq!(
+		xml.matches("709F50A7BD2E49F190F62F3DFD66FEE4").count(),
+		1,
+		"one sheet, one GUID"
+	);
+	assert_eq!(xml.matches("<tb:data>&quot;two&quot;</tb:data>").count(), 1, "{xml}");
+}
+
 /// A document of `n` files of 30 MiB each, as inserted photos make it.
 fn with_files(n: usize) -> Document {
 	let mut doc = Document::new(NewApp::Notes);

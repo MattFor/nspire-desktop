@@ -1460,8 +1460,13 @@ impl Document {
 				.collect()
 		};
 		let python = widgets.iter().any(|w| AppKind::of(w) == AppKind::PythonEditor);
+		// The sheet, script or graph of a question is a widget in it.
+		let questions = widgets.iter().flat_map(|w| w.elements());
+		let questions = questions.filter(|e| e.local_name() == "ques");
+		let inside: Vec<&Element> = questions.flat_map(Element::elements).filter(|e| is_widget(e)).collect();
 		let taken: Vec<String> = widgets
 			.into_iter()
+			.chain(inside)
 			.filter_map(|w| w.elements().find(|e| e.local_name() == "guid").map(Element::text))
 			.filter(|g| !g.is_empty() && self.contains_text(g))
 			.collect();
