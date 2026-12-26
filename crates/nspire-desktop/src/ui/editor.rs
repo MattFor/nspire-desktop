@@ -2967,12 +2967,15 @@ impl DocTab {
 			if !t.laid_out.replace(true) || waits() {
 				return glib::ControlFlow::Continue;
 			}
-			// Not the list's own adjustment: the next layout would go back to where the row with the keyboard was.
 			if list.is_mapped()
 				&& t.sorter_at.replace(Some(t.page.get())) != Some(t.page.get())
-				&& let (Some(r), Some(v)) = (list.selected_row(), list.parent().and_downcast::<gtk::Viewport>())
+				&& let (Some(r), Some(a)) = (list.selected_row(), list.adjustment())
+				&& let Some(b) = r.compute_bounds(list)
 			{
-				v.scroll_to(&r, None);
+				a.clamp_page(b.y().into(), (b.y() + b.height()).into());
+				// Ends a glide to the row that has the keyboard, which would go on from here. No glide to this one
+				// either: each row on the way would come into sight and get its picture.
+				a.set_value(a.value());
 			}
 			let start = std::time::Instant::now();
 			while t.draw_row(list) {
