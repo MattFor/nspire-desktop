@@ -1820,3 +1820,15 @@ fn identities_with_steps_hold_everywhere() {
 		("zeros(0*floor(x),x)", "{@c1}"),
 	]);
 }
+
+#[test]
+fn roots_of_the_zero_polynomial_are_an_error() {
+	auto(&[
+		("polyRoots(0,x)", "Error 1290"),
+		("cPolyRoots(0,x)", "Error 1290"),
+		("polyRoots({0,0})", "Error 1290"),
+		("polyRoots(0.*x,x)", "Error 1290"),
+		("polyRoots(3,x)", "{}"),
+		("factor(0.*x,x)", "0."),
+	]);
+}
