@@ -487,8 +487,7 @@ fn odd_root(exponent: &MathNode) -> Option<bool> {
 	}
 }
 
-/// Whether the function goes up in steps or starts again at each one.
-pub(super) fn steps(name: &str) -> bool {
+fn steps(name: &str) -> bool {
 	let name = name.to_lowercase();
 	[
 		"floor", "int", "ipart", "fpart", "ceiling", "round", "mod", "remain", "intdiv",

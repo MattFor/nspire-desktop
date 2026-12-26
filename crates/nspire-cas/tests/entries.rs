@@ -1800,3 +1800,11 @@ fn decimals_keep_their_last_digits() {
 		("fMax(ℯ^(−x^2)+2*ℯ^(−(x-150)^2),x)", "x=150."),
 	]);
 }
+
+#[test]
+fn many_conditions_with_or_take_no_time() {
+	let started = std::time::Instant::now();
+	let all: Vec<String> = (0..14).map(|k| format!("(v{k}=1 or v{k}=−1)")).collect();
+	auto(&[(&format!("x|{}", all.join(" and ")), "x")]);
+	assert!(started.elapsed().as_secs() < 20);
+}

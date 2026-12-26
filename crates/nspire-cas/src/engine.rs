@@ -4348,16 +4348,22 @@ impl GiacCas {
 			return Ok(Some(MathNode::Constant(Constant::Undef)));
 		}
 		// TI leaves out a condition with `or`, unless the answer is the same for each of its values: x^2|x=−2 or x=2.
-		if let Some(k) = conds.iter().position(|c| {
+		let parts_of = |c: &MathNode| {
 			let mut parts = Vec::new();
 			split_or(c, &mut parts);
-			let known = |c: &MathNode| {
-				let mut all = Vec::new();
-				split_and(c, &mut all);
-				all.iter().all(|c| condition(c).is_some())
-			};
-			parts.len() > 1 && parts.iter().all(known)
-		}) {
+			parts
+		};
+		let few = conds.iter().map(|c| parts_of(c).len()).fold(1, usize::saturating_mul) <= 16;
+		if few
+			&& let Some(k) = conds.iter().position(|c| {
+				let parts = parts_of(c);
+				let known = |c: &MathNode| {
+					let mut all = Vec::new();
+					split_and(c, &mut all);
+					all.iter().all(|c| condition(c).is_some())
+				};
+				parts.len() > 1 && parts.iter().all(known)
+			}) {
 			let mut parts = Vec::new();
 			split_or(conds[k], &mut parts);
 			let mut same = None;
