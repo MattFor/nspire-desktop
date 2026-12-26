@@ -92,7 +92,96 @@ fn distributions_need_no_engine() {
 	);
 }
 
-/// Frequencies of a billion and more cost no memory (defect: OneVar {1,2},{1E12,1} aborted the app).
+/// `OneVar n,X1,…,Xn`: a column for each list. TI's variables hold the last list, and it takes lists of different
+/// lengths.
+#[test]
+fn one_variable_statistics_of_several_lists() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("a:={1,2,3,4,5}", "{1,2,3,4,5}"),
+			("b:={4,5,9,2,6}", "{4,5,9,2,6}"),
+			("c:={1,1,2,1,1}", "{1,1,2,1,1}"),
+			("OneVar 2,a,b", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"One-Variable Statistics\",\"_____\"][\"\u{F003}\",3.,5.2][\"Σx\",15.,26.][\"Σx²\",55.,162.][\"sx\u{A0}:= s\u{F043}₋₁x\",1.58114,2.58844][\"σx\u{A0}:= σ\u{F043}x\",1.41421,2.31517][\"n\",5.,5.][\"MinX\",1.,2.][\"Q₁X\",1.5,3.][\"MedianX\",3.,5.][\"Q₃X\",4.5,7.5][\"MaxX\",5.,9.][\"SSX\u{A0}:= Σ(x-\u{F003})²\",10.,26.8]]",
+			),
+			(
+				"stat.values",
+				"[[\"One-Variable Statistics\",\"_____\"][3.,5.2][15.,26.][55.,162.][1.58114,2.58844][1.41421,2.31517][5.,5.][1.,2.][1.5,3.][3.,5.][4.5,7.5][5.,9.][10.,26.8]]",
+			),
+			("{stat.\u{F003},stat.Σx,stat.sx,stat.MedianX}", "{5.2,26.,2.58844,5.}"),
+			("OneVar 1+1,a,{4,5,_,2}", "Done"),
+			("stat.n", "3."),
+			("OneVar 20,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,b", "Done"),
+			("dim(stat.results)", "{13,21}"),
+			("OneVar 3,{1,2,3},{4,5,9},{1}", "Done"),
+			("stat.results[2]", "[[\"\u{F003}\",2.,6.,1.]]"),
+			("stat.sx", "undef"),
+			// Without a number, or with 1, the second list has the frequencies.
+			("OneVar a,b", "Done"),
+			("stat.n", "26."),
+			("OneVar 1,a,b", "Done"),
+			("stat.n", "26."),
+			("OneVar 1,a,,c,{1}", "Done"),
+			("stat.n", "4."),
+			("OneVar 2,a", "Error: Too few arguments"),
+			("OneVar 3,a,b", "Error: Too few arguments"),
+			("OneVar 2,a,b,a", "Error: Too many arguments"),
+			(
+				"OneVar 21,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a",
+				"Error: Too many arguments",
+			),
+			("OneVar 0,a", "Error: Domain error"),
+			("OneVar 1.5,a,b", "Error: Domain error"),
+			("OneVar −1,a", "Error: Domain error"),
+			("OneVar 2,a,3", "Error: Argument must be a list"),
+			("OneVar 2,a,{\"p\"}", "Error: Domain error"),
+			(
+				"OneVar 2,a,{}",
+				"Error: Dimension Error. Not enough elements in the lists",
+			),
+		],
+	);
+}
+
+/// The place of the frequencies stays empty where categories follow.
+#[test]
+fn an_empty_place_before_the_categories() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("a:={1,2,3,4,5}", "{1,2,3,4,5}"),
+			("b:={2,3,4,5,6}", "{2,3,4,5,6}"),
+			("c:={1,1,2,1,1}", "{1,1,2,1,1}"),
+			("OneVar {1,2,3},,{1,1,2},{1}", "Done"),
+			("{stat.n,stat.Σx}", "{2.,3.}"),
+			("OneVar a,,c", "Done"),
+			("stat.n", "5."),
+			("FiveNumSummary a,,c,{1}", "Done"),
+			("{stat.Q₁X,stat.MaxX}", "{1.5,5.}"),
+			("TwoVar a,b,,c,{1}", "Done"),
+			("{stat.n,stat.Σxy}", "{4.,58.}"),
+			("LinRegMx a,b,,c,{1}", "Done"),
+			("{stat.m,stat.b}", "{1.,1.}"),
+			("MedMed a,b,,c,{1}", "Done"),
+			("stat.m", "1."),
+			("OneVar a,,,{1}", "Error: Argument must be a list"),
+			("OneVar a,", "Error: Too few arguments"),
+			("TwoVar a,b,", "Error: Too few arguments"),
+			("TwoVar 3,4", "Error: Argument must be a list"),
+			("FiveNumSummary 3", "Error: Argument must be a list"),
+			("MedMed {1,1,2},{3,1,6}", "Error: Argument error"),
+			("ANOVA2way {1,2,3,4},{2,4,1,5},2", "Done"),
+			("stat.results[2,1]", "\"\u{F021}Col\""),
+		],
+	);
+}
+
+/// Frequencies of a billion and more cost no memory: `OneVar {1,2},{1E12,1}` is no list of 10¹² numbers.
 #[test]
 fn huge_frequencies() {
 	let Some(mut cas) = with_giac() else { return };

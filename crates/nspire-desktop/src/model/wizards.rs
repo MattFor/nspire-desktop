@@ -1646,7 +1646,21 @@ pub(crate) mod tests {
 		}
 	}
 
-	/// Each dialog's command with sample values, evaluated by the CAS: no error. Needs giac.
+	/// The most that a dialog takes: each field filled, each list a different one.
+	fn full(f: &Shown, k: usize, count: usize) -> String {
+		match f.label.as_str() {
+			l if l.starts_with("Frequency") || l == "Category List:" => "fr".into(),
+			"Include Categories:" => "{0,1,2}".into(),
+			"X Values List:" => format!("seq(k,k,1,{count})"),
+			"Period:" => "7".into(),
+			"Lvls of Row Factor:" => "3".into(),
+			l if l.starts_with("Group") => format!("{{{},{k},1.5}}", k + 4),
+			_ if f.kind == Kind::List => format!("x{k}"),
+			l => sample(l, f.kind, f.default, k),
+		}
+	}
+
+	/// Each dialog's command with each choice, evaluated by the CAS: no error. Needs giac.
 	#[test]
 	fn every_command_evaluates() {
 		use nspire_cas::Cas;
@@ -1671,23 +1685,37 @@ pub(crate) mod tests {
 		] {
 			run(line).unwrap();
 		}
+		run("fr:={1,2,1,0,1,2,1,1,2,1,1,2,1,1,2}").unwrap();
+		for k in 0..22 {
+			run(&format!("x{k}:=seq(1+mod(j^3+{k}*j^2+{}*j+{k},23),j,1,15)", k * k + 3)).unwrap();
+		}
 		let mut failed = Vec::new();
 		for d in DIALOGS {
 			let methods = match d.stages.first().map(|s| s.role) {
 				Some(Role::Method(m)) => m.iter().map(|c| c.1).collect(),
 				_ => vec![0],
 			};
-			for method in methods {
-				let mut stages: Vec<i32> = d.stages.iter().map(|s| s.role.choices()[0].1).collect();
-				if let (Some(s), Some(Role::Method(_))) = (stages.first_mut(), d.stages.first().map(|s| s.role)) {
-					*s = method;
-				}
-				let shown = d.shown(&stages);
-				let v: Vec<String> = shown
-					.iter()
-					.enumerate()
-					.map(|(k, f)| sample(&f.label, f.kind, f.default, k))
+			for (method, most) in methods.iter().flat_map(|m| [(*m, false), (*m, true)]) {
+				let stages: Vec<i32> = (d.stages.iter())
+					.map(|s| match s.role {
+						Role::Method(_) => method,
+						Role::Count(least, last) => {
+							if most {
+								last
+							} else {
+								least
+							}
+						}
+					})
 					.collect();
+				let count = d.chosen(&stages).1.unwrap_or(1) as usize;
+				let shown = d.shown(&stages);
+				let sampled = |(k, f): (usize, &Shown)| match most {
+					true => full(f, k, count),
+					false if f.optional => String::new(),
+					false => sample(&f.label, f.kind, f.default, k),
+				};
+				let v: Vec<String> = shown.iter().enumerate().map(sampled).collect();
 				let c = d.command(&stages, &v).unwrap();
 				if let Err(e) = run(&c) {
 					failed.push(format!("{c}  ->  {e}"));

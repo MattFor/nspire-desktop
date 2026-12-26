@@ -297,11 +297,12 @@ pub fn correlation(points: &[Point]) -> f64 {
 	sxy / (sxx * syy).sqrt()
 }
 
-/// The median-median line `(m, b)`.
+/// The median-median line `(m, b)`; `None` with fewer than three groups. Points with the same x stay together, as in
+/// TI: such points on a border go where most of them are, and into the outer group if there are as many on each side.
 pub fn med_med(points: &[Point]) -> Option<(f64, f64)> {
 	let mut v: Vec<(f64, f64, u128)> = points
 		.iter()
-		.map(|p| (p.x, p.y, count(p.w)))
+		.map(|p| (p.x, p.y, count(p.w.floor())))
 		.filter(|p| p.2 > 0)
 		.collect();
 	v.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -315,6 +316,19 @@ pub fn med_med(points: &[Point]) -> Option<(f64, f64)> {
 		1 => (n / 3, n / 3 + 1),
 		_ => (n / 3 + 1, n / 3),
 	};
+	let mut end = 0u128;
+	let edges: Vec<u128> = v
+		.windows(2)
+		.filter_map(|w| {
+			end = end.saturating_add(w[0].2);
+			(w[0].0 != w[1].0).then_some(end)
+		})
+		.collect();
+	let low = edges.iter().copied().min_by_key(|e| (e.abs_diff(g1), u128::MAX - e))?;
+	let high = edges.iter().copied().min_by_key(|e| (e.abs_diff(g1 + g2), *e))?;
+	if low >= high {
+		return None;
+	}
 	// The points of ranks lo..hi of the x-sorted repeated list, each with the copies that fall in the range.
 	let group = |lo: u128, hi: u128| {
 		let (mut xs, mut ys, mut start) = (Vec::new(), Vec::new(), 0u128);
@@ -330,7 +344,7 @@ pub fn med_med(points: &[Point]) -> Option<(f64, f64)> {
 		let (xs, ys) = (Ranked::new(xs), Ranked::new(ys));
 		(xs.median(0, xs.len()), ys.median(0, ys.len()))
 	};
-	let (a, b, c) = (group(0, g1), group(g1, g1 + g2), group(g1 + g2, n));
+	let (a, b, c) = (group(0, low), group(low, high), group(high, n));
 	let m = (c.1 - a.1) / (c.0 - a.0);
 	let intercept = (a.1 + b.1 + c.1 - m * (a.0 + b.0 + c.0)) / 3.0;
 	Some((m, intercept))
@@ -510,6 +524,8 @@ struct Report {
 	rows: Vec<(Option<String>, Option<String>, MathNode)>,
 	/// Parameters of the `stat.RegEqn` function.
 	params: Vec<String>,
+	/// The reports of the lists before the last one (`OneVar 2,a,b`): a column each. The variables hold the last.
+	before: Vec<Report>,
 }
 
 impl Report {
@@ -518,6 +534,7 @@ impl Report {
 			title,
 			rows: Vec::new(),
 			params: vec!["x".into()],
+			before: Vec::new(),
 		}
 	}
 
@@ -561,9 +578,12 @@ impl Report {
 		};
 		// A statistics command replaces every earlier stat.* variable.
 		host.delete_prefixed("stat.")?;
-		let mut results = vec![vec![MathNode::Str("Title".into()), MathNode::Str(self.title.into())]];
-		let mut values = vec![vec![MathNode::Str(self.title.into())]];
-		for (shown, var, v) in &self.rows {
+		let more = self.before.iter().map(|_| MathNode::Str("_____".into()));
+		let title: Vec<MathNode> = std::iter::once(MathNode::Str(self.title.into())).chain(more).collect();
+		let named = |name: &str, row: Vec<MathNode>| [vec![MathNode::Str(name.into())], row].concat();
+		let mut results = vec![named("Title", title.clone())];
+		let mut values = vec![title];
+		for (k, (shown, var, v)) in self.rows.iter().enumerate() {
 			match var.as_deref() {
 				// TI's stat.RegEqn is a function of x: stat.RegEqn(10) evaluates the fit.
 				Some("RegEqn") => {
@@ -579,8 +599,9 @@ impl Report {
 				MathNode::Matrix(_) => (MathNode::Str("[...]".into()), MathNode::Str(shown_text(v))),
 				other => (other.clone(), other.clone()),
 			};
-			results.push(vec![MathNode::Str(shown.clone()), in_results]);
-			values.push(vec![in_values]);
+			let row = |last| self.before.iter().map(|r| r.rows[k].2.clone()).chain([last]).collect();
+			results.push(named(shown, row(in_results)));
+			values.push(row(in_values));
 		}
 		host.store("stat.results", MathNode::Matrix(results))?;
 		host.store("stat.values", MathNode::Matrix(values))?;
@@ -625,15 +646,24 @@ fn five_numbers(r: &mut Report, values: &[(f64, f64)], axis: &str) {
 	}
 }
 
+/// The numbers of a data list. TI says so if it is no list, and gives its domain error for a text in it.
+fn column_of(host: &mut dyn Host, n: &MathNode) -> Result<Vec<f64>, CasError> {
+	match host.concrete(n)? {
+		Value::Number(_) => Err(CasError::ti(90)),
+		Value::List(v) if v.iter().any(|v| matches!(v, Value::Str(_))) => Err(CasError::ti(260)),
+		v => super::values_to_f64(&v),
+	}
+}
+
 /// Read X[, Y][, Freq][, Category, Include] into rows (with `None` for excluded ones).
 fn data(host: &mut dyn Host, args: &[MathNode], two: bool) -> Result<(Vec<Option<Point>>, usize), CasError> {
 	let need = if two { 2 } else { 1 };
 	if args.len() < need {
 		return Err(CasError::ti(930));
 	}
-	let xs = super::num_list(host, &args[0])?;
+	let xs = column_of(host, &args[0])?;
 	let ys = if two {
-		super::num_list(host, &args[1])?
+		column_of(host, &args[1])?
 	} else {
 		vec![0.0; xs.len()]
 	};
@@ -652,6 +682,7 @@ fn data(host: &mut dyn Host, args: &[MathNode], two: bool) -> Result<(Vec<Option
 		return Err(CasError::ti(240));
 	}
 	let include = match (rest.get(1), rest.get(2)) {
+		(Some(MathNode::Missing), Some(_)) => return Err(CasError::ti(90)),
 		(Some(cat), Some(inc)) => {
 			// Categories are numbers or strings.
 			let items = |v: Value| match v {
@@ -712,34 +743,57 @@ fn summary(r: &mut Report, values: &[(f64, f64)], axis: &str, bar: &str) {
 	);
 }
 
+/// `OneVar` with one list and its frequencies, categories and included ones.
+fn one_variable(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
+	let (rows, _) = data(host, args, false)?;
+	let v: Vec<(f64, f64)> = rows.iter().flatten().map(|p| (p.x, p.w)).collect();
+	let mut r = Report::new("One-Variable Statistics");
+	summary(&mut r, &v, "x", XBAR);
+	let n: f64 = v.iter().map(|p| p.1).sum();
+	r.num("n", "n", n);
+	five_numbers(&mut r, &v, "X");
+	let m = mean(&v);
+	r.num(
+		&format!("SSX\u{A0}:= \u{3A3}(x-{XBAR})\u{B2}"),
+		"SSX",
+		v.iter().map(|p| p.1 * (p.0 - m).powi(2)).sum(),
+	);
+	Ok(r)
+}
+
+/// `OneVar [1,]X[,Freq,Category,Include]` or `OneVar n,X1,…,Xn`. TI works out each list by itself, also lists of
+/// different lengths, although its guide forbids them.
+fn one_var(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
+	let (first, lists) = args.split_first().ok_or(CasError::ti(930))?;
+	let count = match host.concrete(first)? {
+		Value::Number(n) => n.to_f64(),
+		// Its value: random numbers would be others the second time.
+		list => return one_variable(host, &[&[list.to_node()], lists].concat()),
+	};
+	if count < 1.0 || count.fract() != 0.0 {
+		return Err(CasError::ti(260));
+	}
+	if lists.is_empty() || (lists.len() as f64) < count {
+		return Err(CasError::ti(930));
+	}
+	if count == 1.0 {
+		return one_variable(host, lists);
+	}
+	if lists.len() as f64 > count || lists.len() > 20 {
+		return Err(CasError::ti(940));
+	}
+	let mut reports: Vec<Report> = (lists.iter())
+		.map(|l| one_variable(host, std::slice::from_ref(l)))
+		.collect::<Result<_, _>>()?;
+	let mut last = reports.pop().ok_or(CasError::ti(930))?;
+	last.before = reports;
+	Ok(last)
+}
+
 /// A command statement; `None` if it is not a statistics command.
 pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
 	let result = match lower {
-		"onevar" => {
-			let args = if args.len() > 1 && args[0] == MathNode::int(1) {
-				&args[1..]
-			} else {
-				args
-			};
-			// A number alone is the count of lists.
-			if matches!(args, [MathNode::Number(_)]) {
-				return Err(CasError::ti(930));
-			}
-			let (rows, _) = data(host, args, false)?;
-			let v: Vec<(f64, f64)> = rows.iter().flatten().map(|p| (p.x, p.w)).collect();
-			let mut r = Report::new("One-Variable Statistics");
-			summary(&mut r, &v, "x", XBAR);
-			let n: f64 = v.iter().map(|p| p.1).sum();
-			r.num("n", "n", n);
-			five_numbers(&mut r, &v, "X");
-			let m = mean(&v);
-			r.num(
-				&format!("SSX\u{A0}:= \u{3A3}(x-{XBAR})\u{B2}"),
-				"SSX",
-				v.iter().map(|p| p.1 * (p.0 - m).powi(2)).sum(),
-			);
-			r
-		}
+		"onevar" => one_var(host, args)?,
 		"twovar" => {
 			let (rows, _) = data(host, args, true)?;
 			let pts: Vec<Point> = rows.iter().flatten().copied().collect();
@@ -859,7 +913,7 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 	match lower {
 		"linregmx" | "linregbx" | "medmed" => {
 			let (m, b) = if lower == "medmed" {
-				med_med(&pts).ok_or_else(fail)?
+				med_med(&pts).ok_or(CasError::ti(900))?
 			} else {
 				let c = least_squares(&pts, &[&|x| x, &|_| 1.0]).ok_or_else(fail)?;
 				(c[0], c[1])
@@ -1833,7 +1887,7 @@ fn anova_two_way(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasEr
 		let df_row = levels as f64 - 1.0;
 		let (sse, df_error) = (sst - ss_cells, k * levels as f64 * (reps as f64 - 1.0));
 		let mse = sse / df_error;
-		effect(&mut r, "Col", ss_col, df_col, mse, df_error, &format!("{F}col"));
+		effect(&mut r, "Col", ss_col, df_col, mse, df_error, &format!("{F}Col"));
 		effect(&mut r, "Row", ss_row, df_row, mse, df_error, &format!("{F}Row"));
 		let ss_int = ss_cells - ss_col - ss_row;
 		effect(
@@ -1970,7 +2024,7 @@ mod tests {
 			let points: Vec<Point> = values.iter().map(|&(x, w)| Point { x, y: x * x - w, w }).collect();
 			let mut one_each = Vec::new();
 			for p in &points {
-				for _ in 0..p.w.round().max(0.0) as usize {
+				for _ in 0..p.w.floor().max(0.0) as usize {
 					one_each.push(Point { w: 1.0, ..*p });
 				}
 			}
@@ -2009,6 +2063,63 @@ mod tests {
 		let r = correlation(&p);
 		assert!((r - 0.998_053).abs() < 1e-6);
 		assert!((r * r - 0.996_109).abs() < 1e-6);
+	}
+
+	/// TI's own lines. Each has the same x on a border between two groups, or on none.
+	#[test]
+	fn points_with_the_same_x_stay_in_one_group() {
+		let y = [3.0, 1.0, 6.0, 5.0, 9.0, 14.0, 10.0, 17.0, 30.0];
+		let one = [1.0; 9];
+		let apart = [1.0, 2.0, 4.0, 5.0, 7.0, 8.0, 11.0, 12.0, 15.0];
+		for (x, w, line) in [
+			(apart, one, (1.4, -0.133_333_333_333_33)),
+			(
+				[1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 5.0, 5.0, 6.0],
+				one,
+				(4.666_666_666_666_7, -5.888_888_888_888_9),
+			),
+			(
+				[1.0, 2.0, 3.0, 3.0, 3.0, 4.0, 5.0, 5.0, 6.0],
+				one,
+				(4.285_714_285_714_3, -4.738_095_238_095_2),
+			),
+			([1.0, 2.0, 3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 6.0], one, (5.2, -9.1)),
+			(
+				apart,
+				[5.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+				(1.190_476_190_476_2, 1.253_968_253_968_3),
+			),
+			(
+				apart,
+				[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 5.0],
+				(2.166_666_666_666_7, -4.527_777_777_777_8),
+			),
+			(
+				apart,
+				[1.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+				(1.4, -0.133_333_333_333_33),
+			),
+		] {
+			let points: Vec<Point> = (0..9)
+				.map(|k| Point {
+					x: x[k],
+					y: y[k],
+					w: w[k],
+				})
+				.collect();
+			let (m, b) = med_med(&points).expect("line");
+			assert!(
+				(m - line.0).abs() < 1e-12 && (b - line.1).abs() < 1e-12,
+				"{x:?} {w:?}: {m} {b}"
+			);
+		}
+		for x in [
+			&[1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 3.0][..],
+			&[1.0, 1.0, 2.0],
+			&[1.0, 2.0, 2.0],
+		] {
+			assert_eq!(med_med(&pts(x, &y[..x.len()])), None, "{x:?}");
+		}
 	}
 
 	#[test]

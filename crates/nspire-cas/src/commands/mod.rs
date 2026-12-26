@@ -768,6 +768,8 @@ pub(crate) fn command(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Res
 			}
 			Ok(Some(done()))
 		}
+		// `OneVar a,`
+		_ if args.last() == Some(&MathNode::Missing) => Err(CasError::ti(930)),
 		_ => stats::command(host, &lower, args),
 	}
 }

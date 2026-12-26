@@ -1123,3 +1123,19 @@ fn loops_run_on_the_entry_line() {
 	assert!(enter(&mut c, &mut io, "For k,1,3").starts_with("Error"));
 	assert!(enter(&mut c, &mut io, "Exit").starts_with("Error"));
 }
+
+#[test]
+fn a_program_takes_an_empty_place_and_several_lists() {
+	let mut c = cas();
+	let mut io = Log::default();
+	for (entry, answer) in [
+		(
+			"Define p(l,c)=Prgm:OneVar l,,c,{1}:Disp stat.n:OneVar 2,l,2*l:Disp stat.n:EndPrgm",
+			"Done",
+		),
+		("p({1,2,3},{1,1,2})", "Done"),
+	] {
+		assert_eq!(enter(&mut c, &mut io, entry), answer, "{entry}");
+	}
+	assert_eq!(io.lines, ["2.", "3."]);
+}

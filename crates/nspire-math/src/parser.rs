@@ -123,6 +123,25 @@ const COMMANDS: &[&str] = &[
 	"zTest_2Samp",
 ];
 
+/// The commands with an argument that may stay empty before others: `OneVar a,,c,{1}` has no frequencies.
+const EMPTY_ARGUMENTS: &[&str] = &[
+	"CubicReg",
+	"ExpReg",
+	"FiveNumSummary",
+	"LinRegBx",
+	"LinRegMx",
+	"LnReg",
+	"Logistic",
+	"LogisticD",
+	"MedMed",
+	"OneVar",
+	"PowerReg",
+	"QuadReg",
+	"QuartReg",
+	"SinReg",
+	"TwoVar",
+];
+
 /// The command whose name this is, compared without case (TI names are case-insensitive).
 pub(crate) fn command_name(name: &str) -> Option<&'static str> {
 	// TI stores FTest_2Samp with its own F (U+F021).
@@ -278,8 +297,13 @@ impl<'a> Parser<'a> {
 			self.pos += 1;
 			let mut args = Vec::new();
 			if !self.at_separator() {
+				let gaps = EMPTY_ARGUMENTS.contains(&command);
 				loop {
-					args.push(self.expr(prec::STORE)?);
+					if gaps && !args.is_empty() && (self.peek() == Some(&Tok::Comma) || self.at_separator()) {
+						args.push(MathNode::Missing);
+					} else {
+						args.push(self.expr(prec::STORE)?);
+					}
 					if self.peek() != Some(&Tok::Comma) {
 						break;
 					}
@@ -1002,6 +1026,18 @@ mod tests {
 		assert_eq!(lines.len(), 4);
 		// Statements may follow the block.
 		assert!(matches!(p("Define f()=Func:Return 1:EndFunc:f()"), MathNode::Statements(ref s) if s.len() == 2));
+	}
+
+	#[test]
+	fn statistics_commands_take_an_empty_place() {
+		for text in ["OneVar a,,c,{1}", "SinReg a,b,,,c,{1}", "TwoVar a,b,"] {
+			let n = parse(text).expect("valid");
+			assert_eq!(crate::to_linear(&n), text);
+		}
+		assert!(matches!(parse("OneVar a,,c:Disp 1"), Ok(MathNode::Statements(s)) if s.len() == 2));
+		for text in ["Disp 1,,2", "Disp 1,", "OneVar ,a", "tTest 2,a,,0"] {
+			assert!(parse(text).is_err(), "{text}");
+		}
 	}
 
 	#[test]
