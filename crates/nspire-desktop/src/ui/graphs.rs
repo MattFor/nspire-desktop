@@ -662,9 +662,20 @@ fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> String {
 	to_unicode(&nspire_doc::apps::point_text(at, window, digits))
 }
 
+/// A number beside an axis with at most `decimals` decimals; one of eleven digits or more in E notation.
+fn axis_number(v: f64, decimals: usize) -> String {
+	if v.abs() >= 1e10 {
+		return coordinate_text(v, DisplayDigits::FloatN(6)).replace(".ᴇ", "ᴇ");
+	}
+	match decimals {
+		2 => nspire_plot::end_label(v),
+		n => nspire_plot::number(v, n),
+	}
+}
+
 /// The end values of an axis, with more decimals where two would make them the same.
 fn end_values(min: f64, max: f64) -> [String; 2] {
-	let short = [min, max].map(nspire_plot::end_label);
+	let short = [min, max].map(|v| axis_number(v, 2));
 	if short[0] != short[1] {
 		return short;
 	}
@@ -2219,7 +2230,7 @@ impl GraphsView {
 			let own = self.scales.borrow()[i]
 				.as_ref()
 				.map(|s| nspire_doc::apps::scale_text(&s.0));
-			own.unwrap_or_else(|| nspire_plot::number(step, 6))
+			own.unwrap_or_else(|| axis_number(step, 6))
 		};
 		// xmin, xmax below the x axis at the ends; ymax, ymin left of the y axis at the ends; the steps beside the
 		// first tick of each axis.
@@ -4685,6 +4696,12 @@ mod tests {
 			coordinate_text(-1.5e-7, DisplayDigits::FloatN(4)),
 			"\u{2212}1.5ᴇ\u{2212}7"
 		);
+	}
+
+	#[test]
+	fn the_numbers_of_a_huge_axis_are_short() {
+		assert_eq!(end_values(-1e25, 1e25), ["\u{2212}1ᴇ25", "1ᴇ25"]);
+		assert_eq!(end_values(-10.0, 20.0 / 3.0), ["\u{2212}10", "6.67"]);
 	}
 
 	#[test]

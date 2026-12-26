@@ -1371,12 +1371,30 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 	} else {
 		0
 	};
+	// shortcut: TI's own form of such numbers was not seen, take it over when it is.
+	let far = lo.abs().max(hi.abs()) >= 1e10;
+	let text = |v: f64| {
+		if !far || v == 0.0 {
+			return fixed(v, decimals);
+		}
+		let digits = (v.abs().log10().floor() - minor.log10().floor()).clamp(0.0, 14.0);
+		let (m, e) = format!("{v:.*e}", digits as usize)
+			.split_once('e')
+			.map(|(m, e)| (m.to_owned(), e.to_owned()))
+			.unwrap_or_default();
+		let m = if m.contains('.') {
+			m.trim_end_matches('0').trim_end_matches('.')
+		} else {
+			&m
+		};
+		format!("{m}ᴇ{e}").replace('-', "\u{2212}")
+	};
 	let px = (length * minor / span).floor().max(1.0);
 	let skip = if (length / px).floor() < 3.0 {
 		0.0
 	} else if horizontal {
 		let width = |v: f64| {
-			fixed(v, decimals)
+			text(v)
 				.chars()
 				.map(|c| if c == '.' { POINT } else { DIGIT })
 				.sum::<f64>()
@@ -1399,7 +1417,7 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 		.map(|k| {
 			let v = k as f64 * minor;
 			let labelled = k.saturating_sub(phase).rem_euclid(every) == 0;
-			(v, if labelled { fixed(v, decimals) } else { String::new() })
+			(v, if labelled { text(v) } else { String::new() })
 		})
 		.collect()
 }
@@ -4163,6 +4181,15 @@ mod tests {
 		assert_eq!(
 			labels(-6.154_637_482_900_139e-1, 1.778_823_529_411_766, 69.0, false, false),
 			["0.0", "1.0"]
+		);
+		// More digits than an axis has room for.
+		assert_eq!(
+			labels(5.3392e26, 6.0208e26, 170.0, false, false),
+			["5.4ᴇ26", "5.55ᴇ26", "5.7ᴇ26", "5.85ᴇ26", "6ᴇ26"]
+		);
+		assert_eq!(
+			labels(-2e10, 2e10, 278.0, true, false),
+			["\u{2212}2ᴇ10", "\u{2212}1ᴇ10", "0", "1ᴇ10", "2ᴇ10"]
 		);
 		assert!(marks(0.0, f64::INFINITY, 170.0, false, false).is_empty());
 		assert!(marks(1e300, 1e300 + 1e290, 170.0, true, false).len() <= 1000);

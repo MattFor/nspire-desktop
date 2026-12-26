@@ -132,10 +132,11 @@
 
 #### Pages
 
-- The first-term dot of a sequence graph no longer stays at its old place after a window change
-- Labels of regressions, points and measurements show the exponent sign `ᴇ`, not a box
-- Perpendicular and Parallel take an axis
-- Collection Setup of a DataQuest page gives a message for a wrong rate
+- The first-term dot of a sequence graph no longer stays at its old place after a window change.
+- Labels of regressions, points and measurements show the exponent sign `ᴇ`, not a box.
+- The numbers beside the axes of a very large window are short (`5.4ᴇ26`).
+- Perpendicular and Parallel take an axis.
+- Collection Setup of a DataQuest page gives a message for a wrong rate.
 - A function or variable cannot take the name of a built-in function, also not from a script: `sin(x)` keeps working.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. A second Graphs page no longer
   replaces the first page's function.
