@@ -516,6 +516,18 @@ pub(super) fn laid_out<W: IsA<gtk::Widget>>(w: &W, f: impl Fn(&W) + 'static) {
 	});
 }
 
+/// Puts the caret of `view`, which holds `new`, behind the place where that differs from `old`.
+pub(super) fn caret_to_change(view: &gtk::TextView, old: &str, new: &str) {
+	let chars = |s: &str| s.chars().collect::<Vec<_>>();
+	let Some((_, end)) = crate::model::doc::changed_range(&chars(old), &chars(new)) else {
+		return;
+	};
+	let b = view.buffer();
+	b.place_cursor(&b.iter_at_offset(i32::try_from(end).unwrap_or(i32::MAX)));
+	view.grab_focus();
+	view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
+}
+
 fn fixed_label(text: &str) -> gtk::Label {
 	let l = gtk::Label::builder().label(text).xalign(0.0).build();
 	l.add_css_class("monospace");
@@ -1112,15 +1124,7 @@ impl ProgramView {
 
 	/// After Undo and Redo: the caret goes behind what the step changed. The page had `old` before and has `new` now.
 	pub(super) fn show_change(&self, old: &Program, new: &Program) {
-		let chars = |p: &Program| p.body.join("\n").chars().collect::<Vec<_>>();
-		let Some((_, end)) = crate::model::doc::changed_range(&chars(old), &chars(new)) else {
-			return;
-		};
-		let end = i32::try_from(end).unwrap_or(i32::MAX);
-		self.buffer.place_cursor(&self.buffer.iter_at_offset(end));
-		self.view.grab_focus();
-		self.view
-			.scroll_to_mark(&self.buffer.get_insert(), 0.1, false, 0.0, 0.0);
+		caret_to_change(&self.view, &old.body.join("\n"), &new.body.join("\n"));
 	}
 
 	/// The caret to the start of a body line, counted from 0; past the end, to the last line.

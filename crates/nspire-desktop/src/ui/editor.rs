@@ -1381,7 +1381,7 @@ impl DocTab {
 		let maker = self.steps.borrow().maker(step);
 		let place = model::place_of_step((&before, &after), &changes, maker, self.active_pane());
 		let text = || match self.doc.borrow().pane(place?).and_then(|p| p.app()) {
-			Ok(app @ (App::Notes(_) | App::Program(_))) if before == after => Some(app),
+			Ok(app @ (App::Notes(_) | App::Program(_) | App::PythonEditor(_))) if before == after => Some(app),
 			_ => None,
 		};
 		// The step holds no text to compare with: the document shows it when it goes back for a moment.
@@ -1409,6 +1409,11 @@ impl DocTab {
 			}
 			Some((App::Program(old), App::Program(new))) => {
 				if let Some(v) = self.program_view().0 {
+					v.show_change(&old, &new);
+				}
+			}
+			Some((App::PythonEditor(old), App::PythonEditor(new))) => {
+				if let Some(v) = self.python_view() {
 					v.show_change(&old, &new);
 				}
 			}

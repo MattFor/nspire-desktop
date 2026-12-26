@@ -308,7 +308,7 @@ fn undo_shows_the_pane(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
-/// Undo and Redo in the Program Editor put the caret where the text changed, not before the first line.
+/// Undo and Redo in the Program Editor and the Python editor put the caret where the text changed.
 fn undo_puts_the_caret_in_a_program(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	let t = c.w.new_document();
@@ -323,18 +323,46 @@ fn undo_puts_the_caret_in_a_program(c: &Ctx) -> Result<(), String> {
 		v.buffer().insert_at_cursor(text);
 		v.flush();
 	}
+	let of = |v: &gtk::TextView| {
+		let b = v.buffer();
+		let text = b.text(&b.start_iter(), &b.end_iter(), true).to_string();
+		(text, b.cursor_position(), v.has_focus())
+	};
 	let mut seen = Vec::new();
 	for action in ["undo", "redo"] {
 		c.w.activate(action);
 		c.h.pump(300);
-		let v = view()?;
-		let b = v.buffer();
-		let text = b.text(&b.start_iter(), &b.end_iter(), true).to_string();
-		seen.push((text, b.cursor_position(), v.view.has_focus()));
+		seen.push(of(&view()?.view));
 	}
 	drop(t);
 	close_documents(c, &[]);
 	let wanted = [("Disp 1".to_owned(), 6, true), ("Disp 1\nDisp 2".to_owned(), 13, true)];
+	check(seen == wanted, || format!("{seen:?}"))?;
+	// Python, with the caret elsewhere before Undo.
+	focus_main(c)?;
+	let t = c.w.new_document();
+	t.insert_app(NewApp::PythonEditor {
+		name: "p".into(),
+		source: "a=1\nb=2\nc=3".into(),
+	});
+	c.wait("Python page", || t.python_view().is_some())?;
+	let v = t.python_view().ok_or("no Python page")?;
+	let b = v.view.buffer();
+	b.insert(&mut b.end_iter(), "4");
+	v.flush();
+	b.place_cursor(&b.start_iter());
+	let mut seen = Vec::new();
+	for action in ["undo", "redo"] {
+		c.w.activate(action);
+		c.h.pump(300);
+		seen.push(of(&t.python_view().ok_or("no Python page")?.view));
+	}
+	drop((t, v));
+	close_documents(c, &[]);
+	let wanted = [
+		("a=1\nb=2\nc=3".to_owned(), 11, true),
+		("a=1\nb=2\nc=34".to_owned(), 12, true),
+	];
 	check(seen == wanted, || format!("{seen:?}"))
 }
 

@@ -1075,7 +1075,12 @@ fn limits_window_closes_over_script(c: &Ctx) -> Result<(), String> {
 			c.w.win.is_visible()
 		)
 	})?;
-	check(c.w.win.is_visible(), || "closed after Cancel".into())
+	check(c.w.win.is_visible(), || "closed after Cancel".into())?;
+	// Left open, it makes each later case wait for its question.
+	ed.close();
+	c.h.answer("Save Script", "No")?;
+	drop((t, ed));
+	close(c)
 }
 
 /// A list with roots, π or fractions, as the Calculator stores it, is a list of numbers for every plot.

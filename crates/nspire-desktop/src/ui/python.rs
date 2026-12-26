@@ -1454,6 +1454,12 @@ fn draw_indent(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
 }
 
 impl EditorView {
+	/// After Undo and Redo: the caret goes behind what the step changed. The page had `old` before and has `new` now.
+	pub(super) fn show_change(&self, old: &PythonEditor, new: &PythonEditor) {
+		let text = |p: &PythonEditor| p.source.clone().unwrap_or_default();
+		super::program::caret_to_change(&self.view, &text(old), &text(new));
+	}
+
 	/// The view of `py` on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, py: &PythonEditor) -> EditorView {
 		let buffer = gtk::TextBuffer::new(None);

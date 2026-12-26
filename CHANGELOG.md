@@ -84,7 +84,7 @@
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. A second Graphs page no longer
   replaces the first page's function.
 - A drag of a selection in Notes no longer deletes its math boxes and images.
-- Undo and Redo go to the page of the change. In Notes and the Program Editor the caret goes there too.
+- Undo and Redo go to the page of the change. In Notes, programs and Python the caret goes there too.
 - A copy of a question page keeps its own answer.
 - A Calculator entry typed while another one runs waits for it.
 - On a full Calculator page the newest answer always shows above the entry line.
