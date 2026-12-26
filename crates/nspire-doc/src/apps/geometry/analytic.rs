@@ -336,7 +336,7 @@ impl Geometry {
 				|| o.class == "scatter_plot"
 				|| matches!(
 					o.constructor.as_str(),
-					"pgrng" | "pggrng" | "dydx_g" | "intg_g" | "area_gg" | "axisval" | "axistic"
+					"pton_gseq_it" | "pgrng" | "pggrng" | "dydx_g" | "intg_g" | "area_gg" | "axisval" | "axistic"
 				);
 			let shows = matches!(o.class.as_str(), "number" | "text" | "label" | "region")
 				&& super::Measurement::of_ctor(&o.constructor).is_none()

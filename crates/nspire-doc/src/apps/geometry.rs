@@ -554,6 +554,7 @@ impl Geometry {
 				}),
 				_ if o.class == "graph" => self.graphs.get(&o.id).cloned().map(Def::Graph),
 				"pton_axes" | numbers::BY_NUMBERS => o.param("x").zip(o.param("y")).and_then(|(x, y)| point([x, y])),
+				"pton_gseq_it" => o.param("xit").zip(o.param("yit")).and_then(|(x, y)| point([x, y])),
 				"pgrng" | "pggrng" => found.get(&o.id).and_then(|at| point(*at)),
 				"pton_g" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
 					on,

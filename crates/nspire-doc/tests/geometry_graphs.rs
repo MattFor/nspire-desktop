@@ -860,6 +860,46 @@ fn a_page_switches_between_graphing_and_plane_geometry() {
 	assert_eq!(page(&doc).of_plane().len(), 2);
 }
 
+/// The green dot on the first term is one with the sequence, which the Graphs view draws, and its place in the file
+/// goes with the window.
+#[test]
+fn the_dot_of_a_first_term_follows_the_window() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let parse = |t: &str| nspire_math::parse(t).expect("parses");
+	let sequence = GraphsEdit::SetSequence {
+		name: "u1".into(),
+		expr: parse("u1(n-1)*0.8+2"),
+		initial: vec![parse("1")],
+		range: [1, 99, 1],
+	};
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: sequence,
+	})
+	.expect("defines");
+	let dot = |doc: &Document| {
+		let g = page(doc);
+		let mut dots = g.objects.iter().filter(|o| o.constructor == "pton_gseq_it");
+		let (one, more) = (dots.next().expect("a dot").clone(), dots.next());
+		assert!(more.is_none() && g.of_graphs().contains(&one.id));
+		(one.at.expect("a place"), g.to_page([1.0, 1.0]))
+	};
+	let (before, want) = dot(&doc);
+	assert!((before[0] - want[0]).abs() < 1e-6 && (before[1] - want[1]).abs() < 1e-6);
+	let wide = Window {
+		xmin: -5.0,
+		xmax: 60.0,
+		ymin: -3.0,
+		ymax: 14.0,
+	};
+	window(&mut doc, wide);
+	let (after, want) = dot(&doc);
+	assert!(
+		(after[0] - want[0]).abs() < 1e-6 && (after[1] - want[1]).abs() < 1e-6 && after != before,
+		"{after:?}, not {want:?}"
+	);
+}
+
 /// The Graphs view draws a scatter plot with its label, so the figure over it leaves both out.
 #[test]
 fn a_scatter_plot_has_one_label() {
