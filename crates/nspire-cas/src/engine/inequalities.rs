@@ -5,6 +5,10 @@ use super::calculus::{DEPTH, holds};
 use super::periodic::{compared, count_in, equal_to, truth, unsolved};
 use super::*;
 
+/// Giac 2.1 does not finish a few inequalities of fractions, (1-5*x)/(x^3+x+1)≤2. The parts of the line have the answer
+/// then.
+const FRACTIONS: Duration = Duration::from_secs(5);
+
 /// A relation in an entry: its left side minus its right side, and where that is zero or has no value.
 pub(super) struct Relation {
 	op: BinaryOp,
@@ -102,10 +106,15 @@ impl GiacCas {
 		{
 			return Ok(Some(written(&parts, roots, x, unequal)));
 		}
+		let limit = self.timeout;
+		if fractions {
+			self.timeout = limit.min(FRACTIONS);
+		}
 		let answer = self
 			.engine_answer_unchecked(n, s)
 			.and_then(|r| self.decimal_ends(&r, s));
-		if matches!(&answer, Err(e) if e.code() == 180) {
+		self.timeout = limit;
+		if matches!(&answer, Err(e) if e.code() == 180 && !(fractions && matches!(e, CasError::Timeout))) {
 			return answer.map(Some);
 		}
 		if !fractions {
