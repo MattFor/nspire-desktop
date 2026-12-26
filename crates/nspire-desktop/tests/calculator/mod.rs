@@ -17,6 +17,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_left_line", calculator_left_line),
 	("calculator_undo_entry", calculator_undo_entry),
 	("calculator_two_entries", calculator_two_entries),
+	("calculator_newest_in_sight", calculator_newest_in_sight),
 	("calculator_two_undo", calculator_two_undo),
 	("calculator_saved_queue", calculator_saved_queue),
 	("calculator_page_before", calculator_page_before),
@@ -1126,6 +1127,43 @@ fn calculator_undo_entry(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// On a full page each new answer is in sight above the entry line, also a high one and one after a look at the start.
+fn calculator_newest_in_sight(c: &Ctx) -> Result<(), String> {
+	focus_main(c)?;
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	let mut hidden = Vec::new();
+	for i in 1..=24_usize {
+		if i == 20 {
+			v.show_first();
+			c.h.pump(200);
+		}
+		let text = if i % 5 == 0 {
+			format!("[[{i}/7][2/3][1/9]]")
+		} else {
+			format!("{i}+900")
+		};
+		v.entry.set_text(&text);
+		v.entry.emit_activate();
+		c.wait("the answer", || v.rows().len() == i && t.settled())?;
+		c.h.pump(400);
+		let of = |w: &gtk::Widget| w.compute_bounds(&v.root);
+		let answer = v.item(2 * i - 1).and_then(|w| of(w.upcast_ref()));
+		let below = answer.zip(of(v.entry.upcast_ref()));
+		if below.is_none_or(|(r, line)| r.y() + r.height() > line.y() + 1.0) {
+			hidden.push((i, below.map(|(r, line)| (r.y() + r.height(), line.y()))));
+		}
+	}
+	c.h.shot("calculator-newest.png")?;
+	drop((v, t));
+	close(c)?;
+	check(hidden.is_empty(), || {
+		format!("{} of 24 hidden: {hidden:?}", hidden.len())
+	})
 }
 
 /// Two entries wait, Undo twice.

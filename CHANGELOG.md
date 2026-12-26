@@ -87,6 +87,7 @@
 - Undo and Redo go to the page of the change. In Notes and the Program Editor the caret goes there too.
 - A copy of a question page keeps its own answer.
 - A Calculator entry typed while another one runs waits for it.
+- On a full Calculator page the newest answer always shows above the entry line.
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - An arrow key that a page has no use for keeps the keyboard in the page. Before, it went to a document tab and then to
   the status bar.
