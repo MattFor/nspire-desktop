@@ -1220,6 +1220,10 @@ impl GiacCas {
 		if self.at_an_open_place(&n) {
 			return Ok(n);
 		}
+		if let Some(asked) = self.with_bounds_outside(&n) {
+			let r = self.expression(&asked, s)?;
+			return Ok(if r == asked { periodic::unsolved(&asked) } else { r });
+		}
 		let product = match &n {
 			MathNode::Call { name, .. } => matches!(self.find(name), Some(Definition::Function { .. })),
 			n => matches!(
@@ -2032,6 +2036,12 @@ impl GiacCas {
 					Ok(r) => s.calculation == CalculationMode::Exact && contains_float(r) && !contains_float(n),
 				};
 				if poor && let Ok(Some(r)) = self.solve_factors(&lower, eq, x, s) {
+					return Ok(r);
+				}
+				// It has no form for the root of x^3=abs(x+2).
+				if matches!(whole, Err(CasError::Unsupported(_)))
+					&& let Some(r) = self.searched(n, s)
+				{
 					return Ok(r);
 				}
 				return whole.map(|r| self.unless_lost(n, r));
@@ -3463,6 +3473,16 @@ impl GiacCas {
 				return self.expression(&call, s);
 			}
 		}
+		// Nothing is above 1 and below −1.
+		let all = conds.iter().map(|c| (*c).clone());
+		let all = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+		if all.map(merge_bounds) == Some(MathNode::Constant(Constant::False)) {
+			match top_call(body).as_deref() {
+				Some("solve" | "csolve") => return Ok(MathNode::Constant(Constant::False)),
+				Some("zeros" | "czeros") => return Ok(MathNode::List(Vec::new())),
+				_ => {}
+			}
+		}
 		// series and dominantTerm with x>a (or x<a) at the point a take that side.
 		if let MathNode::Call { name, args } = body
 			&& let Some(MathNode::Symbol(x)) = args.get(1)
@@ -3547,7 +3567,7 @@ impl GiacCas {
 			let conds = conds.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
 			// solve(x=x,x)|x>0: the condition is all that is left.
 			if r == MathNode::Constant(Constant::True) && top_call(body).as_deref() == Some("solve") {
-				return conds.map_or(r, |c| ascending_conditions(merge_bounds(c)));
+				return conds.map_or(r, |c| ascending_conditions(name_first(&merge_bounds(c))));
 			}
 			if search::is_open(body, &r) {
 				return periodic::unsolved(

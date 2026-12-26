@@ -84,6 +84,35 @@ impl GiacCas {
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 	}
 
+	/// `solve(x^2=4 and x>0,x)` as `solve(x^2=4,x)|x>0`: the engine finds nothing where a bound stands among the
+	/// equations. `None` for another entry, and for one with letters.
+	pub(super) fn with_bounds_outside(&self, n: &MathNode) -> Option<MathNode> {
+		let asked = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => lhs.as_ref(),
+			n => n,
+		};
+		let MathNode::Call { name, args } = asked else {
+			return None;
+		};
+		let [whole @ MathNode::Binary { op: BinaryOp::And, .. }, x] = args.as_slice() else {
+			return None;
+		};
+		let known = free_names(x);
+		let letters = free_names(&self.with_definitions(whole, calculus::DEPTH));
+		if !name.eq_ignore_ascii_case("solve") || letters.iter().any(|k| !known.contains(k)) {
+			return None;
+		}
+		let (call, bounds) = with_bounds(n)?;
+		let all = bounds
+			.into_iter()
+			.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))?;
+		Some(MathNode::binary(BinaryOp::With, call, all))
+	}
+
 	/// The same for an entry with bounds of the unknown too.
 	pub(super) fn searched_between(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
 		let Some((call, bounds)) = with_bounds(n) else {
@@ -146,7 +175,8 @@ fn with_bounds(n: &MathNode) -> Option<(MathNode, Vec<MathNode>)> {
 	let ([equation], false) = (equations.as_slice(), bounds.is_empty()) else {
 		return None;
 	};
-	if bounds.iter().any(|b| matches!(bounds_of(&[b], v), (None, None))) {
+	let unequal = |b: &MathNode| matches!(b, MathNode::Binary { op: BinaryOp::Ne, lhs, .. } if **lhs == *x);
+	if (bounds.iter()).any(|b| !unequal(b) && matches!(bounds_of(&[b], v), (None, None))) {
 		return None;
 	}
 	let call = MathNode::call(name, vec![(*equation).clone(), x.clone()]);

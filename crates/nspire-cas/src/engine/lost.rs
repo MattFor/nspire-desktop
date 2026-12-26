@@ -59,21 +59,19 @@ impl GiacCas {
 		if !entry.unequal && !entry.letters.is_empty() {
 			entry.answer = self.under_conditions(&entry, s);
 		}
-		// 2≤x<3 for floor(x)=2 and x<5/2
-		if !entry.complex
+		let ranges = calculus::holds(
+			&entry.answer,
+			&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op)),
+		);
+		if ranges
+			&& !entry.complex
 			&& !entry.unequal
 			&& entry.letters.is_empty()
 			&& !matches!(entry.answer, MathNode::Binary { op: BinaryOp::With, .. })
-			&& integrals::steps_in(&entry.f, &name_key(entry.x))
-			&& calculus::holds(
-				&entry.answer,
-				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op)),
-			) {
-			let zero = MathNode::binary(BinaryOp::Eq, entry.f.clone(), MathNode::int(0));
-			let whole = (entry.conds.iter()).fold(zero, |a, c| MathNode::binary(BinaryOp::And, a, c.clone()));
-			if !self.same_truth(&whole, &entry.answer, entry.x, (-60.0, 60.0), s) {
-				return unsolved(n);
-			}
+			&& !periodic::counted(&entry.answer)
+			&& let Some(cut) = self.other_ranges(&entry, s)
+		{
+			return cut.unwrap_or_else(|| unsolved(n));
 		}
 		// Equations with sin, cos or tan have a check of their own.
 		let call = match n {
@@ -91,6 +89,76 @@ impl GiacCas {
 		let alone = entry.letters.is_empty() && !integrals::steps_in(&entry.f, &name_key(entry.x));
 		let found = if alone { self.searched_between(n, s) } else { None };
 		found.unwrap_or_else(|| unsolved(n))
+	}
+
+	/// Where the ranges of the answer are not the places that solve the entry, as 0≤x≤2 for sign(x)=1 and 0≤x≤2: the
+	/// ranges without the bounds, cut by these; inside `None` where they are wrong too.
+	fn other_ranges(&mut self, e: &Entry, s: &DisplaySettings) -> Option<Option<MathNode>> {
+		let and = |a, b| MathNode::binary(BinaryOp::And, a, b);
+		let zero = MathNode::binary(BinaryOp::Eq, e.f.clone(), MathNode::int(0));
+		let whole = (e.conds.iter().cloned()).fold(zero.clone(), and);
+		let steps = integrals::steps_in(&e.f, &name_key(e.x));
+		let right = |me: &Self, r: &MathNode| {
+			if steps {
+				me.same_truth(&whole, r, e.x, (-60.0, 60.0), s)
+			} else {
+				!me.differs(&whole, r, e.x, s)
+			}
+		};
+		if right(self, &e.answer) {
+			return None;
+		}
+		if e.conds.is_empty() {
+			return Some(None);
+		}
+		let call = MathNode::call("solve", vec![zero, MathNode::sym(e.x)]);
+		let Ok(alone) = self.expression(&call, s) else {
+			return Some(None);
+		};
+		let mut alts = Vec::new();
+		split_or(&alone, &mut alts);
+		let within = |a: &MathNode| {
+			let all = e.conds.iter().fold(unchained(a), |a, c| and(a, unchained(c)));
+			let mut parts = Vec::new();
+			split_and(&all, &mut parts);
+			// Lower ends, upper ends, the others: of 2≤x<3 and x<5/2 each kind becomes one.
+			let kind = |c: &MathNode| match bounds_of(&[c], e.x) {
+				(Some(_), _) => 0,
+				(_, Some(_)) => 1,
+				_ => 2,
+			};
+			let one = |k| parts.iter().filter(|c| kind(c) == k).map(|c| (*c).clone()).reduce(and);
+			let kinds = [0, 1, 2].into_iter().filter_map(one).map(merge_bounds);
+			kinds
+				.reduce(and)
+				.map_or(MathNode::Constant(Constant::True), merge_bounds)
+		};
+		let cut = (alts.iter().map(within))
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+			.map(merge_bounds);
+		Some(cut.filter(|r| right(self, r)))
+	}
+
+	/// Whether a place shows that `r` is no answer to `whole`, more than rounding does.
+	fn differs(&self, whole: &MathNode, r: &MathNode, x: &str, s: &DisplaySettings) -> bool {
+		let env = self.env();
+		let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
+		let near = |n| compared(n, x, &env, s.angle, close);
+		let exact = |n| truth(n, x, &env, s.angle);
+		let (Some(a), Some(b), Some(near_a), Some(near_b)) = (exact(whole), exact(r), near(whole), near(r)) else {
+			return false;
+		};
+		let mut places: Vec<f64> = (-240..=240).map(|k| f64::from(k) / 4.0).collect();
+		places.extend((0..400).map(|k| 120.0 * ((f64::from(k) * 0.618_034).fract() - 0.5)));
+		// The 1/3 of x≠1/3.
+		visit(whole, &mut |c| {
+			if let MathNode::Binary { op, rhs, .. } = c
+				&& (is_relation(*op) || *op == BinaryOp::Ne)
+			{
+				places.extend(self.number(rhs, s));
+			}
+		});
+		places.into_iter().any(|t| a(t) != b(t) && near_a(t) != near_b(t))
 	}
 
 	/// The answer `r` to a system without the rows that are not real: y=√(−√(2)).

@@ -1,0 +1,79 @@
+//! Bounds of the unknown in solve: beside the equation with `and`, and after `|`.
+
+use nspire_cas::{Cas, GiacCas, locate_giac};
+use nspire_math::{Notation, PrintOptions, format::DisplaySettings, parse, to_linear_with};
+
+fn answers(entries: &[&str]) -> Vec<String> {
+	let mut cas = GiacCas::new();
+	cas.set_timeout(std::time::Duration::from_secs(300));
+	let plain = PrintOptions {
+		notation: Notation::Plain,
+		explicit_fractions: true,
+	};
+	let mut answer = |entry: &&str| match cas.evaluate(&parse(entry).expect("parses"), &DisplaySettings::default()) {
+		Ok(o) => to_linear_with(&o.display, &plain).replace('\u{2212}', "-"),
+		Err(e) => e.to_string(),
+	};
+	entries.iter().map(&mut answer).collect()
+}
+
+fn check(rows: &[(&str, &str)]) {
+	if locate_giac().is_none() {
+		return;
+	}
+	let entries: Vec<&str> = rows.iter().map(|r| r.0).collect();
+	let got = answers(&entries);
+	let bad = rows.iter().zip(got).filter(|(r, got)| r.1 != got);
+	let bad: Vec<String> = bad
+		.map(|((e, want), got)| format!("{e} gives {got}, not {want}"))
+		.collect();
+	assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Each equation with the same bounds in both places.
+#[test]
+fn a_bound_counts_the_same_beside_the_equation_and_after_the_bar() {
+	if locate_giac().is_none() {
+		return;
+	}
+	let rows = [
+		("x^3=abs(x+2)", "x>0", "x=1.52138"),
+		("(x-1)^3=abs(x+2)", "x>1", "x=2.6717"),
+		("x^3=abs(x)+1", "x>-1 and x<3", "x=1.32472"),
+		("x^3=abs(x)+1", "x≥1 and x≠2", "x=1.32472"),
+		("x^3=abs(x)+1", "x≤0", "false"),
+		("x^2=4", "x>0", "x=2"),
+		("sin(x)=x/3", "x>-1 and x<3", "x=0. or x=2.27886"),
+		("sin(x)=0", "x≠2 and x≥0 and x<4", "x=0 or x=π"),
+		("floor(x)=2", "x>0", "2≤x<3"),
+		("floor(x)=2", "0≤x≤2", "x=2"),
+		("sign(x)=1", "0≤x≤2", "0<x≤2"),
+		("abs(x)=x", "x≠2", "x≥0 and x≠2"),
+		("abs(x)/x=1", "x≥0", "x>0"),
+		("mod(x,3)=1", "x>1 and x<-1", "false"),
+		("x=x", "1<x", "x>1"),
+	];
+	let entries: Vec<String> = (rows.iter())
+		.flat_map(|(e, b, _)| [format!("solve({e} and {b},x)"), format!("solve({e},x)|{b}")])
+		.collect();
+	let got = answers(&entries.iter().map(String::as_str).collect::<Vec<_>>());
+	let wanted = rows.iter().flat_map(|r| [r.2, r.2]);
+	let bad = entries
+		.iter()
+		.zip(got)
+		.zip(wanted)
+		.filter(|((_, got), want)| got != want);
+	let bad: Vec<String> = bad
+		.map(|((e, got), want)| format!("{e} gives {got}, not {want}"))
+		.collect();
+	assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn an_equation_with_a_root_without_a_form_has_its_decimals() {
+	check(&[
+		("solve(x^3=abs(x+2),x)", "x=1.52138"),
+		("solve(x^2=4 and x>0,x)|x<1", "false"),
+		("zeros(x^2-4,x)|x>1 and x<-1", "{}"),
+	]);
+}
