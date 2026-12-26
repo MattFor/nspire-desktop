@@ -63,7 +63,7 @@
 - `solve` finds the solutions of more equations with decimals, trigonometric functions, `abs`, `max` and `floor`:
   `solve(abs(sin(x))=1,x)` was `false`.
 - Systems of equations with `sin`, `cos` and `tan` give all solutions between bounds, and conditions with `or` count.
-  Warning 10007 comes with each list of decimal solutions that can be incomplete.
+  A warning comes with each list of decimal solutions that can be incomplete.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
