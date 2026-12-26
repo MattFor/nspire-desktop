@@ -659,6 +659,15 @@ pub(super) fn coordinate_text(v: f64, digits: DisplayDigits) -> String {
 	to_unicode(&nspire_doc::apps::coordinate_text(v, digits))
 }
 
+/// A number in a field of a dialog, as it can be typed: a very small or very large one in E notation.
+pub(super) fn field_number(v: f64) -> String {
+	if v == 0.0 || (1e-4..1e14).contains(&v.abs()) {
+		nspire_plot::number(v, 13)
+	} else {
+		to_unicode(&nspire_doc::apps::ti_number(v))
+	}
+}
+
 /// A point's coordinates in characters that the page's font has.
 fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> String {
 	to_unicode(&nspire_doc::apps::point_text(at, window, digits))
@@ -4752,6 +4761,19 @@ mod tests {
 			cas.evaluate(&MathNode::Symbol("x".into()), &s).expect("x").value,
 			nspire_math::parse("-3").expect("-3")
 		);
+	}
+
+	#[test]
+	fn fields_show_numbers_that_can_be_typed() {
+		for (v, text) in [
+			(-0.5, "\u{2212}0.5"),
+			(250_000.0, "250000"),
+			(6.794_289_124_546_8e-19, "6.7942891245468ᴇ\u{2212}19"),
+			(1e17, "1ᴇ+17"),
+		] {
+			assert_eq!(field_number(v), text);
+			assert_eq!(number(text), Some(v), "{text}");
+		}
 	}
 
 	#[test]

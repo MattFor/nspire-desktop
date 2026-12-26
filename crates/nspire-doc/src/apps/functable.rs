@@ -259,13 +259,19 @@ fn columns_element(ns: &Ns, table: &FunctionTable) -> Element {
 	all.child_with(base(DEPENDENT, DEFAULT_WIDTH, "0"))
 }
 
-/// A table setting as TI writes it: `13.` for a whole number (s8, J), else as in the construction.
+/// A table setting as TI writes it: `13.` for a whole number (s8, J). Very small and very large ones have the form
+/// of a variable's value (`1.<U+F000>−7`).
 fn table_number(v: f64) -> String {
-	let s = ti_number(v);
-	if v.fract() == 0.0 && !s.contains(['.', 'e', 'E']) {
-		s + "."
+	let ordinary = v == 0.0 || (1e-3..1e14).contains(&v.abs());
+	let s = if ordinary {
+		nspire_plot::number(v, 13)
 	} else {
-		s
+		ti_number(v).replace('+', "")
+	};
+	match s.split_once('\u{F000}') {
+		Some((mantissa, exponent)) if !mantissa.contains('.') => format!("{mantissa}.\u{F000}{exponent}"),
+		None if v.fract() == 0.0 => s + ".",
+		_ => s,
 	}
 }
 

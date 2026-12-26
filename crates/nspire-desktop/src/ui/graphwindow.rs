@@ -2,9 +2,9 @@
 //! Settings...; each is one undo step.
 
 use gtk::prelude::*;
-use nspire_doc::apps::{Attribute, DiffEqSettings, MAX_POINTS, Points, Window, ti_number};
+use nspire_doc::apps::{Attribute, DiffEqSettings, MAX_POINTS, Points, Window};
 
-use super::graphs::{GraphsView, number};
+use super::graphs::{GraphsView, field_number, number};
 
 /// Show the dialog for `view`'s window.
 pub fn show(view: &GraphsView, parent: &gtk::Window) {
@@ -18,7 +18,10 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
 	let field = |row: i32, label: &str, v: f64| {
 		let l = gtk::Label::builder().label(label).xalign(1.0).build();
-		let e = gtk::Entry::builder().text(ti_number(v)).activates_default(true).build();
+		let e = gtk::Entry::builder()
+			.text(field_number(v))
+			.activates_default(true)
+			.build();
 		e.set_widget_name(&label.trim_end_matches(':').to_lowercase());
 		e.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
 		grid.attach(&l, 0, row, 1, 1);
@@ -140,7 +143,7 @@ pub fn attributes(
 			e
 		};
 		[
-			field(0, "Step size", ti_number(step)),
+			field(0, "Step size", field_number(step)),
 			field(1, "Number of points", count.to_string()),
 		]
 	});
@@ -169,7 +172,7 @@ pub fn attributes(
 		link(b, a, |span, count| {
 			let step = span / (count + 1.0);
 			// The stored numbers have 13 digits: their product ends in noise.
-			ti_number(format!("{step:.9e}").parse().unwrap_or(step))
+			field_number(format!("{step:.9e}").parse().unwrap_or(step))
 		});
 	}
 	// Rows without a use: the points of a line, the line of dots that are not connected.
@@ -250,7 +253,7 @@ pub fn trace_step(view: &GraphsView, parent: &gtk::Window) {
 		.modal(true)
 		.resizable(false)
 		.build();
-	let text = view.trace_step().map_or_else(|| "Automatic".to_owned(), ti_number);
+	let text = view.trace_step().map_or_else(|| "Automatic".to_owned(), field_number);
 	let entry = gtk::Entry::builder().text(text).activates_default(true).build();
 	entry.set_widget_name("trace-step");
 	entry.update_property(&[gtk::accessible::Property::Label("Trace Step")]);
@@ -323,7 +326,10 @@ pub fn diff_eq(parent: &gtk::Window, now: &DiffEqSettings, unknowns: usize, set:
 		(attach(row, label, d.upcast_ref()), d)
 	};
 	let entry = |row: i32, label: &str, v: f64| {
-		let e = gtk::Entry::builder().text(ti_number(v)).activates_default(true).build();
+		let e = gtk::Entry::builder()
+			.text(field_number(v))
+			.activates_default(true)
+			.build();
 		(attach(row, label, e.upcast_ref()), e)
 	};
 	let (_, method) = list(

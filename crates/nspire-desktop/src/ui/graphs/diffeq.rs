@@ -7,12 +7,12 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 use nspire_cas::Cas;
-use nspire_doc::apps::{DiffEq, DiffEqSettings, Equation, GraphsEdit, MAX_EQUATIONS, MAX_STARTS, Start, ti_number};
+use nspire_doc::apps::{DiffEq, DiffEqSettings, Equation, GraphsEdit, MAX_EQUATIONS, MAX_STARTS, Start};
 use nspire_math::MathNode;
 use nspire_plot::Viewport;
 use nspire_plot::ode::{Method, solve};
 
-use super::{Definitions, EntryKind, GraphsView, HANDHELD, MathView, colour_of, gdk, number, pen};
+use super::{Definitions, EntryKind, GraphsView, HANDHELD, MathView, colour_of, field_number, gdk, number, pen};
 use crate::model::diffeq::{System, field};
 use crate::ui::editor::DocTab;
 
@@ -86,8 +86,8 @@ impl Draft {
 			.starts
 			.iter()
 			.map(|s| {
-				let y = |i: usize| s.y.get(i).map_or(String::new(), |v| ti_number(*v));
-				(ti_number(s.x), (0..MAX_EQUATIONS).map(y).collect())
+				let y = |i: usize| s.y.get(i).map_or(String::new(), |v| field_number(*v));
+				(field_number(s.x), (0..MAX_EQUATIONS).map(y).collect())
 			})
 			.collect();
 		if starts.is_empty() {

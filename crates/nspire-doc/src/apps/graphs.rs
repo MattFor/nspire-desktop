@@ -500,9 +500,40 @@ fn range_xml(p: &str, range: [f64; 3]) -> String {
 	)
 }
 
-/// A number as TI writes it in the construction: at most 13 decimals, U+2212 for minus.
+/// A number as TI writes it in the construction: at most 13 decimals and 16 digits, U+2212 for minus. TI has U+F000
+/// for the exponent (`1<U+F000>+5`) from 100000 on, and below 0.0001 (seen: 0.0000362 with it, 0.000217 without).
 pub fn ti_number(v: f64) -> String {
-	nspire_plot::number(v, 13)
+	let size = v.abs();
+	if v == 0.0 || !v.is_finite() || (1e-4..1e5).contains(&size) {
+		let decimals = match size {
+			1e4.. => 11,
+			1e3.. => 12,
+			_ => 13,
+		};
+		return nspire_plot::number(v, decimals);
+	}
+	let text = format!("{v:.13e}");
+	let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+	let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+	let plus = if exponent.starts_with('-') { "" } else { "+" };
+	format!("{mantissa}\u{F000}{plus}{exponent}").replace('-', "\u{2212}")
+}
+
+/// Writes the number `v` into the child `name` of `e`, unless its text says that number.
+fn set_number(e: &mut Element, ns: &Ns, name: &str, v: f64) {
+	let now = ns.text(e, name).and_then(|t| parse_number(&t));
+	if now.is_none_or(|now| (now - v).abs() > 1e-14 * v.abs()) {
+		set_text(e, ns, name, &ti_number(v));
+	}
+}
+
+/// The text of an axis end value: two decimals at most, with an exponent two digits (`6.8<U+F000>−19`).
+fn end_text(v: f64) -> String {
+	if ti_number(v).contains('\u{F000}') {
+		ti_number(format!("{v:.1e}").parse().unwrap_or(v))
+	} else {
+		nspire_plot::end_label(v)
+	}
 }
 
 /// [`super::parse_number`], and one that lost its exponent sign (`1.9984014443253−13`).
@@ -2551,7 +2582,7 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 		("vmin", win.ymin),
 		("vmax", win.ymax),
 	] {
-		set_text(axes, ns, k, &ti_number(v));
+		set_number(axes, ns, k, v);
 	}
 	let steps = scale::steps(axes, ns);
 	let sx = srfw / (win.xmax - win.xmin);
@@ -2569,8 +2600,8 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 			} else {
 				(win.ymin * sy, win.ymax * sy)
 			};
-			set_text(e, ns, "sm1", &ti_number(lo));
-			set_text(e, ns, "sm2", &ti_number(hi));
+			set_number(e, ns, "sm1", lo);
+			set_number(e, ns, "sm2", hi);
 		} else if ns.is(e, "number") && parents(e, ns) == [1] {
 			let ty = |kind: &str| {
 				ns.child(e, kind)
@@ -2578,7 +2609,7 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 					.and_then(|t| t.trim().parse::<usize>().ok())
 			};
 			let (value, text) = match (ty("axisval"), ty("axistic")) {
-				(Some(i), _) if i < 4 => (ends[i], nspire_plot::end_label(ends[i])),
+				(Some(i), _) if i < 4 => (ends[i], end_text(ends[i])),
 				(_, Some(i)) if i < 2 => {
 					let (text, step) = scale::own(e, ns, steps).map_or_else(
 						|| (ti_number(ticks[i]), ticks[i]),
@@ -2589,14 +2620,14 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 				}
 				_ => continue,
 			};
-			set_text(e, ns, "num", &ti_number(value));
+			set_number(e, ns, "num", value);
 			if let Some(id) = id_of(e, ns) {
 				texts.push((id, text));
 			}
 		} else if ns.is(e, "graph")
 			&& let Some(g) = child_mut(e, ns, "graph_e")
 		{
-			set_text(g, ns, "step", &ti_number((win.xmax - win.xmin) / 26.0));
+			set_number(g, ns, "step", (win.xmax - win.xmin) / 26.0);
 		}
 	}
 	set_number_texts(objs, ns, &texts);
@@ -2643,6 +2674,69 @@ mod tests {
 	}
 
 	/// A new page inside a problem root, with `extra` objects appended to its construction.
+	/// Numbers of TI's documents, among them the nearest seen to where the exponent begins.
+	#[test]
+	fn numbers_have_tis_form() {
+		for text in [
+			"6.7942891245468\u{F000}−19",
+			"3.8461538461541\u{F000}−18",
+			"−1\u{F000}−6",
+			"1.3756\u{F000}−5",
+			"3.62\u{F000}−5",
+			"−0.0002169811321",
+			"0.0004423076923",
+			"0.0984305877628",
+			"0",
+			"−2.8493129614438",
+			"44.0251572327044",
+			"2450.021691458243",
+			"12345.59999959018",
+			"1\u{F000}+5",
+			"−3.9295629690766\u{F000}+5",
+			"8.5714285714286\u{F000}+5",
+			"1\u{F000}+17",
+		] {
+			let v = parse_number(text).expect(text);
+			assert_eq!(ti_number(v), text);
+			let read = nspire_math::parse(text).expect(text);
+			let f = nspire_math::eval::compile(
+				&read,
+				"",
+				&nspire_math::eval::NoEnvironment,
+				nspire_math::format::AngleMode::Radian,
+			);
+			assert_eq!(f.expect(text).eval(0.0), v, "{text} in an expression");
+		}
+		let ends = [6.794_289_124_546_8e-19, 2.6e5, 99_999.99, 6.6666].map(end_text);
+		assert_eq!(ends, ["6.8\u{F000}−19", "2.6\u{F000}+5", "99999.99", "6.67"]);
+	}
+
+	#[test]
+	fn a_window_of_very_small_numbers_stays() {
+		let (mut root, ns) = page_with("");
+		let w = root.element_mut(&[0, 0]).expect("page");
+		let window = Window {
+			xmin: 6.794_289_124_546_8e-19,
+			xmax: 1.006_794_289_124_6e-16,
+			ymin: -3.0,
+			ymax: 2.5e6,
+		};
+		set_window(w, &ns, window).expect("sets the window");
+		assert_eq!(read(w, &ns).window, Some(window));
+		let before = w.to_xml();
+		set_window(w, &ns, window).expect("sets the same window");
+		assert_eq!(w.to_xml(), before);
+		let xml = w.to_xml();
+		for part in [
+			"<gg:umin>6.7942891245468\u{F000}−19<",
+			"1 6.8\u{F000}−19\n",
+			"<gg:num>2\u{F000}−18<",
+			"1 2.5\u{F000}+6\n",
+		] {
+			assert!(xml.contains(part), "{part:?}");
+		}
+	}
+
 	/// A page of an older version, which TI's software shows over the whole page and opens as mode 1: axes half as
 	/// wide, twice the scale. An edit leaves these values and puts the label where a new page has it. TI takes the
 	/// tick steps from the smaller axes.

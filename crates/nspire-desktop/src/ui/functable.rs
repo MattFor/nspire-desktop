@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, graphene, pango};
 use nspire_doc::apps::{
 	App, DEFAULT_WIDTH, FunctionTable, GraphsEdit, ListsEdit, MAX_ROWS, MAX_TABLE_COLUMNS, MAX_WIDTH, Spreadsheet,
-	TableColumn, function_table, graph_columns, ti_number,
+	TableColumn, function_table, graph_columns,
 };
 use nspire_doc::sym::{VarKind, Variable, same_name, valid_name};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
@@ -21,7 +21,7 @@ use nspire_math::{MathNode, to_linear};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
-use super::graphs::number;
+use super::graphs::{field_number, number};
 use super::lists::{Grid, draw_frame, draw_text, plain_letters};
 use crate::model::lists as model;
 
@@ -1282,7 +1282,10 @@ impl TableView {
 		};
 		let t = self.table();
 		let field = |row: i32, label: &str, name: &str, v: f64| {
-			let e = gtk::Entry::builder().text(ti_number(v)).activates_default(true).build();
+			let e = gtk::Entry::builder()
+				.text(field_number(v))
+				.activates_default(true)
+				.build();
 			e.set_widget_name(name);
 			named(row, label, e.upcast_ref());
 			e

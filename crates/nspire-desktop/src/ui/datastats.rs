@@ -2304,8 +2304,8 @@ impl DataStatsView {
 			return;
 		};
 		let rows = vec![
-			Field::Text("Width:", nspire_doc::apps::ti_number(width)),
-			Field::Text("Alignment:", nspire_doc::apps::ti_number(alignment)),
+			Field::Text("Width:", super::graphs::field_number(width)),
+			Field::Text("Alignment:", super::graphs::field_number(alignment)),
 		];
 		let view = self.clone();
 		ask(&parent, "Equal Bin Width Settings", rows, move |v| {

@@ -1,10 +1,11 @@
 //! Window / Zoom of a Data & Statistics page.
 
 use gtk::prelude::*;
-use nspire_doc::apps::{DataStats, DataStatsEdit, PlotKind, ti_number};
+use nspire_doc::apps::{DataStats, DataStatsEdit, PlotKind};
 
 use super::dialog::{Field, ask};
 use super::{DataStatsView, model};
+use crate::ui::graphs::field_number;
 
 impl DataStatsView {
 	/// The window of the page's plot, for the axes with numbers: `None` for an axis of categories or without a scale.
@@ -94,7 +95,7 @@ impl DataStatsView {
 			let ends = labels.into_iter().zip(range.iter().flatten());
 			rows.extend(
 				ends.skip(usize::from(counted))
-					.map(|(l, v)| Field::Text(l, ti_number(*v))),
+					.map(|(l, v)| Field::Text(l, field_number(*v))),
 			);
 		}
 		if rows.is_empty() {

@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use nspire_doc::apps::{Camera, ColourBy, Format3d, Look3d, Space, Trace3d, palette, ti_number};
+use nspire_doc::apps::{Camera, ColourBy, Format3d, Look3d, Space, Trace3d, palette};
 
 use super::dialogs;
-use super::graphs::number;
+use super::graphs::{field_number, number};
 
 /// A modal dialog with one labelled control per row, OK and Cancel.
 struct Form {
@@ -110,20 +110,20 @@ pub fn range(parent: &gtk::Window, space: Space, camera: Camera, set: impl Fn(Sp
 	let mut f = Form::new(parent, "3D Range Settings");
 	let mut fields = Vec::new();
 	for (k, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
-		let min = f.entry(&format!("{axis}Min:"), &ti_number(space.min[k]));
-		let max = f.entry(&format!("{axis}Max:"), &ti_number(space.max[k]));
+		let min = f.entry(&format!("{axis}Min:"), &field_number(space.min[k]));
+		let max = f.entry(&format!("{axis}Max:"), &field_number(space.max[k]));
 		let auto = space.step[k] == space.auto_step(k);
 		let step = if auto {
 			"Auto".to_owned()
 		} else {
-			ti_number(space.step[k])
+			field_number(space.step[k])
 		};
 		fields.push([min, max, f.entry(&format!("{axis}Scale:"), &step)]);
 	}
 	let degrees = |v: f64| nspire_plot::number(v.to_degrees().rem_euclid(360.0), 0);
 	let theta = f.entry("eye θ°:", &degrees(camera.theta));
 	let phi = f.entry("eye Φ°:", &degrees(camera.phi));
-	let distance = f.entry("eye distance:", &ti_number(camera.distance));
+	let distance = f.entry("eye distance:", &field_number(camera.distance));
 	f.show(move || {
 		let mut new = space;
 		for (k, [min, max, _]) in fields.iter().enumerate() {
@@ -191,7 +191,7 @@ pub fn parameters(parent: &gtk::Window, now: [[f64; 2]; 2], set: impl Fn([[f64; 
 /// Range/Zoom ▸ Aspect Ratio...
 pub fn aspect(parent: &gtk::Window, now: [f64; 3], set: impl Fn([f64; 3]) -> bool + 'static) {
 	let mut f = Form::new(parent, "Aspect Ratio");
-	let fields = [("x:", now[0]), ("y:", now[1]), ("z:", now[2])].map(|(l, v)| f.entry(l, &ti_number(v)));
+	let fields = [("x:", now[0]), ("y:", now[1]), ("z:", now[2])].map(|(l, v)| f.entry(l, &field_number(v)));
 	f.show(move || {
 		let mut new = now;
 		for (v, e) in new.iter_mut().zip(&fields) {
