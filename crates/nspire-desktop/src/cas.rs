@@ -47,7 +47,7 @@ impl Drop for InUse {
 const UNASKED: Duration = Duration::from_secs(10);
 
 /// How many times the limit such a run may take by the clock: `Wait` and Giac use no time of the engine's thread.
-const PATIENCE: u32 = 6;
+const PATIENCE: u32 = 3;
 
 /// The processor time this thread has used.
 fn worked() -> Duration {

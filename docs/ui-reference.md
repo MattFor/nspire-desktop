@@ -2284,7 +2284,7 @@ Student Software 6.3.0.119, Handheld page size, 2026-12-21.
 - **A function without end in a box** (`While true`), in Nspire Desktop, not observed in TI: F12 stops it, and so does
   Esc after Enter in the box, which then shows the error `Break`. A box that runs because its page is drawn, a document
   opens or a variable changes stops after 10 seconds of processor time, so that a busy computer does not stop it early.
-  By the clock, it stops after a minute at the latest, or when the calculation of that moment ends.
+  By the clock, it stops after 30 seconds at the latest, or when the calculation of that moment ends.
 - **Opening a document** runs the evaluated boxes again, without a change to save. The box wins over the stored variable:
   with `a:=5` in a box and 10 stored for `a`, a box `a+1` shows 6. A box `a+1` stored with an old result shows the
   result of now.
