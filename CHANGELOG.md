@@ -94,7 +94,8 @@
 - Spreadsheet cells follow variables that a program, a script or a math box stores.
 - An arrow key that a page has no use for keeps the keyboard in the page. Before, it went to a document tab and then to
   the status bar.
-- The Page Sorter scrolls to a pasted page, stays where it is after a click, and keeps the keyboard after Undo and Redo.
+- The Page Sorter scrolls to a pasted page, stays where it is after a click, and keeps the keyboard after a click, Undo
+  and Redo.
 - Enter in a number field of a dialog presses OK, and Escape closes each dialog.
 - Check Syntax & Store refuses text after a word that takes nothing, such as `EndIf r`, as TI's software does. For `->`
   the message says how to type the sign `→`, and the line counter shows the line of the error.
