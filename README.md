@@ -6,7 +6,7 @@
 
 Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-Nspire Student Software.
 
-![A Calculator page with fractions, a solve, a definite integral, matrices and a limit in 2D, next to the Math Templates palette](docs/images/calculator.png)
+![Four views of Nspire Desktop: a Calculator page, a Graphs page, a Python program that draws a damped wave, and the Content Explorer with a connected calculator](docs/images/showcase.png)
 
 ## Features
 
@@ -35,8 +35,6 @@ weighted by use. The largest gaps:
 The [parity table](crates/nspire-desktop/README.md#parity-with-ti-nspire-cx-cas-student-software-63) counts each
 application and lists every difference.
 
-![The Content Explorer with a folder of documents on the computer and the Maths folder of a connected handheld](docs/images/content-explorer.png)
-
 ## Requirements
 
 - Linux with Flatpak, or with GTK 4.12 or newer for the native packages.
@@ -58,8 +56,6 @@ calculator: [docs/install.md](docs/install.md).
 ## Usage
 
 Open Nspire Desktop from the applications menu. Plug in a handheld and it shows up under Connected Handhelds.
-
-![A Python page drawing a damped sine wave with ti_plotlib](docs/images/python-plot.png)
 
 ## Building
 

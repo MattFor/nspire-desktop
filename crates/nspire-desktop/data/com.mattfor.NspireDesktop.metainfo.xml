@@ -25,6 +25,12 @@
     <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI.</p>
   </description>
   <launchable type="desktop-id">com.mattfor.NspireDesktop.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Calculator, Graphs, Python and Content Explorer</caption>
+      <image>https://raw.githubusercontent.com/MattFor/nspire-desktop/master/docs/images/showcase.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/MattFor/nspire-desktop</url>
   <url type="vcs-browser">https://github.com/MattFor/nspire-desktop</url>
   <url type="bugtracker">https://github.com/MattFor/nspire-desktop/issues</url>
