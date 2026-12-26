@@ -159,7 +159,9 @@ fn limits_text_that_evaluates_itself(c: &Ctx) -> Result<(), String> {
 		variable: Variable::new("s", VarKind::String, "\"expr(s)\""),
 	})
 	.map_err(|e| e.to_string())?;
-	let text = Paragraph::new(vec![Inline::Math(MathBox::from_text("expr(s)"))]);
+	let one = nspire_math::MathNode::int(1);
+	let evaluated = MathBox::from_text("expr(s)").with_result(&one, &one, false);
+	let text = Paragraph::new(vec![Inline::Math(evaluated)]);
 	doc.apply(Edit::Notes {
 		pane: PANE,
 		edit: NotesEdit::SetParagraph {

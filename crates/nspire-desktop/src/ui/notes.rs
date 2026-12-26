@@ -3219,7 +3219,7 @@ impl NotesView {
 		false
 	}
 
-	/// Actions ▸ Evaluate: every active math box again.
+	/// Every active math box that has a result again, after a variable changed. One left without Enter waits for it.
 	pub fn evaluate_all(&self) {
 		for v in self.parts() {
 			v.evaluate_own();
@@ -3238,7 +3238,7 @@ impl NotesView {
 			self.drawn.take();
 		}
 		for (entry, result, active) in self.boxes(0) {
-			if active {
+			if active && self.box_of(&entry).is_some_and(|m| m.evaluated()) {
 				self.evaluate_box(&entry, &result, None);
 			}
 		}

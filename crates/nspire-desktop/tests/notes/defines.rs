@@ -835,6 +835,48 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 	focus::close(c)
 }
 
+/// A box left without Enter, new or changed, has no result when another box sets a variable that it reads: the document
+/// would not have it.
+pub(super) fn editor_notes_box_without_enter(c: &Ctx) -> Result<(), String> {
+	if !giac("editor_notes_box_without_enter") {
+		return Ok(());
+	}
+	let open = c.w.document_titles().len();
+	let doc = nspire_doc::Document::new(NewApp::Notes);
+	let boxes = ["a:=2", "a+1", "a+2"].map(str::to_owned);
+	c.w.open_computer_document(with_boxes(c, "Without-enter.tns", doc, &boxes)?);
+	c.wait("opened", || c.w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let v = t.notes_view().ok_or("notes")?;
+	c.wait("the results", || v.results() == ["2", "3", "4"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	focus_main(c)?;
+	let all = v.math_boxes();
+	all[1].grab_focus();
+	c.h.xdotool(&["key", "End", "0"])?;
+	c.wait("typed", || all[1].text() == "a+10")?;
+	let b = v.buffer();
+	b.place_cursor(&b.end_iter());
+	let new = v.insert_math_box().ok_or("no math box")?;
+	new.grab_focus();
+	c.h.xdotool(&["type", "a*7"])?;
+	c.wait("typed", || new.text() == "a*7")?;
+	all[0].set_text("a:=5");
+	all[0].grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the box that has a result", || v.results().contains(&"7".to_owned()))
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	c.wait("every answer", || t.settled())?;
+	c.h.pump(300);
+	check(v.results() == ["5", "7"], || format!("{:?}", v.results()))?;
+	new.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("its result", || v.results() == ["5", "7", "35"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	drop((all, new, v, t));
+	focus::close(c)
+}
+
 /// The first sign typed in an evaluated box takes its result away, also on the page. The same input brings it back.
 pub(super) fn editor_notes_changed_box(c: &Ctx) -> Result<(), String> {
 	if !giac("editor_notes_changed_box") {
