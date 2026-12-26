@@ -65,8 +65,9 @@
   `solve(abs(sin(x))=1,x)` was `false`.
 - Systems of equations with `sin`, `cos` and `tan` give all solutions between bounds, and conditions with `or` count.
   A warning comes with each list of decimal solutions that can be incomplete.
-- Equations and systems keep all their solutions: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`. A bound
-  joined with `and`, as in `solve(x^3=abs(x+2) and x>0,x)`, counts like a bound after `|`; this one was `false`.
+- Equations and systems keep all their solutions: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`, and
+  `solve(sin(2*x)=1-cos(x),x)|0≤x≤π` only `x=0`. Solutions at the end of a closed bound count too.
+- A bound joined with `and`, as in `solve(x^3=abs(x+2) and x>0,x)`, counts like a bound after `|`; this one was `false`.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
