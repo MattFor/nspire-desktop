@@ -67,7 +67,7 @@ fn keyboard_python_indent(c: &Ctx) -> Result<(), String> {
 }
 
 /// Open a document with this many Notes pages, `Note 0` and on, 50 in a problem.
-fn open_notes(c: &Ctx, pages: usize) -> Result<DocTab, String> {
+pub fn open_notes(c: &Ctx, pages: usize) -> Result<DocTab, String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
 	let mut doc = nspire_doc::Document::new(NewApp::Notes);

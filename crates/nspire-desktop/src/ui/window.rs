@@ -1989,10 +1989,13 @@ impl Window {
 		self.current_tab().filter(|_| !files)?.lists_view()
 	}
 
-	/// Give the keyboard to the Page Sorter's current page.
+	/// Give the keyboard to the Page Sorter's current page. `DocTab::draw_sorter` brings a new page into sight.
 	pub fn focus_sorter(&self) {
-		if let Some(r) = self.sorter.selected_row() {
+		if let (Some(r), Some(a)) = (self.sorter.selected_row(), self.sorter.adjustment()) {
+			let at = a.value();
 			r.grab_focus();
+			// Until the next layout the row has the place of the page before, and GTK scrolls there.
+			a.set_value(at);
 		}
 	}
 

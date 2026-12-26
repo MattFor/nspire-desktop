@@ -19,6 +19,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("focus_arrows_stay", focus_arrows_stay),
 	("focus_after_capture", focus_after_capture),
 	("focus_in_sorter", focus_in_sorter),
+	("focus_click_in_sorter", focus_click_in_sorter),
 ];
 
 /// The item `label` of Document Tools, with its group open and the others closed.
@@ -718,6 +719,59 @@ fn focus_in_sorter(c: &Ctx) -> Result<(), String> {
 			in_sight(last + 1)?;
 			c.h.shot("focus-sorter-pasted.png")?;
 		}
+	}
+	w.show_toolbox("explorer");
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// After the wheel, a click on a page in sight leaves the list where it is, so that the next click hits the same page.
+fn focus_click_in_sorter(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	for (pages, turns) in [(9, "4"), (285, "40")] {
+		let t = keyboard::open_notes(c, pages)?;
+		w.show_toolbox("sorter");
+		focus_main(c)?;
+		c.h.pump(500);
+		let list = &w.sorter;
+		let scroll = list.ancestor(gtk::ScrolledWindow::static_type()).ok_or("no scroll")?;
+		let at = list.adjustment().ok_or("no adjustment")?;
+		let click = |row: &gtk::ListBoxRow| -> Result<(), String> {
+			let middle = gtk::graphene::Point::new(row.width() as f32 / 2.0, row.height() as f32 / 2.0);
+			let p = row.compute_point(&w.win, &middle).ok_or("no place")?;
+			let (x, y) = (p.x().round().to_string(), p.y().round().to_string());
+			c.h.xdotool(&["mousemove", &x, &y, "click", "1"]).map(drop)
+		};
+		let first = sorter_row(c, "page:0:1")?;
+		click(&first)?;
+		c.wait("page 1.2", || t.page().page == 1)?;
+		c.h.pump(500);
+		c.h.xdotool(&["click", "--repeat", turns, "--delay", "20", "5"])?;
+		c.h.pump(1000);
+		// The lowest page that is in sight as a whole.
+		let whole = |r: &gtk::ListBoxRow| {
+			let b = r.compute_bounds(&scroll);
+			b.is_some_and(|b| b.height() > 50.0 && b.y() >= 0.0 && b.y() + b.height() <= scroll.height() as f32)
+		};
+		let row = (0..)
+			.map_while(|i| list.row_at_index(i))
+			.filter(|r| r.widget_name().starts_with("page:") && whole(r))
+			.last()
+			.ok_or("no page in sight")?;
+		let (name, before) = (row.widget_name(), at.value());
+		check(before > 100.0, || format!("the wheel went to {before}"))?;
+		click(&row)?;
+		c.wait("the page clicked", || {
+			list.selected_row().is_some_and(|r| r.widget_name() == name)
+		})?;
+		c.h.pump(1000);
+		check(at.value() == before, || {
+			format!(
+				"{pages} pages: a click on {name} took the list from {before} to {}",
+				at.value()
+			)
+		})?;
+		check(in_sorter(c), || "the keys left the Page Sorter".into())?;
 	}
 	w.show_toolbox("explorer");
 	close_documents(c, &[]);
