@@ -133,7 +133,11 @@ impl GiacCas {
 		};
 		let mut places: Vec<Place> = Vec::new();
 		let add = |places: &mut Vec<Place>, p: Place| {
-			if !places.iter().any(|q| close(q.x, p.x, 1e-9)) {
+			// 10^9 and 10^9+1 are two.
+			if !places
+				.iter()
+				.any(|q| q.x == p.x || (q.x - p.x).abs() <= 1e-9 + 1e-13 * p.x.abs().min(f64::MAX))
+			{
 				places.push(p);
 			}
 		};

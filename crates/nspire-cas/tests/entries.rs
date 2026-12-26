@@ -2904,3 +2904,14 @@ fn a_root_beside_a_bound_or_a_pole_at_large_places() {
 		"x=@n1*π and @n1≤318309886 or x=1000000000",
 	)]);
 }
+
+#[test]
+fn corners_and_extrema_beside_each_other_at_large_places() {
+	auto(&[
+		("d(abs(x-10^9),x)|x=10^9+1", "1"),
+		("d(max(x,10^9),x)|x=10^9+1", "1"),
+		("d(abs(x-10^9),x)|x=10^9", "undef"),
+		("d(10^4*x+abs(x-5),x)|x=5", "undef"),
+		("fMin((x-10^9)^2*(x-10^9-1)^2,x)", "x=1000000000 or x=1000000001"),
+	]);
+}

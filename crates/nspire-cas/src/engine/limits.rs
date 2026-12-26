@@ -515,7 +515,14 @@ impl GiacCas {
 			(_, []) | (None, [_]) => None,
 			(Some(v), known) => Some(known.iter().all(|side| comes_to(*side, v))),
 			(None, [(a, right), (b, left), ..]) => {
-				Some(near(*right, *left) || (right - left).abs() < 0.5 * (a - b).abs())
+				let gap = (right - left).abs();
+				// The corner of abs(x-10^9) is nearer to 10^9+1 than those places.
+				let closer = || {
+					let (right, left) = (slope(1e-12), slope(-1e-12));
+					let rounding = 1e-3 * (mid.abs() / unit + right.abs() + left.abs());
+					(right - left).abs() + rounding < 0.5 * gap
+				};
+				Some(near(*right, *left) || gap < 0.5 * (a - b).abs() || closer())
 			}
 		}
 	}
