@@ -10,7 +10,7 @@
 use nspire_math::eval::{self, NoEnvironment, Value};
 use nspire_math::format::{CalculationMode, DisplaySettings};
 
-use super::lists::{self, Cell, ColumnKind, ListsEdit, list_items};
+use super::lists::{self, Cell, Column, ColumnKind, ListsEdit, Spreadsheet, list_items};
 use super::notes::{ImageRef, Looks, r2d_pictures, r2d_styled_text};
 use crate::sym::{FLAG_HIDDEN, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -481,6 +481,12 @@ fn body<'e>(ques: &'e Element, ns: &Ns) -> Option<&'e Element> {
 		.find(|e| !["lout", "srsp", "vinfo"].iter().any(|n| ns.is(e, n)))
 }
 
+/// The values in the part `{…},"name"` of a stored list, without the braces.
+fn list_values(part: &str) -> &str {
+	let list = split(part, ',').first().copied().unwrap_or_default().trim();
+	list.strip_prefix('{').and_then(|l| l.strip_suffix('}')).unwrap_or(list)
+}
+
 /// The name in the part `{…},"name"` of a stored list.
 fn list_name(part: &str) -> Option<String> {
 	let name = split(part, ',').get(1)?.trim();
@@ -551,8 +557,7 @@ fn fields(kind: &QuestionKind, body: &Element, names: usize, response: &str, for
 			let given = calls(response, "list");
 			let formats = calls(format, "list");
 			for i in 0..count("nlst").max(1) {
-				let list = given.get(i).and_then(|t| split(t, ',').first().copied()).map(str::trim);
-				let bare = list.map(|l| l.strip_prefix('{').and_then(|l| l.strip_suffix('}')).unwrap_or(l));
+				let bare = given.get(i).map(|t| list_values(t));
 				let name = [&given, &formats].into_iter().find_map(|l| list_name(l.get(i)?));
 				out.push(Field {
 					name: name.unwrap_or_else(|| format!("list{}", i + 1)),
@@ -646,6 +651,21 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 	let (prompt, looks) = prompt
 		.or_else(|| Some(styled(ns.child(body?, "mtxt")?)))
 		.unwrap_or_default();
+	let mut fields = body
+		.map(|b| {
+			let format = vinfo.and_then(|v| ns.text(v, "rfmt")).unwrap_or_default();
+			fields(&kind, b, points, response.as_deref().unwrap_or_default(), &format)
+		})
+		.unwrap_or_default();
+	if kind == QuestionKind::Lists
+		&& let Some((_, _, sheet)) = ques.and_then(|q| sheet(q, ns))
+	{
+		for (f, c) in fields.iter_mut().zip(&sheet.columns) {
+			if let Some(values) = shown_list(c) {
+				f.text = filled(&values);
+			}
+		}
+	}
 	Question {
 		template: ques.and_then(|q| q.attr("tmpl")).map(|t| t.into_owned()),
 		pictures: body.and_then(|b| ns.child(b, "mtxt")).map(pictures).unwrap_or_default(),
@@ -656,12 +676,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 			(None, Some(b)) => ns.children(b, "rlbl").take(MAX_CHOICES).map(choice).collect(),
 			(None, None) => Vec::new(),
 		},
-		fields: body
-			.map(|b| {
-				let format = vinfo.and_then(|v| ns.text(v, "rfmt")).unwrap_or_default();
-				fields(&kind, b, points, response.as_deref().unwrap_or_default(), &format)
-			})
-			.unwrap_or_default(),
+		fields,
 		accepted,
 		tolerance: tolerance.unwrap_or(0.0).abs(),
 		equivalent: attr("eqve") == "1",
@@ -891,6 +906,7 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 		let w = root.element_mut(path).ok_or_else(|| structure("pane"))?;
 		return image::apply(ques_mut(w, ns)?, ns, image, edit);
 	}
+	let clear = matches!(edit, QuestionEdit::Clear);
 	let answer = match edit {
 		QuestionEdit::Answer(answer) => answer,
 		// Its boxes stay, empty: the teacher's starting expression lives among them.
@@ -913,12 +929,11 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 	// `q33F7C25075CC47B.qBCDEF012`: the names TI made stay.
 	let own = q.variable.as_deref().and_then(|v| v.rsplit_once('_'));
 	// A copy of the page in its problem has them too: the page that changes gets its own.
-	let own = own.filter(|(stem, _)| !named_elsewhere(root, w, stem));
-	let stem = match own {
+	let copied = own.is_some_and(|(stem, _)| named_elsewhere(root, w, stem));
+	let stem = match own.filter(|_| !copied) {
 		Some((stem, _)) => stem.to_owned(),
 		None => format!("q{}.q{}", &guid[..15], &fresh[fresh.len() - 8..]),
 	};
-	let own = own.is_some();
 	let name = |i: usize| format!("{stem}_{}", stored.variables[i].0);
 	let response = stored.text(|i| stored.variables[i].2.clone());
 	let format = stored.text(name);
@@ -934,7 +949,7 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 	srsp.children.push(Node::Element(ns.text_element("frsp", &response)));
 	let vinfo = ensure(ques, ns, "vinfo", &["srsp"]);
 	let kept = |name: &str| ns.text(vinfo, name).filter(|t| !t.is_empty());
-	let labels = kept("lnam").filter(|_| own).unwrap_or_else(|| format!("{stem}_l0"));
+	let labels = kept("lnam").filter(|_| !copied).unwrap_or_else(|| format!("{stem}_l0"));
 	let owner = kept("ouid").unwrap_or(guid);
 	vinfo.children.clear();
 	vinfo.self_closing = false;
@@ -945,8 +960,8 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 		vinfo.children.push(Node::Element(ns.text_element(k, &v)));
 	}
 	if q.kind == QuestionKind::Lists {
-		let new = stored.variables.iter().map(|v| v.2.as_str());
-		fill_sheet(ques, ns, &q.fields, new)?;
+		let new: Vec<&str> = stored.variables.iter().map(|v| v.2.as_str()).collect();
+		fill_sheet(ques, ns, &q, &new, clear)?;
 	}
 	let known = crate::sym::read(root);
 	for (i, (suffix, var, _)) in stored.variables.iter().enumerate() {
@@ -988,32 +1003,56 @@ fn named_elsewhere(root: &Element, w: &Element, stem: &str) -> bool {
 		.any(|e| e.text().rsplit_once('_').is_some_and(|(s, _)| s == stem))
 }
 
-/// TI's software shows a list question as a spreadsheet and takes the answer from it: each list has a column, each
-/// value a cell from row 1 **[TI]**. A column that holds something else than the answer up to now, such as a
-/// teacher's cells, stays as it is.
-fn fill_sheet<'a>(
-	ques: &mut Element,
-	ns: &Ns,
-	fields: &[Field],
-	new: impl Iterator<Item = &'a str>,
-) -> Result<(), Error> {
-	let Some((i, w)) = ns.find(ques, "wdgt") else {
-		return Ok(());
-	};
-	let Some(tb) = Ns::of(w, "urn:tabulator") else {
-		return Ok(());
-	};
+/// The sheet of a list question: where it is in `ques`, and its columns, one for each list.
+fn sheet(ques: &Element, ns: &Ns) -> Option<(usize, Ns, Spreadsheet)> {
+	let (i, w) = ns.find(ques, "wdgt")?;
+	let tb = Ns::of(w, "urn:tabulator")?;
 	let sheet = lists::read(w, &tb);
+	Some((i, tb, sheet))
+}
+
+/// Whether a column holds only what is typed into its cells.
+fn is_plain(c: &Column) -> bool {
+	c.kind == ColumnKind::Cell && c.name.is_none() && c.linked.is_empty()
+}
+
+/// The values in the cells of a column, from row 1, without braces. They are the answer for TI's software, which
+/// makes `qn:frsp` from them: an empty row is `_`, and a formula `=1+1` is `1+1`. A teacher's cells are its start
+/// **[TI]**. `None`: the column is empty, or holds what is no answer: a formula or a name of its own, or text that
+/// does not parse.
+fn shown_list(c: &Column) -> Option<String> {
+	if !is_plain(c) {
+		return None;
+	}
+	let text = |row: u32| {
+		let formula = &c.cell(row)?.formula;
+		Some(formula.strip_prefix('=').unwrap_or(formula)).filter(|t| !t.is_empty())
+	};
+	let last = c.cells.iter().map(|c| c.row).max()?;
+	let list = (1..=last)
+		.map(|row| text(row).unwrap_or("_"))
+		.collect::<Vec<_>>()
+		.join(",");
+	(list.len() <= MAX_TEXT && linear(&format!("{{{list}}}")).is_ok()).then_some(list)
+}
+
+/// Writes the lists `new` into the cells of the sheet, a value a row, as TI's software stores a typed one. A value
+/// that stays keeps its cell. Clear Answers leaves the cells of a list without an answer: they are the teacher's.
+fn fill_sheet(ques: &mut Element, ns: &Ns, q: &Question, new: &[&str], clear: bool) -> Result<(), Error> {
+	let Some((i, tb, sheet)) = sheet(ques, ns) else {
+		return Ok(());
+	};
+	let answered = calls(q.response.as_deref().unwrap_or_default(), "list");
 	let mut edits = Vec::new();
-	for (column, ((c, old), new)) in sheet.columns.iter().zip(fields).zip(new).enumerate() {
-		let [shown, old, new] =
-			[&c.list_text(), &format!("{{{}}}", old.text), new].map(|l| list_items(l).unwrap_or_default());
-		// An empty column takes the whole answer, also one that it does not show yet.
-		let old = if shown.is_empty() { Vec::new() } else { old };
-		let is_answer = shown.len() == old.len() && shown.iter().zip(&old).all(|(a, b)| same_value(a, b));
-		if c.kind != ColumnKind::Cell || c.name.is_some() || !c.linked.is_empty() || !is_answer {
+	for (column, (c, new)) in sheet.columns.iter().zip(new).enumerate() {
+		let empty = c.cells.is_empty() && is_plain(c);
+		let Some(old) = shown_list(c).or_else(|| empty.then(String::new)) else {
+			continue;
+		};
+		if clear && answered.get(column).is_none_or(|l| list_values(l).is_empty()) {
 			continue;
 		}
+		let [old, new] = [&format!("{{{old}}}"), *new].map(|l| list_items(l).unwrap_or_default());
 		for (row, value) in (1..).zip(&new) {
 			if old.get(row as usize - 1) != Some(value) {
 				let (formula, data) = (value.clone(), value.clone());
@@ -1026,15 +1065,15 @@ fn fill_sheet<'a>(
 		let gone = c.cells.iter().filter(|c| c.row as usize > new.len());
 		edits.extend(gone.map(|c| ListsEdit::ClearCell { column, row: c.row }));
 	}
+	if edits.is_empty() {
+		return Ok(());
+	}
 	let w = ques.children[i].as_element_mut().ok_or_else(|| structure("qn:wdgt"))?;
+	// The cell that was being typed: TI's software goes on with its text, and an empty one takes the first value.
+	if let Some((k, _)) = tb.find(w, "editing") {
+		w.children.remove(k);
+	}
 	lists::apply(w, &tb, ListsEdit::Batch(edits))
-}
-
-/// Whether a cell and an element of an answer are the same value: TI's software may keep `1/3` in one of them and
-/// its decimals in the other.
-fn same_value(a: &str, b: &str) -> bool {
-	let close = |(a, b): (f64, f64)| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
-	same_text(a, b) || number(a).zip(number(b)).is_some_and(close)
 }
 
 fn ques_mut<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
@@ -1578,13 +1617,28 @@ mod tests {
 		apply(&mut root, &PATH, &ns(), QuestionEdit::Clear, FRESH).unwrap();
 		is(&root, [&[], &[]]);
 
-		// An answer from TI's software: its cells go, also where a row was left empty or holds a formula.
-		let formula = "<tb:cell><tb:rowId>1</tb:rowId><tb:formula>=1/3</tb:formula><tb:data>0.33333333333333</tb:data>\
-		               </tb:cell><tb:cell><tb:rowId>3</tb:rowId><tb:formula>4</tb:formula><tb:data>4</tb:data></tb:cell>";
-		let mut root = list_question(["1/3,_,4", "7"], &[formula, &cells(&["7"])]);
-		set(&mut root, boxes(&["1/3,_,4", "8"]));
-		assert!(root.to_xml().contains(formula), "the same values stay as they are");
-		assert!(root.to_xml().contains(&cells(&["8"])));
+		// What TI 6.3 stores for typed values, an empty row and a formula. Those that stay keep their cells.
+		let typed = "1/2,2/4,_,0.5,3.,x+1,heart";
+		let held: Vec<&str> = typed.split(',').collect();
+		let formula = "<tb:cell><tb:rowId>1</tb:rowId><tb:formula>=1+1</tb:formula><tb:data>2</tb:data></tb:cell>";
+		let mut root = list_question([typed, "1+1"], &[&cells(&held), formula]);
+		let q = read(root.element(&PATH).unwrap(), &ns());
+		assert_eq!(q.answer(), Some(boxes(&[typed, "1+1"])));
+		set(&mut root, boxes(&[&typed.replace("heart", "\"lung\""), "1+1,4"]));
+		assert_eq!(
+			saved(&root).0,
+			"list({1/2,2/4,_,0.5,3.,x+1,\"lung\"},\"Organ\");list({1+1,4},\"Response\")"
+		);
+		let xml = root.to_xml();
+		assert!(
+			xml.contains(&cells(&["1/2", "2/4", "_", "0.5", "3.", "x+1", "\"lung\""])),
+			"{xml}"
+		);
+		let second = cells(&["", "4"]).split_off(cells(&[""]).len());
+		assert!(
+			xml.contains(&format!("<tb:cells>{formula}{second}</tb:cells>")),
+			"{xml}"
+		);
 		set(&mut root, boxes(&["2,3", "8"]));
 		is(&root, [&["2", "3"], &["8"]]);
 		// One that the sheet does not show.
@@ -1593,22 +1647,34 @@ mod tests {
 		is(&root, [&["1", "2"], &["3"]]);
 	}
 
-	/// Cells that are not the answer are a teacher's, and stay with every edit.
+	/// A teacher's cells are the start of the answer, as in TI's software, and stay until the student changes them.
 	#[test]
-	fn cells_of_the_teacher_stay_in_the_sheet() {
+	fn cells_of_the_teacher_start_the_answer() {
+		let editing = |root: &Element| {
+			root.to_xml()
+				.replace("</tb:table>", "</tb:table><tb:editing></tb:editing>")
+		};
 		let own = cells(&["1", "2"]);
-		let mut root = list_question(["", "5"], &[&own, &cells(&["5"])]);
-		for answer in [QuestionEdit::Answer(boxes(&["9", "6,7"])), QuestionEdit::Clear] {
-			apply(&mut root, &PATH, &ns(), answer.clone(), FRESH).unwrap();
-			let second = if answer == QuestionEdit::Clear {
-				"".into()
-			} else {
-				cells(&["6", "7"])
-			};
-			let want = list_question(["", ""], &[&own, &second]).to_xml();
-			let sheet = |xml: &str| xml[xml.find("<qn:wdgt").unwrap()..].to_owned();
-			assert_eq!(sheet(&root.to_xml()), sheet(&want));
-		}
+		let start = editing(&list_question(["", ""], &[&own, ""]));
+		let mut root = crate::xml::parse(&start).unwrap().root;
+		let q = read(root.element(&PATH).unwrap(), &ns());
+		assert_eq!(q.answer(), Some(boxes(&["1,2", ""])));
+		// Nothing to clear yet.
+		apply(&mut root, &PATH, &ns(), QuestionEdit::Clear, FRESH).unwrap();
+		assert!(root.to_xml().contains(&own) && root.to_xml().contains("editing"));
+		set(&mut root, boxes(&["1,2", "6"]));
+		assert_eq!(saved(&root).0, "list({1,2},\"Organ\");list({6},\"Response\")");
+		let xml = root.to_xml();
+		assert!(xml.contains(&own) && xml.contains(&cells(&["6"])), "{xml}");
+		// TI's software would put this empty text into the first cell.
+		assert!(!xml.contains("editing"), "{xml}");
+
+		// A column that no answer can hold stays as it is.
+		let broken = cells(&["1", "2*("]);
+		let mut root = list_question(["", ""], &[&broken, ""]);
+		set(&mut root, boxes(&["9", "8"]));
+		let xml = root.to_xml();
+		assert!(xml.contains(&broken) && xml.contains(&cells(&["8"])), "{xml}");
 	}
 
 	/// Two pages of a problem with the same variables, as Copy and Paste make them: an answer changes one of them.

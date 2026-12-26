@@ -328,6 +328,15 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 			 </qn:frsp></qn:srsp>",
 			q(4)
 		),
+		// TI's software shows the sheet: the teacher started the first list there.
+		format!(
+			"<qn:list nlst=\"2\"><qn:mtxt>{}</qn:mtxt></qn:list><qn:srsp><qn:frsp>list({{}},\"Organ\");list({{}},\"Mass\")\
+			 </qn:frsp></qn:srsp><qn:wdgt xmlns:tb=\"urn:tabulator\" type=\"tabulator\" ver=\"1.0\"><tb:table><tb:columns>\
+			 <tb:column type=\"cell-column\"><tb:cells><tb:cell><tb:rowId>1</tb:rowId><tb:formula>&quot;skin&quot;\
+			 </tb:formula><tb:data>&quot;skin&quot;</tb:data></tb:cell></tb:cells></tb:column>\
+			 <tb:column type=\"cell-column\"><tb:cells></tb:cells></tb:column></tb:columns></tb:table></qn:wdgt>",
+			q(5)
+		),
 	];
 	on_questions(c, "zzquestion-boxes.tns", &bodies, |t, show| {
 		let w = &c.w;
@@ -445,7 +454,29 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 			"a list is still there".into()
 		})?;
 		w.activate("undo");
-		c.wait("undo", || response(4).starts_with("list({1,2,3}"))
+		c.wait("undo", || response(4).starts_with("list({1,2,3}"))?;
+
+		let v = show(5)?;
+		let texts = || {
+			t.question_view()
+				.map(|v| v.fields.iter().map(|f| f.text().to_string()).collect::<Vec<_>>())
+		};
+		check(texts() == Some(vec!["\"skin\"".into(), "".into()]), || {
+			format!("{:?}", texts())
+		})?;
+		v.fields[1].set_text("4");
+		w.activate_with("question-menu", "clear");
+		c.wait("cleared", || response(5) == "list({},\"Organ\");list({},\"Mass\")")?;
+		w.activate("undo");
+		c.wait("undo", || {
+			response(5) == "list({\"skin\"},\"Organ\");list({4},\"Mass\")"
+		})?;
+		w.activate("undo");
+		c.wait("the start", || response(5) == "list({},\"Organ\");list({},\"Mass\")")?;
+		w.activate_with("question-menu", "clear");
+		c.wait("the start stays", || {
+			texts() == Some(vec!["\"skin\"".into(), "".into()])
+		})
 	})
 }
 

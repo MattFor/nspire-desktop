@@ -625,11 +625,14 @@ impl QuestionView {
 		}
 	}
 
-	/// Takes half-typed answers out of their boxes: the document never had them.
+	/// Takes half-typed answers out of their boxes: the document never had them. A teacher's start of a list stays.
 	fn drop_typed(&self) {
-		for (e, f) in self.fields.iter().zip(&self.question.fields) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let now = tab.doc.borrow().pane(self.pane).and_then(|p| p.app());
+		let Ok(App::Question(now)) = now else { return };
+		for (e, f) in self.fields.iter().zip(&now.fields) {
 			if f.role != FieldRole::Start {
-				e.set_text("");
+				e.set_text(&f.text);
 			}
 		}
 		self.shown.set_visible(false);
