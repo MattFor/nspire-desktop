@@ -3039,6 +3039,9 @@ fn editor_python_screen(c: &Ctx) -> Result<(), String> {
 /// Program, Clear History), the Variables menu and the Shell's command recall.
 fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
+	// With a handheld, Install as Python module is there.
+	c.backend.detach(PORT);
+	c.wait("no handheld", || w.handheld_labels().is_empty())?;
 	let open = w.document_titles().len();
 	let t = w.new_document();
 	t.insert_app(NewApp::PythonEditor {
