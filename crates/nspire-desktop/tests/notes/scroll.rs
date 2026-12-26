@@ -168,7 +168,10 @@ pub(super) fn editor_notes_press_ends_elsewhere(c: &Ctx) -> Result<(), String> {
 					c.h.xdotool(&["mousemove_relative", by, "0"])?;
 					c.h.pump(50);
 				}
+				// The drag keeps the release for itself: the page sees the button up with the next movement.
 				c.h.xdotool(&["mouseup", "1"])?;
+				c.h.pump(100);
+				c.h.xdotool(&["mousemove_relative", "0", "3"])?;
 			}
 		}
 		c.h.pump(500);
