@@ -310,6 +310,12 @@ enum Kind {
 	System {
 		equations: Vec<String>,
 	},
+	/// y=f and y=g
+	Meet {
+		f: String,
+		g: String,
+		given: String,
+	},
 	Least {
 		f: String,
 		range: (i64, i64),
@@ -327,9 +333,72 @@ struct Entry {
 	kind: Kind,
 }
 
+/// A condition after `|`, or beside the equation.
+fn asked(d: &mut Dice, body: &str, given: &str) -> String {
+	match given.strip_prefix('|') {
+		Some(c) if d.roll(3) == 0 => format!("solve({body} and {c},x)"),
+		_ => format!("solve({body},x){given}"),
+	}
+}
+
 fn entry(d: &mut Dice) -> Entry {
 	let letter = d.roll(3) == 0;
-	match d.roll(12) {
+	match d.roll(14) {
+		12 => {
+			let waves = [
+				"sin(x)", "cos(x)", "tan(x)", "sin(2*x)", "cos(2*x)", "2*sin(x)", "sin(x)+1", "sin(x)^2", "√(x)",
+				"ln(x)", "x", "x^2-2", "1/2", "abs(x)", "1",
+			];
+			let (f, mut g) = (d.from(&waves[..10]), d.from(&waves));
+			if f == g {
+				g = "cos(x)";
+			}
+			let given = d
+				.from(&["|0≤x≤2*π", "|x>0", "|x≥0 and x<5", "|y>0", "|−3≤x≤3 and y≥0", "", ""])
+				.replace('−', "-");
+			let text = match (d.roll(3), given.strip_prefix('|')) {
+				(0, Some(c)) => format!("solve(y={f} and y={g} and {c},{{x,y}})"),
+				(1, _) => format!("zeros({{y-({f}),y-({g})}},{{x,y}}){given}"),
+				_ => format!("solve({{y={f},y={g}}},{{x,y}}){given}"),
+			};
+			let kind = Kind::Meet {
+				f: f.into(),
+				g: g.into(),
+				given,
+			};
+			Entry {
+				text,
+				letter: false,
+				kind,
+			}
+		}
+		13 => {
+			let (p, k) = (shifted("x", d.number(-3, 3)), d.number(2, 4));
+			let left = d.from(&[
+				"abs(P)", "abs(K*x)", "(P)^2", "√(P)", "abs(P)/K", "x^2", "ℯ^(x)", "abs(P)+x",
+			]);
+			let body = format!(
+				"{}={}",
+				left.replace('P', &p).replace('K', &k.to_string()),
+				d.from(&["a", "a^2", "a+1", "K*a", "abs(a)"])
+			)
+			.replace('K', &k.to_string());
+			let c = d.number(-2, 2);
+			let given = match d.roll(6) {
+				0 => format!("|x>{c}"),
+				1 => format!("|x<{c}"),
+				2 => format!("|x>{c} and a>0"),
+				3 => "|a>0".into(),
+				4 => format!("|x≥{c} and a<{k}"),
+				_ => bounds(d),
+			};
+			let text = asked(d, &body, &given);
+			Entry {
+				text,
+				letter: true,
+				kind: Kind::Solve { body, given },
+			}
+		}
 		0..=3 => {
 			let op = d.from(&["<", "≤", ">", "≥", ">", "≠"]);
 			let right = match d.roll(4) {
@@ -343,7 +412,7 @@ fn entry(d: &mut Dice) -> Entry {
 				0 | 1 => bounds(d),
 				_ => String::new(),
 			};
-			let text = format!("solve({body},x){given}");
+			let text = asked(d, &body, &given);
 			let kind = Kind::Solve { body, given };
 			Entry { text, letter, kind }
 		}
@@ -355,7 +424,7 @@ fn entry(d: &mut Dice) -> Entry {
 			};
 			let body = format!("{}={right}", sum(d, letter));
 			let given = bounds(d);
-			let text = format!("solve({body},x){given}");
+			let text = asked(d, &body, &given);
 			let kind = Kind::Solve { body, given };
 			Entry { text, letter, kind }
 		}
@@ -440,7 +509,7 @@ fn constants(n: &MathNode, put: &Put) -> Vec<Put> {
 	let mut all = vec![put.clone()];
 	for v in names(n) {
 		let of: &[f64] = if v.starts_with(chars::ARB_INT) {
-			&[-2.0, -1.0, 0.0, 1.0, 3.0]
+			&[-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0]
 		} else if v.starts_with(chars::ARB_REAL) {
 			&[0.37, -1.83, 2.61]
 		} else {
@@ -628,7 +697,12 @@ fn check_solve(body: &str, given: &str, letter: bool, answer: &MathNode, d: &mut
 					let m = f64::midpoint(lo, hi);
 					if f(m) * f(lo) > 0.0 { lo = m } else { hi = m }
 				}
-				let near = [lo, hi].into_iter().find(|t| f(*t).abs() < 1e-9 && is_root(&f, *t));
+				// floor(x) jumps at 0 and not just before it.
+				let neat = |t: f64| if t.abs() < 1e-12 { 0.0 } else { t };
+				let near = [lo, hi]
+					.into_iter()
+					.map(neat)
+					.find(|t| f(*t).abs() < 1e-9 && is_root(&f, *t));
 				if let Some(t) = near
 					&& within(t)
 					&& !known(t)
@@ -808,6 +882,89 @@ fn check_system(equations: &[String], letter: bool, answer: &MathNode) -> Verdic
 	if read { Verdict::Right } else { Verdict::Open }
 }
 
+fn check_meeting(f: &str, g: &str, given: &str, answer: &MathNode) -> Verdict {
+	let empty = matches!(answer, MathNode::List(l) if l.is_empty()) || *answer == MathNode::Constant(Constant::False);
+	let mut rows: Vec<(MathNode, MathNode, Vec<MathNode>)> = Vec::new();
+	match answer {
+		_ if empty => {}
+		MathNode::Matrix(all) => rows.extend(all.iter().map(|r| (r[0].clone(), r[1].clone(), Vec::new()))),
+		answer if !is_solved(answer, &["x", "y"]) => return Verdict::Typed,
+		answer => {
+			for a in parts(answer, BinaryOp::Or) {
+				let (mut at, mut others) = ([None, None], Vec::new());
+				for p in parts(a, BinaryOp::And) {
+					match p {
+						MathNode::Binary {
+							op: BinaryOp::Eq,
+							lhs,
+							rhs,
+						} if **lhs == MathNode::sym("x") => at[0] = Some(rhs.as_ref().clone()),
+						MathNode::Binary {
+							op: BinaryOp::Eq,
+							lhs,
+							rhs,
+						} if **lhs == MathNode::sym("y") => at[1] = Some(rhs.as_ref().clone()),
+						p => others.push(p.clone()),
+					}
+				}
+				let [Some(x), Some(y)] = at else { return Verdict::Open };
+				rows.push((x, y, others));
+			}
+		}
+	}
+	let given = given.strip_prefix('|').and_then(|g| parse(g).ok());
+	let within = |x: f64, y: f64| {
+		let put = Put::default().with("y", y);
+		given.as_ref().is_none_or(|g| truth(g, "x", &put).is_some_and(|t| t(x)))
+	};
+	let (Ok(f), Ok(g)) = (parse(f), parse(g)) else {
+		return Verdict::Open;
+	};
+	let (Some(f), Some(g)) = (function(&f, "x", &Put::default()), function(&g, "x", &Put::default())) else {
+		return Verdict::Open;
+	};
+	let mut listed = Vec::new();
+	for (x, y, others) in &rows {
+		let both = MathNode::binary(BinaryOp::Eq, x.clone(), y.clone());
+		let all = others
+			.iter()
+			.fold(both, |a, b| MathNode::binary(BinaryOp::And, a, b.clone()));
+		for put in constants(&all, &Put::default()) {
+			if !others.iter().all(|p| truth(p, "\u{1}", &put).is_some_and(|t| t(0.0))) {
+				continue;
+			}
+			let (Some(x), Some(y)) = (value(x, &put), value(y, &put)) else {
+				return Verdict::Wrong("a row is not real".into());
+			};
+			let near = |v: f64| (v - y).abs() < 1e-6 * (1.0 + y.abs());
+			if !near(f(x)) || !near(g(x)) || !within(x, y) {
+				return Verdict::Wrong(format!("x={x}, y={y} is no solution"));
+			}
+			listed.push(x);
+		}
+	}
+	let gap = |t: f64| f(t) - g(t);
+	for k in -1400..1400 {
+		let (mut a, mut b) = (f64::from(k) * 0.005 + 0.0013, f64::from(k + 1) * 0.005 + 0.0013);
+		if gap(a) * gap(b) >= 0.0 || !gap(a).is_finite() || !gap(b).is_finite() {
+			continue;
+		}
+		for _ in 0..60 {
+			let m = f64::midpoint(a, b);
+			if gap(a) * gap(m) <= 0.0 { b = m } else { a = m }
+		}
+		// A pole changes the sign too.
+		if gap(a).abs() < 1e-6
+			&& within(a - 1e-6, f(a) - 1e-6)
+			&& within(a + 1e-6, f(a) + 1e-6)
+			&& !listed.iter().any(|x| (x - a).abs() < 1e-6)
+		{
+			return Verdict::Wrong(format!("x={a} is missing"));
+		}
+	}
+	Verdict::Right
+}
+
 fn check_least(f: &str, (lo, hi): (i64, i64), max: bool, letter: bool, answer: &MathNode) -> Verdict {
 	if !is_solved(answer, &["x"]) {
 		return Verdict::Typed;
@@ -964,6 +1121,7 @@ fn answers_agree_with_their_entries_at_many_places() {
 				// Numbers of its own: the next entries do not depend on the answer.
 				Kind::Solve { body, given } => check_solve(body, given, e.letter, answer, &mut Dice(seed | 1)),
 				Kind::System { equations } => check_system(equations, e.letter, answer),
+				Kind::Meet { f, g, given } => check_meeting(f, g, given, answer),
 				Kind::Least { f, range, max } => check_least(f, *range, *max, e.letter, answer),
 				Kind::Area { f, range } => check_area(f, *range, e.letter, answer),
 			}),
