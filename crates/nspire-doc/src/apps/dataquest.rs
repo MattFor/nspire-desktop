@@ -457,7 +457,7 @@ fn helper(e: &Element, ns: &Ns) -> Option<GraphHelper> {
 				.ok()
 				.filter(|c| *c <= LAST_CURVE)?,
 			coef: texts("graphHelperCurveFitCoefficient")
-				.map(|t| t.trim().parse().ok().filter(|v: &f64| v.is_finite()))
+				.map(|t| finite(&t))
 				.collect::<Option<_>>()?,
 			r: number(e, ns, "graphHelperCurveFitR"),
 			r2: number(e, ns, "graphHelperCurveFitR2"),
@@ -468,7 +468,7 @@ fn helper(e: &Element, ns: &Ns) -> Option<GraphHelper> {
 			coef: texts("graphHelperModelCoefficient")
 				.map(|t| {
 					let mut f = t.splitn(3, ',');
-					let (v, step) = (f.next()?.trim().parse().ok()?, f.next()?.trim().parse().ok()?);
+					let (v, step) = (finite(f.next()?)?, finite(f.next()?)?);
 					Some((f.next()?.to_owned(), v, step))
 				})
 				.collect::<Option<_>>()?,

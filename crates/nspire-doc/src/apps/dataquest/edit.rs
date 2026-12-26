@@ -850,6 +850,17 @@ mod tests {
 		assert_eq!(page.graphs[0].motion, points);
 		let xml = root.to_xml();
 		assert!(xml.contains("<vst:graphHelper type=\"36\" helperType=\"36\"><vst:stop>1</vst:stop>"));
+		// Coefficients with TI's exponent sign.
+		let small = xml
+			.replace(">-0.125000000<", ">\u{2212}1.25\u{F000}\u{2212}7<")
+			.replace(">1.500000,0.100000,a<", ">1.5\u{F000}\u{2212}7,1\u{F000}\u{2212}8,a<");
+		let small = crate::xml::parse(&small).unwrap().root;
+		let page = super::super::vernier(small.element(&[0, 0]).unwrap(), &ns);
+		let [_, fit, model] = &page.graphs[0].helpers[..] else {
+			panic!("{:?}", page.graphs[0].helpers)
+		};
+		assert!(matches!(&fit.kind, HelperKind::Fit { coef, .. } if coef[..] == [-1.25e-7, 140.0]));
+		assert!(matches!(&model.kind, HelperKind::Model { coef, .. } if coef[0] == ("a".into(), 1.5e-7, 1e-8)));
 		// TI reads the drawings in this order only.
 		assert!(xml.contains(
 			"<vst:showMotionMatch>1</vst:showMotionMatch><vst:motionMatchPoint>1.000000000,2.500000000\
