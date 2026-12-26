@@ -3025,7 +3025,9 @@ impl GiacCas {
 			&& !mentions_call(&result, nspire_math::DERIVATIVE)
 			&& !calculus::holds(&result, &|c| self.valueless_call(c, s))
 		{
-			let code = format!("ts__(evalf({}))", Translator::new(s).expr(&result)?);
+			// The checks before the request do not see the integrals that seq and Σ make.
+			let checked = self.with_measured(&result, n, s);
+			let code = format!("ts__(evalf({}))", Translator::new(s).expr(&checked)?);
 			let tree = self.giac(&code, s)?;
 			// Two estimates that differ are no value of ∫(sin(1/x^2),x,0,1).
 			match back.node(&tree)? {

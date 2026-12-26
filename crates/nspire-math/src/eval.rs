@@ -126,6 +126,10 @@ const CAS: EvalError = EvalError::NeedsCas;
 /// User-function calls one evaluation or compilation may make. A document's functions can call each other twice
 /// each, 30 deep: 2^30 calls. Past this the CAS takes over, which has bounds of its own.
 const MAX_CALLS: u32 = 100_000;
+
+/// Most milliseconds in the integrals of one entry before the CAS takes over.
+const MAX_SAMPLING: u32 = 5_000;
+
 /// TI's warning "Questionable accuracy".
 const QUESTIONABLE: u16 = 10_003;
 /// The longest list that a command makes. TI makes 10,000 elements and not 65,535.
@@ -196,7 +200,7 @@ impl Environment for NoEnvironment {}
 /// Evaluate `node` under the document settings (angle mode, Auto/Approximate/Exact, Real/complex).
 pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettings) -> Result<Value, EvalError> {
 	let force = settings.calculation == CalculationMode::Approximate;
-	let calls = Cell::new(0);
+	let (calls, sampling) = (Cell::new(0), Cell::new(0));
 	let mut e = Evaluator {
 		env,
 		s: settings,
@@ -206,6 +210,7 @@ pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettin
 		locals: Vec::new(),
 		depth: 0,
 		calls: &calls,
+		sampling: &sampling,
 	};
 	if force { e.decimal(node) } else { e.eval(node) }
 }
@@ -485,6 +490,8 @@ struct Evaluator<'a> {
 	depth: u32,
 	/// User-function calls so far ([`MAX_CALLS`]).
 	calls: &'a Cell<u32>,
+	/// Milliseconds in integrals so far ([`MAX_SAMPLING`]).
+	sampling: &'a Cell<u32>,
 }
 
 impl Evaluator<'_> {
@@ -1018,6 +1025,7 @@ impl Evaluator<'_> {
 					locals: self.locals.clone(),
 					depth: self.depth,
 					calls: self.calls,
+					sampling: self.sampling,
 				};
 				return inner.decimal(args.first().ok_or(ARGUMENT)?);
 			}
@@ -1045,6 +1053,11 @@ impl Evaluator<'_> {
 	/// `nInt(f,x,a,b)` of numbers. One that does not settle has the warning "Questionable accuracy"; one over a pole
 	/// is undefined, where TI shows a chance number with that warning.
 	fn integral(&self, args: &[MathNode]) -> Result<Value, EvalError> {
+		// Nothing breaks off a loop over integrals: here the CAS takes over, whose samples can miss a narrow peak.
+		if self.sampling.get() >= MAX_SAMPLING {
+			self.env.warn(QUESTIONABLE);
+			return Err(CAS);
+		}
 		let params = self
 			.locals
 			.iter()
@@ -1070,11 +1083,8 @@ impl Evaluator<'_> {
 		};
 		let start = std::time::Instant::now();
 		let v = c.integral(args)?(&[0.0]);
-		// Nothing breaks off this loop: after 5 seconds in all, the CAS takes over.
-		let spent = u32::try_from(start.elapsed().as_millis()).unwrap_or(MAX_CALLS);
-		self.calls
-			.set(self.calls.get().saturating_add(spent.saturating_mul(MAX_CALLS / 5_000)));
-		count_call(self.calls, MAX_CALLS)?;
+		let spent = u32::try_from(start.elapsed().as_millis()).unwrap_or(MAX_SAMPLING);
+		self.sampling.set(self.sampling.get().saturating_add(spent));
 		if v.is_nan() || doubt.load(Ordering::Relaxed) && !self.env.warn(QUESTIONABLE) {
 			return Ok(Value::Undef);
 		}
@@ -3084,25 +3094,38 @@ fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) 
 	// A single integral has the time to look for a peak anywhere: ℯ^(−100*(x-7)^2) from −1000 to 1000.
 	let mut search = accuracy.goal <= Accuracy::FINE && b - a > 1e-6 * a.abs().max(b.abs());
 	let mut most = accuracy.pieces;
+	let mut before = None;
+	let total =
+		|pieces: &[Piece]| (pieces.iter()).fold((0.0, 0.0, 0.0), |t, p| (t.0 + p.sum, t.1 + p.size, t.2 + p.error));
 	loop {
-		let (sum, size, error) = pieces
-			.iter()
-			.fold((0.0, 0.0, 0.0), |t, p| (t.0 + p.sum, t.1 + p.size, t.2 + p.error));
+		let (sum, size, error) = total(&pieces);
 		if !f64::is_finite(sum) {
 			return f64::NAN;
 		}
-		if search && error <= accuracy.goal * size {
+		// Rounding can keep the error above the goal.
+		let ends = error <= accuracy.goal * size || pieces.len() >= most;
+		if search && ends {
 			const PARTS: usize = 1_000;
 			search = false;
 			let at = |k: usize| k as f64 / PARTS as f64;
 			let parts: Vec<Piece> = (0..PARTS).map(|k| quadrature(&mut g, at(k), at(k + 1))).collect();
 			let (other, whole) = parts.iter().fold((0.0, 0.0), |t, p| (t.0 + p.sum, t.1 + p.size));
 			if (other - sum).abs() > 1e-9 * whole {
-				(pieces, most) = (parts, PARTS + accuracy.pieces);
+				let old = std::mem::replace(&mut pieces, parts);
+				before = (error > accuracy.goal * size).then_some(old);
+				most = PARTS + accuracy.pieces;
 				continue;
 			}
 		}
-		if error <= accuracy.goal * size || pieces.len() >= most {
+		// The same within the errors: no peak was missing.
+		if ends && let Some(old) = before.take() {
+			let (first, _, least) = total(&old);
+			if (first - sum).abs() <= least + error {
+				(most, pieces) = (old.len(), old);
+				continue;
+			}
+		}
+		if ends {
 			// A piece of a few different x holds a step, which weighs nothing, or a pole: its error says nothing.
 			let narrow = |p: &&Piece| {
 				let (c, d) = (place(p.from), place(p.to));
@@ -3868,6 +3891,10 @@ mod tests {
 			("nInt(exp(-x^2),x,-10000,10000)", PI.sqrt()),
 			("nInt(exp(-100*(x-7)^2),x,-1000,1000)", 0.1 * PI.sqrt()),
 			("nInt(1+exp(-100*(x-7)^2),x,-1000,1000)", 2000.0 + 0.1 * PI.sqrt()),
+			(
+				"nInt(3*exp(-234*(x+2)^2)+3*exp(-234*(x-6)^2),x,-271,271)",
+				6.0 * (PI / 234.0).sqrt(),
+			),
 			("nInt(sin(x),x,0,2*π)", 0.0),
 			("sum(seq(nInt(k*x,x,0,1),k,1,4))", 5.0),
 			("nInt(1/x^2,x,1,∞)", 1.0),
@@ -3910,6 +3937,41 @@ mod tests {
 			let v = v.expect(t).as_num().expect(t).to_f64();
 			assert!((v - want).abs() < 1e-9, "{t}: {v}, not {want}");
 		}
+		// The integral that passes the time limit counts, the next one goes to the CAS with a warning.
+		#[derive(Default)]
+		struct Slow(Cell<u16>);
+		impl Environment for Slow {
+			fn warn(&self, code: u16) -> bool {
+				self.0.set(code);
+				true
+			}
+			fn real(&self, name: &str, _: usize, _: AngleMode) -> Option<RealFunction> {
+				let first = std::sync::Once::new();
+				let slow = move |v: &[f64]| {
+					first.call_once(|| std::thread::sleep(std::time::Duration::from_millis(5)));
+					v[0]
+				};
+				(name == "slow").then(|| std::sync::Arc::new(slow) as RealFunction)
+			}
+		}
+		let (slow, s) = (Slow::default(), DisplaySettings::default());
+		let (calls, sampling) = (Cell::new(0), Cell::new(MAX_SAMPLING - 1));
+		let mut e = Evaluator {
+			env: &slow,
+			s: &s,
+			force_approx: false,
+			approx: true,
+			small: Cell::new(false),
+			locals: Vec::new(),
+			depth: 0,
+			calls: &calls,
+			sampling: &sampling,
+		};
+		let entry = parse("nInt(slow(x),x,0,1)").expect("valid");
+		let v = e.eval(&entry).expect("a value").as_num().expect("a number").to_f64();
+		assert!((v - 0.5).abs() < 1e-9 && slow.0.get() == 0, "{v}");
+		assert_eq!(e.eval(&entry), Err(EvalError::NeedsCas));
+		assert_eq!(slow.0.get(), QUESTIONABLE);
 		struct Named;
 		impl Environment for Named {
 			fn real(&self, name: &str, args: usize, _: AngleMode) -> Option<RealFunction> {

@@ -2760,6 +2760,28 @@ fn an_exact_answer_is_not_the_half_solved_one_of_auto_mode() {
 	session(&exact, &[("solve(a*(e^x+x)*(sign(x)-1)=0,x)", "e^x+x=0 or x>0 or a=0")]);
 }
 
+/// The width of a peak is a thousandth of the range: few samples meet it.
+#[test]
+fn integrals_in_a_list_or_a_sum_have_their_narrow_peaks() {
+	let approximate = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	for settings in [approximate, DisplaySettings::default()] {
+		session(
+			&settings,
+			&[
+				(
+					"seq(∫(9.*ℯ^(−152*(x+k)^2),x,−530,530),k,4,8)",
+					"{1.29388,1.29388,1.29388,1.29388,1.29388}",
+				),
+				("Σ(∫(9.*ℯ^(−152*(x+k)^2),x,−530,530),k,4,8)", "6.46942"),
+				("sum(seq(∫(9.*ℯ^(−152*(x+k)^2),x,−530,530),k,4,8))", "6.46942"),
+			],
+		);
+	}
+}
+
 #[test]
 fn solve_takes_its_bounds_in_every_setting() {
 	for complex in [ComplexFormat::Rectangular, ComplexFormat::Polar] {

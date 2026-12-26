@@ -23,6 +23,15 @@ fn held(n: &MathNode) -> MathNode {
 	}
 }
 
+/// Whether `n` is an integral from one number to another whose answer is a decimal.
+fn decimal_integral(n: &MathNode, s: &DisplaySettings) -> bool {
+	let decimal =
+		s.calculation == CalculationMode::Approximate || s.calculation == CalculationMode::Auto && contains_float(n);
+	decimal
+		&& matches!(n, MathNode::Call { name, args } if is_integral(name) && args.len() == 4)
+		&& free_names(n).is_empty()
+}
+
 impl GiacCas {
 	/// `n` with ∞, −∞ or undef for each definite integral that has no value.
 	pub(super) fn checked_integrals(&mut self, n: &MathNode, s: &DisplaySettings) -> MathNode {
@@ -231,15 +240,34 @@ impl GiacCas {
 		self.decimals(&exact, &auto).ok()
 	}
 
+	/// `result`, an answer to `n`, with the number of each integral with decimals in it that `n` does not have itself.
+	pub(super) fn with_measured(&mut self, result: &MathNode, n: &MathNode, s: &DisplaySettings) -> MathNode {
+		if holds(n, &|c| c == result) || matches!(n, MathNode::Call { name, .. } if is_integral(name)) {
+			return result.clone();
+		}
+		if decimal_integral(result, s)
+			&& let MathNode::Call { args, .. } = result
+		{
+			let before = self.warnings.borrow().clone();
+			let own = evaluate(&MathNode::call("nInt", args.clone()), &self.env(), s);
+			let doubtful = self.warnings.replace(before.clone()) != before;
+			if let Ok(v @ Value::Number(_)) = own
+				&& !doubtful
+			{
+				return v.to_node();
+			}
+			return self.measured(result, s).unwrap_or_else(|| result.clone());
+		}
+		map_children(result, |c| Ok(self.with_measured(c, n, s))).unwrap_or_else(|_| result.clone())
+	}
+
 	/// The number of a definite integral with decimals where the engine's is wrong: its samples miss a narrow peak, so
 	/// ∫(ℯ^(−x^2),x,−1000,1000) comes out as half, and beside a pole they are far off. The exact integral counts then,
 	/// or the one of `nInt` where there is none.
 	fn measured(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
-		let MathNode::Call { name, args } = n else { return None };
+		let MathNode::Call { args, .. } = n else { return None };
 		let [f, x, a, b] = args.as_slice() else { return None };
-		let decimal = s.calculation == CalculationMode::Approximate
-			|| s.calculation == CalculationMode::Auto && contains_float(n);
-		if !decimal || !is_integral(name) || !free_names(n).is_empty() {
+		if !decimal_integral(n, s) {
 			return None;
 		}
 		let engine = self.engine_answer_unchecked(n, s).ok()?;
