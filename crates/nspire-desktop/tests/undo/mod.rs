@@ -17,6 +17,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("undo_during_a_drag", undo_during_a_drag),
 	("undo_during_a_border_drag", undo_during_a_border_drag),
 	("undo_puts_the_caret_in_a_program", undo_puts_the_caret_in_a_program),
+	("undo_keeps_a_program_in_its_page", undo_keeps_a_program_in_its_page),
 ];
 
 /// A change of the page `pane`, which stands in front.
@@ -384,6 +385,53 @@ fn undo_puts_the_caret_in_a_program(c: &Ctx) -> Result<(), String> {
 		("a=1\nb=2\nc=34".to_owned(), 12, true),
 	];
 	check(seen == wanted, || format!("{seen:?}"))
+}
+
+/// A program a little longer than its page: Undo and Redo show the caret, and no empty room below the last line.
+fn undo_keeps_a_program_in_its_page(c: &Ctx) -> Result<(), String> {
+	for count in [12, 20, 25, 32, 45] {
+		focus_main(c)?;
+		let t = c.w.new_document();
+		t.insert_app(NewApp::Program {
+			name: "p".into(),
+			kind: nspire_math::BlockKind::Prgm,
+		});
+		let view = || t.program_view().0.ok_or("no Program Editor");
+		c.wait("Program Editor", || t.program_view().0.is_some())?;
+		let v = view()?;
+		let lines: Vec<String> = (1..=count).map(|n| format!("c{n}:={n}")).collect();
+		v.buffer().set_text(&lines.join("\n"));
+		v.flush();
+		c.h.pump(300);
+		v.buffer().insert_at_cursor("00");
+		v.flush();
+		drop(v);
+		let mut wrong = Vec::new();
+		for action in ["undo", "redo", "undo"] {
+			c.w.activate(action);
+			c.h.pump(800);
+			let v = view()?;
+			let b = v.buffer();
+			let place = |it: gtk::TextIter| {
+				let at = v.view.iter_location(&it);
+				let (_, y) = (v.view).buffer_to_window_coords(gtk::TextWindowType::Widget, at.x(), at.y());
+				(y, y + at.height())
+			};
+			let (top, end) = (place(b.start_iter()).0, place(b.end_iter()).1);
+			let caret = place(b.iter_at_mark(&b.get_insert()));
+			let scroll = v.view.ancestor(gtk::ScrolledWindow::static_type());
+			let room = scroll.map_or(0, |s| s.height());
+			if caret.0 < 0 || caret.1 > room + 2 || top < 0 && end + 20 < room {
+				wrong.push(format!(
+					"{count} lines, {action}: text {top} to {end}, caret {caret:?}, page {room}"
+				));
+			}
+		}
+		drop(t);
+		close_documents(c, &[]);
+		check(wrong.is_empty(), || wrong.join("; "))?;
+	}
+	Ok(())
 }
 
 /// In a document without steps, as one just opened, Undo is there with the first letter and with the first entry.

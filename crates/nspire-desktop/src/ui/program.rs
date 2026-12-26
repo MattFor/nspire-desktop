@@ -485,22 +485,28 @@ impl std::ops::Deref for ProgramView {
 	}
 }
 
-/// GTK scrolls to a new line before `scroll` grows by it, and stays there: the first lines are out of sight while the
-/// page has room for all.
-fn keep_first_lines(scroll: &gtk::ScrolledWindow) {
-	let weak = scroll.downgrade();
-	scroll.vadjustment().connect_value_changed(move |a| {
-		let Some(scroll) = weak.upgrade().filter(|_| a.value() > 0.0) else {
+/// GTK scrolls to a line before `scroll` grows to the height of its text, and stays there: lines are out of sight
+/// above while the page has room for them below.
+fn keep_page_full(scroll: &gtk::ScrolledWindow) {
+	let (weak, waits) = (scroll.downgrade(), Rc::new(Cell::new(false)));
+	let look = move |a: &gtk::Adjustment| {
+		let Some(scroll) = weak.upgrade().filter(|_| a.value() > 0.0 && !waits.replace(true)) else {
 			return;
 		};
-		laid_out(&scroll, |s| {
+		let waits = waits.clone();
+		laid_out(&scroll, move |s| {
+			waits.set(false);
 			let (a, room) = (s.vadjustment(), f64::from(s.height()));
-			if room >= a.upper() {
+			let last = (a.upper() - room).max(0.0);
+			if a.value() > last {
 				a.set_page_size(room);
-				a.set_value(0.0);
+				a.set_value(last);
 			}
 		});
-	});
+	};
+	let a = scroll.vadjustment();
+	a.connect_value_changed(look.clone());
+	a.connect_changed(look);
 }
 
 /// Calls `f` when `w` has the height of its new text: GTK measures the text, then lays out, in the next frames.
@@ -607,7 +613,7 @@ impl ProgramView {
 			.child(&view)
 			.propagate_natural_height(true)
 			.build();
-		keep_first_lines(&scroll);
+		keep_page_full(&scroll);
 		page.append(&scroll);
 		page.append(&block[1]);
 		page.set_vexpand(true);
