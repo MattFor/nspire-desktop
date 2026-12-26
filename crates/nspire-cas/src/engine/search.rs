@@ -21,7 +21,8 @@ impl GiacCas {
 		if free_names(&f).iter().any(|k| *k != name_key(&x)) {
 			return None;
 		}
-		let curve = nspire_math::eval::compile(&f, &x, &self.env(), s.angle).ok()?;
+		let env = self.env();
+		let curve = nspire_math::eval::compile(&families::in_range(&f, &x, &env), &x, &env, s.angle).ok()?;
 		let waves = calculus::holds(
 			&f,
 			&|c| matches!(c, MathNode::Call { name, args } if WAVES.contains(&name.to_lowercase().as_str()) && args.iter().any(|a| free_names(a).contains(&name_key(&x)))),
@@ -37,6 +38,9 @@ impl GiacCas {
 			return None;
 		}
 		let mut roots = root::all_roots(&|v| curve.eval(v), (waves || steps).then_some(turn), self.range)?;
+		// Beside a power that is held in range x^50 comes to it.
+		let plain = nspire_math::eval::compile(&f, &x, &env, s.angle).ok()?;
+		roots.retain(|r| !plain.eval(*r).is_infinite());
 		if steps {
 			// x*floor(x)=2 comes near 2 at −1 and does not reach it.
 			let reached = |v: f64| curve.eval(v).abs() <= 1e-9;

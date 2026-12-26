@@ -1318,11 +1318,9 @@ impl GiacCas {
 			if let MathNode::Binary { op, lhs, rhs } = c
 				&& (is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
 			{
-				sides.extend(
-					[lhs, rhs]
-						.into_iter()
-						.filter_map(|n| nspire_math::eval::compile(n, x, &env, s.angle).ok()),
-				);
+				sides.extend([lhs, rhs].into_iter().filter_map(|n| {
+					nspire_math::eval::compile(&families::in_range(n, x, &env), x, &env, s.angle).ok()
+				}));
 			}
 		});
 		// Its places without a value are taken out later.
@@ -1507,7 +1505,7 @@ pub(super) fn compared(
 					Box::new(move |t| l(t) || r(t))
 				});
 			}
-			let side = |n: &MathNode| nspire_math::eval::compile(n, x, env, angle).ok();
+			let side = |n: &MathNode| nspire_math::eval::compile(&families::in_range(n, x, env), x, env, angle).ok();
 			let (l, r) = (side(lhs)?, side(rhs)?);
 			let holds: fn(f64, f64, bool) -> bool = match op {
 				BinaryOp::Eq => |_, _, same| same,

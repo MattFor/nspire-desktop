@@ -327,11 +327,19 @@ impl GiacCas {
 			// mod(x,2) jumps at its zeros.
 			beside(near) > 1e-3 || beside(100.0 * near) > 1e-12 + 5.0 * beside(near)
 		};
+		// ℯ^(x)+1-ℯ^(x) is 0 far out by rounding alone.
+		let stretches = calculus::holds(&e.f, &|c| {
+			let names = ["when", "piecewise", "abs", "sign", "min", "max"];
+			matches!(c, MathNode::Call { name, .. } if names.contains(&name.to_lowercase().as_str()))
+		}) || integrals::steps_in(&e.f, &name_key(e.x))
+			|| (-160..=160)
+				.map(|k| f64::from(k) / 4.0)
+				.all(|t| !meets(t) || matches!(test.difference(t), d if d == 0.0 || d.is_nan()));
 		Some(Some(solutions.into_iter().any(|t| {
 			let near = 1e-5 * (1.0 + t.abs());
 			let around = [t - near, t, t + near];
 			// floor(x)=0 holds on a whole stretch.
-			let flat = at.is_none() && around.iter().all(|t| test.difference(*t) == 0.0);
+			let flat = stretches && at.is_none() && around.iter().all(|t| test.difference(*t) == 0.0);
 			// mod(x,4)=0 at 4
 			let exact = (4.0 * t).fract() == 0.0 && test.difference(t) == 0.0;
 			// Not at the end of a bound, nor beside a place without a value.

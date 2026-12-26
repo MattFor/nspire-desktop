@@ -71,11 +71,17 @@ impl GiacCas {
 			MathNode::binary(BinaryOp::And, what.clone(), c.clone())
 		});
 		let whole = self.with_definitions(&whole, DEPTH);
-		// x<1.ᴇ400 has no end among the numbers of a machine.
-		if holds(
-			&whole,
-			&|c| matches!(c, MathNode::Number(nspire_math::Number::Float(d)) if d.to_f64().is_infinite()),
-		) {
+		// x<1.ᴇ400 has no end among the numbers of a machine, nor has x<10^(−400).
+		let past = |c: &MathNode| match c {
+			MathNode::Number(_) => value_of(c, s).is_none(),
+			MathNode::Binary {
+				op: BinaryOp::Pow, lhs, ..
+			} if free_names(c).is_empty() => {
+				value_of(c, s).is_none_or(|v| v == 0.0) && value_of(lhs, s).is_some_and(|b| b > 0.0)
+			}
+			_ => false,
+		};
+		if holds(&whole, &past) {
 			return Ok(Some(unsolved(n)));
 		}
 		let mut relations = Vec::new();
@@ -124,6 +130,8 @@ impl GiacCas {
 			let holds = |me: &Self, r: &MathNode| {
 				!is_rough(&whole, r, v)
 					&& me.same_truth(&whole, r, v, (-60.0, 60.0), s)
+					// (x-1000)*ℯ^(−x)>0, of which the engine finds none.
+					&& me.same_truth(&whole, r, v, (-4000.0, 4000.0), s)
 					&& me.right_at_its_ends(r, &shape, &sides, v, s)
 			};
 			let mut cut = None;
@@ -497,6 +505,10 @@ impl GiacCas {
 						};
 						let Some(places) = places else { return Ok(None) };
 						for (at, value) in places {
+							// ℯ^(−1000) is 0 to a number, ℯ^(1000) infinite.
+							if !value.is_finite() || value == 0.0 && at != MathNode::int(0) {
+								return Ok(None);
+							}
 							match pole {
 								Some(false) => r.zeros.push(value),
 								Some(true) => r.poles.push(value),
@@ -596,7 +608,7 @@ impl GiacCas {
 		let env = self.env();
 		let sides = relations
 			.iter()
-			.map(|r| nspire_math::eval::compile(&r.side, x, &env, s.angle).ok())
+			.map(|r| nspire_math::eval::compile(&families::in_range(&r.side, x, &env), x, &env, s.angle).ok())
 			.collect::<Option<Vec<_>>>()?;
 		let holds = |t: f64| {
 			shape.holds(&|k| {
@@ -656,7 +668,7 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> bool {
 		let env = self.env();
-		let compile = |f| nspire_math::eval::compile(f, x, &env, s.angle).ok();
+		let compile = |f| nspire_math::eval::compile(&families::in_range(f, x, &env), x, &env, s.angle).ok();
 		let functions = sides.iter().map(|(_, f)| compile(f)).collect::<Option<Vec<_>>>();
 		let (Some(functions), Some(answer)) = (functions, compared(r, x, &env, s.angle, same)) else {
 			return true;

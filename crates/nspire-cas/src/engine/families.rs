@@ -35,6 +35,11 @@ impl Test {
 		if self.complex {
 			return Some(true);
 		}
+		// cos(x) is lost beside x^50.
+		let rounded = |t: f64| self.difference(t).abs() < 1e-12 * self.left.eval(t).abs().max(self.right.eval(t).abs());
+		if rounded(t - near) || rounded(t + near) {
+			return None;
+		}
 		Test::zero(&|t| self.difference(t), t, near)
 	}
 
@@ -45,7 +50,12 @@ impl Test {
 
 	/// Whether `f` is 0 at `t`, as its values at the distance `near` tell.
 	fn zero(f: &dyn Fn(f64) -> f64, t: f64, near: f64) -> Option<bool> {
-		let (at, beside) = (f(t).abs(), f(t - near).abs().max(f(t + near).abs()));
+		let (before, at, after) = (f(t - near).abs(), f(t).abs(), f(t + near).abs());
+		let beside = before.max(after);
+		// ℯ^(ℯ^(x)) only grows fast.
+		if before.min(after) > 0.0 && at > before.min(after) && at < 1e-2 * beside {
+			return Some(false);
+		}
 		match (at.is_finite(), beside) {
 			(false, b) if b.is_infinite() => None,
 			(false, _) => Some(false),
@@ -213,7 +223,8 @@ impl GiacCas {
 			return None;
 		};
 		let env = self.env();
-		let curve = |n: &MathNode| nspire_math::eval::compile(&rounded_roots(n), x, &env, s.angle).ok();
+		let curve =
+			|n: &MathNode| nspire_math::eval::compile(&in_range(&rounded_roots(n), x, &env), x, &env, s.angle).ok();
 		let mut divisors = Vec::new();
 		visit(what, &mut |c| divisors.extend(divisor(c)));
 		divisors.retain(|d| free_names(d).contains(&name_key(x)));
@@ -686,6 +697,36 @@ fn rounded_roots(n: &MathNode) -> MathNode {
 		}
 		n => n,
 	}
+}
+
+/// `n` with powers that numbers can hold: ℯ^(−1000) would be 0 and ℯ^(1000) infinite, and each has a sign.
+pub(super) fn in_range(n: &MathNode, x: &str, env: &Env<'_>) -> MathNode {
+	const MOST: f64 = 600.0;
+	let key = name_key(x);
+	if !free_names(n).contains(&key) {
+		return n.clone();
+	}
+	let n = map_children(n, |c| Ok(in_range(c, x, env))).unwrap_or_else(|_| n.clone());
+	let MathNode::Binary {
+		op: BinaryOp::Pow,
+		lhs,
+		rhs,
+	} = &n
+	else {
+		return n;
+	};
+	let base = nspire_math::eval::compile(lhs, "\u{1}", env, AngleMode::Radian);
+	let size = base.map_or(f64::NAN, |b| b.eval(0.0)).ln().abs();
+	if !size.is_normal() || !free_names(rhs).contains(&key) {
+		return n;
+	}
+	let end = commands::float(MOST / size);
+	let when = |op, end: MathNode, other| {
+		let past = MathNode::binary(op, rhs.as_ref().clone(), end.clone());
+		MathNode::call("when", vec![past, end, other])
+	};
+	let below = when(BinaryOp::Lt, MathNode::negate(end.clone()), rhs.as_ref().clone());
+	MathNode::binary(BinaryOp::Pow, lhs.as_ref().clone(), when(BinaryOp::Gt, end, below))
 }
 
 /// The first part of `n` that is `wanted`, the outer one before those in it.

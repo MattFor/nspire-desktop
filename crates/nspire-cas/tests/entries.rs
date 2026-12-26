@@ -2078,6 +2078,39 @@ fn both_places_without_a_value_beside_abs() {
 }
 
 #[test]
+fn powers_beyond_the_numbers_of_a_machine() {
+	families(
+		&DisplaySettings::default(),
+		&[
+			("solve(sin(x)/ℯ^(x)=0,x)", "x=@n1*π"),
+			("solve(cos(x)/ℯ^(−x)=0,x)", "x=(2*@n1*π+π)/2"),
+			("solve(cos(x)/ℯ^(x)=0,x)|x>0", "x=(2*@n1*π+π)/2 and @n1≥0"),
+			("zeros(sin(x)/ℯ^(x),x)", "{@n1*π}"),
+			("solve(sin(x)/(x*ℯ^(x))=0,x)", "x=@n1*π and @n1≠0"),
+			("solve(ℯ^(x)*sin(x)=ℯ^(x)*cos(x),x)", "x=(4*@n1*π+π)/4"),
+			("solve(sin(x)/ℯ^(ℯ^(x))=0,x)", "x=@n1*π"),
+			("solve(sin(1/x)/ℯ^(1/x)=0,x)", "x=1/(@n1*π) and @n1≠0"),
+			("solve(ℯ^(x)+sin(x)=ℯ^(x),x)", "x=@n1*π"),
+		],
+	);
+	auto(&[
+		("zeros(x*ℯ^(−x^2),x)", "{0}"),
+		("solve(d(x*ℯ^(−x^2),x)=0,x)", "x=−√(2)/2 or x=√(2)/2"),
+		("solve(ℯ^(−x^2)=0,x)", "false"),
+		("solve(ℯ^(x)+1=ℯ^(x),x)", "false"),
+		("solve(ℯ^(−x^2)>0,x)", "true"),
+		("solve((x-1000)*ℯ^(−x)>0,x)", "x>1000"),
+		("solve((x-100)*ℯ^(−x^2)>0,x)", "x>100"),
+		("solve(ℯ^(x)>10^400,x)", "ℯ^(x)>10^400"),
+		("solve(ln(x)<−1000,x)", "ln(x)<−1000"),
+		("fMin(ℯ^(−x^2),x)", "x=−∞ or x=∞"),
+		("fMin(x/ℯ^(x),x)", "x=−∞"),
+		("fMax((x-1000)*ℯ^(−x),x)", "fMax((x-1000)*ℯ^(−x),x)"),
+		("fMax(x*ℯ^(−x^2),x)", "x=√(2)/2"),
+	]);
+}
+
+#[test]
 fn integrals_of_steps_and_with_letters() {
 	auto(&[
 		("∫(iPart(x),x,−2,5)", "9"),

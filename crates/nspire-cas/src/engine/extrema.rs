@@ -126,6 +126,11 @@ impl GiacCas {
 		curve: &CompiledFunction,
 		s: &DisplaySettings,
 	) -> Result<Option<MathNode>, CasError> {
+		let env = self.env();
+		let ranged = families::in_range(&search.g, search.x, &env);
+		let Ok(ranged) = nspire_math::eval::compile(&ranged, search.x, &env, s.angle) else {
+			return Ok(None);
+		};
 		let mut places: Vec<Place> = Vec::new();
 		let add = |places: &mut Vec<Place>, p: Place| {
 			if !places.iter().any(|q| close(q.x, p.x, 1e-9)) {
@@ -133,7 +138,7 @@ impl GiacCas {
 			}
 		};
 		for (end, far) in [(&search.lo, -1.0), (&search.hi, 1.0)] {
-			if end.is_some() || [1e3, 1e5, 1e7].iter().all(|t| curve.eval(far * t).is_nan()) {
+			if end.is_some() || [1e3, 1e5, 1e7].iter().all(|t| ranged.eval(far * t).is_nan()) {
 				continue;
 			}
 			let at = far_end(far > 0.0);
@@ -195,7 +200,14 @@ impl GiacCas {
 			}
 		}
 		let best = places.iter().map(|p| p.value).fold(f64::NEG_INFINITY, f64::max);
-		let near = |v: f64| close(v, best, 1e-10);
+		// (x-1000)*ℯ^(−x) is 0 to a number at 1001.
+		let lost = |p: &Place| p.x.is_finite() && ranged.eval(p.x) >= best && differ(curve.eval(p.x), ranged.eval(p.x));
+		if best < f64::INFINITY && places.iter().any(lost) {
+			return Ok(None);
+		}
+		// ℯ^(−13^2) is not 0.
+		let tiny = |v: f64| v != 0.0 && v.abs() < 1e-30;
+		let near = |v: f64| v == best || close(v, best, 1e-10) && !tiny(v) && !tiny(best);
 		// A place that none of these is.
 		if best < f64::INFINITY
 			&& let Some((x, value)) = scanned(curve, search.range)
@@ -427,6 +439,11 @@ impl GiacCas {
 fn far_end(right: bool) -> MathNode {
 	let infinity = MathNode::Constant(Constant::Infinity);
 	if right { infinity } else { MathNode::negate(infinity) }
+}
+
+/// Whether two readings of one value are not the same.
+fn differ(a: f64, b: f64) -> bool {
+	a != b && !(a.is_nan() && b.is_nan())
 }
 
 /// Whether `v` is `to` up to a part of it; an infinite one is near itself alone.
