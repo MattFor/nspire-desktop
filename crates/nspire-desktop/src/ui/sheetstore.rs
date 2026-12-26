@@ -1,7 +1,7 @@
 //! Stores of a Lists & Spreadsheet page: the engine computes their values, then they go into the document as one step.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -48,8 +48,8 @@ struct Waiting {
 /// Values that a run computed, by column and row.
 type Values = HashMap<(usize, u32), String>;
 
-/// The values of a run under way, and those of its cells that another run may read.
-type Earlier = (Arc<Mutex<Values>>, HashSet<(usize, u32)>);
+/// The values of a run under way, those of its cells that another run may read, and what closes when it has ended.
+type Earlier = (Arc<Mutex<Values>>, HashSet<(usize, u32)>, Receiver<()>);
 
 /// A store under way.
 pub struct Pending {
@@ -61,6 +61,8 @@ pub struct Pending {
 	formulas: Vec<(usize, u32, String)>,
 	/// Its values, once the engine has them: a run that started meanwhile reads them.
 	values: Arc<Mutex<Values>>,
+	/// Closes when it has ended.
+	end: Receiver<()>,
 }
 
 /// What the runs of the page that are still under way compute for `sheet`: their values, and the cells (row 0: the
@@ -78,15 +80,61 @@ fn under_way(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> Vec<Earlier> {
 	(tab.stores.borrow().iter().filter(|s| s.pane == pane))
 		.map(|s| {
 			let same = s.formulas.iter().filter(|(c, row, f)| holds(*c, *row, f));
-			(s.values.clone(), same.map(|(c, row, _)| (*c, *row)).collect())
+			(
+				s.values.clone(),
+				same.map(|(c, row, _)| (*c, *row)).collect(),
+				s.end.clone(),
+			)
 		})
 		.collect()
 }
 
-/// The view of `pane` while a run of it waits: it has cells that the document does not have yet.
-pub(super) fn typing(tab: &DocTab, pane: PaneId) -> Option<ListsView> {
-	let stores = tab.stores.borrow();
-	stores.iter().filter(|s| s.pane == pane).find_map(|s| s.view())
+/// Puts what was typed on `pane` and still computes in `sheet`, which the document gave: cells without a value.
+pub(super) fn add_waiting(tab: &DocTab, pane: PaneId, sheet: &mut Spreadsheet) {
+	let mut typed: BTreeMap<(usize, u32), Option<Cell>> = BTreeMap::new();
+	for s in tab.stores.borrow().iter().filter(|s| s.pane == pane) {
+		let waiting = s.waiting.borrow();
+		let Some(w) = waiting.as_ref().filter(|w| w.stored.is_none()) else {
+			continue;
+		};
+		for e in &w.edits {
+			match e {
+				ListsEdit::SetCell { column, cell } => {
+					typed.insert((*column, cell.row), Some(cell.clone()));
+				}
+				ListsEdit::ClearCell { column, row } => {
+					typed.insert((*column, *row), None);
+				}
+				ListsEdit::SetColumnFormula { column, formula } => {
+					if let Some(c) = sheet.columns.get_mut(*column) {
+						c.formula.clone_from(formula);
+					}
+				}
+				_ => {}
+			}
+		}
+		let cells = w.cells.iter().map(|(c, cell)| ((*c, cell.row), Some(cell.clone())));
+		typed.extend(cells);
+	}
+	if typed.is_empty() {
+		return;
+	}
+	for (c, col) in sheet.columns.iter_mut().enumerate() {
+		col.cells.retain(|x| match typed.get(&(c, x.row)) {
+			None => true,
+			// A formula that the page has keeps its value until the new one comes.
+			Some(Some(new)) if new.data.is_empty() && new.formula == x.formula => {
+				typed.remove(&(c, x.row));
+				true
+			}
+			Some(_) => false,
+		});
+	}
+	for ((c, _), cell) in typed {
+		if let (Some(col), Some(cell)) = (sheet.columns.get_mut(c), cell) {
+			col.cells.push(cell);
+		}
+	}
 }
 
 /// The values of `edits`, a run's result.
@@ -114,7 +162,10 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		_ if !tab.stores.borrow().iter().any(|s| s.pane == pane) => Vec::new(),
 		Some(v) => under_way(tab, pane, &v.sheet.borrow()),
 		None => match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
-			Ok(App::Lists(s)) => under_way(tab, pane, &s),
+			Ok(App::Lists(mut s)) => {
+				add_waiting(tab, pane, &mut s);
+				under_way(tab, pane, &s)
+			}
 			_ => Vec::new(),
 		},
 	};
@@ -152,9 +203,12 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	let formulas = formulas.collect();
 	let shared = Arc::new(Mutex::new(Values::new()));
 	let done = shared.clone();
+	let (ended, end) = async_channel::bounded::<()>(1);
 	let answer = tab.cas(pane.problem).start(move |c| {
-		// One engine works for the page: the runs before this one have ended.
-		for (found, cells) in earlier {
+		let _ended = ended;
+		// A changed variable gives the page another engine, while a run before this one can still wait on the old one.
+		for (found, cells, end) in earlier {
+			let _ = end.recv_blocking();
 			let found = found.lock().unwrap_or_else(PoisonError::into_inner);
 			values.retain(|k, _| !(cells.contains(&(k.0, 0)) && found.contains_key(&(k.0, 1))));
 			let taken = found
@@ -193,6 +247,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		waiting: RefCell::new(Some(waiting)),
 		formulas,
 		values: shared,
+		end,
 	});
 	tab.stores.borrow_mut().push(store.clone());
 	let tab = tab.downgrade();
@@ -289,36 +344,18 @@ impl Held {
 	}
 }
 
-/// Puts the values of `edits` in the cells of `sheet` that still have the same formula.
-fn fill(sheet: &mut Spreadsheet, edits: Vec<ListsEdit>) {
-	for e in edits {
-		match e {
-			ListsEdit::SetCell { column, cell } => {
-				let cells = sheet.columns.get_mut(column).map(|c| &mut c.cells);
-				if let Some(own) =
-					cells.and_then(|c| c.iter_mut().find(|c| c.row == cell.row && c.formula == cell.formula))
-				{
-					own.data = cell.data;
-				}
-			}
-			ListsEdit::SetColumnValues { column, values } => {
-				if let Some(c) = sheet.columns.get_mut(column).filter(|c| c.formula.is_some()) {
-					c.cells = (1..)
-						.zip(values)
-						.map(|(row, v)| Cell {
-							row,
-							formula: format!("={v}"),
-							data: v,
-						})
-						.collect();
-				}
-			}
-			_ => {}
-		}
-	}
+/// The formulas of `sheet` that have no value (row 0: the column's): their cells moved before the answer came.
+fn without_value(sheet: &Spreadsheet) -> Vec<(usize, u32)> {
+	(sheet.columns.iter().enumerate())
+		.flat_map(|(c, col)| {
+			let head = (col.formula.is_some() && col.cells.is_empty()).then_some((c, 0));
+			let cells = (col.cells.iter()).filter(|x| x.formula.starts_with('=') && x.data.is_empty());
+			head.into_iter().chain(cells.map(move |x| (c, x.row)))
+		})
+		.collect()
 }
 
-/// Whether the page still holds what `edits` stored: Undo may have taken it back.
+/// Whether the page still holds what `edits` stored: Undo or a moved cell may have changed it.
 fn stands(sheet: &Spreadsheet, edits: &[ListsEdit]) -> bool {
 	edits.iter().all(|e| match e {
 		ListsEdit::SetCell { column, cell } => {
@@ -353,6 +390,10 @@ impl Pending {
 		// The page can be gone since.
 		let now = self.sheet(tab)?;
 		if w.stored.as_ref().is_some_and(|stored| !stands(&now, stored)) {
+			let jobs = model::dependents(&now, &without_value(&now));
+			if !jobs.is_empty() {
+				spawn(tab, pane, self.view.clone(), model::Run::new(&now, jobs, Vec::new()));
+			}
 			return None;
 		}
 		let (mut edits, mut later, mut show) = (w.edits, Vec::new(), None);
@@ -384,19 +425,7 @@ impl Pending {
 				// One undo takes a run of recorded values back.
 				let run = w.live && tab.doc.borrow().undo_label() == Some(LIVE);
 				let before = tab.newest_step().filter(|_| run);
-				// What was typed since is not in the document yet: the view keeps it, with these values.
-				let waits = tab.stores.borrow().iter().any(|s| s.pane == pane);
-				let typed = view
-					.as_ref()
-					.filter(|_| waits)
-					.map(|v| (v.clone(), v.sheet(), edits.clone()));
-				let stored = commit(tab, pane, view.as_ref(), label, edits, variables, later);
-				if let Some((v, mut sheet, edits)) = typed {
-					fill(&mut sheet, edits);
-					*v.0.sheet.borrow_mut() = sheet;
-					v.redraw();
-				}
-				if stored {
+				if commit(tab, pane, view.as_ref(), label, edits, variables, later) {
 					tab.join(before);
 					if let Some(page) = show {
 						tab.go_to(page);

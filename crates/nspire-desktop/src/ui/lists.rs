@@ -930,6 +930,7 @@ impl ListsView {
 				Key::Return | Key::KP_Enter => {
 					self.moving.set(None);
 					if from != to {
+						self.settle();
 						let edits = std::iter::once(ListsEdit::MoveColumn { from, to });
 						let moved = model::moved_column(&self.sheet.borrow(), from, to);
 						self.apply_all("Move Column", edits.chain(moved).collect());
@@ -1958,8 +1959,16 @@ impl ListsView {
 		model::enabled(action, &s, self.editing.get().is_some(), &self.sheet.borrow())
 	}
 
+	/// Before cells move: a run under way stores its values by column and row.
+	fn settle(&self) {
+		if let Some(tab) = self.tab.upgrade() {
+			super::sheetstore::settle(&tab);
+		}
+	}
+
 	/// Insert as if `s` were selected: a row, a column or a cell.
 	fn insert_as(&self, s: Selection) {
+		self.settle();
 		let (c0, _, r0, _) = s.rect();
 		let sheet = self.sheet.borrow().clone();
 		let formulas;
@@ -2023,6 +2032,7 @@ impl ListsView {
 
 	/// Delete the selected rows, columns or cells (the cells below move up).
 	pub fn delete(&self) {
+		self.settle();
 		let s = self.sel.get();
 		let (c0, c1, r0, r1) = s.rect();
 		let edits: Vec<ListsEdit> = if s.columns() {
@@ -2192,7 +2202,8 @@ impl ListsView {
 
 	/// Read the page again from the document.
 	pub(super) fn reload(&self, tab: &DocTab) {
-		if let Ok(App::Lists(s)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+		if let Ok(App::Lists(mut s)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			super::sheetstore::add_waiting(tab, self.pane, &mut s);
 			*self.sheet.borrow_mut() = s;
 		}
 		self.menu_changed();
@@ -2314,11 +2325,10 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 				.flat_map(|page| page.panes().collect::<Vec<_>>())
 				.collect::<Vec<_>>()
 		}) {
-			let (id, Ok(App::Lists(sheet))) = (pane.id(), pane.app()) else {
+			let (id, Ok(App::Lists(mut sheet))) = (pane.id(), pane.app()) else {
 				continue;
 			};
-			let view = super::sheetstore::typing(tab, id);
-			let sheet = view.as_ref().map_or(sheet, ListsView::sheet);
+			super::sheetstore::add_waiting(tab, id, &mut sheet);
 			let mut names: Vec<String> = stored
 				.iter()
 				.filter(|s| s.0 == id.problem)
@@ -2330,15 +2340,15 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 				names.extend(sheet.columns.iter().flat_map(|c| c.linked.values().cloned()));
 			}
 			if !names.is_empty() {
-				runs.push((id, sheet, names, view.map_or_else(Weak::new, |v| v.weak())));
+				runs.push((id, sheet, names));
 			}
 		}
 	}
-	for (pane, sheet, names, view) in runs {
+	for (pane, sheet, names) in runs {
 		let mut jobs = model::followers(&sheet, &names);
 		jobs.extend(model::captures(&sheet, Some(&names)));
 		if !jobs.is_empty() {
-			spawn(tab, pane, view, model::Run::new(&sheet, jobs, Vec::new()));
+			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
 		}
 	}
 }

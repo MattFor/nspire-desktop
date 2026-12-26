@@ -89,6 +89,8 @@
 - Save and Undo keep an entry or a cell that is still being computed. Pages keep text typed without Enter.
 - A spreadsheet cell that is typed while the cells or variables it reads change gets their new values. Before, it could
   stay empty or keep an old value.
+- Insert, Delete and Move Column keep each value with its cell while cells are being computed. Before, a value could
+  overwrite another cell.
 - Store Var on a spreadsheet cell stores text as text, and nothing for a cell that shows an error.
 - Logging out and shutting down ask about unsaved documents. The Flatpak cannot ask at the end of an XFCE session.
 - A copy to the handheld stops when the handheld cannot say whether the file exists.

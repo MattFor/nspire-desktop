@@ -438,19 +438,7 @@ pub fn editor_lists_typed_meanwhile(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Lists);
 	c.wait("Lists page", || t.lists_view().is_some())?;
-	let hold = || {
-		let (gate, held) = std::sync::mpsc::channel::<()>();
-		let engine = t.cas(0);
-		gtk::glib::spawn_future_local(async move {
-			engine
-				.call(move |_| {
-					let _ = held.recv_timeout(Duration::from_secs(20));
-				})
-				.await;
-		});
-		c.h.pump(50);
-		gate
-	};
+	let hold = || busy(c, &t);
 	let gate = hold();
 	focus_main(c)?;
 	type_keys(c, "=2+3\r=a1+1\r=a2+1\r")?;
@@ -478,7 +466,6 @@ pub fn editor_lists_typed_meanwhile(c: &Ctx) -> Result<(), String> {
 	};
 	// One has its value, the next still computes, and a third that reads it is typed.
 	at(5)?;
-
 	let first = hold();
 	type_keys(c, "=2+3\r")?;
 	let second = hold();
@@ -1194,4 +1181,168 @@ pub fn editor_lists_distributions(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Keeps the engine of `t`'s first problem busy until the returned end sends or goes.
+fn busy(c: &Ctx, t: &DocTab) -> std::sync::mpsc::Sender<()> {
+	let (gate, held) = std::sync::mpsc::channel::<()>();
+	let engine = t.cas(0);
+	gtk::glib::spawn_future_local(async move {
+		engine
+			.call(move |_| {
+				let _ = held.recv_timeout(Duration::from_secs(20));
+			})
+			.await;
+	});
+	c.h.pump(50);
+	gate
+}
+
+/// A new document with a spreadsheet, for `test`; closed without a save.
+fn on_new_sheet(c: &Ctx, test: impl FnOnce(&DocTab) -> Result<(), String>) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	test(&t)?;
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || c.w.document_titles().len() == open)
+}
+
+fn type_at(c: &Ctx, t: &DocTab, col: i32, row: i32, keys: &str) -> Result<(), String> {
+	t.lists_view().ok_or("lists")?.select(Selection::at(Pos::new(col, row)));
+	focus_main(c)?;
+	type_keys(c, keys)
+}
+
+/// Waits until the document and the page show `want`: column, row and value.
+fn wait_cells(c: &Ctx, t: &DocTab, want: &[(usize, u32, &str)]) -> Result<(), String> {
+	let shown = |s: &Spreadsheet| -> Vec<String> {
+		want.iter()
+			.map(|(col, row, _)| model_cell(s, *col, *row).unwrap_or_default())
+			.collect()
+	};
+	let good = |s: &Spreadsheet| shown(s).iter().zip(want).all(|(a, b)| a == b.2);
+	c.wait("the cells", || {
+		stored(t).is_ok_and(|s| good(&s)) && t.lists_view().is_some_and(|v| good(&v.sheet()))
+	})
+	.map_err(|e| {
+		let (doc, page) = (stored(t).map(|s| shown(&s)), t.lists_view().map(|v| shown(&v.sheet())));
+		format!("{e} {want:?}: document {doc:?}, page {page:?}")
+	})
+}
+
+/// While a cell computes, a column gets a name, or a column formula reads another one: later cells read the values.
+pub fn editor_lists_waiting_columns(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		let gate = busy(c, t);
+		type_at(c, t, 0, 1, "=2+3\r")?;
+		type_at(c, t, 2, NAME_ROW, "abc\r")?;
+		type_at(c, t, 1, 1, "=a1+1\r")?;
+		drop(gate);
+		wait_cells(c, t, &[(0, 1, "5"), (1, 1, "6")])?;
+		let first = busy(c, t);
+		type_at(c, t, 3, FORMULA_ROW, "=seq(k,k,1,3)\r")?;
+		let second = busy(c, t);
+		type_at(c, t, 4, FORMULA_ROW, "=d[]*2\r")?;
+		drop(first);
+		c.wait("column D", || {
+			stored(t).is_ok_and(|s| model_cell(&s, 3, 3).as_deref() == Some("3"))
+		})?;
+		type_at(c, t, 5, 1, "=e2+1\r")?;
+		drop(second);
+		wait_cells(c, t, &[(3, 3, "3"), (4, 2, "4"), (5, 1, "5")])
+	})
+}
+
+/// Cells move while they compute: each value stays with its cell, also when it comes after the longest wait.
+pub fn editor_lists_waiting_move(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		type_at(c, t, 0, 1, "11\r")?;
+		wait_cells(c, t, &[(0, 1, "11")])?;
+		let insert = |held: u64| -> Result<(), String> {
+			let gate = busy(c, t);
+			type_at(c, t, 1, 1, "7\r=2+3\r=b2+1\r")?;
+			t.lists_view().ok_or("lists")?.select(Selection::at(Pos::new(0, 1)));
+			let free = std::thread::spawn(move || {
+				std::thread::sleep(Duration::from_millis(held));
+				drop(gate);
+			});
+			c.w.activate_with("lists-menu", "insert-column");
+			let r = wait_cells(c, t, &[(0, 1, ""), (1, 1, "11"), (2, 1, "7"), (2, 2, "5"), (2, 3, "6")]);
+			free.join().map_err(|_| "the thread")?;
+			r
+		};
+		insert(500)?;
+		c.w.activate_with("lists-menu", "delete");
+		type_at(c, t, 0, 1, "11\r")?;
+		type_at(c, t, 1, 1, "0\r0\r0\r")?;
+		wait_cells(c, t, &[(0, 1, "11"), (1, 1, "0"), (1, 3, "0")])?;
+		insert(6500)
+	})
+}
+
+/// A variable changes while a cell that reads it computes, on the page and after the page is left.
+pub fn editor_lists_waiting_variable(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		let page = |page: usize| nspire_doc::PageId { problem: 0, page };
+		let set = |v: &str| {
+			let variable = Variable::new("n", VarKind::Number, v);
+			t.apply(Edit::SetVariable { problem: 0, variable })
+		};
+		set("1");
+		t.apply(Edit::AddPage {
+			at: page(1),
+			app: Some(NewApp::Notes),
+		});
+		t.go_to(page(0));
+		c.wait("Lists page", || t.lists_view().is_some())?;
+		let gate = busy(c, t);
+		type_at(c, t, 0, 1, "=n*2\r")?;
+		set("50");
+		// The new engine is ready long before the old one.
+		c.h.pump(1500);
+		drop(gate);
+		wait_cells(c, t, &[(0, 1, "100")])?;
+		let gate = busy(c, t);
+		type_at(c, t, 1, 1, "=n*3\r")?;
+		t.go_to(page(1));
+		c.wait("Notes page", || t.notes_view().is_some())?;
+		set("20");
+		c.h.pump(100);
+		drop(gate);
+		c.h.pump(500);
+		t.go_to(page(0));
+		c.wait("Lists page", || t.lists_view().is_some())?;
+		wait_cells(c, t, &[(0, 1, "40"), (1, 1, "60")])
+	})
+}
+
+/// Undo and Redo while a later cell computes.
+pub fn editor_lists_waiting_undo(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		type_at(c, t, 0, 1, "4\r")?;
+		wait_cells(c, t, &[(0, 1, "4")])?;
+		let first = busy(c, t);
+		type_keys(c, "=a1+1\r")?;
+		let second = busy(c, t);
+		type_keys(c, "=a2+1\r")?;
+		drop(first);
+		c.wait("A2", || {
+			stored(t).is_ok_and(|s| model_cell(&s, 0, 2).as_deref() == Some("5"))
+		})?;
+		let free = std::thread::spawn(move || {
+			std::thread::sleep(Duration::from_millis(500));
+			drop(second);
+		});
+		c.w.activate("undo");
+		wait_cells(c, t, &[(0, 1, "4"), (0, 2, "5"), (0, 3, "")])?;
+		free.join().map_err(|_| "the thread")?;
+		c.w.activate("undo");
+		wait_cells(c, t, &[(0, 1, "4"), (0, 2, ""), (0, 3, "")])?;
+		c.w.activate("redo");
+		c.w.activate("redo");
+		wait_cells(c, t, &[(0, 1, "4"), (0, 2, "5"), (0, 3, "6")])
+	})
 }
