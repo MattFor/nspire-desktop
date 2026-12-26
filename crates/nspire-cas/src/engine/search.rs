@@ -58,8 +58,9 @@ impl GiacCas {
 			}
 			one
 		});
-		// sin(x)/x^2 comes to 0 beside its place without a value.
-		roots.iter_mut().filter(|r| r.abs() < 1e-50).for_each(|r| *r = 0.0);
+		// sin(x)/x^2 comes to 0 beside its place without a value, and tan(x)-sin(x) rounded beside 0.
+		let at_zero = |r: f64| r.abs() < 1e-50 || r.abs() < 1e-9 && curve.eval(0.0) == 0.0 && curve.eval(r) != 0.0;
+		roots.iter_mut().filter(|r| at_zero(**r)).for_each(|r| *r = 0.0);
 		// Nor has cos(x)/tan(x) one at π/2, where it comes to 0 too.
 		let zero = MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0));
 		if let Some(test) = self.test_of(&zero, &x, false, s) {
@@ -106,7 +107,10 @@ impl GiacCas {
 		if !name.eq_ignore_ascii_case("solve") || letters.iter().any(|k| !known.contains(k)) {
 			return None;
 		}
-		let (call, bounds) = with_bounds(n)?;
+		let (call, bounds) = match x {
+			MathNode::List(_) => system_with_bounds(n, name, whole, x)?,
+			_ => with_bounds(n)?,
+		};
 		let all = bounds
 			.into_iter()
 			.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))?;
@@ -185,6 +189,42 @@ fn with_bounds(n: &MathNode) -> Option<(MathNode, Vec<MathNode>)> {
 
 /// Whether the entry is an equation, or a function to be zero, in one unknown: an error of the engine says only that it
 /// has no way to solve it.
+/// `solve(f=g and h=k and x>0,{x,y})` as `solve({f=g,h=k},{x,y})` and its bounds.
+fn system_with_bounds(
+	n: &MathNode,
+	name: &str,
+	whole: &MathNode,
+	unknowns: &MathNode,
+) -> Option<(MathNode, Vec<MathNode>)> {
+	let mut parts = Vec::new();
+	split_and(whole, &mut parts);
+	let (equations, mut bounds): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| is_equation(p));
+	if equations.is_empty() || bounds.is_empty() {
+		return None;
+	}
+	if let MathNode::Binary {
+		op: BinaryOp::With,
+		rhs,
+		..
+	} = n
+	{
+		split_and(rhs, &mut bounds);
+	}
+	let of_one = |b: &&MathNode| {
+		let MathNode::Binary { op, lhs, rhs } = b else {
+			return false;
+		};
+		let one = |u: &MathNode| matches!(u, MathNode::Symbol(_));
+		(is_relation(*op) || *op == BinaryOp::Ne) && (one(lhs) || one(rhs))
+	};
+	if !bounds.iter().all(of_one) {
+		return None;
+	}
+	let system = MathNode::List(equations.into_iter().cloned().collect());
+	let call = MathNode::call(name, vec![system, unknowns.clone()]);
+	Some((call, bounds.into_iter().cloned().collect()))
+}
+
 pub(super) fn has_equation(n: &MathNode) -> bool {
 	equation_of(n).is_some()
 }

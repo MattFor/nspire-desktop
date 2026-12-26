@@ -143,3 +143,32 @@ fn a_family_with_a_hole_is_cut_to_the_bounds() {
 		("solve(x*sin(π/x)=0,x)|1/3≤x≤4", "x=1 or x=1/2 or x=1/3"),
 	]);
 }
+
+/// The engine takes a bound for one more equation: an error, or solutions that are lost.
+#[test]
+fn a_system_takes_its_bounds_from_both_places() {
+	let rows = [
+		("x+y=5", "x-y=1", "x>0", "x=3 and y=2"),
+		("y=x^2", "y=2*x", "x≥0", "x=0 and y=0 or x=2 and y=4"),
+		("y=x^2", "y=x+2", "-1≤x≤5", "x=-1 and y=1 or x=2 and y=4"),
+		("y=ℯ^(x)", "y=2-x", "x>0", "x=0.442854 and y=1.55715"),
+		("y=√(x)", "x+y=6", "x≥0", "x=4 and y=2"),
+		("x+y=5", "x*y=6", "x<y", "x=2 and y=3"),
+		("x+y=5", "x*y=6", "x≠2", "x=3 and y=2"),
+		("x+y=5", "x*y=6", "x>0 and y>2", "x=2 and y=3"),
+		("y=tan(x)", "y=1-cos(x)", "0≤x≤π", "x=0 and y=0"),
+	];
+	let entry = |(a, b, c, want)| {
+		[
+			(format!("solve({a} and {b} and {c},{{x,y}})"), want),
+			(format!("solve({{{a},{b}}},{{x,y}})|{c}"), want),
+		]
+	};
+	let rows: Vec<(String, &str)> = rows.into_iter().flat_map(entry).collect();
+	check(&rows.iter().map(|(e, want)| (e.as_str(), *want)).collect::<Vec<_>>());
+	check(&[
+		("solve(√(x^2+1)=3 and x<0,x)", "x=-2*√(2)"),
+		("solve(√(x^2-5*x)=4 and x<0,x)", "x=-(√(89)-5)/2"),
+		("solve(x+y=5 and x>0,{x,y})", "x=5-@c1 and y=@c1 and 5-@c1>0"),
+	]);
+}

@@ -3600,11 +3600,13 @@ impl GiacCas {
 		};
 		let mut rest = conds.to_vec();
 		rest.remove(k);
-		if rest.is_empty() {
-			self.symbolic(body, s)
+		let r = if rest.is_empty() {
+			self.symbolic(body, s)?
 		} else {
-			self.constrained(body, &rest, s)
-		}
+			self.constrained(body, &rest, s)?
+		};
+		// The points of an answer have to meet the bound all the same.
+		Ok(self.filter_solutions(r, body, conds, s))
 	}
 
 	/// `dominantTerm(f,x[,a])`: the leading term of Giac's series at `a` (its terms come in ascending order), with
@@ -4064,6 +4066,35 @@ impl GiacCas {
 		})
 	}
 
+	/// `solution` with what the bounds ask of its arbitrary real numbers.
+	fn with_bounds_of_constants(&mut self, solution: MathNode, conds: &[&MathNode], s: &DisplaySettings) -> MathNode {
+		let real = |v: &String| v.starts_with(nspire_math::chars::ARB_REAL);
+		if !free_names(&solution).iter().any(real) {
+			return solution;
+		}
+		let mut parts = Vec::new();
+		split_and(&solution, &mut parts);
+		let mut all = solution.clone();
+		for c in conds {
+			let there = parts.iter().fold((*c).clone(), |c, p| match p {
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} => match lhs.as_ref() {
+					MathNode::Symbol(v) => substitute(&c, v, rhs),
+					_ => c,
+				},
+				_ => c,
+			});
+			if free_names(&there).iter().any(real) && !parts.contains(&&there) {
+				let there = self.expression(&there, s).unwrap_or(there);
+				all = MathNode::binary(BinaryOp::And, all, there);
+			}
+		}
+		all
+	}
+
 	/// Drop the alternatives `x=value` and `x=value and y=value`, and the rows of zeros(), that violate a condition.
 	fn filter_solutions(
 		&mut self,
@@ -4115,6 +4146,9 @@ impl GiacCas {
 						at.is_empty() || holds(self, &at)
 					})
 					.collect();
+				// x=5-@c1 and y=@c1 with x>0: the bound is one of the constant.
+				let kept = kept.into_iter().map(|a| self.with_bounds_of_constants(a, conds, s));
+				let kept: Vec<MathNode> = kept.collect();
 				kept.into_iter()
 					.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 					.unwrap_or(MathNode::Constant(Constant::False))
