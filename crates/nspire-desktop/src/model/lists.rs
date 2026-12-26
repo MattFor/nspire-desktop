@@ -1370,8 +1370,17 @@ fn scan(formula: &str, keep_quotes: bool, mut value: impl FnMut(Ref, &str) -> St
 			prev = Some('a');
 			continue;
 		}
-		if !name_char(prev) && (c == '$' || c.is_ascii_alphabetic()) {
+		// A number multiplies the reference after it (`2a1`); digits of a name (`x2a1`), `0b1` and `2E5` do not.
+		let multiplied = prev.is_some_and(|p| p.is_ascii_digit()) && {
+			let head = out.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+			!name_char(head.chars().last())
+				&& !(out[head.len()..] == *"0" && matches!(c, 'b' | 'B' | 'h' | 'H'))
+				&& !(c == 'E' && !rest[1..].starts_with('['))
+		};
+		let times = if multiplied && !keep_quotes { "*" } else { "" };
+		if (multiplied || !name_char(prev)) && (c == '$' || c.is_ascii_alphabetic()) {
 			if let Some((r, n)) = element_ref(rest) {
+				out.push_str(times);
 				out.push_str(&value(r, &rest[..n]));
 				refs.push(r);
 				i += n;
@@ -1383,10 +1392,11 @@ fn scan(formula: &str, keep_quotes: bool, mut value: impl FnMut(Ref, &str) -> St
 					Some((c2, r2, m)) => (Ref::Range(col, row, c2, r2), n + 1 + m),
 					None => (Ref::Cell(col, row), n),
 				};
+				out.push_str(times);
 				out.push_str(&value(r, &rest[..n]));
 				refs.push(r);
 				i += n;
-				prev = Some('0');
+				prev = Some('a');
 				continue;
 			}
 		}
@@ -2772,6 +2782,30 @@ mod tests {
 	}
 
 	#[test]
+	fn a_number_multiplies_the_cell_after_it() {
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		let values: HashMap<(usize, u32), String> = [((0, 1), "3".into()), ((0, 2), "-1/4".into())].into();
+		let formulas = [
+			("=2a1", "6"),
+			("=2a1^2", "18"),
+			("=1/2a2", "−1/8"),
+			("=2a9", "_"),
+			("=2a[]", "{6,−1/2}"),
+			("=sum(2a1:a2)", "11/2"),
+		];
+		let jobs = (1..).zip(&formulas).map(|(r, (f, _))| Job::Cell(1, r, (*f).into()));
+		let out = compute(&mut cas, &[], jobs.collect(), values, &s).unwrap();
+		for (edit, (formula, right)) in out.iter().zip(formulas) {
+			let ListsEdit::SetCell { cell, .. } = edit else {
+				panic!("{edit:?}")
+			};
+			assert_eq!(cell.data, right, "{formula}");
+		}
+		assert_eq!(out.len(), formulas.len());
+	}
+
+	#[test]
 	fn computes_cells_and_columns() {
 		let mut cas = nspire_cas::GiacCas::with_program(None);
 		let s = DisplaySettings::default();
@@ -3326,6 +3360,12 @@ mod tests {
 				Ref::Column(0)
 			]
 		);
+		assert_eq!(substitute("=2a1-3$b$2+2.5c[]", |_| "?".into()).0, "2*?-3*?+2.5*?");
+		assert_eq!(
+			substitute("2e5+x2a1+0b1+0h1a1+2E5+2E[]", |_| "?".into()).0,
+			"2*?+x2a1+0b1+0h1a1+2E5+2*?"
+		);
+		assert_eq!(move_refs("=2a1+x2a1", |c, r, _, _| (c + 1, r + 1)), "=2b2+x2a1");
 		assert_eq!(substitute("x2501+a0", |_| "?".into()).0, "x2501+a0");
 		assert_eq!(substitute("=f1(f1)*f1", |_| "?".into()).0, "f1(?)*?");
 		// TI's element form, and a matrix's.
