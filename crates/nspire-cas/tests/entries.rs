@@ -2853,3 +2853,13 @@ fn inequalities_with_large_roots_beside_each_other() {
 		("solve(x^2-2*10^8*x+10^16-2<0,x)", "−(√(2)-100000000)<x<√(2)+100000000"),
 	]);
 }
+
+#[test]
+fn an_equation_with_a_letter_and_bounds_in_one_entry_is_solved() {
+	auto(&[
+		("solve(2*x=a and 1≤x≤4,x)", "x=a/2"),
+		("solve(x/6+a=21 and x>100 and x<101,x)", "x=126-6*a"),
+		("solve(x^2=a and x>0,x)", "x=√(a)"),
+		("solve(x+a>3 and x=2,x)", "x+a>3 and x=2"),
+	]);
+}

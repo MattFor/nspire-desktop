@@ -94,7 +94,27 @@ impl GiacCas {
 		let letters: Vec<String> = free_names(&whole).into_iter().filter(|f| *f != name_key(v)).collect();
 		if !letters.is_empty() {
 			let answer = self.inequality_in_letters(n, (what, conds), &whole, x, &letters, s)?;
-			return self.without_holes(answer, n, &whole, x, &letters, s).map(Some);
+			let answer = self.without_holes(answer, n, &whole, x, &letters, s)?;
+			// solve(2*x=a and 1≤x≤4,x) is solve(2*x=a,x)|1≤x≤4.
+			let mut parts = Vec::new();
+			split_and(what, &mut parts);
+			let (equations, beside): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| is_equation(p));
+			if let [one] = equations.as_slice()
+				&& holds(&answer, &|c| c == *one)
+				&& (beside.iter())
+					.all(|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) && *op != BinaryOp::Eq))
+				&& let Some(bounds) =
+					(beside.into_iter().chain(conds).cloned()).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+				&& *what != **one
+			{
+				let alone = MathNode::call(name, vec![(*one).clone(), x.clone()]);
+				// x+a>3 is no bound that `|` takes.
+				match self.symbolic(&MathNode::binary(BinaryOp::With, alone, bounds), s) {
+					Err(e) if e.code() != 180 => {}
+					r => return r.map(Some),
+				}
+			}
+			return Ok(Some(answer));
 		}
 		let Some(shape) = shape else { return Ok(None) };
 		// x≠−2 and x≠2, not the parts of the line.
