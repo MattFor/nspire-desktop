@@ -685,9 +685,21 @@ impl GiacCas {
 		ends.into_iter().all(|t| {
 			let holds = |k: usize| {
 				let (op, f) = (sides[k].0, &functions[k]);
-				let value = f.eval(t);
+				let mut value = f.eval(t);
 				// A root: the value is small beside those a little further on.
 				let step = 1e-8 * (1.0 + t.abs());
+				// Rounding puts the end −2/3 of √(3*x+2) in its domain or out of it. ln has no value there.
+				let beside = |d: f64| [t - d, t + d].map(|t| f.eval(t));
+				let (far, near) = (beside(step), beside(step * 1e-5));
+				if far[0].is_nan() != far[1].is_nan() {
+					let inside = usize::from(far[0].is_nan());
+					if (far[inside] - near[inside]).abs() > 0.1 {
+						value = f64::NAN;
+					// x*ln(x) comes to 0 at 0 and has no value there.
+					} else if value.is_nan() && !["ln", "log"].iter().any(|c| mentions_call(&sides[k].1, c)) {
+						value = near[inside];
+					}
+				}
 				let zero = value == 0.0
 					|| [t - step, t + step]
 						.iter()

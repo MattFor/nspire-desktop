@@ -2194,6 +2194,26 @@ fn a_condition_leaves_out_a_solution_with_a_letter() {
 	]);
 }
 
+#[test]
+fn inequalities_with_an_end_of_the_domain_that_is_no_decimal() {
+	auto(&[
+		("solve(√(3*x+2)<5,x)", "−2/3≤x<23/3"),
+		("solve(√(7*x-1)<4,x)", "1/7≤x<17/7"),
+		("solve(ln(3*x-2)<1,x)", "2/3<x<(ℯ+2)/3"),
+		("solve(√(3*x+2)>x-2,x)", "−2/3≤x<(√(41)+7)/2"),
+		("solve(√(3*x+2)≥0,x)", "x≥−2/3"),
+		("solve(√(3*x+2)>0,x)", "x>−2/3"),
+		("solve(1/√(3*x-1)>1/2,x)", "1/3<x<5/3"),
+		("solve(x*ln(x)≤0,x)", "0<x≤1"),
+		// A bound at an end of the solutions.
+		("solve(√(x)≤2,x)|x>0", "0<x≤4"),
+		("solve(√(x)≤2,x)|x<4", "0≤x<4"),
+		("solve(ln(x)≥0,x)|x>1", "x>1"),
+		("solve(ℯ^(x)≥1,x)|x>0", "x>0"),
+		("solve(√(x-1)≤1,x)|−4≤x<2", "1≤x<2"),
+	]);
+}
+
 /// Giac 2.0 finds no solution of x^2-2=√(x), and calls the system false. Giac 2.1 has an error.
 #[test]
 fn a_system_without_an_answer_is_not_false_between_bounds() {
