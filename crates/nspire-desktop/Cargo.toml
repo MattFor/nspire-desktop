@@ -29,6 +29,7 @@ nspire-update = { path = "../../../nspire-driver/crates/nspire-update" }
 nspired = { path = "../../../nspire-driver/crates/nspired", default-features = false }
 # A Lua page draws its text on the script's thread, where GTK's own text drawing cannot run.
 pangocairo = "0.22"
+rustix = { version = "1", features = ["time"] }
 signal-hook = "0.4.6"
 
 [dev-dependencies]

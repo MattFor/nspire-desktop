@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use nspire_cas::{BreakHandle, Cas, CasError, GiacCas, Outcome, Variable};
 use nspire_math::MathNode;
 use nspire_math::format::DisplaySettings;
+use rustix::time::{ClockId, clock_gettime};
 
 type Job = Box<dyn FnOnce(&mut GiacCas) + Send>;
 
@@ -41,8 +42,17 @@ impl Drop for InUse {
 	}
 }
 
-/// How long a math box may run when nobody asked for it: as a page is drawn, a document opens or a variable changes.
+/// How much processor time a math box may use when nobody asked for it: as a page is drawn, a document opens or a
+/// variable changes. By the clock, a busy computer would stop a quick box, and the document would keep its old result.
 const UNASKED: Duration = Duration::from_secs(10);
+
+/// How many times the limit such a run may take by the clock: `Wait` and Giac use no time of the engine's thread.
+const PATIENCE: u32 = 6;
+
+/// The processor time this thread has used.
+fn worked() -> Duration {
+	Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap_or_default()
+}
 
 /// Why math boxes run.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,7 +73,8 @@ pub struct BoxIo {
 	breaks: usize,
 	end: Arc<AtomicBool>,
 	limit: Option<Duration>,
-	until: Option<Instant>,
+	/// When the run started, by the clock and by the thread's processor time.
+	since: Option<(Instant, Duration)>,
 	/// The engine that was put away finishes them.
 	outlives: bool,
 }
@@ -75,7 +86,7 @@ impl BoxIo {
 	/// TI's error.
 	pub fn run(&mut self, c: &mut GiacCas, node: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
 		use nspire_basic::Io;
-		self.until = self.limit.map(|l| Instant::now() + l);
+		self.since = Some((Instant::now(), worked()));
 		if self.interrupted() {
 			return Err(CasError::ti(180));
 		}
@@ -87,7 +98,10 @@ impl BoxIo {
 	}
 
 	fn late(&self) -> bool {
-		self.until.is_some_and(|u| Instant::now() > u)
+		self.limit.zip(self.since).is_some_and(|(limit, (start, work))| {
+			let clock = start.elapsed();
+			clock > limit && (clock > limit * PATIENCE || worked().saturating_sub(work) > limit)
+		})
 	}
 }
 
@@ -204,7 +218,7 @@ impl CasWorker {
 			breaks: self.breaks.load(Ordering::Relaxed),
 			end,
 			limit: (cause != Cause::Enter).then_some(UNASKED),
-			until: None,
+			since: None,
 			outlives: cause == Cause::Page,
 		}
 	}
@@ -251,6 +265,25 @@ mod tests {
 		});
 		assert!(worker.jobs.send(job).is_ok());
 		rx
+	}
+
+	#[test]
+	fn a_math_box_that_waits_for_a_processor_goes_on() {
+		let worker = CasWorker::spawn(Vec::new());
+		let mut io = worker.box_io(Arc::default(), Cause::Change);
+		let limit = Duration::from_millis(500);
+		io.limit = Some(limit);
+		io.since = Some((Instant::now(), worked()));
+		thread::sleep(limit * 6 / 5);
+		assert!(!io.late());
+		let work = worked();
+		while worked() - work <= limit {}
+		assert!(io.late());
+		// One that only waits ends too.
+		io.limit = Some(limit / 10);
+		io.since = Some((Instant::now(), worked()));
+		thread::sleep(limit / 10 * (PATIENCE + 1));
+		assert!(io.late());
 	}
 
 	#[test]

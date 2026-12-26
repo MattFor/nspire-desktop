@@ -67,8 +67,9 @@ pub(super) fn editor_notes_slow_box(c: &Ctx) -> Result<(), String> {
 	m.grab_focus();
 	c.h.xdotool(&["key", "Return"])?;
 	let stopped = ["1", "Error: Break", "Error: Break", "5"];
+	// Each of two runs may take a minute by the clock.
 	let start = std::time::Instant::now();
-	while v.results() != stopped && start.elapsed().as_secs() < 40 {
+	while v.results() != stopped && start.elapsed().as_secs() < 130 {
 		c.h.pump(200);
 	}
 	c.h.shot("notes-slow-box.png")?;
