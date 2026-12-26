@@ -138,9 +138,13 @@ pub async fn sheets(t: &DocTab) -> Vec<(PageId, nspire_link::Screenshot)> {
 	sheets
 }
 
-/// Preview in the dialog of `op`: a PDF in the user's viewer. GTK's own preview frees its surface twice from 4.20 on,
-/// which ends the app, and finds no viewer on macOS.
-pub fn preview_as_pdf(op: &gtk::PrintOperation, win: &gtk::Window) {
+/// Preview in the dialog of `op`: a PDF that `open` shows, [`in_viewer`] in the app. GTK's own preview frees its
+/// surface twice from 4.20 on (GTK's issue 8640), which ends the app, and finds no viewer on macOS.
+pub fn preview_as_pdf(
+	op: &gtk::PrintOperation,
+	win: &gtk::Window,
+	open: impl Fn(&gtk::Window, &gio::File) + Clone + 'static,
+) {
 	let win = win.downgrade();
 	op.connect_preview(move |_, preview, ctx, _| {
 		let Some((file, pdf)) = gio::File::new_tmp(Some("preview-XXXXXX.pdf"))
@@ -158,9 +162,10 @@ pub fn preview_as_pdf(op: &gtk::PrintOperation, win: &gtk::Window) {
 			let unit = gtk::Unit::Points;
 			let _ = sized.set_size(page.paper_width(unit), page.paper_height(unit));
 		});
-		let win = win.clone();
+		let (win, open) = (win.clone(), open.clone());
 		preview.connect_ready(move |preview, _| {
-			let (preview, pdf, file, win) = (preview.clone(), pdf.clone(), file.clone(), win.clone());
+			let (preview, pdf, file) = (preview.clone(), pdf.clone(), file.clone());
+			let (win, open) = (win.clone(), open.clone());
 			// GTK still uses the operation while it says that it is ready.
 			glib::idle_add_local_once(move || {
 				let pages = preview
@@ -171,18 +176,24 @@ pub fn preview_as_pdf(op: &gtk::PrintOperation, win: &gtk::Window) {
 				}
 				preview.end_preview();
 				pdf.finish();
-				let Some(win) = win.upgrade() else { return };
-				let on = win.clone();
-				gtk::FileLauncher::new(Some(&file)).launch(Some(&win), None::<&gio::Cancellable>, move |r| {
-					if let Err(e) = r
-						&& !e.matches(gtk::DialogError::Dismissed)
-					{
-						super::dialogs::show_error(&on, format!("The preview could not be opened: {e}"));
-					}
-				});
+				if let Some(win) = win.upgrade() {
+					open(&win, &file);
+				}
 			});
 		});
 		true
+	});
+}
+
+/// Open a preview in the user's PDF viewer.
+pub fn in_viewer(win: &gtk::Window, file: &gio::File) {
+	let on = win.clone();
+	gtk::FileLauncher::new(Some(file)).launch(Some(win), None::<&gio::Cancellable>, move |r| {
+		if let Err(e) = r
+			&& !e.matches(gtk::DialogError::Dismissed)
+		{
+			super::dialogs::show_error(&on, format!("The preview could not be opened: {e}"));
+		}
 	});
 }
 
@@ -201,7 +212,7 @@ pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
 	let drawn = Rc::new(Cell::new(0));
 	let count = drawn.clone();
 	let op = gtk::PrintOperation::new();
-	preview_as_pdf(&op, w.win.upcast_ref());
+	preview_as_pdf(&op, w.win.upcast_ref(), in_viewer);
 	op.set_job_name(&t.display_name());
 	op.set_n_pages(i32::try_from(sheets.len()).unwrap_or(i32::MAX));
 	if let Some(i) = pages

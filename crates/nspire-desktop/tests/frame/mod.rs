@@ -582,6 +582,34 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 	check(t.page().page == 0, || format!("left on {:?}", t.page()))?;
 	let size = std::fs::metadata(&pdf).map_err(|e| e.to_string())?.len();
 	check(size > 1000, || format!("PDF of {size} bytes"))?;
+	// Its Preview, with a stand-in for the viewer: a PDF of the pages that are asked for, and the app goes on.
+	let op = gtk::PrintOperation::new();
+	op.set_n_pages(4);
+	let settings = gtk::PrintSettings::new();
+	settings.set_print_pages(gtk::PrintPages::Ranges);
+	settings.set_page_ranges(&[gtk::PageRange::new(1, 2)]);
+	op.set_print_settings(Some(&settings));
+	let drawn = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+	let d = drawn.clone();
+	op.connect_draw_page(move |_, ctx, n| {
+		d.borrow_mut().push(n);
+		let _ = ctx.cairo_context().paint();
+	});
+	let shown = std::rc::Rc::new(std::cell::Cell::new(None));
+	let s = shown.clone();
+	nspire_desktop::ui::print::preview_as_pdf(&op, w.win.upcast_ref(), move |_, file| {
+		let pdf = file.path().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+		s.set(Some(
+			pdf.starts_with(b"%PDF") && pdf.trim_ascii_end().ends_with(b"%%EOF"),
+		));
+		let _ = file.delete(None::<&gio::Cancellable>);
+	});
+	op.run(gtk::PrintOperationAction::Preview, Some(&w.win))
+		.map_err(|e| e.to_string())?;
+	c.wait("the preview", || shown.get().is_some())?;
+	check(shown.get() == Some(true) && *drawn.borrow() == [1, 2], || {
+		format!("a whole PDF: {:?}, pages {drawn:?}", shown.get())
+	})?;
 	// The dialog itself is not opened: GTK 4.22 shows it through the desktop portal, outside the test display.
 	check(
 		w.win
