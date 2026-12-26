@@ -15,6 +15,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("undo_leaves_the_waiting_layout", undo_leaves_the_waiting_layout),
 	("undo_right_after_typing", undo_right_after_typing),
 	("undo_during_a_drag", undo_during_a_drag),
+	("undo_during_a_border_drag", undo_during_a_border_drag),
 	("undo_puts_the_caret_in_a_program", undo_puts_the_caret_in_a_program),
 ];
 
@@ -438,6 +439,43 @@ fn undo_during_a_drag(c: &Ctx) -> Result<(), String> {
 	let middle = (f64::from(divider.width()) / 2.0, f64::from(divider.height()) / 2.0);
 	undo_in_drag(c, &t, &divider, middle, (60, 0)).map_err(|e| format!("divider: {e}"))?;
 	drop((v, notes, divider, t));
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// The same while the mouse holds the border of a spreadsheet column.
+fn undo_during_a_border_drag(c: &Ctx) -> Result<(), String> {
+	focus_main(c)?;
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	for row in 1..3 {
+		let cell = Cell {
+			row,
+			formula: "9".into(),
+			data: "9".into(),
+		};
+		let edit = ListsEdit::SetCell { column: 0, cell };
+		t.apply(Edit::Lists {
+			pane: t.active_pane(),
+			edit,
+		});
+	}
+	c.h.pump(500);
+	let grid = t.lists_view().ok_or("no sheet")?.grid.clone();
+	let border = (10..75).map(|i| i * 4).find(|&x| {
+		let from = gtk::graphene::Point::new(x as f32, 5.0);
+		let Some(p) = grid.compute_point(&c.w.win, &from) else {
+			return false;
+		};
+		let (x, y) = (p.x().round().to_string(), p.y().round().to_string());
+		let moved = c.h.xdotool(&["mousemove", &x, &y]).is_ok();
+		c.h.pump(40);
+		moved && grid.cursor().and_then(|k| k.name()).as_deref() == Some("col-resize")
+	});
+	let at = (f64::from(border.ok_or("no border")?), 5.0);
+	undo_in_drag(c, &t, grid.upcast_ref(), at, (40, 0))?;
+	drop((grid, t));
 	close_documents(c, &[]);
 	Ok(())
 }
