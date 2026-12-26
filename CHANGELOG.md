@@ -61,6 +61,10 @@
 - Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
 - The labels of graphs round decimal numbers to the page's Display Digits: `0.5313·x²` for `0.53125*x^2`.
 - DataQuest tables show only the columns that the document shows, with their widths. Hide Details is saved in the page.
+  Graphs mark predictions and analysed ranges.
+- Math boxes show the input in blue, the result in green, and names that have a value in bold. Graphs show the names of
+  their axes. Questions keep the colours, sizes and styles of their text.
+- The Calculator shows the sign of a warning left of the entry.
 - Results come closer to TI's: `solve`, `deSolve`, `rk23`, the order of terms, conditions, powers such as `t^t`, and
   error messages. Decimals reach from 10^−999 to 10^1000.
 - `impDif` takes a higher order, `dbd` takes lists of dates, and `avgRC` and `centralDiff` take a point (`x=3`).
@@ -85,6 +89,8 @@
   one once.
 - Locks, `Define LibPub`, variables from Notes, and relations such as `y=2` read back right after a save. For a program
   from an older version, use Check Syntax & Store once.
+- A number typed into a DataQuest column that holds words keeps the words. Before, the column lost them and did not show
+  them.
 - Python's `store_value` and `store_list` keep very small and very large numbers.
 
 #### Results
