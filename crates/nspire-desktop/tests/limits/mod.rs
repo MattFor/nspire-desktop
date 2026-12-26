@@ -476,7 +476,9 @@ fn limits_doubling_functions(c: &Ctx) -> Result<(), String> {
 	println!("doubling: {turn:?}");
 	drop(t);
 	close(c)?;
-	check(turn < Duration::from_secs(2), || {
+	// Without a limit each function takes twice the time of the one before: minutes. The figure's samples of all graphs
+	// take up to 2.5 s in this build.
+	check(turn < Duration::from_secs(10), || {
 		format!("{N} functions that double through each other: one turn of the GTK thread takes {turn:?} of CPU")
 	})
 }

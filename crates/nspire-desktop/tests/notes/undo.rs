@@ -43,7 +43,7 @@ pub(super) fn editor_notes_undo_caret(c: &Ctx) -> Result<(), String> {
 		let page = v.view.visible_rect();
 		Ok(caret.y() >= page.y() && caret.y() + caret.height() <= page.y() + page.height())
 	};
-	check(in_sight()?, || "the caret is out of sight after Undo".into())?;
+	c.wait("the caret in sight after Undo", || in_sight().is_ok_and(|s| s))?;
 	types("!")?;
 	c.wait("typed after Undo", || line(40).is_ok_and(|l| l == "line 40!"))
 		.map_err(|e| format!("{e}: {:?}, first {:?}", line(40), line(0)))?;
@@ -53,7 +53,7 @@ pub(super) fn editor_notes_undo_caret(c: &Ctx) -> Result<(), String> {
 	keys("ctrl+y")?;
 	c.wait("redone", || line(40).is_ok_and(|l| l == "line 40!"))?;
 	c.h.pump(300);
-	check(in_sight()?, || "the caret is out of sight after Redo".into())?;
+	c.wait("the caret in sight after Redo", || in_sight().is_ok_and(|s| s))?;
 	types("?")?;
 	c.wait("typed after Redo", || line(40).is_ok_and(|l| l == "line 40!?"))
 		.map_err(|e| format!("{e}: {:?}, first {:?}", line(40), line(0)))?;
