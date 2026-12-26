@@ -924,3 +924,24 @@ fn with_imaginary(n: &MathNode, k: &MathNode) -> MathNode {
 		n => map_children(n, |c| Ok(with_imaginary(c, k))).unwrap_or_else(|_| n.clone()),
 	}
 }
+
+/// `(u-v)*(u+v)=0` for `abs(u)=abs(v)` with `x` in both: between bounds the engine leaves the sides of u and v open.
+pub(super) fn without_two_sizes(eq: &MathNode, x: &MathNode) -> Option<MathNode> {
+	let MathNode::Binary { op, lhs, rhs } = eq else {
+		return None;
+	};
+	let size = |n: &MathNode| match n {
+		MathNode::Call { name, args } if name.eq_ignore_ascii_case("abs") && calculus::holds(n, &|c| c == x) => {
+			args.first().cloned()
+		}
+		_ => None,
+	};
+	let (u, v) = size(lhs).zip(size(rhs))?;
+	let of = |op, a: &MathNode, b: &MathNode| MathNode::binary(op, a.clone(), b.clone());
+	let product = of(BinaryOp::Mul, &of(BinaryOp::Sub, &u, &v), &of(BinaryOp::Add, &u, &v));
+	match op {
+		BinaryOp::Eq => Some(of(BinaryOp::Eq, &product, &MathNode::int(0))),
+		BinaryOp::Sub => Some(product),
+		_ => None,
+	}
+}

@@ -1909,6 +1909,12 @@ impl GiacCas {
 			if let Some(r) = self.solve_in_decimals(&lower, n, s)? {
 				return Ok(r);
 			}
+			if let ("solve" | "zeros", [eq, x @ MathNode::Symbol(_)]) = (lower.as_str(), args.as_slice())
+				&& !self.asks_for_angles(n)
+				&& let Some(eq) = solve::without_two_sizes(eq, x)
+			{
+				return self.symbolic(&MathNode::call(name, vec![eq, x.clone()]), s);
+			}
 			// solve(a or b,x) has the solutions of both.
 			if let (
 				"solve" | "csolve",

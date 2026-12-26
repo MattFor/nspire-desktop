@@ -2426,6 +2426,15 @@ fn numbers_beyond_the_range_of_doubles_have_an_order() {
 }
 
 #[test]
+fn equal_sizes_are_solved_between_bounds() {
+	auto(&[
+		("solve(abs(x^2-4)=abs(x-1),x)|0<x<4", "x=(√(21)-1)/2 or x=(√(13)+1)/2"),
+		("zeros(abs(x^2-4)-abs(x-1),x)|2<x<4", "{(√(13)+1)/2}"),
+		("solve(abs(x-a)=abs(x+a),x)", "x=0 or a=0"),
+	]);
+}
+
+#[test]
 fn a_solution_at_an_open_end_is_none() {
 	auto(&[
 		("solve(sin(2*x-π/6)=−√(3)/2,x)|π/2<x<3*π/4", "false"),
