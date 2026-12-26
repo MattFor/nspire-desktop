@@ -128,9 +128,15 @@ fn same_distance(lhs: &MathNode, rhs: &MathNode, s: &DisplaySettings) -> bool {
 			_ => return false,
 		}
 	}
+	// 0.99999999999999*y is not y.
+	let near = if contains_float(lhs) || contains_float(rhs) {
+		2e-15
+	} else {
+		1e-9
+	};
 	// f(x)+1>f(x) of an undefined f has no value anywhere.
 	(found.len() > 1 || found.is_empty())
 		&& found
 			.iter()
-			.all(|v| (v - found[0]).abs() <= 1e-9 * (1.0 + found[0].abs()))
+			.all(|v| (v - found[0]).abs() <= near * (1.0 + found[0].abs()))
 }

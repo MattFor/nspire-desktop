@@ -296,6 +296,14 @@ pub(crate) fn call(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathNode>
 			if lower == "exact" && args.len() == 2 {
 				return function(host, "approxrational", args);
 			}
+			// The engine makes 1234567890 of exact(1234567890.1234).
+			if lower == "exact"
+				&& let [x] = args.as_slice()
+				&& let whole = convert::with_fractions(x)
+				&& whole != *x
+			{
+				return host.evaluate(&MathNode::call(name, vec![whole])).map(Some);
+			}
 			if !OWN.contains(&lower.as_str()) {
 				return Ok(None);
 			}

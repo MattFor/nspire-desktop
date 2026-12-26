@@ -1,7 +1,7 @@
 //! `▶` conversions, bases and bitwise operations on TI's 64-bit integers, polar/rectangular functions and
 //! `format`.
 
-use super::{Host, exact_integer, num_arg};
+use super::{Host, exact_integer, float, num_arg};
 use crate::error::CasError;
 use nspire_math::eval::Value;
 use nspire_math::format::{AngleMode, Base, format_float, format_integer};
@@ -202,35 +202,37 @@ fn dms(deg: f64, s: &nspire_math::format::DisplaySettings) -> MathNode {
 	if negative { MathNode::negate(node) } else { node }
 }
 
-/// The fraction nearest `x` among the continued-fraction convergents within `tol` (relative).
-pub fn approx_fraction_parts(x: f64, tol: f64) -> (i128, i128) {
-	if !x.is_finite() {
-		return (0, 1);
-	}
+/// The first continued-fraction convergent of the 14 digits of `x` within `tol` (relative), or all of them:
+/// 4.0000000001 is 40000000001/10000000000. `None` for a number too large or too small for that.
+pub fn approx_fraction_parts(x: f64, tol: f64) -> Option<(i128, i128)> {
+	let text = format!("{x:.13e}");
+	let (digits, power) = text.split_once('e')?;
+	let digits = digits.replace('.', "");
+	let short = digits.trim_end_matches('0');
+	let power = power.parse::<i32>().ok()? - 13 + (digits.len() - short.len()) as i32;
+	let ten = 10i128.checked_pow(power.unsigned_abs())?;
+	let short: i128 = short.parse().unwrap_or(0);
+	let (mut n, mut d) = if power < 0 {
+		(short, ten)
+	} else {
+		(short.checked_mul(ten)?, 1)
+	};
 	let (mut h0, mut h1, mut k0, mut k1) = (0i128, 1i128, 1i128, 0i128);
-	let mut r = x;
-	for _ in 0..64 {
-		let a = r.floor();
-		let ai = a as i128;
-		let (h2, k2) = (
-			ai.saturating_mul(h1).saturating_add(h0),
-			ai.saturating_mul(k1).saturating_add(k0),
-		);
-		(h0, h1, k0, k1) = (h1, h2, k1, k2);
-		if k1 != 0 && ((h1 as f64 / k1 as f64) - x).abs() <= tol * x.abs().max(f64::MIN_POSITIVE) {
+	while d != 0 {
+		let a = n.div_euclid(d);
+		(n, d) = (d, n.rem_euclid(d));
+		(h0, h1, k0, k1) = (h1, a * h1 + h0, k1, a * k1 + k0);
+		if ((h1 as f64 / k1 as f64) - x).abs() <= tol * x.abs() {
 			break;
 		}
-		let frac = r - a;
-		if frac.abs() < 1e-300 {
-			break;
-		}
-		r = 1.0 / frac;
 	}
-	(h1, k1.max(1))
+	Some((h1, k1))
 }
 
 fn approx_fraction(x: f64, tol: f64) -> MathNode {
-	let (p, q) = approx_fraction_parts(x, tol);
+	let Some((p, q)) = approx_fraction_parts(x, tol) else {
+		return float(x);
+	};
 	let int = |v: i128| {
 		let n = MathNode::Number(Number::Integer(num_bigint::BigUint::from(v.unsigned_abs())));
 		if v < 0 { MathNode::negate(n) } else { n }
@@ -239,6 +241,14 @@ fn approx_fraction(x: f64, tol: f64) -> MathNode {
 		int(p)
 	} else {
 		MathNode::binary(BinaryOp::Div, int(p), int(q))
+	}
+}
+
+/// `n` with each decimal as a fraction, as exact() has them.
+pub(super) fn with_fractions(n: &MathNode) -> MathNode {
+	match n {
+		MathNode::Number(Number::Float(d)) => approx_fraction(d.to_f64(), 5e-14 / d.to_f64().max(1.0)),
+		n => crate::engine::map_children(n, |c| Ok(with_fractions(c))).unwrap_or_else(|_| n.clone()),
 	}
 }
 
@@ -658,13 +668,18 @@ mod tests {
 
 	#[test]
 	fn fractions() {
-		assert_eq!(approx_fraction_parts(0.833_333_333_333_33, 5e-14), (5, 6));
-		assert_eq!(approx_fraction_parts(1.5, 5e-14), (3, 2));
+		assert_eq!(approx_fraction_parts(0.833_333_333_333_33, 5e-14), Some((5, 6)));
+		assert_eq!(approx_fraction_parts(1.5, 5e-14), Some((3, 2)));
 		assert_eq!(
 			approx_fraction_parts(std::f64::consts::PI, 5e-14),
-			(5_419_351, 1_725_033)
+			Some((5_419_351, 1_725_033))
 		);
-		assert_eq!(approx_fraction_parts(0.333, 5e-5), (333, 1000));
+		assert_eq!(approx_fraction_parts(0.333, 5e-5), Some((333, 1000)));
+		assert_eq!(
+			approx_fraction_parts(-4.000_000_000_1, 5e-14),
+			Some((-40_000_000_001, 10_000_000_000))
+		);
+		assert_eq!(approx_fraction_parts(1e-60, 5e-14), None);
 	}
 
 	#[test]

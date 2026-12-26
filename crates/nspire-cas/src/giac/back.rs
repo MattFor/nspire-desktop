@@ -122,8 +122,8 @@ pub(crate) fn float_node(text: &str) -> Option<MathNode> {
 			let extra = if length > 17 { length - 14 } else { 0 };
 			let unit = BigUint::from(10u32).pow(extra);
 			let mut digits = (digits + &unit / 2u32) / unit;
-			// Giac cuts 0.001 to 0.00099999999999999.
-			if length >= 14 && digits.to_string().bytes().all(|b| b == b'9') {
+			// Giac cuts 0.001 to 0.00099999999999999, and only that.
+			if length >= 14 && frac.starts_with("000") && digits.to_string().bytes().all(|b| b == b'9') {
 				digits += 1u32;
 			}
 			MathNode::Number(Number::Float(Decimal::new(
