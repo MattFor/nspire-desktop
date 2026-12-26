@@ -1746,3 +1746,21 @@ fn systems_with_quotients_have_the_cases_of_their_letters() {
 		("solve(x/y=a and x+y=b,{x,y})", "x=a*b/(a+1) and y=b/(a+1)"),
 	]);
 }
+
+#[test]
+fn solutions_with_a_letter_between_two_bounds() {
+	auto(&[
+		("solve(x^2=a,x)|x≥0 and x≤1", "x=√(a) and a≥0"),
+		("solve(x^2=a,x)|0≤x≤1", "x=√(a) and a≥0"),
+		("zeros(3*x^2-a,x)|x≥0 and x≤1", "{piecewise(√(3*a)/3,a≥0)}"),
+		("zeros(x^3-a*x,x)|x≥0 and x≤1", "{√(a),0}"),
+		("solve(x^2=4,x)|x≥0 and x≤1", "false"),
+		// The least value is between the ends for some a.
+		("fMin(x^3-a*x,x,0,1)", "fMin(x^3-a*x,x,0,1)"),
+		("fMax(a*x-x^3,x,0,2)", "fMax(a*x-x^3,x,0,2)"),
+		("fMin(x^4+a*x^2,x,−2,2)", "fMin(x^4+a*x^2,x,−2,2)"),
+		("fMin(x^3-a*x,x,0,1)|a=1.5", "x=0.707107"),
+		("fMax(x^2,x,0,∞)", "x=∞"),
+		("fMax(x^3,x)|x>1", "x=∞"),
+	]);
+}

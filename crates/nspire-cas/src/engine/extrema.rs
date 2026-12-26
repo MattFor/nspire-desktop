@@ -88,7 +88,7 @@ impl GiacCas {
 		};
 		// −9ᴇ999 is past every number too.
 		let far = |b: &MathNode| self.number(&MathNode::binary(BinaryOp::Div, MathNode::int(1), b.clone()), s);
-		let finite = |b: &Option<MathNode>| b.clone().filter(|b| far(b) != Some(0.0));
+		let finite = |b: &Option<MathNode>| b.clone().filter(|b| sums::infinite(b).is_none() && far(b) != Some(0.0));
 		let g = self.with_definitions(f, calculus::DEPTH);
 		let mut search = Search {
 			g: if max { g } else { MathNode::negate(g) },
@@ -468,16 +468,23 @@ fn corners_of(f: &MathNode, x: &str) -> Vec<MathNode> {
 /// The greatest value that a look at many places finds, and where: a check on the exact places.
 fn scanned(curve: &CompiledFunction, range: (f64, f64)) -> Option<(f64, f64)> {
 	const STEPS: u32 = 4000;
-	let (a, b) = match (range.0.is_finite(), range.1.is_finite()) {
+	let within = |far: f64| match (range.0.is_finite(), range.1.is_finite()) {
 		(true, true) => range,
-		(true, false) => (range.0, range.0 + 100.0),
-		(false, true) => (range.1 - 100.0, range.1),
-		(false, false) => (-100.0, 100.0),
+		(true, false) => (range.0, range.0 + far),
+		(false, true) => (range.1 - far, range.1),
+		(false, false) => (-far, far),
 	};
 	let g = |x: f64| Some(curve.eval(x)).filter(|v| !v.is_nan()).unwrap_or(f64::NEG_INFINITY);
-	let step = (b - a) / f64::from(STEPS);
-	let places = (0..=STEPS).map(|k| a + step * f64::from(k));
-	let top = places.map(|x| (x, g(x))).max_by(|p, q| p.1.total_cmp(&q.1))?;
+	let look = |far: f64| {
+		let (a, b) = within(far);
+		let step = (b - a) / f64::from(STEPS);
+		let places = (0..=STEPS).map(|k| a + step * f64::from(k));
+		let top = places.map(|x| (x, g(x))).max_by(|p, q| p.1.total_cmp(&q.1))?;
+		Some((top, step, (a, b)))
+	};
+	// For a peak far out, then closer by.
+	let looks = [1000.0, 100.0].into_iter().filter_map(look);
+	let (top, step, (a, b)) = looks.max_by(|p, q| p.0.1.total_cmp(&q.0.1))?;
 	if top.1 == f64::NEG_INFINITY {
 		return None;
 	}

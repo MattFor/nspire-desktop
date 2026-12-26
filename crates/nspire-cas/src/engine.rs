@@ -3466,6 +3466,9 @@ impl GiacCas {
 		let mut eqs = Vec::new();
 		let mut assumed: Vec<String> = Vec::new();
 		let mut t = Translator::new(s);
+		let lettered = matches!(body, MathNode::Call { name, args } if args.len() == 2
+			&& ["solve", "zeros", "csolve", "czeros"].contains(&name.to_lowercase().as_str())
+			&& free_names(&self.with_definitions(&args[0], calculus::DEPTH)).iter().any(|v| !free_names(&args[1]).contains(v)));
 		for c in conds {
 			match c {
 				MathNode::Binary { op: BinaryOp::Eq, .. } => eqs.push((*c).clone()),
@@ -3478,11 +3481,12 @@ impl GiacCas {
 						(MathNode::Symbol(v), _) | (_, MathNode::Symbol(v)) => mangle(v),
 						_ => return Err(CasError::ti(200)),
 					};
-					let verb = if assumed.contains(&var) {
-						"additionally"
-					} else {
-						"assume"
-					};
+					let again = assumed.contains(&var);
+					// Between two bounds the engine loses the x=√(a) of x^2=a.
+					if again && lettered {
+						continue;
+					}
+					let verb = if again { "additionally" } else { "assume" };
 					self.giac(&format!("{verb}({})", t.expr(c)?), s)?;
 					self.assumed.push(var.clone());
 					assumed.push(var);
