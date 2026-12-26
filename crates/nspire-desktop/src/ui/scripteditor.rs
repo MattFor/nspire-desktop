@@ -414,6 +414,7 @@ impl ScriptEditor {
 	/// File ▸ Print...: the text as it is, without colours; with `pdf`, into that file. Gives the number of pages.
 	pub fn print(&self, pdf: Option<std::path::PathBuf>) -> i32 {
 		let op = gtk::PrintOperation::new();
+		super::print::preview_as_pdf(&op, self.win.upcast_ref());
 		op.set_job_name(&self.title.borrow());
 		let text = self.text();
 		let pages: Rc<RefCell<Vec<Vec<pango::LayoutLine>>>> = Rc::default();

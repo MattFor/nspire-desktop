@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
-use gtk::{cairo, glib};
+use gtk::{cairo, gio, glib};
 use nspire_doc::PageId;
 
 use super::dialogs::Progress;
@@ -138,6 +138,54 @@ pub async fn sheets(t: &DocTab) -> Vec<(PageId, nspire_link::Screenshot)> {
 	sheets
 }
 
+/// Preview in the dialog of `op`: a PDF in the user's viewer. GTK's own preview frees its surface twice from 4.20 on,
+/// which ends the app, and finds no viewer on macOS.
+pub fn preview_as_pdf(op: &gtk::PrintOperation, win: &gtk::Window) {
+	let win = win.downgrade();
+	op.connect_preview(move |_, preview, ctx, _| {
+		let Some((file, pdf)) = gio::File::new_tmp(Some("preview-XXXXXX.pdf"))
+			.ok()
+			.and_then(|(file, _)| Some((file.clone(), cairo::PdfSurface::new(1.0, 1.0, file.path()?).ok()?)))
+		else {
+			return false;
+		};
+		let Ok(cr) = cairo::Context::new(&pdf) else {
+			return false;
+		};
+		ctx.set_cairo_context(&cr, 72.0, 72.0);
+		let sized = pdf.clone();
+		preview.connect_got_page_size(move |_, _, page| {
+			let unit = gtk::Unit::Points;
+			let _ = sized.set_size(page.paper_width(unit), page.paper_height(unit));
+		});
+		let win = win.clone();
+		preview.connect_ready(move |preview, _| {
+			let (preview, pdf, file, win) = (preview.clone(), pdf.clone(), file.clone(), win.clone());
+			// GTK still uses the operation while it says that it is ready.
+			glib::idle_add_local_once(move || {
+				let pages = preview
+					.downcast_ref::<gtk::PrintOperation>()
+					.map_or(0, |op| op.n_pages());
+				for n in (0..pages).filter(|n| preview.is_selected(*n)) {
+					preview.render_page(n);
+				}
+				preview.end_preview();
+				pdf.finish();
+				let Some(win) = win.upgrade() else { return };
+				let on = win.clone();
+				gtk::FileLauncher::new(Some(&file)).launch(Some(&win), None::<&gio::Cancellable>, move |r| {
+					if let Err(e) = r
+						&& !e.matches(gtk::DialogError::Dismissed)
+					{
+						super::dialogs::show_error(&on, format!("The preview could not be opened: {e}"));
+					}
+				});
+			});
+		});
+		true
+	});
+}
+
 /// Print the document of `t`; with `pdf`, into that file without the dialog. Gives the number of sheets drawn by
 /// the time the dialog closes (the GUI tests).
 pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
@@ -153,6 +201,7 @@ pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
 	let drawn = Rc::new(Cell::new(0));
 	let count = drawn.clone();
 	let op = gtk::PrintOperation::new();
+	preview_as_pdf(&op, w.win.upcast_ref());
 	op.set_job_name(&t.display_name());
 	op.set_n_pages(i32::try_from(sheets.len()).unwrap_or(i32::MAX));
 	if let Some(i) = pages

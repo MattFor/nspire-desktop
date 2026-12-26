@@ -910,6 +910,7 @@ name = "nspire-desktop"
 version = "1.0.1"
 dependencies = [
  "async-channel",
+ "cairo-rs",
  "gdk4-x11",
  "gtk4",
  "nspire-basic",

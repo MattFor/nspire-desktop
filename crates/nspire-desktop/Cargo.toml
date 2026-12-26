@@ -11,6 +11,8 @@ repository.workspace = true
 
 [dependencies]
 async-channel = "2"
+# GTK's own cairo, with the PDF of a print preview.
+cairo-rs = { version = "0.22", features = ["pdf"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
 nspire-basic = { path = "../nspire-basic" }
 nspire-cas = { path = "../nspire-cas" }
