@@ -100,6 +100,11 @@ impl GiacCas {
 	/// Whether the answer `r` to solve or zeros of a system has a row that does not solve it, or lacks solutions
 	/// beside its rows. A system with other names than its unknowns has no such check.
 	pub(super) fn is_not_whole(&self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> bool {
+		self.lacks_solutions(n, r, &[], s)
+	}
+
+	/// The same for an answer between bounds, which leaves out what does not meet them.
+	pub(super) fn lacks_solutions(&self, n: &MathNode, r: &MathNode, conds: &[&MathNode], s: &DisplaySettings) -> bool {
 		let MathNode::Call { name, args } = n else { return false };
 		let zeros = name.eq_ignore_ascii_case("zeros");
 		let [what, MathNode::List(unknowns)] = args.as_slice() else {
@@ -132,10 +137,24 @@ impl GiacCas {
 		};
 		let system = System::new(sides, unknowns, s);
 		let Some(rows) = rows_of(r, unknowns) else { return false };
-		let mut found = (0..12u32).filter_map(|k| {
-			let start = |j: usize| 3.0 * (1.7 + 2.3 * f64::from(k) + 4.1 * j as f64).sin();
+		// Not at an end of the bounds: a number does not tell on which side it is.
+		let around: [fn(f64) -> f64; 3] = [|v| v + 1e-6, |v| v - 1e-6, |v| (v * 1e9).round() / 1e9];
+		let meets = |p: &[f64]| {
+			conds.iter().all(|c| {
+				around.iter().all(|by| {
+					let at = (unknowns.iter().zip(p)).fold((*c).clone(), |c, (u, v)| match u {
+						MathNode::Symbol(u) => substitute(&c, u, &commands::float(by(*v))),
+						_ => c,
+					});
+					matches!(evaluate(&at, &self.env(), s), Ok(Value::Bool(true)))
+				})
+			})
+		};
+		let mut found = (0..24u32).filter_map(|k| {
+			let (k, size) = (f64::from(k), if k < 12 { 3.0 } else { 8.0 });
+			let start = |j: usize| size * (1.7 + 2.3 * k + (4.1 + 1.1 * k) * j as f64).sin();
 			let found = system.near((0..unknowns.len()).map(start).collect());
-			found.filter(|p| p.iter().all(|v| v.abs() < 20.0))
+			found.filter(|p| p.iter().all(|v| v.abs() < 20.0) && meets(p))
 		});
 		if rows.is_empty() {
 			return found.next().is_some();
@@ -179,26 +198,29 @@ impl GiacCas {
 		}
 		// ℯ^(−x^2) comes near 0 at any large x: a solution is where the steps come back to.
 		let back = |p: &Vec<f64>| {
-			let beside = system.near(p.iter().map(|v| v + 0.1).collect());
-			beside.is_some_and(|q| distance(p, &q) < 1e-4)
+			[0.1, -0.1].into_iter().any(|far| {
+				let beside = system.near(p.iter().map(|v| v + far).collect());
+				beside.is_some_and(|q| distance(p, &q) < 1e-4)
+			})
 		};
 		let single = points.len() == rows.len() && rows.iter().flatten().all(|v| free_names(v).is_empty());
 		if single && found.any(|p| points.iter().all(|q| distance(&p, q) > 1e-2) && back(&p)) {
 			return true;
 		}
 		// On a line there are solutions at each small distance.
-		points.iter().any(|p| {
-			(0..2 * p.len()).any(|k| {
-				[0.1, 0.037].into_iter().all(|far| {
-					let mut q = p.clone();
-					q[k / 2] += if k % 2 == 0 { far } else { -far };
-					let found = system.near(q);
-					found.is_some_and(|q| {
-						let gap = distance(&q, p);
-						gap > far / 3.0 && gap < 3.0 * far && points.iter().all(|o| distance(&q, o) > far / 10.0)
+		conds.is_empty()
+			&& points.iter().any(|p| {
+				(0..2 * p.len()).any(|k| {
+					[0.1, 0.037].into_iter().all(|far| {
+						let mut q = p.clone();
+						q[k / 2] += if k % 2 == 0 { far } else { -far };
+						let found = system.near(q);
+						found.is_some_and(|q| {
+							let gap = distance(&q, p);
+							gap > far / 3.0 && gap < 3.0 * far && points.iter().all(|o| distance(&q, o) > far / 10.0)
+						})
 					})
 				})
 			})
-		})
 	}
 }

@@ -2396,6 +2396,16 @@ fn systems_keep_every_solution() {
 		("solve({y=ℯ^(−x^2)*(x-1),y=0},{x,y})", "x=1 and y=0"),
 		("solve({y=1/2,y=0},{x,y})", "false"),
 		("zeros({y-1/2,y},{x,y})", "{}"),
+		// The engine has x=1 alone.
+		(
+			"solve({y=√(2*x-1),y=x^2},{x,y})|x≤4",
+			"x=0.543689 and y=0.295598 or x=1. and y=1.",
+		),
+		(
+			"solve({y=√(−2*x-1),y=x^2},{x,y})|−3≤x≤3",
+			"x=−1. and y=1. or x=−0.543689 and y=0.295598",
+		),
+		("solve({y=3/x,y=√(x+2)},{x,y})", "x=1.58454 and y=1.89329"),
 	]);
 	let degree = DisplaySettings {
 		angle: AngleMode::Degree,

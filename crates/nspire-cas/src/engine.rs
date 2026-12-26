@@ -2073,7 +2073,9 @@ impl GiacCas {
 			Err(CasError::Unsupported(what)) if what == "engine result rootof" => {
 				let inner = map_children(n, |c| self.solved(c, s))?;
 				if inner == *n {
-					return self.system_in_steps(n, s)?.ok_or(CasError::Unsupported(what));
+					let found = self.system_in_steps(n, s)?.ok_or(CasError::Unsupported(what))?;
+					let whole = !self.assumed.is_empty() || !self.is_not_whole(n, &found, s);
+					return Ok(if whole { found } else { n.clone() });
 				}
 				// The rows of zeros({…},{x,y}) alone do not say which one is x.
 				if let (
@@ -2099,7 +2101,9 @@ impl GiacCas {
 			// cSolve(√(x)=cos(x),x): the real solutions are all that a search finds.
 			Err(e) if e.code() == 40 && search::has_inequality(n) => return Ok(periodic::unsolved(n)),
 			Err(e) if e.code() == 40 && search::has_equation(n) => {
-				return Ok(self.searched(n, s).unwrap_or_else(|| periodic::unsolved(n)));
+				let found = self.searched(n, s);
+				let found = found.filter(|r| !self.assumed.is_empty() || !self.is_not_whole(n, r, s));
+				return Ok(found.unwrap_or_else(|| periodic::unsolved(n)));
 			}
 			Err(e) if e.code() != 180 => self.system_in_steps(n, s)?.ok_or(e),
 			// The engine loses the solutions of x^3+x+1=0 and x^2+y^2=1.
@@ -3631,6 +3635,18 @@ impl GiacCas {
 			_ => n,
 		});
 		let result = self.filter_solutions(result, body, conds, s);
+		// Between bounds the engine keeps x=1 of y=√(2*x-1) and y=x^2, and loses the decimal x beside it.
+		if self.lacks_solutions(body, &result, conds, s) {
+			let whole = self.symbolic(body, s)?;
+			let all = conds.iter().map(|c| (*c).clone());
+			let all = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+			return Ok(match all {
+				Some(all) if search::is_open(body, &whole) => {
+					periodic::unsolved(&MathNode::binary(BinaryOp::With, body.clone(), all))
+				}
+				_ => self.filter_solutions(whole, body, conds, s),
+			});
+		}
 		let Some(k) = self.other_end(body, &result, conds, s) else {
 			return Ok(result);
 		};
