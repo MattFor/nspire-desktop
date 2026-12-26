@@ -489,7 +489,7 @@ fn viewer(v: &Variable, line: usize) -> gtk::Box {
 	let line = i32::try_from(line).unwrap_or(i32::MAX).min(count - 1);
 	if let Some(body) = b.iter_at_line(before + 1 + line) {
 		b.place_cursor(&body);
-		text.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
+		program::show_caret(&text);
 	}
 	let page = gtk::ScrolledWindow::builder()
 		.child(&text)

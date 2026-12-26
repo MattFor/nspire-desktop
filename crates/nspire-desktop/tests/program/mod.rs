@@ -894,7 +894,18 @@ pub fn editor_program_errors(c: &Ctx) -> Result<(), String> {
 	// The error is in the function that the program called.
 	let (dlg, text) = c.h.dialog("inner", 10)?;
 	check(text.contains("2/3"), || text.clone())?;
+	let view = find_named(dlg.upcast_ref(), "program-viewer")
+		.and_downcast::<gtk::TextView>()
+		.ok_or("listing")?;
+	c.h.pump(500);
 	c.h.shot("78-program-error-view.png")?;
+	// Each line has its height: scrolled too early, the page showed the last line alone.
+	let tops: Vec<i32> = (0..view.buffer().line_count())
+		.filter_map(|n| Some(view.line_yrange(&view.buffer().iter_at_line(n)?).0))
+		.collect();
+	check(tops.is_sorted_by(|a, b| a < b) && view.visible_rect().y() <= 0, || {
+		format!("the lines are at {tops:?}, the page at {:?}", view.visible_rect())
+	})?;
 	drop(dlg);
 	c.h.answer("inner", "Edit")?;
 	c.wait("the editor at the line", || {

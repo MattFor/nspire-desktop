@@ -525,8 +525,17 @@ pub(super) fn caret_to_change(view: &gtk::TextView, old: &str, new: &str) {
 	let b = view.buffer();
 	b.place_cursor(&b.iter_at_offset(i32::try_from(end).unwrap_or(i32::MAX)));
 	view.grab_focus();
-	view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
-	laid_out(view, |v| v.scroll_mark_onscreen(&v.buffer().get_insert()));
+	show_caret(view);
+}
+
+/// Scrolls `view` to its caret. A new view waits for its first layout: scrolled before that, GTK takes the height of
+/// its lines as zero, and the text stays out of sight.
+pub(super) fn show_caret(view: &gtk::TextView) {
+	let scroll = |v: &gtk::TextView| v.scroll_to_mark(&v.buffer().get_insert(), 0.1, false, 0.0, 0.0);
+	if view.height() > 0 {
+		scroll(view);
+	}
+	laid_out(view, scroll);
 }
 
 fn fixed_label(text: &str) -> gtk::Label {
@@ -1134,7 +1143,7 @@ impl ProgramView {
 		let line = i32::try_from(line).unwrap_or(i32::MAX).min(b.line_count() - 1);
 		if let Some(it) = b.iter_at_line(line) {
 			b.place_cursor(&it);
-			self.view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
+			show_caret(&self.view);
 		}
 	}
 

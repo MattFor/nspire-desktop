@@ -2742,8 +2742,7 @@ impl NotesView {
 		} else {
 			self.view.grab_focus();
 		}
-		self.view
-			.scroll_to_mark(&self.buffer.get_insert(), 0.0, false, 0.0, 0.0);
+		super::program::show_caret(&self.view);
 	}
 
 	/// Left and Right in the text go into a math box, not over it.
