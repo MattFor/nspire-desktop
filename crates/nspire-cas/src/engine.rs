@@ -3521,6 +3521,53 @@ impl GiacCas {
 		n
 	}
 
+	/// Tells the engine the inequalities of `conds`, with each name in `assumed`. Gives the equations.
+	fn assume(
+		&mut self,
+		conds: &[&MathNode],
+		lettered: bool,
+		assumed: &mut Vec<String>,
+		s: &DisplaySettings,
+	) -> Result<Vec<MathNode>, CasError> {
+		let mut eqs = Vec::new();
+		let mut t = Translator::new(s);
+		for c in conds {
+			match c {
+				MathNode::Binary { op: BinaryOp::Eq, .. } => eqs.push((*c).clone()),
+				MathNode::Binary {
+					op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
+					lhs,
+					rhs,
+				} => {
+					let var = match (lhs.as_ref(), rhs.as_ref()) {
+						(MathNode::Symbol(v), _) | (_, MathNode::Symbol(v)) => mangle(v),
+						_ => return Err(CasError::ti(200)),
+					};
+					let again = assumed.contains(&var);
+					// Between two bounds the engine loses the x=√(a) of x^2=a.
+					if again && lettered {
+						continue;
+					}
+					let verb = if again { "additionally" } else { "assume" };
+					self.giac(&format!("{verb}({})", t.expr(c)?), s)?;
+					self.assumed.push(var.clone());
+					assumed.push(var);
+				}
+				MathNode::Binary { op: BinaryOp::Ne, .. } => {}
+				_ => return Err(CasError::ti(200)),
+			}
+		}
+		Ok(eqs)
+	}
+
+	/// Takes assumptions back.
+	fn forget(&mut self, assumed: &[String]) {
+		for v in assumed {
+			let _ = self.raw(&format!("purge({v})"));
+		}
+		self.assumed.retain(|v| !assumed.contains(v));
+	}
+
 	/// `expr|conditions` with inequalities: they become Giac assumptions while `expr` is evaluated, and
 	/// solutions that violate them (or a `≠`) are dropped, as TI does.
 	fn constrained(&mut self, body: &MathNode, conds: &[&MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
@@ -3589,38 +3636,17 @@ impl GiacCas {
 				return self.symbolic(&MathNode::call(name, a), s);
 			}
 		}
-		let mut eqs = Vec::new();
-		let mut assumed: Vec<String> = Vec::new();
-		let mut t = Translator::new(s);
 		let lettered = matches!(body, MathNode::Call { name, args } if args.len() == 2
 			&& ["solve", "zeros", "csolve", "czeros"].contains(&name.to_lowercase().as_str())
 			&& free_names(&self.with_definitions(&args[0], calculus::DEPTH)).iter().any(|v| !free_names(&args[1]).contains(v)));
-		for c in conds {
-			match c {
-				MathNode::Binary { op: BinaryOp::Eq, .. } => eqs.push((*c).clone()),
-				MathNode::Binary {
-					op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
-					lhs,
-					rhs,
-				} => {
-					let var = match (lhs.as_ref(), rhs.as_ref()) {
-						(MathNode::Symbol(v), _) | (_, MathNode::Symbol(v)) => mangle(v),
-						_ => return Err(CasError::ti(200)),
-					};
-					let again = assumed.contains(&var);
-					// Between two bounds the engine loses the x=√(a) of x^2=a.
-					if again && lettered {
-						continue;
-					}
-					let verb = if again { "additionally" } else { "assume" };
-					self.giac(&format!("{verb}({})", t.expr(c)?), s)?;
-					self.assumed.push(var.clone());
-					assumed.push(var);
-				}
-				MathNode::Binary { op: BinaryOp::Ne, .. } => {}
-				_ => return Err(CasError::ti(200)),
-			}
+		let mut assumed: Vec<String> = Vec::new();
+		let eqs = self.assume(conds, lettered, &mut assumed, s);
+		assumed.sort();
+		assumed.dedup();
+		if eqs.is_err() {
+			self.forget(&assumed);
 		}
+		let eqs = eqs?;
 		let inner = match eqs.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
 			Some(e) => MathNode::binary(BinaryOp::With, body.clone(), e),
 			None => body.clone(),
@@ -3645,12 +3671,7 @@ impl GiacCas {
 			}
 			r
 		});
-		assumed.sort();
-		assumed.dedup();
-		for v in &assumed {
-			let _ = self.raw(&format!("purge({v})"));
-		}
-		self.assumed.retain(|v| !assumed.contains(v));
+		self.forget(&assumed);
 		let result = conds.iter().fold(result?, |n, c| match c {
 			MathNode::Binary {
 				op: BinaryOp::Ne,

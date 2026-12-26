@@ -861,15 +861,13 @@ impl GiacCas {
 		let mut bases = Vec::new();
 		let n = named(self, n, s, &mut bases);
 		let bases: Vec<String> = bases.iter().map(|u| mangle(&format!("{BASE}{u}"))).collect();
-		for b in &bases {
+		let positive = bases.iter().try_for_each(|b| {
 			self.raw(&format!("assume({b}>0)"))?;
 			self.assumed.push(b.clone());
-		}
-		let result = self.expression(&n, s);
-		for b in &bases {
-			let _ = self.raw(&format!("purge({b})"));
-		}
-		self.assumed.retain(|v| !bases.contains(v));
+			Ok(())
+		});
+		let result = positive.and_then(|()| self.expression(&n, s));
+		self.forget(&bases);
 		result
 	}
 

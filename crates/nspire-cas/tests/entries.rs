@@ -1224,6 +1224,15 @@ fn large_parameters() {
 /// A condition with `or`: the answer when it is the same for each value, else the condition is left out, as in TI. But
 /// it counts for the unknown of solve and zeros.
 #[test]
+fn a_condition_that_fails_leaves_the_next_entry_alone() {
+	auto(&[
+		("solve(x^2=4,x)|x>0 and y+1>2", "Error 200"),
+		("solve(x^2=4,x)", "x=−2 or x=2"),
+		("√(x^2)", "abs(x)"),
+	]);
+}
+
+#[test]
 fn a_condition_with_or() {
 	auto(&[
 		("sol:=solve(x^2=4,x)", "x=−2 or x=2"),
