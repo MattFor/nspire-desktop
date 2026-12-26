@@ -468,9 +468,7 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 		w.activate_with("question-menu", "clear");
 		c.wait("cleared", || response(5) == "list({},\"Organ\");list({},\"Mass\")")?;
 		w.activate("undo");
-		c.wait("undo", || {
-			response(5) == "list({\"skin\"},\"Organ\");list({4},\"Mass\")"
-		})?;
+		c.wait("undo", || response(5) == "list({},\"Organ\");list({4},\"Mass\")")?;
 		w.activate("undo");
 		c.wait("the start", || response(5) == "list({},\"Organ\");list({},\"Mass\")")?;
 		w.activate_with("question-menu", "clear");
