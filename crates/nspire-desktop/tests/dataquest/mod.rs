@@ -283,6 +283,13 @@ fn dataquest_analyze(c: &Ctx) -> Result<(), String> {
 			let h = now().graphs[0].helpers.clone();
 			h.len() == 1 && matches!(h[0].kind, HelperKind::Fit { curve: 9, .. })
 		})?;
+		// The coefficients that TI's software stores for this run, and the one that it shows.
+		let HelperKind::Fit { coef, .. } = now().graphs[0].helpers[0].kind.clone() else {
+			return Err("no fit".into());
+		};
+		check(coef == [125.046368018, 0.966995144], || format!("stored {coef:?}"))?;
+		let shown = selectable(v.root.upcast_ref()).ok_or("no figures")?.text();
+		check(shown.contains("c: 0.034"), || shown.to_string())?;
 		run("prediction-draw");
 		drag(c, v, &[(2.0, 80.0), (4.0, 90.0), (8.0, 100.0), (15.0, 140.0)])?;
 		c.wait("prediction stored", || now().graphs[0].prediction.len() == 1)?;

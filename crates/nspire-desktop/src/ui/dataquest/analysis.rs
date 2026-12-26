@@ -204,16 +204,18 @@ impl Curve {
 	}
 }
 
+/// Natural Exponential. It is stored as TI stores it, with `b = e^(−c)` as in `ab^x`, and shows `c` **[TI]**.
+const NATURAL: u8 = 9;
+
 /// The value at `x` of curve number `curve` with coefficients `c`.
 pub fn curve_at(curve: u8, c: &[f64], x: f64) -> f64 {
 	match (curve, c) {
 		(0..=3, c) => c.iter().fold(0.0, |acc, k| acc * x + k),
 		(4, [a, b]) => a * x.powf(*b),
-		(5, [a, b]) => a * b.powf(x),
+		(5 | NATURAL, [a, b]) => a * b.powf(x),
 		(6, [a, b]) => a + b * x.ln(),
 		(7, [a, b, c, d]) => a * (b * x + c).sin() + d,
 		(8, [a, b, c, d]) => c / (1.0 + a * (-b * x).exp()) + d,
-		(9, [a, c]) => a * (-c * x).exp(),
 		(10, [a]) => a * x,
 		_ => f64::NAN,
 	}
@@ -374,15 +376,14 @@ fn fit_from(curve: u8, p: &[(f64, f64)], period: Option<f64>) -> Option<HelperKi
 			vec![m, b]
 		}
 		1..=3 => poly(p, usize::from(curve) + 1)?,
-		4 | 5 | 6 | 9 => {
+		4 | 5 | 6 | NATURAL => {
 			let t = logs(p, matches!(curve, 4 | 6), curve != 6)?;
 			let (slope, icpt) = line(&t)?;
 			r = Some(pearson(&t));
 			match curve {
 				4 => vec![icpt.exp(), slope],
-				5 => vec![icpt.exp(), slope.exp()],
 				6 => vec![icpt, slope],
-				_ => vec![icpt.exp(), -slope],
+				_ => vec![icpt.exp(), slope.exp()],
 			}
 		}
 		7 if p.len() >= 4 => sin_fit(&weighed(), Some(period.or_else(|| sine_period(p))?))?.to_vec(),
@@ -463,7 +464,10 @@ pub fn figures(h: &GraphHelper, p: &[(f64, f64)], digits: usize) -> Vec<String> 
 		} => {
 			let c = &CURVES[usize::from(*curve)];
 			let mut out = vec![c.form.to_owned()];
-			out.extend(c.coef.iter().zip(coef).map(|(l, v)| format!("{l}: {}", f(*v))));
+			out.extend(c.coef.iter().zip(coef).map(|(l, v)| match (*curve, *l) {
+				(NATURAL, "c") => format!("{l}: {}", f(v.recip().ln())),
+				_ => format!("{l}: {}", f(*v)),
+			}));
 			for (l, v) in [("r", r), ("r²", r2), ("RMSE", rmse)] {
 				out.extend(v.map(|v| format!("{l}: {}", significant(v, digits))));
 			}
@@ -620,6 +624,15 @@ mod tests {
 			]
 		);
 		assert!((at(4.0) - 5.0 / std::f64::consts::E).abs() < 1e-9);
+		// What TI 6.3 saved for this fit, and shows as c: 0.034.
+		let kind = HelperKind::Fit {
+			curve: NATURAL,
+			coef: vec![125.046368018, 0.966995144],
+			r: None,
+			r2: None,
+			rmse: None,
+		};
+		assert_eq!(shown(kind, &[], (0.0, 9.0))[6], "c: 0.033561805");
 		let (lines, at) = fit("fit-sinusoidal", 0, |x| 2.0 * (1.5 * x + 0.3).sin() + 7.0);
 		assert_eq!(lines[0], "a * sin(bx + c) + d");
 		assert!((at(2.5) - (2.0 * 4.05f64.sin() + 7.0)).abs() < 1e-6, "{lines:?}");
