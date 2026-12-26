@@ -1822,6 +1822,16 @@ fn identities_with_steps_hold_everywhere() {
 }
 
 #[test]
+fn systems_leave_out_what_is_not_real() {
+	auto(&[
+		("solve(y=√(x) and x^2=1,{x,y})", "x=1 and y=1"),
+		("solve(y=ln(x) and x^2=4,{x,y})", "x=2 and y=ln(2)"),
+		("zeros({y-√(x),x^2-1},{x,y})", "[[1,1]]"),
+		("solve(y=x^2 and y/x=0,{x,y})", "false"),
+	]);
+}
+
+#[test]
 fn roots_of_the_zero_polynomial_are_an_error() {
 	auto(&[
 		("polyRoots(0,x)", "Error 1290"),

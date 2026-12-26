@@ -207,6 +207,37 @@ impl GiacCas {
 		if zeros { n.clone() } else { what.clone() }
 	}
 
+	/// The solutions `r` of a system without those with a number that is not real: y=𝒊 of y=√(x) and x^2=1.
+	pub(super) fn real_solutions(&self, r: MathNode, s: &DisplaySettings) -> MathNode {
+		let at = |n: &MathNode, k: u64| self.number(&with_imaginary(n, &MathNode::int(k)), s);
+		let real = |n: &MathNode| {
+			let (Some(a), Some(b), Some(c)) = (at(n, 0), at(n, 1), at(n, 2)) else {
+				return true;
+			};
+			let im = b - a;
+			im.abs() < 1e-12 || (c - b - im).abs() > 1e-9 * im.abs()
+		};
+		if let MathNode::Matrix(mut rows) = r {
+			rows.retain(|row| row.iter().all(real));
+			return if rows.is_empty() {
+				MathNode::List(rows.concat())
+			} else {
+				MathNode::Matrix(rows)
+			};
+		}
+		let mut alts = Vec::new();
+		split_or(&r, &mut alts);
+		alts.retain(|a| {
+			let mut parts = Vec::new();
+			split_and(a, &mut parts);
+			parts
+				.iter()
+				.all(|p| !matches!(p, MathNode::Binary { op: BinaryOp::Eq, rhs, .. } if !real(rhs)))
+		});
+		let all = alts.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+		all.unwrap_or(MathNode::Constant(Constant::False))
+	}
+
 	/// Giac's `zeros` lists a point where the function has no value (2 for `(x^2-4)/(x-2)`), its `solve` does not.
 	pub(super) fn zeros_beside_poles(
 		&mut self,
@@ -745,5 +776,13 @@ fn sign_factor(f: &MathNode) -> Option<(MathNode, BinaryOp)> {
 		BinaryOp::Sub => Some((args[0].clone(), BinaryOp::Gt)),
 		BinaryOp::Add => Some((args[0].clone(), BinaryOp::Lt)),
 		_ => None,
+	}
+}
+
+/// `n` with `k` for 𝒊.
+fn with_imaginary(n: &MathNode, k: &MathNode) -> MathNode {
+	match n {
+		MathNode::Constant(Constant::I) => k.clone(),
+		n => map_children(n, |c| Ok(with_imaginary(c, k))).unwrap_or_else(|_| n.clone()),
 	}
 }

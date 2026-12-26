@@ -2947,7 +2947,12 @@ impl GiacCas {
 			result = MathNode::call(left, vec![f, x.clone()]);
 		}
 		if s.complex == ComplexFormat::Real && has_imaginary(&result) && !has_imaginary(n) && !complex_command(n) {
-			return Err(CasError::ti(800));
+			if matches!(top.as_deref(), Some("solve" | "zeros")) {
+				result = self.real_solutions(result, s);
+			}
+			if has_imaginary(&result) {
+				return Err(CasError::ti(800));
+			}
 		}
 		// cSolve and cZeros take TI's order of the roots, without the condition (oracle W).
 		if let (Some(cmd @ ("solve" | "zeros" | "csolve" | "czeros")), MathNode::Call { args, .. }) =
