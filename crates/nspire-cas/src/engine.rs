@@ -1869,6 +1869,9 @@ impl GiacCas {
 		if let Some(r) = self.with_cases(n, s) {
 			return r;
 		}
+		if let Some(r) = self.solved_in_auto_and_real(n, s)? {
+			return Ok(r);
+		}
 		if let MathNode::Call { name, args } = n {
 			let lower = name.to_lowercase();
 			// solve({x^3-x-3=0},x): one equation in a list is the equation itself.
@@ -1904,16 +1907,6 @@ impl GiacCas {
 				let mut exact = *s;
 				exact.calculation = CalculationMode::Exact;
 				return self.symbolic(&fractions(inner).unwrap_or_else(|| inner.clone()), &exact);
-			}
-			// solve and zeros look for real solutions in every complex format; only an equation with a complex number
-			// in it has others.
-			if matches!(lower.as_str(), "solve" | "zeros") && s.complex != ComplexFormat::Real && !has_imaginary(n) {
-				let mut real = *s;
-				real.complex = ComplexFormat::Real;
-				match self.symbolic(n, &real) {
-					Err(e) if e.code() == 800 => {}
-					r => return r,
-				}
 			}
 			// zeros finds its x whatever x holds.
 			if let ("zeros" | "czeros", [_, MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())

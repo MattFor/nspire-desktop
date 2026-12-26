@@ -389,6 +389,56 @@ impl GiacCas {
 		})
 	}
 
+	/// The answer that `solve` or `zeros` has in the Real format and in Auto mode, where it is the answer in the
+	/// settings `s` too. Both look for real solutions in every complex format; only an equation with a complex number
+	/// in it has others. An answer without a decimal is exact: solve(x^4+x+1=0,x) is false in Exact mode, which only
+	/// the decimals of its roots show.
+	pub(super) fn solved_in_auto_and_real(
+		&mut self,
+		n: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let call = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => lhs,
+			n => n,
+		};
+		if !matches!(top_call(call).as_deref(), Some("solve" | "zeros")) {
+			return Ok(None);
+		}
+		if s.complex != ComplexFormat::Real && !has_imaginary(n) {
+			let mut real = *s;
+			real.complex = ComplexFormat::Real;
+			return match self.symbolic(n, &real) {
+				Err(e) if e.code() == 800 => Ok(None),
+				r => r.map(Some),
+			};
+		}
+		let exact = s.calculation == CalculationMode::Exact;
+		// Without bounds, Approximate mode does the same below, in `solve_in_decimals`.
+		let bounded = s.calculation == CalculationMode::Approximate && call != n && !contains_float(n);
+		if !exact && !bounded {
+			return Ok(None);
+		}
+		let mut auto = *s;
+		auto.calculation = CalculationMode::Auto;
+		let (told, cut) = (self.warnings.take(), std::mem::take(&mut self.cut));
+		let r = self.symbolic(n, &auto);
+		let whole = !self.cut && self.warnings.borrow().is_empty();
+		self.warnings.replace(told);
+		self.cut = cut;
+		match r {
+			Err(e) if e.code() == 180 => Err(e),
+			Ok(r) if !whole || r == periodic::unsolved(n) || mentions_call(&r, "solve") => Ok(None),
+			Ok(r) if exact => Ok(Some(r).filter(|r| !contains_float(r))),
+			Ok(r) => self.decimals(&r, s).map(Some),
+			Err(_) => Ok(None),
+		}
+	}
+
 	/// An equation with a decimal, or any equation in Approximate mode: solved with each decimal as a fraction, then
 	/// the values become decimals; the commands for polynomials work the same way. The engine's own approximate
 	/// search loses roots and keeps values outside the domain, and it drops a coefficient that is small beside the

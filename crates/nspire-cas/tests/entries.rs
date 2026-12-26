@@ -2727,3 +2727,54 @@ fn an_equation_that_stays_as_typed_keeps_its_bounds() {
 		],
 	);
 }
+
+#[test]
+fn an_exact_answer_needs_no_exact_form_on_the_way_to_it() {
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		..DisplaySettings::default()
+	};
+	session(
+		&exact,
+		&[
+			("solve(x^4+1=0,x)", "false"),
+			("solve(x^4+x+1=0,x)|x>0", "false"),
+			("zeros(x^4-8*x^2+17,x)", "{}"),
+			("solve(x^3+6*x^2+12*x+8=0,x)|0≤x≤5", "false"),
+			("solve((x-3)/(−2*x-1)>(x-6)/(x^2-7*x+10),x)|1<x<3", "1<x<2"),
+			("solve(y=−x-1 and y=ℯ^(x) and −4≤x<−2,{x,y})", "false"),
+			("solve(x^5-x+1=0,x)", "x^5-x+1=0"),
+			("solve(0.5*x=1,x)", "x=2"),
+		],
+	);
+}
+
+#[test]
+fn solve_takes_its_bounds_in_every_setting() {
+	for complex in [ComplexFormat::Rectangular, ComplexFormat::Polar] {
+		let settings = DisplaySettings {
+			complex,
+			..DisplaySettings::default()
+		};
+		session(
+			&settings,
+			&[
+				("solve(abs(2*x-1)≤1 and −6<x<1,x)", "0≤x<1"),
+				("solve(abs(x^2-1)<6 and x≥−2,x)", "−2≤x<√(7)"),
+				("solve(y=√(x) and y=√(2*x+4) and x≠−1,{x,y})", "false"),
+			],
+		);
+	}
+	let approximate = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	session(
+		&approximate,
+		&[
+			("solve(abs(2*x-1)≤1 and −6<x<1,x)", "0.≤x<1."),
+			("solve(ln(3*x)>0,x)|−1<x<0", "false"),
+			("solve(√(−2*x)≥4,x)|1<x<4", "false"),
+		],
+	);
+}
