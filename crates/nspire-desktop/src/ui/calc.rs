@@ -1207,17 +1207,13 @@ impl CalcView {
 		menu
 	}
 
-	/// Shows the newest entry. A new row has its height only after a frame or two, and the entry line can change its
-	/// own: the first frames each scroll again.
+	/// Shows the end of the newest entry, which can be higher than the page. A new row has its height only after a
+	/// frame or two, and the entry line can change its own: the first frames each scroll again.
 	fn scroll_to_end(&self) {
-		let weak = Rc::downgrade(&self.0);
 		let frames = Cell::new(0);
-		self.list.add_tick_callback(move |_, _| {
-			let Some(v) = weak.upgrade().map(CalcView) else {
-				return glib::ControlFlow::Break;
-			};
-			if let Some(last) = (v.history.n_items() as usize).checked_sub(1) {
-				v.show_row(last);
+		self.list.add_tick_callback(move |list, _| {
+			if let Some(adj) = list.vadjustment() {
+				adj.set_value(adj.upper() - adj.page_size());
 			}
 			frames.set(frames.get() + 1);
 			if frames.get() < 5 {

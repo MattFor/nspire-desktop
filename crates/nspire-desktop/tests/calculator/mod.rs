@@ -1129,7 +1129,8 @@ fn calculator_undo_entry(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
-/// On a full page each new answer is in sight above the entry line, also a high one and one after a look at the start.
+/// On a full page each new answer is in sight above the entry line, also a high one, one after a look at the start and
+/// the end of an output that is higher than the page.
 fn calculator_newest_in_sight(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	let t = c.w.new_document();
@@ -1142,10 +1143,11 @@ fn calculator_newest_in_sight(c: &Ctx) -> Result<(), String> {
 			v.show_first();
 			c.h.pump(200);
 		}
-		let text = if i % 5 == 0 {
-			format!("[[{i}/7][2/3][1/9]]")
-		} else {
-			format!("{i}+900")
+		let text = match i {
+			8 => "Define dd(n)=Prgm:Local i:For i,1,n:Disp i:EndFor:EndPrgm".into(),
+			9 | 22 => "dd(30)".into(),
+			5 | 10 | 15 | 20 => format!("[[{i}/7][2/3][1/9]]"),
+			_ => format!("{i}+900"),
 		};
 		v.entry.set_text(&text);
 		v.entry.emit_activate();
