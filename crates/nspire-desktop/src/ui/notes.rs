@@ -413,6 +413,8 @@ pub struct Inner {
 	typing: Cell<(TextFormat, Option<u32>)>,
 	inserted: Cell<Option<(i32, i32)>>,
 	loading: Cell<bool>,
+	/// Where the box with the keyboard ended on the page when `show_box` last looked.
+	box_end: Cell<f64>,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
 	/// Ends the runs of Enter.
@@ -1391,6 +1393,7 @@ impl NotesView {
 			typing: Cell::new((notes.format_of(None), None)),
 			inserted: Cell::new(None),
 			loading: Cell::new(false),
+			box_end: Cell::default(),
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
 			asked: Arc::default(),
@@ -2077,23 +2080,31 @@ impl NotesView {
 	}
 
 	/// Brings the box in the text that has the keyboard into sight, once the page is laid out: GTK does it for the
-	/// caret of the text only. With `near`, not for a reader who has scrolled away from it by half a page or more.
+	/// caret of the text only. With `near`, not for a reader who has scrolled away from it by half a page or more: how
+	/// far a result has moved the box does not count.
 	fn show_box(&self, near: bool) {
 		let focus = self.view.root().and_then(|r| r.focus());
 		let Some(entry) = focus.filter(|w| w.is_ancestor(&self.view)) else {
 			return;
 		};
+		let weak = Rc::downgrade(&self.0);
 		super::program::laid_out(&self.view, move |view| {
 			// With its result beside it.
 			let boxed = std::iter::successors(Some(entry.clone()), |w| w.parent())
 				.find(|w| w.parent().is_some_and(|p| p == *view));
-			let (Some(b), Some(a)) = (boxed.and_then(|w| w.compute_bounds(view)), view.vadjustment()) else {
+			let (Some(v), Some(b), Some(a)) = (
+				weak.upgrade(),
+				boxed.and_then(|w| w.compute_bounds(view)),
+				view.vadjustment(),
+			) else {
 				return;
 			};
 			let (top, page) = (f64::from(b.y()), a.page_size());
 			let below = top + f64::from(b.height()) - page;
 			let by = if top < 0.0 { top } else { below.clamp(0.0, top) };
-			if by != 0.0 && (!near || by.abs() < page / 2.0) {
+			let end = a.value() + top + f64::from(b.height());
+			let moved = (end - v.box_end.replace(end)).abs();
+			if by != 0.0 && (!near || by.abs() - moved < page / 2.0) {
 				a.set_value(a.value() + by);
 			}
 		});

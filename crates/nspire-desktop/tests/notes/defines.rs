@@ -1015,7 +1015,12 @@ pub(super) fn editor_notes_box_in_sight(c: &Ctx) -> Result<(), String> {
 	};
 	for i in 1..=18 {
 		let last = || v.math_boxes().pop().ok_or("no box");
-		last()?.set_text(if i % 6 == 0 { "1/(1+1/(1+1/3))" } else { "1/7+10" });
+		last()?.set_text(match i {
+			// Its result is higher than the page.
+			14 => "newmat(24,2)",
+			6 | 12 | 18 => "1/(1+1/(1+1/3))",
+			_ => "1/7+10",
+		});
 		look(format!("box {i}"))?;
 		last()?.emit_activate();
 		look(format!("after {i}"))?;
