@@ -1380,14 +1380,14 @@ impl DocTab {
 		let after = self.steps.borrow().places();
 		let maker = self.steps.borrow().maker(step);
 		let place = model::place_of_step((&before, &after), &changes, maker, self.active_pane());
-		let notes = || match self.doc.borrow().pane(place?).and_then(|p| p.app()) {
-			Ok(App::Notes(n)) if before == after => Some(n),
+		let text = || match self.doc.borrow().pane(place?).and_then(|p| p.app()) {
+			Ok(app @ (App::Notes(_) | App::Program(_))) if before == after => Some(app),
 			_ => None,
 		};
 		// The step holds no text to compare with: the document shows it when it goes back for a moment.
-		let texts = notes().and_then(|new| {
+		let texts = text().and_then(|new| {
 			back(&mut self.doc.borrow_mut());
-			let old = notes();
+			let old = text();
 			go(&mut self.doc.borrow_mut());
 			Some((old?, new))
 		});
@@ -1401,14 +1401,29 @@ impl DocTab {
 		if let Some(p) = place {
 			self.show_pane(p);
 		}
-		if let (Some((old, new)), Some(v)) = (texts, self.notes_view()) {
-			v.show_change(&old, &new);
+		match texts {
+			Some((App::Notes(old), App::Notes(new))) => {
+				if let Some(v) = self.notes_view() {
+					v.show_change(&old, &new);
+				}
+			}
+			Some((App::Program(old), App::Program(new))) => {
+				if let Some(v) = self.program_view().0 {
+					v.show_change(&old, &new);
+				}
+			}
+			_ => {}
 		}
 	}
 
 	/// A number that stays with the application on `pane` when pages move.
 	pub(super) fn app_number(&self, pane: PaneId) -> Option<u64> {
 		self.steps.borrow().app(pane)
+	}
+
+	/// Where the application with the number `app` is now.
+	pub(super) fn pane_of(&self, app: u64) -> Option<PaneId> {
+		self.steps.borrow().pane_of(app)
 	}
 
 	/// Whether Ctrl+G left the entry line of `pane` shown or hidden.
@@ -1467,6 +1482,9 @@ impl DocTab {
 		let page = self.page.get();
 		let mut rerender = false;
 		let mut variables = false;
+		// Pane ids may now name other panes, also when two pages of the same kind changed places.
+		self.runs.borrow_mut().iter_mut().for_each(|r| r.follow(self));
+		self.stores.borrow().iter().for_each(|s| s.follow(self));
 		// A page that is not shown changed: its Page Sorter thumbnail is out of date.
 		let mut others = false;
 		for c in changes {
@@ -1492,10 +1510,6 @@ impl DocTab {
 			if let Some(p) = changed {
 				self.stamps.borrow_mut().remove(&p);
 				others |= p != page;
-			}
-			// Pane ids may now name other panes.
-			if matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_)) {
-				self.runs.borrow_mut().iter_mut().for_each(|r| r.follow(self));
 			}
 			match c {
 				Change::Problems => {

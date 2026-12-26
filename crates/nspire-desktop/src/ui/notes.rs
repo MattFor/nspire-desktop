@@ -3256,7 +3256,8 @@ impl NotesView {
 		false
 	}
 
-	/// Every active math box that has a result again, after a variable changed. One left without Enter waits for it.
+	/// Every active math box that has a result or an error again, after a variable changed. One left without Enter
+	/// waits for it.
 	pub fn evaluate_all(&self) {
 		for v in self.parts() {
 			v.evaluate_own();
@@ -3275,7 +3276,8 @@ impl NotesView {
 			self.drawn.take();
 		}
 		for (entry, result, active) in self.boxes(0) {
-			if active && self.box_of(&entry).is_some_and(|m| m.evaluated()) {
+			let failed = result.last_child().is_some_and(|w| w.widget_name() == ERROR);
+			if active && (failed || self.box_of(&entry).is_some_and(|m| m.evaluated())) {
 				self.evaluate_box(&entry, &result, None);
 			}
 		}

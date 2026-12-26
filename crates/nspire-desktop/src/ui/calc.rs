@@ -36,6 +36,8 @@ const BUSY_DELAY: Duration = Duration::from_millis(400);
 pub struct Run {
 	/// The Calculator it belongs to; `None` once that is gone.
 	pub(super) pane: Option<PaneId>,
+	/// The number of that Calculator.
+	app: Option<u64>,
 	/// The view it started in.
 	view: CalcView,
 	text: String,
@@ -63,32 +65,13 @@ impl Run {
 		self.engine.interrupt();
 	}
 
-	/// Pages of `tab` moved: find the Calculator again by its history and its entry line. The entry stops when it is
-	/// gone.
+	/// Pages of `tab` moved: the entry goes on with its Calculator, and stops when that is gone.
 	pub fn follow(&mut self, tab: &DocTab) {
-		let Some(pane) = self.pane else { return };
-		let doc = tab.doc.borrow();
-		// Not whole entries: the document adds the modes to the one it stores.
-		let history = tab.calc_at(pane).as_ref().unwrap_or(&self.view).rows();
-		let same = |c: &Calculator| {
-			let rows = c.entries.iter().map(|e| (&e.input, &e.display));
-			rows.eq(history.iter().map(|(input, display)| (input, display)))
-		};
-		let mut found = None;
-		for problem in doc.problems() {
-			for page in problem.pages() {
-				for p in page.panes() {
-					if let Ok(App::Calculator(c)) = p.app()
-						&& same(&c)
-					{
-						found = found.max(Some((same_line(&entry_line(&c), &self.text), p.id() == pane, p.id())));
-					}
-				}
-			}
+		if self.pane.is_none() {
+			return;
 		}
-		drop(doc);
-		match found {
-			Some((_, _, id)) => self.pane = Some(id),
+		match self.app.and_then(|a| tab.pane_of(a)) {
+			Some(pane) => self.pane = Some(pane),
 			None => self.discard(tab),
 		}
 	}
@@ -115,14 +98,18 @@ pub fn undo_run(tab: &DocTab) -> bool {
 	// Set also when it is there still, so that typing goes on with it.
 	let back = |text: &str| {
 		let held = |v: &&CalcView| ["", text].contains(&v.entry.text().trim());
-		if let Some(v) = view.as_ref().filter(held) {
-			v.entry.set_text(text);
-		}
+		let free = view.as_ref().filter(held);
+		free.inspect(|v| v.entry.set_text(text)).is_some()
 	};
 	// The newest one that waits did not start: the others go on.
 	if let Some((text, _)) = run.next.pop() {
-		back(&text);
+		let own = run.view.clone();
 		drop(runs);
+		if !back(&text) {
+			// Something else is in the line: the history keeps the text, as after Break.
+			let entry = stopped_entry(&text);
+			view.as_ref().unwrap_or(&own).commit(tab, pane, &text, entry, &[], &[]);
+		}
 		tab.show_pane(pane);
 		return true;
 	}
@@ -154,15 +141,20 @@ pub fn with_runs(tab: &DocTab, doc: &Document) -> Option<Document> {
 		let Some(pane) = run.pane else { continue };
 		let line = stored_line(doc, pane);
 		for text in run.texts().filter(|t| !same_line(&line, t)) {
-			let node = nspire_math::parse(text).ok();
-			let stopped = Err(model::error_text(&nspire_cas::CasError::ti(180)));
-			let edit = CalculatorEdit::Push(model::history_entry(text, node.as_ref(), &stopped));
+			let edit = CalculatorEdit::Push(stopped_entry(text));
 			let _ = copy
 				.get_or_insert_with(|| doc.clone())
 				.apply(Edit::Calculator { pane, edit });
 		}
 	}
 	copy
+}
+
+/// The history entry of `text` after Break.
+fn stopped_entry(text: &str) -> HistoryEntry {
+	let node = nspire_math::parse(text).ok();
+	let stopped = Err(model::error_text(&nspire_cas::CasError::ti(180)));
+	model::history_entry(text, node.as_ref(), &stopped)
 }
 
 /// The text of the entry line that the document has.
@@ -1270,6 +1262,7 @@ impl CalcView {
 		let stopped = Arc::<AtomicBool>::default();
 		tab.runs.borrow_mut().push(Run {
 			pane: Some(pane),
+			app: tab.app_number(pane),
 			view: self.clone(),
 			text: text.clone(),
 			engine: cas.clone(),

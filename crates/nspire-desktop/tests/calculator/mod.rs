@@ -17,6 +17,10 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_left_line", calculator_left_line),
 	("calculator_undo_entry", calculator_undo_entry),
 	("calculator_two_entries", calculator_two_entries),
+	("calculator_two_undo", calculator_two_undo),
+	("calculator_saved_queue", calculator_saved_queue),
+	("calculator_page_before", calculator_page_before),
+	("calculator_undo_typed", calculator_undo_typed),
 	("calculator_library", calculator_library),
 	("calculator_lock", calculator_lock),
 	("calculator_typed_meanwhile", calculator_typed_meanwhile),
@@ -1122,4 +1126,193 @@ fn calculator_undo_entry(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Two entries wait, Undo twice.
+fn calculator_two_undo(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let (gate, held) = mpsc::channel::<()>();
+	let engine = t.cas(0);
+	gtk::glib::spawn_future_local(async move {
+		engine
+			.call(move |_| {
+				let _ = held.recv_timeout(Duration::from_secs(20));
+			})
+			.await;
+	});
+	let v = t.calc_view().ok_or("no Calculator")?;
+	for text in ["1+1", "2+2", "3+3"] {
+		v.entry.set_text(text);
+		v.entry.emit_activate();
+	}
+	c.w.activate("undo");
+	c.w.activate("undo");
+	let two = v.entry.text();
+	c.w.activate("redo");
+	c.w.activate("redo");
+	let redo = v.entry.text();
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the engine is free", || t.settled())?;
+	c.h.pump(500);
+	let rows = v.rows();
+	drop((v, t));
+	close(c)?;
+	check(format!("{two}{redo}{rows:?}").contains("2+2"), || {
+		"2+2 is nowhere".into()
+	})
+}
+
+/// An entry waits, other text is in the line, one Undo.
+fn calculator_undo_typed(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let (gate, held) = mpsc::channel::<()>();
+	let engine = t.cas(0);
+	gtk::glib::spawn_future_local(async move {
+		engine
+			.call(move |_| {
+				let _ = held.recv_timeout(Duration::from_secs(20));
+			})
+			.await;
+	});
+	let v = t.calc_view().ok_or("no Calculator")?;
+	for text in ["1+1", "2+2"] {
+		v.entry.set_text(text);
+		v.entry.emit_activate();
+	}
+	v.entry.set_text("9-8");
+	c.w.activate("undo");
+	let one = v.entry.text();
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the engine is free", || t.settled())?;
+	c.h.pump(500);
+	let rows = v.rows();
+	drop((v, t));
+	close(c)?;
+	check(format!("{one}{rows:?}").contains("2+2"), || {
+		format!("2+2 is nowhere: {one:?} {rows:?}")
+	})
+}
+
+/// Two empty Calculators, an entry runs in the first, a page comes before it.
+fn calculator_page_before(c: &Ctx) -> Result<(), String> {
+	let page = |page: usize| PageId { problem: 0, page };
+	let mut wrong = Vec::new();
+	for typed in [false, true] {
+		let t = c.w.new_document();
+		t.insert_app(NewApp::Calculator);
+		t.insert_page();
+		t.insert_app(NewApp::Calculator);
+		c.wait("the second page", || t.page() == page(1))?;
+		t.go_to(page(0));
+		c.wait("the first page", || t.page() == page(0) && t.calc_view().is_some())?;
+		let (gate, held) = mpsc::channel::<()>();
+		let engine = t.cas(0);
+		gtk::glib::spawn_future_local(async move {
+			engine
+				.call(move |_| {
+					let _ = held.recv_timeout(Duration::from_secs(20));
+				})
+				.await;
+		});
+		let v = t.calc_view().ok_or("no Calculator")?;
+		v.entry.set_text("1+1");
+		v.entry.emit_activate();
+		if typed {
+			v.entry.set_text("9-8");
+		}
+		t.apply(nspire_doc::Edit::AddPage {
+			at: page(0),
+			app: Some(NewApp::Notes),
+		});
+		c.h.pump(300);
+		gate.send(()).map_err(|e| e.to_string())?;
+		c.wait("the engine is free", || t.settled())?;
+		c.h.pump(500);
+		let entries = |p: usize| {
+			let doc = t.doc.borrow();
+			let app = doc
+				.pane(PaneId {
+					problem: 0,
+					page: p,
+					pane: 0,
+				})
+				.and_then(|p| p.app());
+			match app {
+				Ok(nspire_doc::App::Calculator(k)) => Some(
+					k.entries
+						.iter()
+						.map(|e| (e.input.clone(), e.display.clone()))
+						.collect::<Vec<_>>(),
+				),
+				_ => None,
+			}
+		};
+		let now = (entries(1), entries(2));
+		if now.0.as_ref().is_none_or(Vec::is_empty) {
+			wrong.push(format!("typed {typed}: {now:?}"));
+		}
+		drop((v, t));
+		close(c)?;
+	}
+	check(wrong.is_empty(), || wrong.join("; "))
+}
+
+/// What a file has of entries that wait, saved from their page and from another one.
+fn calculator_saved_queue(c: &Ctx) -> Result<(), String> {
+	let page = |page: usize| PageId { problem: 0, page };
+	let mut wrong = Vec::new();
+	for away in [false, true] {
+		let t = c.w.new_document();
+		t.insert_app(NewApp::Calculator);
+		t.insert_page();
+		t.insert_app(NewApp::Notes);
+		t.go_to(page(0));
+		c.wait("the first page", || t.page() == page(0) && t.calc_view().is_some())?;
+		let (gate, held) = mpsc::channel::<()>();
+		let engine = t.cas(0);
+		gtk::glib::spawn_future_local(async move {
+			engine
+				.call(move |_| {
+					let _ = held.recv_timeout(Duration::from_secs(20));
+				})
+				.await;
+		});
+		let v = t.calc_view().ok_or("no Calculator")?;
+		for text in ["1+1", "2+2", "3+3"] {
+			v.entry.set_text(text);
+			v.entry.emit_activate();
+		}
+		v.entry.set_text("9-8");
+		if away {
+			t.go_to(page(1));
+			c.h.pump(200);
+		}
+		let file = nspire_doc::Document::open(&t.bytes()?).map_err(|e| e.to_string())?;
+		let saved = format!(
+			"{:?}",
+			file.pane(PaneId {
+				problem: 0,
+				page: 0,
+				pane: 0
+			})
+			.and_then(|p| p.app())
+		);
+		let has: Vec<&str> = ["1+1", "2+2", "3+3", "9-8"]
+			.into_iter()
+			.filter(|x| saved.contains(x))
+			.collect();
+		if has.len() < 4 {
+			wrong.push(format!("away {away}: only {has:?}"));
+		}
+		gate.send(()).map_err(|e| e.to_string())?;
+		c.wait("the engine is free", || t.settled())?;
+		c.h.pump(300);
+		drop((v, t));
+		close(c)?;
+	}
+	check(wrong.is_empty(), || wrong.join("; "))
 }

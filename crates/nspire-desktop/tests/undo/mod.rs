@@ -15,6 +15,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("undo_leaves_the_waiting_layout", undo_leaves_the_waiting_layout),
 	("undo_right_after_typing", undo_right_after_typing),
 	("undo_during_a_drag", undo_during_a_drag),
+	("undo_puts_the_caret_in_a_program", undo_puts_the_caret_in_a_program),
 ];
 
 /// A change of the page `pane`, which stands in front.
@@ -304,6 +305,35 @@ fn undo_shows_the_pane(c: &Ctx) -> Result<(), String> {
 	drop((v, t));
 	close_documents(c, &[]);
 	Ok(())
+}
+
+/// Undo and Redo in the Program Editor put the caret where the text changed, not before the first line.
+fn undo_puts_the_caret_in_a_program(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Program {
+		name: "p".into(),
+		kind: nspire_math::BlockKind::Prgm,
+	});
+	let view = || t.program_view().0.ok_or("no Program Editor");
+	c.wait("Program Editor", || t.program_view().0.is_some())?;
+	for text in ["Disp 1", "\nDisp 2"] {
+		let v = view()?;
+		v.buffer().insert_at_cursor(text);
+		v.flush();
+	}
+	let mut seen = Vec::new();
+	for action in ["undo", "redo"] {
+		c.w.activate(action);
+		c.h.pump(300);
+		let v = view()?;
+		let b = v.buffer();
+		let text = b.text(&b.start_iter(), &b.end_iter(), true).to_string();
+		seen.push((text, b.cursor_position(), v.view.has_focus()));
+	}
+	drop(t);
+	close_documents(c, &[]);
+	let wanted = [("Disp 1".to_owned(), 6, true), ("Disp 1\nDisp 2".to_owned(), 13, true)];
+	check(seen == wanted, || format!("{seen:?}"))
 }
 
 /// In a document without steps, as one just opened, Undo is there with the first letter and with the first entry.

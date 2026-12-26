@@ -137,6 +137,16 @@ impl Steps {
 		page.get(pane.pane).copied()
 	}
 
+	/// Where the application with the number `app` is now; `None` once it is gone.
+	pub fn pane_of(&self, app: u64) -> Option<PaneId> {
+		self.places.iter().enumerate().find_map(|(problem, pages)| {
+			pages.iter().enumerate().find_map(|(page, apps)| {
+				let pane = apps.iter().position(|a| *a == app)?;
+				Some(PaneId { problem, page, pane })
+			})
+		})
+	}
+
 	/// Where the applications are.
 	pub fn places(&self) -> Places {
 		self.places.clone()
@@ -668,7 +678,11 @@ pub fn changed_part(old: &Notes, new: &Notes) -> Option<(usize, usize)> {
 		}
 		out
 	};
-	let (old, new) = (units(old), units(new));
+	changed_range(&units(old), &units(new))
+}
+
+/// The first place where `new` differs from `old`, from which item to which; `None` when they are the same.
+pub fn changed_range<T: PartialEq>(old: &[T], new: &[T]) -> Option<(usize, usize)> {
 	let same = |i: &usize| old.get(*i) == new.get(*i);
 	let start = (0..old.len().max(new.len())).find(|i| !same(i))?;
 	let end = if old.len() == new.len() {

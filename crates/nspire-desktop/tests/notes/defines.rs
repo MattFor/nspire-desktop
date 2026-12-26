@@ -989,3 +989,33 @@ pub(super) fn editor_notes_answer_defines(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// A box that shows an error runs again after its variable changes.
+pub(super) fn editor_notes_error_box(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	let doc = nspire_doc::Document::new(NewApp::Notes);
+	let boxes = ["b:={1,2}", "7"].map(str::to_owned);
+	c.w.open_computer_document(with_boxes(c, "Error-box.tns", doc, &boxes)?);
+	c.wait("opened", || c.w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let v = t.notes_view().ok_or("notes")?;
+	c.wait("the results", || v.results().len() == 2)?;
+	focus_main(c)?;
+	let all = v.math_boxes();
+	all[1].set_text("b+{1,2,3}");
+	all[1].grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("settled", || t.settled())?;
+	c.h.pump(500);
+	all[0].set_text("b:={1,2,3}");
+	all[0].grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("settled", || t.settled())?;
+	c.h.pump(1500);
+	all[1].grab_focus();
+	c.h.pump(200);
+	let (now, error) = (v.results(), v.current_error());
+	drop((all, v, t));
+	focus::close(c)?;
+	check(error.is_none() && now[1] == "{2,4,6}", || format!("{now:?} {error:?}"))
+}

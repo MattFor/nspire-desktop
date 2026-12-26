@@ -1,6 +1,6 @@
 //! Stores of a Lists & Spreadsheet page: the engine computes their values, then they go into the document as one step.
 
-use std::cell::RefCell;
+use std::cell::{self, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,7 +12,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use nspire_cas::{GiacCas, Variable};
 use nspire_doc::apps::{App, Cell, ListsEdit, Spreadsheet};
-use nspire_doc::{Edit, PageId, PaneId, PaneRef};
+use nspire_doc::{Edit, PageId, PaneId};
 
 use super::dialogs;
 use super::editor::DocTab;
@@ -55,7 +55,9 @@ type Earlier = (Arc<Mutex<Values>>, HashSet<(usize, u32)>, Receiver<()>);
 /// A store under way.
 pub struct Pending {
 	answer: Receiver<Answer>,
-	pane: PaneId,
+	/// Where its spreadsheet is, by the number `app`; `None` while that is gone.
+	pane: cell::Cell<Option<PaneId>>,
+	app: Option<u64>,
 	view: Weak<Inner>,
 	waiting: RefCell<Option<Waiting>>,
 	/// The formulas it computes; row 0 is the column's.
@@ -72,7 +74,7 @@ pub struct Pending {
 /// column) that hold the same formula still.
 fn under_way(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> Vec<Earlier> {
 	let mut own: HashMap<(usize, u32), &str> = HashMap::new();
-	if !tab.stores.borrow().iter().any(|s| s.pane == pane) {
+	if !tab.stores.borrow().iter().any(|s| s.pane.get() == Some(pane)) {
 		return Vec::new();
 	}
 	for (c, col) in sheet.columns.iter().enumerate() {
@@ -80,7 +82,7 @@ fn under_way(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> Vec<Earlier> {
 		own.extend(col.cells.iter().map(|x| ((c, x.row), x.formula.as_str())));
 	}
 	let holds = |c: usize, row: u32, formula: &str| own.get(&(c, row)) == Some(&formula);
-	(tab.stores.borrow().iter().filter(|s| s.pane == pane))
+	(tab.stores.borrow().iter().filter(|s| s.pane.get() == Some(pane)))
 		.map(|s| {
 			let same = s.formulas.iter().filter(|(c, row, f)| holds(*c, *row, f));
 			(
@@ -95,7 +97,7 @@ fn under_way(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> Vec<Earlier> {
 /// Puts what was typed on `pane` and still computes in `sheet`, which the document gave: cells without a value.
 pub(super) fn add_waiting(tab: &DocTab, pane: PaneId, sheet: &mut Spreadsheet) {
 	let mut typed: BTreeMap<(usize, u32), Option<Cell>> = BTreeMap::new();
-	for s in tab.stores.borrow().iter().filter(|s| s.pane == pane) {
+	for s in tab.stores.borrow().iter().filter(|s| s.pane.get() == Some(pane)) {
 		let waiting = s.waiting.borrow();
 		let Some(w) = waiting.as_ref().filter(|w| w.stored.is_none()) else {
 			continue;
@@ -162,7 +164,7 @@ fn computed(edits: &[ListsEdit]) -> Values {
 pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::Run) {
 	let settings = tab.doc.borrow().display_settings();
 	let earlier = match view.upgrade() {
-		_ if !tab.stores.borrow().iter().any(|s| s.pane == pane) => Vec::new(),
+		_ if !tab.stores.borrow().iter().any(|s| s.pane.get() == Some(pane)) => Vec::new(),
 		Some(v) => under_way(tab, pane, &v.sheet.borrow()),
 		None => match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
 			Ok(App::Lists(mut s)) => {
@@ -246,7 +248,8 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	let Some(answer) = answer else { return };
 	let store = Rc::new(Pending {
 		answer: answer.clone(),
-		pane,
+		pane: cell::Cell::new(Some(pane)),
+		app: tab.app_number(pane),
 		view,
 		waiting: RefCell::new(Some(waiting)),
 		formulas,
@@ -321,25 +324,18 @@ fn drawing(tab: &DocTab, pane: PaneId, test: &DrawnTest, values: &[String]) -> (
 
 /// A drawn test that waits for an edit of the pages.
 pub(super) struct Held {
-	pane: PaneId,
-	sheet: Spreadsheet,
+	/// The number of its spreadsheet.
+	app: Option<u64>,
 	test: DrawnTest,
 	values: Vec<String>,
 }
 
 impl Held {
-	/// Draws beside the spreadsheet, which can have another number now, or be gone.
+	/// Draws beside the spreadsheet, which can be on another page now, or be gone.
 	pub(super) fn place(self, tab: &DocTab) {
-		let same = |p: &PaneRef<'_>| matches!(p.app(), Ok(App::Lists(s)) if s == self.sheet);
-		let pane = {
-			let doc = tab.doc.borrow();
-			let own = doc.pane(self.pane).ok().filter(same).map(|p| p.id());
-			own.or_else(|| {
-				doc.problems()
-					.find_map(|p| p.pages().find_map(|p| p.panes().find(same).map(|p| p.id())))
-			})
+		let Some(pane) = self.app.and_then(|a| tab.pane_of(a)) else {
+			return;
 		};
-		let Some(pane) = pane else { return };
 		let (later, show) = drawing(tab, pane, &self.test, &self.values);
 		if commit(tab, pane, None, "Edit Spreadsheet", Vec::new(), Vec::new(), later)
 			&& let Some(page) = show
@@ -381,6 +377,11 @@ fn stands(sheet: &Spreadsheet, edits: &[ListsEdit]) -> bool {
 }
 
 impl Pending {
+	/// Pages of `tab` moved, or Undo and Redo took the spreadsheet away or brought it back.
+	pub(super) fn follow(&self, tab: &DocTab) {
+		self.pane.set(self.app.and_then(|a| tab.pane_of(a)));
+	}
+
 	fn view(&self) -> Option<ListsView> {
 		let view = self.view.upgrade().map(ListsView);
 		view.filter(|v| !v.is_detached())
@@ -397,7 +398,7 @@ impl Pending {
 	}
 
 	fn sheet(&self, tab: &DocTab) -> Option<Spreadsheet> {
-		match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+		match tab.doc.borrow().pane(self.pane.get()?).and_then(|p| p.app()) {
 			Ok(App::Lists(s)) => Some(s),
 			_ => None,
 		}
@@ -406,14 +407,18 @@ impl Pending {
 	/// With `hold`, a drawn test comes back instead of its curve in the document.
 	fn finish(&self, tab: &DocTab, answer: Answer, hold: bool) -> Option<Held> {
 		let w = self.waiting.take()?;
-		let pane = self.pane;
 		// The page can be gone since.
+		let pane = self.pane.get()?;
 		let now = self.sheet(tab)?;
 		// The cells of a run that went in without its values can have moved, and Undo can have changed what they read.
 		let old = |stored: &Vec<ListsEdit>| {
 			!stands(&now, stored) || !self.in_place(&now) || !tab.is_engine(pane.problem, &self.cas)
 		};
 		if w.stored.as_ref().is_some_and(old) {
+			// What the run stored there is not in the document.
+			if answer.before != answer.after && tab.is_engine(pane.problem, &self.cas) {
+				tab.reset_cas(pane.problem);
+			}
 			let empty = without_value(&now);
 			let mut jobs = model::all_formulas(&now);
 			jobs.retain(|j| match j {
@@ -479,8 +484,7 @@ impl Pending {
 		}
 		let (test, values) = test?;
 		Some(Held {
-			pane,
-			sheet: self.sheet(tab)?,
+			app: self.app,
 			test,
 			values,
 		})
@@ -492,6 +496,7 @@ impl Pending {
 		let Some(w) = waiting.as_mut().filter(|w| w.stored.is_none()) else {
 			return;
 		};
+		let Some(pane) = self.pane.get() else { return };
 		let now = self.sheet(tab).unwrap_or_default();
 		let mut edits = std::mem::take(&mut w.edits);
 		// A formula the page holds already keeps its value until the new one comes.
@@ -507,7 +512,7 @@ impl Pending {
 		drop(waiting);
 		commit(
 			tab,
-			self.pane,
+			pane,
 			self.view().as_ref(),
 			"Edit Spreadsheet",
 			edits,

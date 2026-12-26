@@ -1110,6 +1110,19 @@ impl ProgramView {
 		}
 	}
 
+	/// After Undo and Redo: the caret goes behind what the step changed. The page had `old` before and has `new` now.
+	pub(super) fn show_change(&self, old: &Program, new: &Program) {
+		let chars = |p: &Program| p.body.join("\n").chars().collect::<Vec<_>>();
+		let Some((_, end)) = crate::model::doc::changed_range(&chars(old), &chars(new)) else {
+			return;
+		};
+		let end = i32::try_from(end).unwrap_or(i32::MAX);
+		self.buffer.place_cursor(&self.buffer.iter_at_offset(end));
+		self.view.grab_focus();
+		self.view
+			.scroll_to_mark(&self.buffer.get_insert(), 0.1, false, 0.0, 0.0);
+	}
+
 	/// The caret to the start of a body line, counted from 0; past the end, to the last line.
 	pub(super) fn go_to(&self, line: usize) {
 		let b = &self.buffer;

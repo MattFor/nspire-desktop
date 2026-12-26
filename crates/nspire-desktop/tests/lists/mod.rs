@@ -1438,3 +1438,115 @@ pub fn editor_lists_waiting_view(c: &Ctx) -> Result<(), String> {
 		wait_cells(c, t, &[(2, 1, "1"), (2, 2, "3"), (2, 3, "7")])
 	})
 }
+
+/// A statistics column computes longer than the wait, and its cells move meanwhile.
+pub fn editor_lists_late_statistics(c: &Ctx) -> Result<(), String> {
+	let mut seen = Vec::new();
+	for (held, moves) in [(200, false), (6500, false), (6500, true)] {
+		on_new_sheet(c, |t| {
+			type_at(c, t, 0, 1, "1\r2\r3\r")?;
+			wait_cells(c, t, &[(0, 1, "1"), (0, 3, "3")])?;
+			let gate = busy(c, t);
+			type_at(c, t, 1, FORMULA_ROW, "=OneVar(a[],1): CopyVar Stat., Stat1.\r")?;
+			let free = std::thread::spawn(move || {
+				std::thread::sleep(Duration::from_millis(held));
+				drop(gate);
+			});
+			if moves {
+				t.lists_view().ok_or("lists")?.select(Selection::at(Pos::new(0, 1)));
+				c.w.activate_with("lists-menu", "insert-column");
+			}
+			free.join().map_err(|_| "the thread")?;
+			c.wait("settled", || t.settled())?;
+			c.h.pump(2000);
+			let vars: Vec<String> = {
+				let doc = t.doc.borrow();
+				let p = doc.problem(0).map_err(|e| e.to_string())?;
+				p.variables().into_iter().map(|v| v.name).collect()
+			};
+			let stat = vars.iter().filter(|n| n.to_lowercase().starts_with("stat")).count();
+			let sheet = stored(t)?;
+			let cells: Vec<usize> = sheet.columns.iter().map(|c| c.cells.len()).collect();
+			let engine = t.cas(0);
+			let (tx, rx) = std::sync::mpsc::channel();
+			gtk::glib::spawn_future_local(async move {
+				let n = engine.call(|c| c.variables().len()).await;
+				let _ = tx.send(n);
+			});
+			c.h.pump(500);
+			seen.push((held, moves, stat, cells, rx.try_recv().ok()));
+			Ok(())
+		})?;
+	}
+	check(seen.iter().all(|s| s.2 == seen[0].2 && s.2 > 0), || format!("{seen:?}"))
+}
+
+/// A store that takes longer than the wait, and its page moves meanwhile.
+pub fn editor_lists_late_page_moves(c: &Ctx) -> Result<(), String> {
+	let mut wrong = Vec::new();
+	for insert in [true, false] {
+		on_new_sheet(c, |t| {
+			let page = |page: usize| nspire_doc::PageId { problem: 0, page };
+			let cells = |p: usize| -> Option<Vec<Option<String>>> {
+				let doc = t.doc.borrow();
+				let pane = doc
+					.pane(PaneId {
+						problem: 0,
+						page: p,
+						pane: 0,
+					})
+					.ok()?;
+				match pane.app() {
+					Ok(nspire_doc::App::Lists(s)) => Some(vec![model_cell(&s, 0, 1), model_cell(&s, 1, 1)]),
+					_ => None,
+				}
+			};
+			type_at(c, t, 0, 1, "1\r")?;
+			if !insert {
+				// The other page: the same formula, another number.
+				t.apply(Edit::AddPage {
+					at: page(1),
+					app: Some(NewApp::Lists),
+				});
+				t.go_to(page(1));
+				c.wait("Lists page", || t.page() == page(1) && t.lists_view().is_some())?;
+				type_at(c, t, 0, 1, "50\r")?;
+				type_at(c, t, 1, 1, "=a1*2\r")?;
+				wait_cells(c, t, &[(0, 1, "50"), (1, 1, "100")])?;
+				t.go_to(page(0));
+				c.wait("Lists page", || t.page() == page(0) && t.lists_view().is_some())?;
+			}
+			wait_cells(c, t, &[(0, 1, "1")])?;
+			let gate = busy(c, t);
+			type_at(c, t, 1, 1, "=a1*2\r")?;
+			let free = std::thread::spawn(move || {
+				std::thread::sleep(Duration::from_millis(7500));
+				drop(gate);
+			});
+			let edit = if insert {
+				Edit::AddPage {
+					at: page(0),
+					app: Some(NewApp::Notes),
+				}
+			} else {
+				Edit::MovePage {
+					page: page(0),
+					to: page(1),
+				}
+			};
+			check(t.apply(edit), || "the page did not move".into())?;
+			free.join().map_err(|_| "the thread")?;
+			c.wait("settled", || t.settled())?;
+			c.h.pump(2000);
+			t.go_to(page(1));
+			c.h.pump(1500);
+			let own = cells(1).and_then(|v| v[1].clone());
+			let other = cells(0).map(|v| v[1].clone());
+			if own.as_deref() != Some("2") || other.is_some_and(|o| o.as_deref() != Some("100")) {
+				wrong.push(format!("insert {insert}: first {:?}, second {:?}", cells(0), cells(1)));
+			}
+			Ok(())
+		})?;
+	}
+	check(wrong.is_empty(), || wrong.join("; "))
+}
