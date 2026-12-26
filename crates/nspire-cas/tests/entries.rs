@@ -2171,6 +2171,19 @@ fn systems_of_waves_have_all_points_between_their_bounds() {
 }
 
 #[test]
+fn a_condition_leaves_out_a_solution_with_a_letter() {
+	auto(&[
+		("solve(abs(x)=a,x)|x>0", "x=a and a≥0"),
+		("solve(abs(x)=a,x)|x>0 and a>0", "x=a and a≥0"),
+		("solve(abs(x)=a,x)|x<0", "x=−a and a≥0"),
+		("solve(abs(x-1)=a,x)|x>1 and a>0", "x=a+1 and a≥0"),
+		("solve(√(x)=a,x)|x<0", "false"),
+		("solve(x^2=a,x)|x>1000", "x=√(a) and a≥0"),
+		("solve(x^2=ln(x)+a and x≠2,x)", "x^2=ln(x)+a and x≠2"),
+	]);
+}
+
+#[test]
 fn integrals_of_steps_and_with_letters() {
 	auto(&[
 		("∫(iPart(x),x,−2,5)", "9"),

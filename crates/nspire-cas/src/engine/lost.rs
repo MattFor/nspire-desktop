@@ -52,6 +52,9 @@ impl GiacCas {
 		if !entry.complex && !entry.unequal && s.complex == ComplexFormat::Real {
 			entry.answer = self.real_places(&entry, s);
 		}
+		if !entry.unequal && !entry.letters.is_empty() {
+			entry.answer = self.under_conditions(&entry, s);
+		}
 		// 2≤x<3 for floor(x)=2 and x<5/2
 		if !entry.complex
 			&& !entry.unequal
@@ -86,6 +89,58 @@ impl GiacCas {
 		found.unwrap_or_else(|| unsolved(n))
 	}
 
+	/// The answer without the solutions that meet the conditions for no letter: x=−a and a≥0 with x>0.
+	fn under_conditions(&mut self, e: &Entry, s: &DisplaySettings) -> MathNode {
+		let x = MathNode::sym(e.x);
+		let conds: Vec<_> = e
+			.conds
+			.iter()
+			.filter(|c| free_names(c).contains(&name_key(e.x)))
+			.collect();
+		if conds.is_empty() {
+			return e.answer.clone();
+		}
+		let env = self.env();
+		let letters: Vec<_> = e.conds.iter().filter(|c| !conds.contains(c)).collect();
+		// Whether `at` with its own conditions is a solution for these numbers; `None`: it has no value.
+		let meets = |at: &MathNode, own: &[&MathNode], numbers: &[f64]| {
+			let put = |n: &MathNode| put(n, &e.letters, numbers, None);
+			let t = self.number(&put(at), s)?;
+			let holds = |c: &MathNode| truth(&put(c), e.x, &env, s.angle).is_none_or(|holds| holds(t));
+			(own.iter().all(|c| holds(c)) && letters.iter().all(|c| holds(c))).then(|| conds.iter().all(|c| holds(c)))
+		};
+		let scales = [1.0, 0.01, 30.0, 1e4, 1e7];
+		let samples: Vec<Vec<f64>> = (NUMBERS.iter())
+			.flat_map(|n| scales.map(|k| (0..e.letters.len()).map(|i| k * (n[i % 3] + (i / 3) as f64)).collect()))
+			.collect();
+		let possible = |at: &MathNode, own: &[&MathNode]| {
+			let mut known = samples.iter().filter_map(|n| meets(at, own, n)).peekable();
+			count_in(at).is_some() || known.peek().is_none() || known.any(|met| met)
+		};
+		if let MathNode::List(l) = &e.answer {
+			return MathNode::List(l.iter().filter(|at| possible(at, &[])).cloned().collect());
+		}
+		let mut alts = Vec::new();
+		split_or(&e.answer, &mut alts);
+		// x=−abs(a) with x≥0 is a solution for a=0.
+		let zeros = vec![0.0; e.letters.len()];
+		let one = alts.len() == 1;
+		let possible =
+			|at: &MathNode, own: &[&MathNode]| possible(at, own) || one && meets(at, own, &zeros) == Some(true);
+		alts.retain(|a| {
+			let mut parts = Vec::new();
+			split_and(a, &mut parts);
+			let Some(k) = parts.iter().position(|p| equal_to((*p).clone(), &x).is_some()) else {
+				return true;
+			};
+			let at = equal_to(parts.remove(k).clone(), &x);
+			at.is_none_or(|at| possible(&at, &parts))
+		});
+		(alts.into_iter())
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+			.unwrap_or(MathNode::Constant(Constant::False))
+	}
+
 	/// `n` as an equation in one unknown, with the answer `r`; `None` for another entry, and for `r` as typed.
 	fn entry_of<'a>(&mut self, n: &'a MathNode, r: &MathNode, s: &DisplaySettings) -> Option<Entry<'a>> {
 		let (body, given) = match n {
@@ -118,15 +173,14 @@ impl GiacCas {
 		if !zeros {
 			split_and(&what, &mut parts);
 		}
-		let (mut equations, mut conds): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| {
-			matches!(
-				p,
-				MathNode::Binary {
-					op: BinaryOp::Eq | BinaryOp::Ne,
-					..
-				}
-			)
-		});
+		// x≠a beside an equation is a condition.
+		let asked = if parts.iter().any(|p| is_equation(p)) {
+			BinaryOp::Eq
+		} else {
+			BinaryOp::Ne
+		};
+		let (mut equations, mut conds): (Vec<_>, Vec<_>) =
+			(parts.into_iter()).partition(|p| matches!(p, MathNode::Binary { op, .. } if *op == asked));
 		let as_equation = MathNode::binary(BinaryOp::Eq, what.clone(), MathNode::int(0));
 		if zeros {
 			equations.push(&as_equation);
