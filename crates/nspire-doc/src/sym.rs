@@ -39,7 +39,7 @@ pub enum VarKind {
 }
 
 /// The kind of a cell's value.
-pub(crate) fn kind_of(value: &str) -> VarKind {
+pub fn kind_of(value: &str) -> VarKind {
 	let number = |s: &str| {
 		let s = s.trim().replace('\u{2212}', "-").replace('\u{F000}', "e");
 		s.parse::<f64>().is_ok_and(f64::is_finite)

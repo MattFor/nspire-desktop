@@ -66,18 +66,27 @@ pub struct Pending {
 /// What the runs of the page that are still under way compute for `sheet`: their values, and the cells (row 0: the
 /// column) that hold the same formula still.
 fn under_way(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> Vec<Earlier> {
-	let holds = |c: usize, row: u32, formula: &str| {
-		sheet.columns.get(c).is_some_and(|col| match row {
-			0 => col.formula.as_deref() == Some(formula),
-			_ => col.cell(row).is_some_and(|x| x.formula == formula),
-		})
-	};
+	let mut own: HashMap<(usize, u32), &str> = HashMap::new();
+	if !tab.stores.borrow().iter().any(|s| s.pane == pane) {
+		return Vec::new();
+	}
+	for (c, col) in sheet.columns.iter().enumerate() {
+		own.extend(col.formula.iter().map(|f| ((c, 0), f.as_str())));
+		own.extend(col.cells.iter().map(|x| ((c, x.row), x.formula.as_str())));
+	}
+	let holds = |c: usize, row: u32, formula: &str| own.get(&(c, row)) == Some(&formula);
 	(tab.stores.borrow().iter().filter(|s| s.pane == pane))
 		.map(|s| {
 			let same = s.formulas.iter().filter(|(c, row, f)| holds(*c, *row, f));
 			(s.values.clone(), same.map(|(c, row, _)| (*c, *row)).collect())
 		})
 		.collect()
+}
+
+/// The view of `pane` while a run of it waits: it has cells that the document does not have yet.
+pub(super) fn typing(tab: &DocTab, pane: PaneId) -> Option<ListsView> {
+	let stores = tab.stores.borrow();
+	stores.iter().filter(|s| s.pane == pane).find_map(|s| s.view())
 }
 
 /// The values of `edits`, a run's result.
@@ -280,6 +289,35 @@ impl Held {
 	}
 }
 
+/// Puts the values of `edits` in the cells of `sheet` that still have the same formula.
+fn fill(sheet: &mut Spreadsheet, edits: Vec<ListsEdit>) {
+	for e in edits {
+		match e {
+			ListsEdit::SetCell { column, cell } => {
+				let cells = sheet.columns.get_mut(column).map(|c| &mut c.cells);
+				if let Some(own) =
+					cells.and_then(|c| c.iter_mut().find(|c| c.row == cell.row && c.formula == cell.formula))
+				{
+					own.data = cell.data;
+				}
+			}
+			ListsEdit::SetColumnValues { column, values } => {
+				if let Some(c) = sheet.columns.get_mut(column).filter(|c| c.formula.is_some()) {
+					c.cells = (1..)
+						.zip(values)
+						.map(|(row, v)| Cell {
+							row,
+							formula: format!("={v}"),
+							data: v,
+						})
+						.collect();
+				}
+			}
+			_ => {}
+		}
+	}
+}
+
 /// Whether the page still holds what `edits` stored: Undo may have taken it back.
 fn stands(sheet: &Spreadsheet, edits: &[ListsEdit]) -> bool {
 	edits.iter().all(|e| match e {
@@ -346,7 +384,19 @@ impl Pending {
 				// One undo takes a run of recorded values back.
 				let run = w.live && tab.doc.borrow().undo_label() == Some(LIVE);
 				let before = tab.newest_step().filter(|_| run);
-				if commit(tab, pane, view.as_ref(), label, edits, variables, later) {
+				// What was typed since is not in the document yet: the view keeps it, with these values.
+				let waits = tab.stores.borrow().iter().any(|s| s.pane == pane);
+				let typed = view
+					.as_ref()
+					.filter(|_| waits)
+					.map(|v| (v.clone(), v.sheet(), edits.clone()));
+				let stored = commit(tab, pane, view.as_ref(), label, edits, variables, later);
+				if let Some((v, mut sheet, edits)) = typed {
+					fill(&mut sheet, edits);
+					*v.0.sheet.borrow_mut() = sheet;
+					v.redraw();
+				}
+				if stored {
 					tab.join(before);
 					if let Some(page) = show {
 						tab.go_to(page);

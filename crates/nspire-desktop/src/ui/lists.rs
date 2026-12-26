@@ -646,7 +646,7 @@ impl ListsView {
 
 	// ----- drawing -----
 
-	fn redraw(&self) {
+	pub(super) fn redraw(&self) {
 		self.grid.queue_draw();
 		let s = self.sel.get();
 		let p = s.cursor;
@@ -1056,7 +1056,9 @@ impl ListsView {
 			.borrow()
 			.columns
 			.get(column)
-			.and_then(|c| Some(c.cell(row)?.data.clone()));
+			.and_then(|c| Some(c.cell(row)?.data.clone()))
+			// A cell without a value, or with an error, has nothing to store.
+			.filter(|v| !v.is_empty() && !v.starts_with(nspire_doc::apps::CELL_ERROR));
 		let Some((win, value)) = self.root.root().and_downcast::<gtk::Window>().zip(value) else {
 			return;
 		};
@@ -1069,7 +1071,7 @@ impl ListsView {
 				return;
 			};
 			let Some(tab) = v.tab.upgrade() else { return };
-			let variable = nspire_doc::sym::Variable::new(&name, nspire_doc::sym::VarKind::Number, &value);
+			let variable = nspire_doc::sym::Variable::new(&name, nspire_doc::sym::kind_of(&value), &value);
 			let readers = model::followers(&v.sheet.borrow(), std::slice::from_ref(&name));
 			let circular = readers.iter().any(|j| match j {
 				model::Job::Cell(c, r, _) | model::Job::Circular(c, r, _) => (*c, *r) == (column, row),
@@ -2315,6 +2317,8 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 			let (id, Ok(App::Lists(sheet))) = (pane.id(), pane.app()) else {
 				continue;
 			};
+			let view = super::sheetstore::typing(tab, id);
+			let sheet = view.as_ref().map_or(sheet, ListsView::sheet);
 			let mut names: Vec<String> = stored
 				.iter()
 				.filter(|s| s.0 == id.problem)
@@ -2326,15 +2330,15 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 				names.extend(sheet.columns.iter().flat_map(|c| c.linked.values().cloned()));
 			}
 			if !names.is_empty() {
-				runs.push((id, sheet, names));
+				runs.push((id, sheet, names, view.map_or_else(Weak::new, |v| v.weak())));
 			}
 		}
 	}
-	for (pane, sheet, names) in runs {
+	for (pane, sheet, names, view) in runs {
 		let mut jobs = model::followers(&sheet, &names);
 		jobs.extend(model::captures(&sheet, Some(&names)));
 		if !jobs.is_empty() {
-			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+			spawn(tab, pane, view, model::Run::new(&sheet, jobs, Vec::new()));
 		}
 	}
 }

@@ -981,7 +981,12 @@ impl Document {
 	fn link_cell(&self, pane: PaneId, column: usize, row: u32, name: String) -> Result<ListsEdit, Error> {
 		let var = self.problem(pane.problem)?.variable(&name);
 		let var = var
-			.filter(|v| v.kind == sym::VarKind::Number)
+			.filter(|v| {
+				matches!(
+					v.kind,
+					sym::VarKind::Number | sym::VarKind::Expression | sym::VarKind::String
+				)
+			})
 			.ok_or_else(|| invalid(format!("{name} is not a number of the problem")))?;
 		if let apps::App::Lists(sheet) = self.pane(pane)?.app()? {
 			let mut links = (sheet.columns.iter().enumerate()).flat_map(|(i, c)| c.linked.iter().map(move |l| (i, l)));

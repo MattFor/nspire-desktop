@@ -3,6 +3,7 @@
 use super::*;
 use nspire_desktop::model::lists::{FORMULA_ROW, NAME_ROW, Pos, Selection};
 use nspire_doc::apps::Spreadsheet;
+use nspire_doc::sym::{VarKind, Variable};
 
 fn stored(t: &DocTab) -> Result<Spreadsheet, String> {
 	match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
@@ -407,6 +408,24 @@ pub fn editor_lists_linked_cells(c: &Ctx) -> Result<(), String> {
 	c.wait("the variable follows its formula", || {
 		value("p").as_deref() == Some("30")
 	})?;
+	// Text is stored as text, and an error is no value.
+	at(4, 1)?;
+	focus_main(c)?;
+	type_keys(c, "=\"ab\"&\"c\"\r=dim(5)\r")?;
+	c.wait("the text and the error", || {
+		stored(&t).is_ok_and(|s| (1..=2).all(|r| model_cell(&s, 4, r).is_some_and(|d| !d.is_empty())))
+	})?;
+	store(4, 1, "q")?;
+	let kind = || {
+		let doc = t.doc.borrow();
+		doc.problem(0).ok()?.variable("q").map(|v| v.kind)
+	};
+	c.wait("a text variable", || kind() == Some(VarKind::String))
+		.map_err(|e| format!("{e}: {:?}", kind()))?;
+	at(4, 2)?;
+	w.activate_with("lists-menu", "store-var");
+	c.h.pump(300);
+	check(c.h.window("Store Var").is_none(), || "an error can be stored".into())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -419,30 +438,69 @@ pub fn editor_lists_typed_meanwhile(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Lists);
 	c.wait("Lists page", || t.lists_view().is_some())?;
-	let (gate, held) = std::sync::mpsc::channel::<()>();
-	let engine = t.cas(0);
-	gtk::glib::spawn_future_local(async move {
-		engine
-			.call(move |_| {
-				let _ = held.recv_timeout(Duration::from_secs(20));
-			})
-			.await;
-	});
+	let hold = || {
+		let (gate, held) = std::sync::mpsc::channel::<()>();
+		let engine = t.cas(0);
+		gtk::glib::spawn_future_local(async move {
+			engine
+				.call(move |_| {
+					let _ = held.recv_timeout(Duration::from_secs(20));
+				})
+				.await;
+		});
+		c.h.pump(50);
+		gate
+	};
+	let gate = hold();
 	focus_main(c)?;
 	type_keys(c, "=2+3\r=a1+1\r=a2+1\r")?;
 	// The first one is typed again: the third keeps to the second, which reads the new value.
 	c.h.xdotool(&["key", "Up", "Up", "Up"])?;
 	type_keys(c, "=4*10\r")?;
 	gate.send(()).map_err(|e| e.to_string())?;
-	let shown = || {
-		stored(&t).map(|s| {
-			(1..=3)
-				.map(|r| model_cell(&s, 0, r).unwrap_or_default())
-				.collect::<Vec<_>>()
-		})
+	let cells = |from: u32, want: &[&str]| {
+		let shown = || {
+			let s = stored(&t).ok()?;
+			let rows = from..from + want.len() as u32;
+			Some(
+				rows.map(|r| model_cell(&s, 0, r).unwrap_or_default())
+					.collect::<Vec<_>>(),
+			)
+		};
+		c.wait("the cells", || shown().is_some_and(|s| s == want))
+			.map_err(|e| format!("{e} {want:?}: {:?}", shown()))
 	};
-	c.wait("the cells", || shown().is_ok_and(|s| s == ["40", "41", "42"]))
-		.map_err(|e| format!("{e}: {:?}", shown()))?;
+	cells(1, &["40", "41", "42"])?;
+	let at = |row: i32| {
+		let v = t.lists_view().ok_or("lists")?;
+		v.select(Selection::at(Pos::new(0, row)));
+		focus_main(c)
+	};
+	// One has its value, the next still computes, and a third that reads it is typed.
+	at(5)?;
+
+	let first = hold();
+	type_keys(c, "=2+3\r")?;
+	let second = hold();
+	type_keys(c, "=a5+1\r")?;
+	first.send(()).map_err(|e| e.to_string())?;
+	cells(5, &["5"])?;
+	type_keys(c, "=a6+1\r")?;
+	second.send(()).map_err(|e| e.to_string())?;
+	cells(5, &["5", "6", "7"])?;
+	// A variable changes while a cell that reads it computes.
+	let set = |v: &str| {
+		let variable = Variable::new("n", VarKind::Number, v);
+		t.apply(Edit::SetVariable { problem: 0, variable })
+	};
+	set("1");
+	at(9)?;
+	let gate = hold();
+	type_keys(c, "=n*2\r")?;
+	set("50");
+	c.h.pump(100);
+	gate.send(()).map_err(|e| e.to_string())?;
+	cells(9, &["100"])?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

@@ -83,8 +83,9 @@
   never replaces another file, and a copy or save that fails leaves the old file as it was.
 - Large documents open again after saving, also those from 1.0.1. A document too large to open again is not saved.
 - Save and Undo keep an entry or a cell that is still being computed. Pages keep text typed without Enter.
-- A spreadsheet cell that is typed while the cells it reads are still computed gets their new values. Before, it could
-  stay empty.
+- A spreadsheet cell that is typed while the cells or variables it reads change gets their new values. Before, it could
+  stay empty or keep an old value.
+- Store Var on a spreadsheet cell stores text as text, and nothing for a cell that shows an error.
 - Logging out and shutting down ask about unsaved documents. The Flatpak cannot ask at the end of an XFCE session.
 - A copy to the handheld stops when the handheld cannot say whether the file exists.
 - A document with an empty page, or with a drawn F Pdf or F Cdf, no longer closes TI's software. Open and save an older
