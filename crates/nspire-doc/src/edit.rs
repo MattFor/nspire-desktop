@@ -449,7 +449,7 @@ impl Document {
 					return Err(invalid(format!("cannot insert a problem at {at}")));
 				}
 				if self.problems.len() >= MAX_PROBLEMS {
-					return Err(invalid(format!("a document holds at most {MAX_PROBLEMS} problems")));
+					return Err(invalid(format!("A document holds at most {MAX_PROBLEMS} problems")));
 				}
 				self.insert_problem(at, new_problem())?;
 				self.update_problem_count()?;
@@ -494,7 +494,7 @@ impl Document {
 					return Err(invalid(format!("cannot insert a page at {}", at.page)));
 				}
 				if count >= MAX_PAGES {
-					return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
+					return Err(invalid(format!("A problem holds at most {MAX_PAGES} pages")));
 				}
 				self.mutate_problem(at.problem, |root| {
 					let pos = page_insert_position(root, at.page);
@@ -594,7 +594,7 @@ impl Document {
 					return Err(invalid(format!("cannot insert a problem at {at}")));
 				}
 				if self.problems.len() >= MAX_PROBLEMS {
-					return Err(invalid(format!("a document holds at most {MAX_PROBLEMS} problems")));
+					return Err(invalid(format!("A document holds at most {MAX_PROBLEMS} problems")));
 				}
 				let mut dom = problem.problem;
 				dom.root = self.adopt(dom.root, &problem.files)?;
@@ -670,7 +670,7 @@ impl Document {
 						return Err(invalid("the page holds a single application"));
 					}
 					if pages + at.len() - 1 > MAX_PAGES {
-						return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
+						return Err(invalid(format!("A problem holds at most {MAX_PAGES} pages")));
 					}
 					let mut moved: Vec<Node> = at[1..].iter().rev().map(|&i| card.children.remove(i)).collect();
 					moved.reverse();
@@ -1202,7 +1202,7 @@ impl Document {
 		let ci = self.card_index(pane.page_id())?;
 		let panes = self.problem(pane.problem)?.page(pane.page)?.pane_count();
 		if panes >= MAX_PANES {
-			return Err(invalid(format!("a page holds at most {MAX_PANES} applications")));
+			return Err(invalid(format!("A page holds at most {MAX_PANES} applications")));
 		}
 		if pane.pane > panes {
 			return Err(invalid(format!("no pane position {}", pane.pane)));
@@ -1395,7 +1395,7 @@ impl Document {
 			return Err(invalid(format!("cannot insert a page at {}", at.page)));
 		}
 		if count >= MAX_PAGES {
-			return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
+			return Err(invalid(format!("A problem holds at most {MAX_PAGES} pages")));
 		}
 		let mut card = self.adopt(clip.card, &clip.files)?;
 		self.mutate_problem(at.problem, |root| {

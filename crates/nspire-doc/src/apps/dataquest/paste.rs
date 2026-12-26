@@ -159,7 +159,7 @@ pub(crate) fn paste_data(root: &mut Element, copied: &mut Element, data: &Elemen
 	}
 	if columns.len() > MAX_COLUMNS || ours.runs.len() + new.len() > MAX_RUNS {
 		return Err(invalid(format!(
-			"a problem holds at most {MAX_RUNS} data sets of {MAX_COLUMNS} columns"
+			"A problem holds at most {MAX_RUNS} data sets of {MAX_COLUMNS} columns"
 		)));
 	}
 	let elements = world.children.iter_mut().filter_map(Node::as_element_mut);

@@ -18,6 +18,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_sorter_kept_picture", window_sorter_kept_picture),
 	("window_group_four", window_group_four),
 	("window_insert_dataquest", window_insert_dataquest),
+	("window_problem_limit", window_problem_limit),
 	("window_chosen_pane", window_chosen_pane),
 	("window_tools_stay", window_tools_stay),
 ];
@@ -848,6 +849,25 @@ fn window_group_four(c: &Ctx) -> Result<(), String> {
 	c.h.shot("window-group-four.png")?;
 	keep_sample(&t, "group-four")?;
 	check(!w.action_enabled("group"), || "a fifth application has no place".into())
+}
+
+/// Insert ▸ Problem in a full document says how many problems a document holds.
+fn window_problem_limit(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	super::close_documents(c, &[]);
+	let t = w.new_document();
+	while t.doc.borrow().problem_count() < 30 {
+		check(t.apply(Edit::AddProblem { at: 1, app: None }), || {
+			"no new problem".into()
+		})?;
+	}
+	w.activate("insert-problem");
+	let said = c.h.answer("Error", "OK")?;
+	check(
+		said.contains("A document holds at most 30 problems") && !said.contains("invalid edit"),
+		|| said,
+	)?;
+	check(t.doc.borrow().problem_count() == 30, || "another problem".into())
 }
 
 /// 7 on an empty page adds a DataQuest page, which shows each of its views with the empty run.

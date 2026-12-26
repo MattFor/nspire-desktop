@@ -1072,12 +1072,8 @@ impl DocTab {
 				Err(e) => {
 					doc.rollback();
 					Err(match e {
-						// TI's own words.
-						nspire_doc::Error::InvalidEdit(m)
-							if [nspire_doc::apps::IN_USE, nspire_doc::apps::LINKED_TWICE].contains(&m.as_str()) =>
-						{
-							m
-						}
+						// TI's own words, and other whole sentences.
+						nspire_doc::Error::InvalidEdit(m) if m.starts_with(char::is_uppercase) => m,
 						e => e.to_string(),
 					})
 				}
