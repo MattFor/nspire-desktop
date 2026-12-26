@@ -9,7 +9,7 @@ use nspire_doc::apps::{
 	TransferValue, Transform,
 };
 use nspire_doc::sym::{VarKind, Variable};
-use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
+use nspire_doc::{AppKind, Document, Edit, NewApp, PageId, PaneId};
 use nspire_geo::{Conic, Pt, Shape};
 use nspire_math::format::DisplayDigits;
 
@@ -4092,8 +4092,19 @@ fn lines_of_1_0_1_still_cross_the_page() {
 			ray: false,
 		},
 	);
+	let transform = GeometryEdit::Transform {
+		kind: Transform::Symmetry,
+		of: line,
+		by: 24,
+		value: None,
+		at: [0.0, 0.0],
+	};
+	let image = edit(&mut doc, transform);
 	let doc = Document::open(&doc.save().expect("saves")).expect("opens");
-	assert_eq!(shown_parts(&doc)[&line], [-2, 6]);
+	assert_eq!(
+		(shown_parts(&doc)[&line], shown_parts(&doc)[&image]),
+		([-2, 6], [-6, 6])
+	);
 	assert_eq!(shown_parts(&doc)[&25], [-1000, 1000]);
 	// TI's software writes the same numbers and means them.
 	let mut pkg = nspire_tns::Package::read(old).expect("reads");
@@ -4110,7 +4121,22 @@ fn lines_of_1_0_1_still_cross_the_page() {
 	);
 	*e = nspire_tns::RawEntry::new_file("Document.xml", xml.as_bytes()).expect("packs");
 	let ti = Document::open(&pkg.write().expect("writes")).expect("opens");
-	assert_eq!(shown_parts(&ti)[&25][0], -6);
+	let parts = shown_parts(&ti);
+	assert_eq!((parts[&25], parts[&26][0]), ([-6, 12], 0));
+	// So do its lines on a page or in a pane that is pasted into a document of this library.
+	let mut ours = Document::empty();
+	let first = PageId { problem: 0, page: 0 };
+	let page = ti.copy_page(first).expect("copies");
+	let app = ti.copy_app(PANE).expect("copies");
+	let second = PageId { problem: 0, page: 1 };
+	ours.apply(Edit::PasteApp { pane: PANE, app }).expect("pastes");
+	ours.apply(Edit::PastePage { at: second, page }).expect("pastes");
+	for _ in 0..2 {
+		ours = Document::open(&ours.save().expect("saves")).expect("opens");
+		assert_eq!(shown_parts(&ours), parts);
+	}
+	ours.apply(Edit::DeletePage { page: first }).expect("deletes");
+	assert_eq!(shown_parts(&ours), parts);
 }
 
 /// Version 1.0.1 wrote a length for a place on a line or ray through two points and on an image of such a line: points

@@ -68,29 +68,48 @@ impl Geometry {
 	}
 }
 
-/// Lets the lines and rays that versions 1.0.x wrote under `e` show across the page, as those versions drew them.
-/// Only for a document that TI's software never saved: TI writes the same numbers and means them.
-pub(crate) fn mend_lines(e: &mut Element) {
+/// The start of a line or ray that has the numbers that versions 1.0.x wrote on every one.
+fn old_start(e: &Element) -> Option<String> {
 	if !matches!(e.local_name(), "line" | "ray") {
-		e.children
-			.iter_mut()
-			.filter_map(Node::as_element_mut)
-			.for_each(mend_lines);
-		return;
+		return None;
 	}
 	let text = |k: &str| e.elements().find(|c| c.local_name() == k).map(Element::text);
-	let old = match (text("sm1").as_deref(), text("sm2").as_deref()) {
-		(Some("\u{2212}6"), Some("6")) | (Some("0"), Some(_)) => text("smrt").as_deref() == Some("1"),
-		_ => false,
+	let start = match (text("sm1")?, text("sm2")?) {
+		(a, b) if a == "0" || (a == "\u{2212}6" && b == "6") => a,
+		_ => return None,
 	};
-	if !old {
-		return;
-	}
-	for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
-		match c.local_name() {
-			"sm1" => c.set_text(&format!("\u{2212}{ACROSS}")),
-			"sm2" => c.set_text(ACROSS),
-			_ => {}
+	(text("smrt")? == "1").then_some(start)
+}
+
+pub(crate) fn has_old_lines(e: &Element) -> bool {
+	old_start(e).is_some() || e.elements().any(has_old_lines)
+}
+
+fn set_ends(e: &mut Element, ends: &impl Fn(&str) -> [Option<String>; 2]) {
+	let Some(start) = old_start(e) else {
+		let inner = e.children.iter_mut().filter_map(Node::as_element_mut);
+		return inner.for_each(|c| set_ends(c, ends));
+	};
+	for (name, text) in ["sm1", "sm2"].into_iter().zip(ends(&start)) {
+		let mut inner = e.children.iter_mut().filter_map(Node::as_element_mut);
+		if let Some((c, text)) = inner.find(|c| c.local_name() == name).zip(text) {
+			c.set_text(&text);
 		}
 	}
+}
+
+/// Lets the lines and rays that versions 1.0.x wrote under `e` show across the page, as those versions drew them.
+/// Only for a document that TI's software never saved: TI writes the same numbers and means them. This version saves
+/// such a document without them ([`keep_lines`]).
+pub(crate) fn mend_lines(e: &mut Element) {
+	set_ends(e, &|_| [Some(format!("\u{2212}{ACROSS}")), Some(ACROSS.into())]);
+}
+
+/// Gives the lines and rays under `e` that mean the numbers of versions 1.0.x others beside them, so that
+/// [`mend_lines`] leaves them as they are.
+pub(crate) fn keep_lines(e: &mut Element) {
+	set_ends(e, &|start| match start {
+		"0" => [Some(NEW_START.into()), None],
+		_ => [None, Some(NEW_END.into())],
+	});
 }

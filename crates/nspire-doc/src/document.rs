@@ -504,7 +504,13 @@ impl Document {
 	/// result for its size.
 	pub fn save(&self) -> Result<Vec<u8>, Error> {
 		let files: usize = self.files.iter().map(|f| f.data.len()).sum();
-		let problems: Vec<_> = self.problems.iter().map(|p| with_placeholders(&p.dom)).collect();
+		let mut problems: Vec<_> = self.problems.iter().map(|p| with_placeholders(&p.dom)).collect();
+		if self.doc_xml.root.child("properties").is_none() {
+			// `open` takes these numbers for those of versions 1.0.x: a pasted page of TI's software has them too.
+			for p in problems.iter_mut().filter(|p| apps::has_old_lines(&p.root)) {
+				apps::keep_lines(&mut p.to_mut().root);
+			}
+		}
 		let parts = std::iter::once(&self.doc_xml).chain(problems.iter().map(|p| &**p));
 		if files > nspire_tns::MAX_TOTAL - nspire_tns::MAX_XML
 			|| parts.map(|x| x.root.items()).sum::<usize>() > xml::MAX_ITEMS
