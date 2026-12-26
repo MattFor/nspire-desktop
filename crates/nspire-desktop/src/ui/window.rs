@@ -1940,6 +1940,13 @@ impl Window {
 			if let (Some(t), Some(page)) = (w.current_tab(), super::editor::row_page(row.upcast_ref())) {
 				t.go_to(page);
 				w.focus_sorter();
+				// After a click GTK takes the row clicked as its cursor. The page has a new row by now, and without
+				// this the arrow keys start nowhere.
+				glib::idle_add_local_once(move || {
+					if w.sorter_tab().is_some() {
+						w.focus_sorter();
+					}
+				});
 			}
 		});
 		// Scoped to the sorter, like the Content Explorer's keys, so text fields keep theirs.

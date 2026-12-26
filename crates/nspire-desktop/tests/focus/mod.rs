@@ -772,6 +772,17 @@ fn focus_click_in_sorter(c: &Ctx) -> Result<(), String> {
 			)
 		})?;
 		check(in_sorter(c), || "the keys left the Page Sorter".into())?;
+		// The arrow keys go on from there, and the page they reach comes into sight.
+		for (key, times) in [("Down", 3), ("Up", 6)] {
+			let from = t.page().page;
+			for _ in 0..times {
+				c.h.xdotool(&["key", key])?;
+				c.h.pump(100);
+			}
+			c.wait(key, || {
+				t.page().page != from && list.selected_row().is_some_and(|r| whole(&r))
+			})?;
+		}
 	}
 	w.show_toolbox("explorer");
 	close_documents(c, &[]);
