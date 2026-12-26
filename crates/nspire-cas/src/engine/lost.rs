@@ -108,6 +108,9 @@ impl GiacCas {
 		if !asked {
 			return r;
 		}
+		if self.is_false_by_a_bound(n, &r, s) {
+			return n.clone();
+		}
 		let mut real = |at: &MathNode| {
 			!has_root(at)
 				|| !free_names(at).is_empty()
@@ -141,6 +144,35 @@ impl GiacCas {
 		(alts.into_iter())
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 			.unwrap_or(MathNode::Constant(Constant::False))
+	}
+
+	/// Whether `r` says that a system has no solution between its bounds, and without them it has no answer.
+	fn is_false_by_a_bound(&mut self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> bool {
+		let (body, bounded) = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => (lhs.as_ref(), true),
+			n => (n, false),
+		};
+		let MathNode::Call { name, args } = body else {
+			return false;
+		};
+		let mut parts = Vec::new();
+		split_and(&args[0], &mut parts);
+		let all = parts.len();
+		parts.retain(|p| !is_comparison(p) || is_equation(p));
+		let none = matches!(r, MathNode::Constant(Constant::False)) || *r == MathNode::List(Vec::new());
+		if !none || !bounded && parts.len() == all {
+			return false;
+		}
+		let Some(what) = (parts.into_iter().cloned()).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) else {
+			return false;
+		};
+		let alone = MathNode::call(name, vec![what, args[1].clone()]);
+		let same = |c: &MathNode| matches!(c, MathNode::Call { name: other, .. } if other.eq_ignore_ascii_case(name));
+		(self.symbolic(&alone, s)).is_ok_and(|r| calculus::holds(&r, &same) || r == unsolved(&alone))
 	}
 
 	/// The answer without the solutions that meet the conditions for no letter: x=−a and a≥0 with x>0.

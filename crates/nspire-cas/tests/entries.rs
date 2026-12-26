@@ -2194,6 +2194,23 @@ fn a_condition_leaves_out_a_solution_with_a_letter() {
 	]);
 }
 
+/// Giac 2.0 finds no solution of x^2-2=√(x), and calls the system false. Giac 2.1 has an error.
+#[test]
+fn a_system_without_an_answer_is_not_false_between_bounds() {
+	auto(&[
+		(
+			"solve({y=√(x),y=x^2-2},{x,y})|x>0",
+			"solve({y=√(x),y=x^2-2},{x,y})|x>0 ∥ Error 40",
+		),
+		(
+			"zeros({y-√(x),y-x^2+2},{x,y})|x>0",
+			"zeros({y-√(x),y-x^2+2},{x,y})|x>0 ∥ Error 40",
+		),
+		("solve({y=√(x),y=x^2-1},{x,y})|x>3", "false"),
+		("solve({x+y=1,x-y=1},{x,y})|x>3", "false"),
+	]);
+}
+
 #[test]
 fn rows_of_a_system_are_real() {
 	auto(&[
