@@ -396,7 +396,16 @@ impl GiacCas {
 					return None;
 				};
 				let was = numbers[k];
-				for a in root::all_roots(&|a| curve.eval(a), None, (-WIDE, WIDE)).unwrap_or_default() {
+				// Most entries are a straight line in their letter: no search for its root.
+				let (low, step) = (curve.eval(0.0), curve.eval(1.0) - curve.eval(0.0));
+				let on_line = |a: f64| (curve.eval(a) - low - step * a).abs() <= 1e-12 * (low.abs() + (step * a).abs());
+				let straight = step != 0.0 && [-WIDE, -7.3, -1.0, 0.37, 2.0, 7.3, WIDE].into_iter().all(on_line);
+				let roots = if straight {
+					Vec::from_iter(Some(-low / step).filter(|a| a.abs() <= WIDE))
+				} else {
+					root::all_roots(&|a| curve.eval(a), None, (-WIDE, WIDE)).unwrap_or_default()
+				};
+				for a in roots {
 					numbers[k] = a;
 					if self.loses_with(entry, &numbers, Some(x), s)? == Some(true) {
 						return Some(true);
@@ -454,7 +463,9 @@ impl GiacCas {
 			count_in(at).is_none()
 				&& (self.number(at, s)).is_some_and(|t| meets(t) && test.is_hole(t, 1e-5 * (1.0 + t.abs())))
 		};
+		// With the a of a solution x^2/(x+a) can lose its value at 0.
 		let wrong = match &answer {
+			_ if at.is_some() => false,
 			MathNode::List(l) => l.iter().any(hole),
 			r => {
 				let mut alts = Vec::new();
@@ -463,8 +474,7 @@ impl GiacCas {
 					.any(|a| equal_to(a, &MathNode::sym(e.x)).is_some_and(|at| hole(&at)))
 			}
 		};
-		// With the a of a solution x^2/(x+a) can lose its value at 0.
-		if wrong && at.is_none() {
+		if wrong {
 			return Some(Some(true));
 		}
 		// Of an identity as x^2/(x+0)=x there is only rounding, as large far from t as near it.
@@ -477,18 +487,18 @@ impl GiacCas {
 		let steps = integrals::steps_in(&e.f, &name_key(e.x));
 		let told = steps || !matches!(&e.answer, MathNode::List(l) if !l.is_empty());
 		// ℯ^(x)+1-ℯ^(x) is 0 far out by rounding alone.
-		let stretches = calculus::holds(&e.f, &|c| {
+		let named = |c: &MathNode| {
 			let names = ["when", "piecewise", "abs", "sign", "min", "max"];
 			matches!(c, MathNode::Call { name, .. } if names.contains(&name.to_lowercase().as_str()))
-		}) || steps
-			|| (-160..=160)
-				.map(|k| f64::from(k) / 4.0)
-				.all(|t| !meets(t) || matches!(test.difference(t), d if d == 0.0 || d.is_nan()));
+		};
+		let nowhere = |t: f64| !meets(t) || matches!(test.difference(t), d if d == 0.0 || d.is_nan());
+		let stretches = at.is_none()
+			&& (steps || calculus::holds(&e.f, &named) || (-160..=160).map(|k| f64::from(k) / 4.0).all(nowhere));
 		Some(Some(solutions.into_iter().any(|t| {
 			let near = 1e-5 * (1.0 + t.abs());
 			let around = [t - near, t, t + near];
 			// floor(x)=0 holds on a whole stretch.
-			let flat = told && stretches && at.is_none() && around.iter().all(|t| test.difference(*t) == 0.0);
+			let flat = told && stretches && around.iter().all(|t| test.difference(*t) == 0.0);
 			// mod(x,4)=0 at 4
 			let exact = (4.0 * t).fract() == 0.0 && test.difference(t) == 0.0;
 			// Not at the end of a bound, nor beside a place without a value.

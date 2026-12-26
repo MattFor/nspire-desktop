@@ -3,16 +3,45 @@
 
 use super::systems::{equations_of, rows_of};
 use super::*;
+use nspire_math::eval::{CompiledFunction, NoEnvironment, Slot, compile_with};
 
 /// The sides of the equations as functions of the unknowns.
 struct System<'a> {
 	sides: Vec<MathNode>,
 	unknowns: &'a [MathNode],
 	s: &'a DisplaySettings,
+	/// The sides compiled, with a slot for each unknown; `None` when one does not compile.
+	compiled: Option<(Vec<Slot>, Vec<CompiledFunction>)>,
 }
 
-impl System<'_> {
+impl<'a> System<'a> {
+	fn new(sides: Vec<MathNode>, unknowns: &'a [MathNode], s: &'a DisplaySettings) -> Self {
+		let names: Option<Vec<&str>> = (unknowns.iter())
+			.map(|u| match u {
+				MathNode::Symbol(v) => Some(v.as_str()),
+				_ => None,
+			})
+			.collect();
+		let compiled = names.and_then(|names| {
+			let slots: Vec<(&str, Slot)> = names.into_iter().map(|v| (v, Slot::default())).collect();
+			let functions = (sides.iter())
+				.map(|n| compile_with(n, "\u{1}", &slots, &NoEnvironment, s.angle).ok())
+				.collect::<Option<Vec<_>>>()?;
+			Some((slots.into_iter().map(|(_, slot)| slot).collect(), functions))
+		});
+		Self {
+			sides,
+			unknowns,
+			s,
+			compiled,
+		}
+	}
+
 	fn at(&self, p: &[f64]) -> Option<Vec<f64>> {
+		if let Some((slots, functions)) = &self.compiled {
+			slots.iter().zip(p).for_each(|(slot, v)| slot.set(*v));
+			return (functions.iter().map(|f| Some(f.eval(0.0)).filter(|v| v.is_finite()))).collect();
+		}
 		let put = |n: &MathNode| {
 			(self.unknowns.iter().zip(p)).fold(n.clone(), |n, (u, v)| match u {
 				MathNode::Symbol(u) => substitute(&n, u, &commands::float(*v)),
@@ -97,7 +126,7 @@ impl GiacCas {
 		let Some(sides) = equations.iter().map(side).collect::<Option<Vec<_>>>() else {
 			return false;
 		};
-		let system = System { sides, unknowns, s };
+		let system = System::new(sides, unknowns, s);
 		let Some(rows) = rows_of(r, unknowns) else { return false };
 		if rows.is_empty() {
 			return (0..12u32).any(|k| {
