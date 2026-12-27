@@ -1285,7 +1285,8 @@ impl GiacCas {
 		Ok(if gaps { with(all, beside(true, true)) } else { all })
 	}
 
-	/// Whether two relations of `x` hold at the same places: many in a range, and those by the ends that they and `marks` have.
+	/// Whether two relations of `x` hold at the same places: many in a range, and those by the ends that they and `marks`
+	/// have. With an empty range these alone, and what rounding hides is no difference.
 	pub(super) fn same_truth(
 		&self,
 		a: &MathNode,
@@ -1321,7 +1322,8 @@ impl GiacCas {
 		let unit = if s.angle == AngleMode::Radian { 1.0 } else { 57.0 };
 		// An answer with some of its integers tells nothing past the range.
 		let known = if counts.is_empty() { f64::INFINITY } else { unit * hi };
-		let mut places = (0..SAMPLES).map(|k| unit * (lo + (hi - lo) * (f64::from(k) * 0.618_034).fract()));
+		let samples = if lo < hi { SAMPLES } else { 0 };
+		let mut places = (0..samples).map(|k| unit * (lo + (hi - lo) * (f64::from(k) * 0.618_034).fract()));
 		if places.any(|t| a(t) != b(t)) {
 			return false;
 		}
@@ -1352,21 +1354,30 @@ impl GiacCas {
 			return false;
 		}
 		// The end a+100 of x>a+100 can be anywhere.
-		let nodes = [entry, answer];
-		let sides = self.relations_of(&nodes, x, s);
-		let unsure = |t: f64| sides.iter().any(|d| d.unsure(t));
-		let mut ends = self.ends_in(&nodes.into_iter().chain(marks).collect::<Vec<_>>(), x, s);
+		let (own, others) = (self.relations_of(entry, x, s), self.relations_of(answer, x, s));
+		let unsure = |t: f64| own.iter().chain(&others).any(|d| d.unsure(t));
+		let nodes = [entry, answer].into_iter().chain(marks);
+		let mut ends = self.ends_in(&nodes.collect::<Vec<_>>(), x, s);
 		ends.retain(|e| {
 			let step = 1e-5 * (1.0 + e.abs());
 			e.abs() <= known && !unsure(e - step) && !unsure(e + step)
 		});
 		let places = Places::of(ends);
+		// At its end x=a+b^2 can fail by rounding alone, where the entry is sure. An end at 1ᴇ−17 is one at 0.
+		let tight = |a: f64, b: f64| (a - b).abs() <= 1e-14 * (a.abs() + b.abs());
+		let Some(tight_b) = compared(answer, x, &env, s.angle, tight) else {
+			return false;
+		};
+		let sure = |t: f64| {
+			let clear = (t == 0.0 || t.abs() > 1e-12) && has_value(t) && !own.iter().any(|d| d.unsure(t));
+			clear && a(t) == near_a(t) && a(t) != near_b(t) && a(t) != tight_b(t)
+		};
 		let far = far_out().flat_map(|t| [t, -t]);
 		let mut beside = places.beside.into_iter().chain(far).filter(|t| t.abs() <= known);
-		!places.at.into_iter().any(differs)
+		!places.at.into_iter().any(|t| samples > 0 && differs(t) || sure(t))
 			&& !beside.any(|t| a(t) != b(t) && !unsure(t))
 			// What rounding hides here is not proved.
-			&& !(places.inside.into_iter().filter(|t| t.abs() <= known)).any(|t| a(t) != b(t) || unsure(t))
+			&& !(places.inside.into_iter().filter(|t| t.abs() <= known)).any(|t| if unsure(t) { samples > 0 } else { a(t) != b(t) })
 	}
 }
 

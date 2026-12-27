@@ -505,12 +505,18 @@ impl GiacCas {
 			};
 			letters.iter().enumerate().map(value).collect()
 		});
-		let given = match letters.iter().any(|name| units::is_base(name)) {
-			true => Vec::new(),
-			false => self.numbers_for(letters, &conditions, entry, s),
+		let (given, spread) = match letters.iter().any(|name| units::is_base(name)) {
+			true => (Vec::new(), Vec::new()),
+			false => (
+				self.numbers_for(letters, &conditions, entry, s),
+				self.spread_for(letters, &conditions, entry, s),
+			),
 		};
+		let whole = |numbers: Vec<f64>| (numbers, (-60.0, 60.0));
+		let ends_alone = |numbers: Vec<f64>| (numbers, (0.0, 0.0));
+		let rows = given.into_iter().chain(samples).map(whole);
 		let mut inside = false;
-		for numbers in given.into_iter().chain(samples) {
+		for (numbers, range) in rows.chain(spread.into_iter().map(ends_alone)) {
 			let with = |n: &MathNode| {
 				(letters.iter().zip(&numbers))
 					.fold(n.clone(), |n, (name, v)| substitute(&n, name, &commands::float(*v)))
@@ -520,7 +526,7 @@ impl GiacCas {
 				continue;
 			}
 			let marks: Vec<_> = marks.iter().map(with).collect();
-			if !self.same_truth(&with(entry), &with(r), x, (-60.0, 60.0), &marks, s) {
+			if !self.same_truth(&with(entry), &with(r), x, range, &marks, s) {
 				return false;
 			}
 			// Each of them counts: abs(x-a)<x-4 has solutions for a>4 alone, and x<a is no answer to x<a and x≤5.

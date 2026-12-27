@@ -8,6 +8,10 @@ use nspire_math::eval::CompiledFunction;
 const ROUNDING: f64 = 1e-12;
 /// More ends than these, as those of a wave, tell no more.
 const MOST_ENDS: usize = 24;
+/// Rows of numbers for several letters.
+const MOST_ROWS: usize = 200;
+/// Rows of numbers that are tried at the ends alone.
+const SPREAD: usize = 120;
 /// Numbers in an entry up to this size are among the samples of the letters.
 const COVERED: f64 = 30.0;
 
@@ -148,12 +152,11 @@ fn coefficients(n: &MathNode, x: &str, s: &DisplaySettings) -> Option<[f64; 3]> 
 }
 
 impl GiacCas {
-	/// The relations in these nodes that have `x`, as functions.
-	pub(super) fn relations_of(&self, nodes: &[&MathNode], x: &str, s: &DisplaySettings) -> Vec<Sides> {
+	/// The relations in `n` that have `x`, as functions.
+	pub(super) fn relations_of(&self, n: &MathNode, x: &str, s: &DisplaySettings) -> Vec<Sides> {
 		let env = self.env();
 		let compile = |n: &MathNode| nspire_math::eval::compile(&families::in_range(n, x, &env), x, &env, s.angle).ok();
-		(nodes.iter())
-			.flat_map(|n| sides_in(n))
+		(sides_in(n).into_iter())
 			.filter(|d| free_names(d).contains(&name_key(x)))
 			.filter_map(|d| {
 				Some(Sides {
@@ -251,7 +254,8 @@ impl GiacCas {
 	}
 
 	/// Numbers for the letters that meet the conditions on them, by the ends of these: 100.001 and 238 for a>100. A
-	/// large number in `entry` counts as an end too: abs(x-a)<x-400 has solutions for a>400.
+	/// large number in `entry` counts as an end too: abs(x-a)<x-400 has solutions for a>400. Each letter comes below,
+	/// between, at and above those before it: (x-a)*(x-b)<0 is b<x<a for b<a alone.
 	pub(super) fn numbers_for(
 		&self,
 		letters: &[String],
@@ -260,17 +264,9 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> Vec<Vec<f64>> {
 		let env = self.env();
-		let mut large = Vec::new();
-		visit(entry, &mut |c| {
-			if let MathNode::Number(_) = c
-				&& let Some(v) = value_of(c, s).filter(|v| v.abs() > COVERED)
-			{
-				large.extend([-v, v]);
-			}
-		});
+		let shared = self.shared_ends(letters, conds, entry, s);
 		let mut rows: Vec<Vec<f64>> = vec![Vec::new()];
 		for (k, letter) in letters.iter().enumerate() {
-			let alone = rows.len() == 1;
 			let mut next = Vec::new();
 			for (i, row) in rows.iter().enumerate() {
 				let own: Vec<MathNode> = (conds.iter())
@@ -281,29 +277,122 @@ impl GiacCas {
 					.filter(|c| free_names(c) == [name_key(letter)])
 					.collect();
 				let mut ends = self.ends_in(&own.iter().collect::<Vec<_>>(), letter, s);
-				ends.extend(&large);
+				ends.extend(&shared);
+				ends.extend(row);
 				ends.sort_by(f64::total_cmp);
 				ends.dedup();
 				let Places { at, beside, inside } = Places::of(ends);
-				let mut found = if own.is_empty() {
-					vec![1.7 + 0.6 * k as f64]
-				} else {
-					Vec::new()
-				};
-				found.extend(inside.into_iter().chain(beside).chain(at));
 				let holds: Option<Vec<_>> = (own.iter())
 					.map(|c| periodic::truth(c, letter, &env, s.angle))
 					.collect();
-				found.retain(|v| holds.as_ref().is_some_and(|all| all.iter().all(|c| c(*v))));
-				let with = |v: f64| row.iter().copied().chain([v]).collect::<Vec<_>>();
-				if alone {
-					next.extend(found.into_iter().map(with));
-				} else if !found.is_empty() {
-					next.push(with(found[i % found.len()]));
+				let meets = |v: &f64| holds.as_ref().is_some_and(|all| all.iter().all(|c| c(*v)));
+				let free = own.is_empty().then_some(1.7 + 0.6 * k as f64);
+				let mut found: Vec<f64> = free.into_iter().chain(inside).filter(meets).collect();
+				let parts = found.len();
+				found.extend(beside.into_iter().chain(at).filter(meets));
+				let with = |v: &f64| row.iter().copied().chain([*v]).collect::<Vec<_>>();
+				if letters.len() == 1 {
+					return found.iter().map(with).collect();
 				}
+				// One in each part, the letters before it, and one more.
+				let chosen = found.iter().enumerate().filter(|(j, v)| {
+					*j < parts || row.contains(v) || *j == i % found.len() || row.is_empty() && *j < 8
+				});
+				next.extend(chosen.map(|(_, v)| with(v)));
 			}
 			rows = next;
+			// shortcut: of four letters and more not each order is tried; choose them by rank when an entry needs it.
+			rows.truncate(MOST_ROWS);
 		}
 		rows
+	}
+
+	/// More numbers for the letters that meet the conditions, near and far from these ends and from each other: x^2+b*x+c
+	/// has roots for b^2>4*c alone.
+	pub(super) fn spread_for(
+		&self,
+		letters: &[String],
+		conds: &[&MathNode],
+		entry: &MathNode,
+		s: &DisplaySettings,
+	) -> Vec<Vec<f64>> {
+		let env = self.env();
+		let shared = self.shared_ends(letters, conds, entry, s);
+		let mut rows = Vec::new();
+		// Even in the long run, and the same each time.
+		let mut count = 0.0;
+		let mut any = || {
+			count += 1.0;
+			(count * 0.754_877_666_f64 + count * count * 0.569_840_291_f64).fract()
+		};
+		for turn in 0..2 * SPREAD {
+			let mut row: Vec<f64> = Vec::new();
+			for (k, letter) in letters.iter().enumerate() {
+				let own: Vec<_> = (conds.iter())
+					.filter(|c| {
+						let names = free_names(c);
+						names.contains(&name_key(letter))
+							&& !letters[k + 1..].iter().any(|l| names.contains(&name_key(l)))
+					})
+					.map(|c| {
+						(letters.iter().zip(&row))
+							.fold((*c).clone(), |c, (name, v)| substitute(&c, name, &commands::float(*v)))
+					})
+					.collect();
+				let holds: Option<Vec<_>> = (own.iter())
+					.map(|c| periodic::truth(c, letter, &env, s.angle))
+					.collect();
+				let Some(holds) = holds else { return Vec::new() };
+				let mut near: Vec<f64> = Vec::new();
+				match turn % 3 {
+					0 => near.extend(shared.iter().copied().chain(row.iter().flat_map(|v| [*v, -v]))),
+					// 1/a and a^2 are ends of (a*x-1)*(x-b)<0 and √(x-b)<a.
+					1 => near.extend(row.iter().flat_map(|v| [1.0 / v, -1.0 / v, v * v, v.abs().sqrt()])),
+					_ => {}
+				}
+				let found = (0..12).find_map(|_| {
+					let start = near.get((any() * near.len() as f64) as usize).copied().unwrap_or(0.0);
+					let sign = if any() < 0.5 { -1.0 } else { 1.0 };
+					let off = match any() < 0.1 && start != 0.0 {
+						true => 0.0,
+						false => 10f64.powf(4.0 * any() - 1.5),
+					};
+					let v = start + sign * off;
+					holds.iter().all(|c| c(v)).then_some(v)
+				});
+				let Some(v) = found else { break };
+				row.push(v);
+			}
+			if row.len() == letters.len() {
+				rows.push(row);
+			}
+			if rows.len() == SPREAD {
+				break;
+			}
+		}
+		rows
+	}
+
+	/// 0 and the ends of the conditions on one letter alone, for all letters: with b>5 the letter a needs numbers above 5
+	/// too.
+	fn shared_ends(&self, letters: &[String], conds: &[&MathNode], entry: &MathNode, s: &DisplaySettings) -> Vec<f64> {
+		let mut all = Vec::new();
+		visit(entry, &mut |c| {
+			if let MathNode::Number(_) = c
+				&& let Some(v) = value_of(c, s).filter(|v| v.abs() > COVERED)
+			{
+				all.extend([-v, v]);
+			}
+		});
+		if letters.len() > 1 {
+			all.push(0.0);
+			for letter in letters {
+				let alone: Vec<&MathNode> = (conds.iter().copied())
+					.filter(|c| free_names(c) == [name_key(letter)])
+					.collect();
+				all.extend(self.ends_in(&alone, letter, s));
+			}
+		}
+		all
 	}
 }

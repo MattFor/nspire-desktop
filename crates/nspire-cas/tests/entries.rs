@@ -3066,3 +3066,20 @@ fn integrals_with_a_corner_between_the_bounds() {
 		),
 	]);
 }
+
+/// An answer that holds in one order of the letters alone is none.
+#[test]
+fn inequalities_with_two_letters_hold_in_each_order() {
+	let ends = "(−(abs(a-b)-a-b))/2<x<(abs(a-b)+a+b)/2 and (a-b)^2>0";
+	auto(&[
+		("solve((x-a)*(x-b)<0,x)|a>0 and b>0", &format!("{ends} and a>0 and b>0")),
+		("solve((x-a)*(x-b)<0,x)|a>0 and b>5", &format!("{ends} and a>0 and b>5")),
+		("solve((x-a)*(x-b)<0,x)|a>b", "b<x<a and a>b"),
+		("solve((x-a)*(x-b)<0,x)|a>10 and b<5", "b<x<a and a>10 and b<5"),
+		("solve(abs(x-a)<abs(x-b),x)|a≤0", "abs(x-a)<abs(x-b)"),
+		(
+			"solve(a*x≤b*x+c and a≥5 and b>0 and c<0,x)",
+			"x≥c/(a-b) and a-b<0 and a≥5 and b>0 and c<0 or x≤c/(a-b) and a-b>0 and a≥5 and b>0 and c<0",
+		),
+	]);
+}
