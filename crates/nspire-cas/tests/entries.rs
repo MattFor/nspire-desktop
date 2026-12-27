@@ -3107,6 +3107,23 @@ fn irrational_ends_beside_each_other_at_large_places() {
 	]);
 }
 
+/// Large numbers for the letter hide an end at 0 by rounding.
+#[test]
+fn ends_at_zero_beside_large_letters() {
+	auto(&[
+		("solve(abs(x-a)>a,x)|a>0", "x<0 and a>0 or x>2*a and a>0"),
+		("solve(abs(x-a)≤a,x)|a>0", "0≤x≤2*a and a>0"),
+		("solve(abs(x-a)>a and a>0,x)", "x<0 and a>0 or x>2*a and a>0"),
+		("solve(abs(x-a)≤a,x)|a≥0", "0≤x≤2*a and a≥0"),
+		// With a=1.7, b=5.4 and c=0.38 there are solutions; for a<0 the ends change places.
+		(
+			"solve(a<b*x and x<c and b>0 and c<1 and c<a,x)",
+			"a<b*x and x<c and b>0 and c<1 and c<a",
+		),
+		("solve(abs(a*x-b)<c,x)|b<1 and a>b", "abs(a*x-b)<c"),
+	]);
+}
+
 /// The unknowns are free: a value stored in x does not go into the equations.
 #[test]
 fn solutions_for_a_stored_variable() {

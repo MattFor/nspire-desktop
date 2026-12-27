@@ -1362,6 +1362,9 @@ impl GiacCas {
 			let step = 1e-5 * (1.0 + e.abs());
 			e.abs() <= known && !unsure(e - step) && !unsure(e + step)
 		});
+		// Beside a=293 the end 0 of abs(x-a)>a comes out as −1ᴇ−14 too, and nothing between the two is a place.
+		let size = ends.iter().fold(1.0, |size: f64, e| size.max(e.abs()));
+		let apart = |t: f64| samples > 0 || t == 0.0 || t.abs() > 1e-12 * size;
 		let places = Places::of(ends);
 		// At its end x=a+b^2 can fail by rounding alone, where the entry is sure. An end at 1ᴇ−17 is one at 0.
 		let tight = |a: f64, b: f64| (a - b).abs() <= 1e-14 * (a.abs() + b.abs());
@@ -1375,9 +1378,9 @@ impl GiacCas {
 		let far = far_out().flat_map(|t| [t, -t]);
 		let mut beside = places.beside.into_iter().chain(far).filter(|t| t.abs() <= known);
 		!places.at.into_iter().any(|t| samples > 0 && differs(t) || sure(t))
-			&& !beside.any(|t| a(t) != b(t) && !unsure(t))
+			&& !beside.any(|t| a(t) != b(t) && !unsure(t) && apart(t))
 			// What rounding hides here is not proved.
-			&& !(places.inside.into_iter().filter(|t| t.abs() <= known)).any(|t| if unsure(t) { samples > 0 } else { a(t) != b(t) })
+			&& !(places.inside.into_iter().filter(|t| t.abs() <= known && apart(*t))).any(|t| if unsure(t) { samples > 0 } else { a(t) != b(t) })
 	}
 }
 
