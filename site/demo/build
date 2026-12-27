@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 target="${CARGO_TARGET_DIR:-$PWD/../../target/site}"
 export RUSTFLAGS="-C link-arg=-zstack-size=4194304 --remap-path-prefix=$HOME=~"
+cp ../../docs/catalog.tsv catalog.tsv
 cargo build --release --locked --target wasm32-unknown-unknown --target-dir "$target"
 wasm-bindgen --target web --no-typescript --out-dir . "$target/wasm32-unknown-unknown/release/engine.wasm"
 npx --yes prettier@3.9.6 --write engine.js

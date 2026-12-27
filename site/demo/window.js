@@ -13,13 +13,14 @@ import {
     note,
     open_book,
     spelled,
-    templates,
+    glyphs,
     typeset,
     value_of
 } from './engine.js';
 import icons from './icons.js';
 import prepared from './prepared.js';
 import { calculatorMenu, keypad } from './tables.js';
+import { utilities } from './utilities.js';
 
 /**
  * The algebra engine, or null: then the page answers with the program's numbers alone. Its large files are not in git
@@ -537,7 +538,7 @@ class Calculator {
         this.field.area.focus({ preventScroll: true });
     }
 
-    get menus() {
+    get tables() {
         const { win, doc, field } = this;
         return (this.menu ??= calculatorMenu({
             home: win.el,
@@ -552,6 +553,15 @@ class Calculator {
                 'calc-clear-history': () => this.clear()
             }
         }));
+    }
+
+    get menus() {
+        return this.tables.menus;
+    }
+
+    /** Opens a dialog of the menu by its name. */
+    dialog(id) {
+        this.tables.open(id);
     }
 
     undo(again) {
@@ -1424,8 +1434,9 @@ class Mounted {
         return this.page?.menus ?? [];
     }
 
-    focus() {
-        this.ready.then(() => this.page.focus());
+    async focus() {
+        await this.ready;
+        this.page.focus();
     }
 
     undo(again) {
@@ -1657,7 +1668,7 @@ class Program {
             ['Document Tools', 'tools', () => this.toolPane()],
             ['Page Sorter', 'page-sorter', () => this.sorter()],
             ['Keypad', 'keypad', () => keypad(this)],
-            ['Utilities', 'utilities', () => this.utilities()],
+            ['Utilities', 'utilities', () => utilities(this)],
             ['Content Explorer', 'explorer']
         ].map(([name, mark, fill]) => {
             const b = button(name, icon(mark), () => this.toolbox(name), { disabled: !fill });
@@ -1767,7 +1778,9 @@ class Program {
         if (this.app === made.app) return;
         for (const other of this.pages[this.at].made) other.el.classList.toggle('now', other === made);
         this.app = made.app;
+        this.kind = made.kind;
         if (this.shown === 'Document Tools') this.toolbox(this.shown);
+        this.pane.firstElementChild?.refresh?.();
     }
 
     /** The problem of the page. */
@@ -2078,22 +2091,60 @@ class Program {
         return this.field ?? this.app.field ?? this.app.fields?.[0];
     }
 
-    utilities() {
-        const all = templates(13);
-        const grid = make('div', { className: 'nw-grid' });
-        for (let i = 0; i < all.length; i += 2) {
-            const b = this.button(all[i], [], () => {
-                const { line } = this;
-                if (!line) return;
-                line.area.focus({ preventScroll: true });
-                line.entry.template(i / 2);
-                line.draw();
-            });
-            b.innerHTML = all[i + 1];
-            b.firstChild.setAttribute('aria-hidden', 'true');
-            grid.append(b);
+    /** Whether the page takes text. */
+    get takes() {
+        return Boolean(this.line) || ['notes', 'python', 'sheet'].includes(this.kind);
+    }
+
+    /** The element with the caret, when it is a text of the page. */
+    get typed() {
+        const at = document.activeElement;
+        return this.sheet.contains(at) && at.matches('input:not([type=range]), textarea, [contenteditable=true]')
+            ? at
+            : null;
+    }
+
+    /** The page has the keyboard, not the toolbox; for a `text` one of its fields has it, or a cell. */
+    async enter(text) {
+        if (this.line) this.line.area.focus({ preventScroll: true });
+        else if (text && this.kind !== 'sheet' ? !this.typed : !this.sheet.contains(document.activeElement))
+            await this.app.focus?.();
+    }
+
+    /** Text at the caret (`▮` in it: where the caret goes then): in the program's editor, or in the page's own field. */
+    async put(text) {
+        if (this.line) return this.line.change((entry) => entry.menu(text));
+        await this.enter(true);
+        const [before, after = ''] = glyphs(text.replace(/^Ans (?=_)/, '')).split('▮');
+        let rest = before + after;
+        // A cell opens with the first character
+        if (!this.typed) {
+            await this.press(rest[0]);
+            rest = rest.slice(1);
         }
-        return [make('p', { textContent: 'Math Templates' }), grid];
+        if (rest) document.execCommand('insertText', false, rest);
+        for (let i = 0; i < after.length; i++) await this.press('ArrowLeft');
+    }
+
+    /** A key of the keypad: what the page does with it, else what a browser does. */
+    async press(key, shiftKey = false, ctrlKey = false) {
+        await this.enter();
+        const at = document.activeElement;
+        const free = at.dispatchEvent(
+            new KeyboardEvent('keydown', { key, shiftKey, ctrlKey, bubbles: true, cancelable: true })
+        );
+        const { typed } = this;
+        if (!free || !typed || this.line) return;
+        const by = { ArrowLeft: -1, ArrowRight: 1 }[key];
+        if (key === 'Backspace') document.execCommand('delete');
+        else if (key === 'Enter' && typed.nodeName !== 'INPUT') document.execCommand('insertLineBreak');
+        else if (typed.isContentEditable && by) getSelection().modify('move', by < 0 ? 'left' : 'right', 'character');
+        else if (by) typed.setSelectionRange(...Array(2).fill(Math.max(0, typed.selectionStart + by)));
+    }
+
+    utility(name) {
+        this.section = name;
+        this.toolbox('Utilities');
     }
 
     /** The keys of mathematics, which a touch keyboard hides. */

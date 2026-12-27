@@ -127,10 +127,11 @@ export function popup(home, x, y, items) {
 /**
  * A dialog over the page. `fields` are `{label, value, options}`, with a `hint` for an empty one and `known` values to
  * choose from, or `{label, note}` for a line of text; the answer is the list of their values, or null after Cancel.
- * Without fields it says `text` and has the button OK; `agree` gives it a second one, Cancel.
+ * `change` gets the inputs and the one that changed. Without fields it says `text` and has the button OK; `agree` gives
+ * it a second one, Cancel.
  */
 let lists = 0;
-export function ask(home, title, { text, fields = [], agree = fields.length > 0 } = {}) {
+export function ask(home, title, { text, fields = [], agree = fields.length > 0, change } = {}) {
     return new Promise((done) => {
         const form = make('form', { method: 'dialog' });
         const ok = make('button', { value: 'ok' }, 'OK');
@@ -153,6 +154,7 @@ export function ask(home, title, { text, fields = [], agree = fields.length > 0 
             };
             return input;
         });
+        form.onchange = (e) => change?.(inputs, e.target);
         const dialog = make('dialog', { className: 'nd-dialog', 'aria-label': title }, make('h2', {}, title), form);
         if (text) form.append(make('p', {}, text));
         fields.forEach(({ label, note }, i) =>

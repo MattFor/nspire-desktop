@@ -7,6 +7,7 @@ use crate::calc::Entry;
 use crate::model::calcmenu::{self, CALCULATIONS, Item, MENU};
 use crate::model::keypad::{self, Act, Look, Nav, Section};
 use crate::model::mathwiz;
+use crate::model::symbols::SYMBOLS;
 use crate::model::wizards::{self, Kind};
 
 fn text(s: &str) -> String {
@@ -50,6 +51,24 @@ fn choices<T: AsRef<str>>(all: impl IntoIterator<Item = (T, i32)>) -> String {
 		all.into_iter()
 			.map(|(l, v)| list([text(&to_unicode(l.as_ref())), text(&wizards::choice_value(v))])),
 	)
+}
+
+/// The dialog of a name in the catalog, or nothing.
+#[wasm_bindgen]
+pub fn wizard_of(insert: &str) -> String {
+	wizards::catalog_dialog(insert).unwrap_or_default().to_owned()
+}
+
+/// Text with the program's own characters as ones that every font has.
+#[wasm_bindgen]
+pub fn glyphs(text: &str) -> String {
+	to_unicode(text)
+}
+
+/// The grid of Utilities ▸ Symbols, seven in a row.
+#[wasm_bindgen]
+pub fn symbols() -> String {
+	SYMBOLS.to_owned()
 }
 
 /// A statistics dialog after its first choices: `[title, choices asked first, fields]`; empty for an unknown one.

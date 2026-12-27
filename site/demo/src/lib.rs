@@ -14,6 +14,7 @@ mod model {
 	pub mod calcmenu;
 	pub mod keypad;
 	pub mod mathwiz;
+	pub mod symbols;
 	pub mod wizards;
 }
 

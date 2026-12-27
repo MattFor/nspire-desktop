@@ -138,19 +138,17 @@ export function calculatorMenu({ home, doc, field, enter, actions }) {
         if (plate) return { label, run: () => field.change((entry) => entry.template(Number(plate))) };
         return { label, run: actions[spec], enabled: Boolean(actions[spec]) };
     };
-    return JSON.parse(calculator_menu(false)).map(read);
+    return { menus: JSON.parse(calculator_menu(false)).map(read), open };
 }
 
 /** The keypad: each key does on the entry line what the keyboard does there. */
 export function keypad(win) {
     const latch = { shift: false, ctrl: false, caps: false };
     const root = make('div', { className: 'nw-keypad' });
-    const press = (key, shiftKey, ctrlKey) => {
-        const at = win.line?.area ?? document.activeElement;
-        at.focus({ preventScroll: true });
-        at.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, ctrlKey, bubbles: true, cancelable: true }));
+    const type = (text) => {
+        if (win.line) win.line.change((entry) => [...text].forEach((c) => entry.write(c)));
+        else win.put(text);
     };
-    const type = (text) => win.line?.change((entry) => [...text].forEach((c) => entry.write(c)));
     const after = (put) => {
         const { line } = win;
         if (line?.owner === win.app && win.app.rows && line.entry.empty()) type('Ans');
@@ -159,14 +157,12 @@ export function keypad(win) {
     const acts = {
         type,
         operator: (text) => after(() => type(text)),
-        literal: (text) => after(() => win.line?.change((entry) => entry.literal(text))),
-        key: press,
-        template: (n) => win.line?.change((entry) => entry.template(n)),
-        clear: () => win.line && (win.line.text = ''),
-        quote: () => win.line?.change((entry) => entry.menu('"▮"')),
-        click: () => press('Enter'),
-        newline: () => {},
-        column: () => {}
+        literal: (text) => after(() => (win.line ? win.line.change((entry) => entry.literal(text)) : win.put(text))),
+        key: (...key) => win.press(...key),
+        template: (n) => win.line.change((entry) => entry.template(n)),
+        clear: () => (win.line.text = ''),
+        quote: () => win.put('"▮"'),
+        click: () => win.press('Enter')
     };
     const actions = {
         undo: () => win.app.undo(false),
@@ -179,14 +175,16 @@ export function keypad(win) {
         Variables: (b) => win.under(b, win.variables()),
         Doc: (b) => win.under(b, win.Insert()),
         Sorter: () => win.toolbox('Page Sorter'),
-        Templates: () => win.toolbox('Utilities')
+        Templates: () => win.utility('Math Templates'),
+        Catalog: () => win.utility('Catalog')
     };
-    const can = ([what, first, items]) =>
-        what === 'action'
-            ? actions[first]
-            : what === 'popup'
-              ? items.length || popups[first]
-              : what && !['newline', 'column'].includes(what);
+    const can = ([what, first, items]) => {
+        if (what === 'action') return actions[first];
+        if (what === 'popup') return items.length ? win.takes : popups[first];
+        if (what === 'template' || what === 'clear') return win.line;
+        if (['shift', 'ctrl', 'caps', 'key', 'click'].includes(what)) return true;
+        return acts[what] && win.takes;
+    };
     const latched = () =>
         root.querySelectorAll('[aria-pressed]').forEach((b) => b.setAttribute('aria-pressed', latch[b.dataset.latch]));
     const draw = () => {
@@ -224,6 +222,7 @@ export function keypad(win) {
         sections[section].append(b);
     }
     root.append(...sections);
+    root.refresh = draw;
     draw();
     return [root];
 }
