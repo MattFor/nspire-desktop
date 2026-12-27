@@ -229,6 +229,17 @@ impl CasWorker {
 		self.brk.trigger();
 	}
 
+	/// Waits until `end` closes, as a run on `old` ends. Break ends that run.
+	pub fn wait_for(&self, old: &CasWorker, end: &async_channel::Receiver<()>) {
+		let before = self.breaks.load(Ordering::Relaxed);
+		while end.try_recv() == Err(async_channel::TryRecvError::Empty) {
+			if self.breaks.load(Ordering::Relaxed) != before {
+				old.interrupt();
+			}
+			thread::sleep(Duration::from_millis(5));
+		}
+	}
+
 	/// Stop what runs and drop what waits, because the document closes. Returns when that is done, or after a second:
 	/// a busy Giac would run on without the app.
 	pub fn end(&self) {
@@ -284,6 +295,28 @@ mod tests {
 		io.since = Some((Instant::now(), worked()));
 		thread::sleep(limit / 10 * (PATIENCE + 1));
 		assert!(io.late());
+	}
+
+	#[test]
+	fn break_ends_the_run_that_an_engine_waits_for() {
+		let [old, new] = [(); 2].map(|()| CasWorker::spawn(Vec::new()));
+		let (ended, end) = async_channel::bounded::<()>(1);
+		let mut io = old.box_io(Arc::default(), Cause::Enter);
+		let run = old.start(move |c| {
+			let _ended = ended;
+			let mut run = |t: &str| io.run(c, &nspire_math::parse(t).unwrap(), &DisplaySettings::default());
+			run("Define w()=Func:While true:EndWhile:EndFunc").unwrap();
+			run("w()").map(|o| o.display)
+		});
+		let (own, before) = (new.clone(), old.clone());
+		let waits = new.start(move |_| own.wait_for(&before, &end)).unwrap();
+		thread::sleep(Duration::from_millis(300));
+		assert!(waits.is_empty());
+		new.interrupt();
+		let start = Instant::now();
+		waits.recv_blocking().unwrap();
+		assert!(start.elapsed() < Duration::from_secs(8));
+		assert_eq!(run.unwrap().recv_blocking().unwrap(), Err(CasError::ti(180)));
 	}
 
 	#[test]

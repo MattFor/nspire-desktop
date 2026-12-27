@@ -12,7 +12,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use nspire_cas::{GiacCas, Variable};
 use nspire_doc::apps::{App, Cell, ListsEdit, Spreadsheet};
-use nspire_doc::{Edit, PageId, PaneId};
+use nspire_doc::{Change, Edit, PageId, PaneId};
 
 use super::dialogs;
 use super::editor::DocTab;
@@ -21,6 +21,8 @@ use crate::model::lists::{self as model, DrawnTest};
 
 /// How long Save, Close and Undo wait for the values of what was just typed.
 const WAIT: Duration = Duration::from_secs(5);
+/// How long an edit that moves cells waits for them.
+const WAIT_MOVE: Duration = Duration::from_millis(500);
 
 /// The undo step of the values a moving slider records.
 const LIVE: &str = "Data Capture";
@@ -42,6 +44,8 @@ struct Waiting {
 	captures: bool,
 	/// See [`model::Run::live`].
 	live: bool,
+	/// See [`model::Run::follows`].
+	follows: Option<u64>,
 	/// The edits went into the document without the values.
 	stored: Option<Vec<ListsEdit>>,
 }
@@ -49,8 +53,21 @@ struct Waiting {
 /// Values that a run computed, by column and row.
 type Values = HashMap<(usize, u32), String>;
 
-/// The values of a run under way, those of its cells that another run may read, and what closes when it has ended.
-type Earlier = (Arc<Mutex<Values>>, HashSet<(usize, u32)>, Receiver<()>);
+/// The values of a run under way, those of its cells that another run may read, what closes when it has ended, and
+/// its engine.
+type Earlier = (Arc<Mutex<Values>>, HashSet<(usize, u32)>, Receiver<()>, CasWorker);
+
+/// Runs that follow the step `was`, which is the step `now` since it was joined with one after it.
+pub(super) fn newest_was(tab: &DocTab, was: Option<u64>, now: Option<u64>) {
+	for s in tab.stores.borrow().iter() {
+		if let Some(w) = s.waiting.borrow_mut().as_mut()
+			&& w.follows.is_some()
+			&& w.follows == was
+		{
+			w.follows = now;
+		}
+	}
+}
 
 /// A store under way.
 pub struct Pending {
@@ -89,6 +106,7 @@ fn under_way(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> Vec<Earlier> {
 				s.values.clone(),
 				same.map(|(c, row, _)| (*c, *row)).collect(),
 				s.end.clone(),
+				s.cas.clone(),
 			)
 		})
 		.collect()
@@ -151,6 +169,8 @@ fn computed(edits: &[ListsEdit]) -> Values {
 				out.insert((*column, cell.row), cell.data.clone());
 			}
 			ListsEdit::SetColumnValues { column, values } => {
+				// The head says that the column was computed, also when it is empty now.
+				out.insert((*column, 0), String::new());
 				out.extend((1..).zip(values).map(|(row, v)| ((*column, row), v.clone())));
 			}
 			_ => {}
@@ -181,6 +201,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		edits,
 		test,
 		live,
+		follows,
 	} = run;
 	let cells = jobs.iter().filter_map(|j| match j {
 		model::Job::Cell(column, row, formula) => Some((
@@ -197,6 +218,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		cells: cells.collect(),
 		captures: jobs.iter().any(|j| matches!(j, model::Job::Capture(..))),
 		live,
+		follows,
 		edits,
 		stored: None,
 	};
@@ -210,16 +232,17 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	let done = shared.clone();
 	let (ended, end) = async_channel::bounded::<()>(1);
 	let cas = tab.cas(pane.problem);
+	let own = cas.clone();
 	let answer = cas.start(move |c| {
 		let _ended = ended;
 		// A changed variable gives the page another engine, while a run before this one can still wait on the old one.
-		for (found, cells, end) in earlier {
-			let _ = end.recv_blocking();
+		for (found, cells, end, old) in earlier {
+			own.wait_for(&old, &end);
 			let found = found.lock().unwrap_or_else(PoisonError::into_inner);
-			values.retain(|k, _| !(cells.contains(&(k.0, 0)) && found.contains_key(&(k.0, 1))));
+			values.retain(|k, _| !(cells.contains(&(k.0, 0)) && found.contains_key(&(k.0, 0))));
 			let taken = found
 				.iter()
-				.filter(|(k, _)| cells.contains(k) || cells.contains(&(k.0, 0)));
+				.filter(|(k, _)| k.1 > 0 && (cells.contains(k) || cells.contains(&(k.0, 0))));
 			values.extend(taken.map(|(k, v)| (*k, v.clone())));
 		}
 		// A statistics column stores stat., its StatN. copy and the function of Save RegEqn to in the problem, as TI
@@ -270,21 +293,54 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	});
 }
 
+/// After Undo and Redo: computes the cells whose values came only after the step that brought them.
+pub(super) fn fill_bare(tab: &DocTab, changes: &[Change]) {
+	if !tab.bare_steps.get() {
+		return;
+	}
+	for c in changes {
+		let Change::Pane(pane) = c else { continue };
+		let sheet = match tab.doc.borrow().pane(*pane).and_then(|p| p.app()) {
+			Ok(App::Lists(s)) => s,
+			_ => continue,
+		};
+		if tab.stores.borrow().iter().any(|s| s.pane.get() == Some(*pane)) {
+			continue;
+		}
+		let empty = without_value(&sheet);
+		let mut jobs = model::all_formulas(&sheet);
+		jobs.retain(|j| match j {
+			model::Job::Cell(c, row, _) => empty.contains(&(*c, *row)),
+			model::Job::Column(c, _) | model::Job::Follow(c, _) => empty.contains(&(*c, 0)),
+			_ => false,
+		});
+		if !jobs.is_empty() {
+			let mut run = model::Run::new(&sheet, jobs, Vec::new());
+			run.follows = tab.newest_step();
+			spawn(tab, *pane, Weak::new(), run);
+		}
+	}
+}
+
 /// Before Save, Close, Undo and Redo: the stores under way go into the document, those they start too. One whose values
-/// take longer than [`WAIT`] goes in without them; they follow as a step of their own, and nothing waits for that one
-/// again.
+/// take longer than [`WAIT`] goes in without them; they follow later, and nothing waits for that one again.
 pub(super) fn settle(tab: &DocTab) {
-	take_all(tab, false);
+	take_all(tab, false, WAIT);
+}
+
+/// [`settle`] before cells move, with a short wait: values that come later follow their cells.
+pub(super) fn settle_cells(tab: &DocTab) {
+	take_all(tab, false, WAIT_MOVE);
 }
 
 /// The same before an edit that moves pages. A drawn test can add a page, which the edit does not count: it is for
 /// [`Held::place`] after the edit.
 pub(super) fn settle_pages(tab: &DocTab) -> Vec<Held> {
-	take_all(tab, true)
+	take_all(tab, true, WAIT)
 }
 
-fn take_all(tab: &DocTab, hold: bool) -> Vec<Held> {
-	let end = Instant::now() + WAIT;
+fn take_all(tab: &DocTab, hold: bool, wait: Duration) -> Vec<Held> {
+	let end = Instant::now() + wait;
 	let first = tab.stores.borrow().clone();
 	let (mut held, mut next) = (Vec::new(), 0);
 	loop {
@@ -427,7 +483,9 @@ impl Pending {
 				_ => true,
 			});
 			if !jobs.is_empty() {
-				spawn(tab, pane, self.view.clone(), model::Run::new(&now, jobs, Vec::new()));
+				let mut run = model::Run::new(&now, jobs, Vec::new());
+				run.follows = tab.newest_step();
+				spawn(tab, pane, self.view.clone(), run);
 			}
 			return None;
 		}
@@ -459,7 +517,8 @@ impl Pending {
 				let label = if w.live { LIVE } else { "Edit Spreadsheet" };
 				// One undo takes a run of recorded values back.
 				let run = w.live && tab.doc.borrow().undo_label() == Some(LIVE);
-				let before = tab.newest_step().filter(|_| run);
+				let follows = w.follows.filter(|_| !w.captures);
+				let before = tab.newest_step().filter(|s| run || follows == Some(*s));
 				if commit(tab, pane, view.as_ref(), label, edits, variables, later) {
 					tab.join(before);
 					if let Some(page) = show {
@@ -510,7 +569,7 @@ impl Pending {
 		}));
 		w.stored = Some(edits.clone());
 		drop(waiting);
-		commit(
+		let stored = commit(
 			tab,
 			pane,
 			self.view().as_ref(),
@@ -519,5 +578,9 @@ impl Pending {
 			Vec::new(),
 			Vec::new(),
 		);
+		if stored && let Some(w) = self.waiting.borrow_mut().as_mut() {
+			w.follows = tab.newest_step();
+			tab.bare_steps.set(true);
+		}
 	}
 }

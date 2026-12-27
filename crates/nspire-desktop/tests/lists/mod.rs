@@ -522,12 +522,19 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	entry("nMax:")?.set_text("5");
 	c.wait("Sequence is active", || dlg.is_active())?;
 	c.h.xdotool(&["key", "Return"])?;
-	let text = c.h.answer("Sequence Error", "OK")?;
-	check(text.contains("Invalid Formula"), || text.clone())?;
+	let text = c.h.answer("Syntax Error", "OK")?;
+	check(text.contains("Syntax"), || text.clone())?;
 	check(dlg.is_visible() && entry("nMax:")?.text() == "5", || {
 		"values lost".into()
 	})?;
-	entry("Formula: u(n)=")?.set_text("n^2");
+	// The wrong formula is selected, so typing replaces it.
+	let wrong = entry("Formula: u(n)=")?;
+	let inside = GtkWindowExt::focus(&dlg).is_some_and(|f| f.is_ancestor(&wrong));
+	check(inside && wrong.selection_bounds() == Some((0, 2)), || {
+		format!("{:?}, {:?}", GtkWindowExt::focus(&dlg), wrong.selection_bounds())
+	})?;
+	c.h.shot("lists-sequence-wrong.png")?;
+	wrong.set_text("n^2");
 	c.h.shot("lists-sequence.png")?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	let seq = |s: &Spreadsheet| (s.columns[0].formula.clone(), data(s, 0));
@@ -1269,17 +1276,28 @@ pub fn editor_lists_waiting_move(c: &Ctx) -> Result<(), String> {
 				std::thread::sleep(Duration::from_millis(held));
 				drop(gate);
 			});
+			let start = std::time::Instant::now();
 			c.w.activate_with("lists-menu", "insert-column");
-			let r = wait_cells(c, t, &[(0, 1, ""), (1, 1, "11"), (2, 1, "7"), (2, 2, "5"), (2, 3, "6")]);
+			let waited = start.elapsed();
 			free.join().map_err(|_| "the thread")?;
-			r
+			check(waited < Duration::from_secs(4), || {
+				format!("the window stood for {waited:?}")
+			})?;
+			wait_cells(c, t, &[(0, 1, ""), (1, 1, "11"), (2, 1, "7"), (2, 2, "5"), (2, 3, "6")])
 		};
 		insert(500)?;
 		c.w.activate_with("lists-menu", "delete");
 		type_at(c, t, 0, 1, "11\r")?;
 		type_at(c, t, 1, 1, "0\r0\r0\r")?;
 		wait_cells(c, t, &[(0, 1, "11"), (1, 1, "0"), (1, 3, "0")])?;
-		insert(6500)
+		insert(6500)?;
+		// The values came later and belong to the same step. Undo gives the cells theirs again.
+		c.w.activate("undo");
+		wait_cells(
+			c,
+			t,
+			&[(0, 1, "11"), (1, 1, "7"), (1, 2, "5"), (1, 3, "6"), (2, 1, "7")],
+		)
 	})
 }
 
@@ -1352,6 +1370,53 @@ fn free_late(gate: std::sync::mpsc::Sender<()>) -> std::thread::JoinHandle<()> {
 	std::thread::spawn(move || {
 		std::thread::sleep(Duration::from_millis(6500));
 		drop(gate);
+	})
+}
+
+/// A cell typed while a column formula gives an empty column does not read the column's old values.
+pub fn editor_lists_waiting_empty(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		type_at(c, t, 0, FORMULA_ROW, "={7,8}\r")?;
+		wait_cells(c, t, &[(0, 1, "7"), (0, 2, "8")])?;
+		let gate = busy(c, t);
+		type_at(c, t, 0, FORMULA_ROW, "={}\r")?;
+		type_at(c, t, 1, 1, "=a1\r")?;
+		type_at(c, t, 1, 2, "=sum(a[])\r")?;
+		drop(gate);
+		c.wait("the empty column", || {
+			stored(t).is_ok_and(|s| data(&s, 0).is_empty() && data(&s, 1).len() == 2)
+		})?;
+		c.wait("the stores", || t.settled())?;
+		type_at(c, t, 2, 1, "=a1\r=sum(a[])\r")?;
+		c.wait("the same later", || {
+			stored(t).is_ok_and(|s| data(&s, 2).len() == 2 && data(&s, 2) == data(&s, 1))
+		})
+		.map_err(|e| format!("{e}: {:?}", stored(t).map(|s| (data(&s, 1), data(&s, 2)))))
+	})
+}
+
+/// One Undo of a variable takes back the cells that read it too, and one Redo brings both.
+pub fn editor_lists_undo_follows(c: &Ctx) -> Result<(), String> {
+	on_new_sheet(c, |t| {
+		let set = |v: &str| {
+			let variable = Variable::new("n", VarKind::Number, v);
+			t.apply(Edit::SetVariable { problem: 0, variable })
+		};
+		let held = || {
+			let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+			vars.into_iter().find(|v| v.name == "n").map(|v| v.value)
+		};
+		set("1");
+		type_at(c, t, 0, 1, "=n*2\r=a1+1\r")?;
+		wait_cells(c, t, &[(0, 1, "2"), (0, 2, "3")])?;
+		set("50");
+		wait_cells(c, t, &[(0, 1, "100"), (0, 2, "101")])?;
+		c.w.activate("undo");
+		check(held().as_deref() == Some("1"), || format!("{:?}", held()))?;
+		wait_cells(c, t, &[(0, 1, "2"), (0, 2, "3")])?;
+		c.w.activate("redo");
+		check(held().as_deref() == Some("50"), || format!("{:?}", held()))?;
+		wait_cells(c, t, &[(0, 1, "100"), (0, 2, "101")])
 	})
 }
 

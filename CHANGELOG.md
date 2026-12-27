@@ -132,6 +132,7 @@
   replaces the first page's function.
 - A drag of a selection in Notes no longer deletes its math boxes and images.
 - Undo and Redo go to the page of the change. In Notes, programs and Python the caret goes there too.
+- One Undo takes back a stored variable and the spreadsheet cells that read it.
 - A copy of a question page keeps its own answer.
 - A Calculator entry typed while another one runs waits for it.
 - On a full Calculator page the newest answer always shows above the entry line. On a full Notes page the math box with

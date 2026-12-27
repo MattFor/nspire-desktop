@@ -690,16 +690,16 @@ pub fn parse_ref(text: &str) -> Option<Pos> {
 }
 
 /// The column formula TI's Sequence dialog writes from its fields (formula, initial terms, n0, nMax, nStep,
-/// ceiling): `=seqgen(n^2,n,u,{1,5},{},1)`. TI's message when the formula, n0 or nMax is empty, or one does not
-/// parse.
-pub fn seqgen(fields: &[String]) -> Result<String, &'static str> {
+/// ceiling): `=seqgen(n^2,n,u,{1,5},{},1)`. When the formula, n0 or nMax is empty, or one does not parse: the field at
+/// fault, and the title and text of TI's message.
+pub fn seqgen(fields: &[String]) -> Result<String, (usize, &'static str, &'static str)> {
 	const EMPTY: &str = "Type values for Formula, n0 and nMax.";
 	let f: Vec<&str> = fields.iter().map(|s| s.trim()).collect();
 	let [formula, init, n0, max, step, ceiling] = f[..] else {
-		return Err(EMPTY);
+		return Err((0, "Sequence Error", EMPTY));
 	};
-	if formula.is_empty() || n0.is_empty() || max.is_empty() {
-		return Err(EMPTY);
+	if let Some(i) = [0, 2, 3].into_iter().find(|&i| f[i].is_empty()) {
+		return Err((i, "Sequence Error", EMPTY));
 	}
 	let init = init.trim_start_matches('{').trim_end_matches('}');
 	let step = if step.is_empty() { "1" } else { step };
@@ -709,10 +709,12 @@ pub fn seqgen(fields: &[String]) -> Result<String, &'static str> {
 		format!(",{ceiling}")
 	};
 	let text = format!("seqgen({formula},n,u,{{{n0},{max}}},{{{init}}},{step}{ceiling})");
-	match nspire_math::parse(&substitute(&text, |_| "1".into()).0) {
-		Ok(_) => Ok(format!("={text}")),
-		Err(_) => Err("Invalid Formula"),
+	let parses = |text: &str| nspire_math::parse(&substitute(text, |_| "1".into()).0).is_ok();
+	if parses(&text) {
+		return Ok(format!("={text}"));
 	}
+	let wrong = f.iter().position(|t| !t.is_empty() && !parses(&format!("{{{t}}}")));
+	Err((wrong.unwrap_or(0), "Syntax Error", "Syntax"))
 }
 
 /// Rewrites a formula with every reference replaced by `value(reference)`; `'name` loses its quote mark (a
@@ -1560,18 +1562,20 @@ impl<'a> Formulas<'a> {
 						nodes.push((k, 1));
 					}
 				}
-				// Past the cap the formula is an error whatever its cells hold, so it reads nothing.
-				if refs.iter().map(|&r| area(r)).sum::<usize>() <= MAX_READ {
-					for r in refs {
-						match r {
-							Ref::Cell(c, r) => nodes.push((c, r as usize + LEAVES)),
-							Ref::Range(c0, r0, c1, r1) => {
-								for c in c0.min(c1)..=c0.max(c1) {
-									cover(c, r0.min(r1), r0.max(r1), &mut nodes);
+				// Past the cap the formula is an error whatever its cells hold: whole columns are near enough.
+				let over = refs.iter().map(|&r| area(r)).sum::<usize>() > MAX_READ;
+				for r in refs.into_iter().take(MAX_READ) {
+					match r {
+						Ref::Cell(c, r) => nodes.push((c, r as usize + LEAVES)),
+						Ref::Range(c0, r0, c1, r1) => {
+							for c in c0.min(c1)..=c0.max(c1) {
+								match over {
+									true => nodes.push((c, 1)),
+									false => cover(c, r0.min(r1), r0.max(r1), &mut nodes),
 								}
 							}
-							Ref::Column(c) => nodes.push((c, 1)),
 						}
+						Ref::Column(c) => nodes.push((c, 1)),
 					}
 				}
 				nodes.sort_unstable();
@@ -1780,6 +1784,8 @@ pub struct Run {
 	pub test: Option<DrawnTest>,
 	/// Records values of a variable that moves (a slider): one undo step for all that come in a row.
 	pub live: bool,
+	/// The undo step that changed what the jobs read: one Undo takes back both.
+	pub follows: Option<u64>,
 }
 
 /// A statistics dialog's command with its Draw option checked.
@@ -1810,6 +1816,7 @@ impl Run {
 			edits,
 			test: None,
 			live: false,
+			follows: None,
 		}
 	}
 }
@@ -3059,6 +3066,13 @@ mod tests {
 		assert_eq!(moved_formulas(&sheet, 0..=COLUMNS - 1, 3, -1), [set(0, 2, "=a2")]);
 		// Only column B moves down: b2 moves, a2's b1 stays.
 		assert_eq!(moved_formulas(&sheet, 1..=1, 1, 1), [set(0, 2, "=b2+1")]);
+		// A stored formula that reads too much follows its cells too: the old value would be wrong.
+		let much = format!("=0{}", "+sum(a1:b2500)".repeat(14));
+		let sheet = Spreadsheet {
+			columns: vec![col(vec![cell(1, "1")]), col(Vec::new()), col(vec![cell(1, &much)])],
+			..Default::default()
+		};
+		assert_eq!(at(dependents(&sheet, &[(0, 1)])), [(2, 1)]);
 	}
 
 	/// What a statistics column copies to, `f1` and the `stat1.` group, is ready before the formulas that use it; the
@@ -3338,9 +3352,11 @@ mod tests {
 		);
 		assert_eq!(
 			f(["n", "", "", "5", "1", ""]),
-			Err("Type values for Formula, n0 and nMax.")
+			Err((2, "Sequence Error", "Type values for Formula, n0 and nMax."))
 		);
-		assert_eq!(f(["u(n-1)+", "", "1", "5", "1", ""]), Err("Invalid Formula"));
+		let syntax = |i| Err((i, "Syntax Error", "Syntax"));
+		assert_eq!(f(["u(n-1)+", "", "1", "5", "1", ""]), syntax(0));
+		assert_eq!(f(["n", "1,(", "1", "5", "1", ""]), syntax(1));
 		assert_eq!(parse_ref(" $B$12 "), Some(Pos::new(1, 12)));
 		assert_eq!(parse_ref("b12x"), None);
 	}

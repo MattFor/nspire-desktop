@@ -4391,6 +4391,8 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("editor_lists_waiting_variable", lists::editor_lists_waiting_variable),
 		("editor_lists_waiting_undo", lists::editor_lists_waiting_undo),
 		("editor_lists_waiting_late", lists::editor_lists_waiting_late),
+		("editor_lists_undo_follows", lists::editor_lists_undo_follows),
+		("editor_lists_waiting_empty", lists::editor_lists_waiting_empty),
 		("editor_lists_waiting_view", lists::editor_lists_waiting_view),
 		("editor_lists_late_statistics", lists::editor_lists_late_statistics),
 		("editor_lists_late_page_moves", lists::editor_lists_late_page_moves),

@@ -1645,24 +1645,24 @@ impl ListsView {
 		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
 			return;
 		};
-		let field = |label: &str, text: &str| {
-			(
-				label.to_owned(),
-				super::wizards::Input::Plain(super::wizards::entry(text)),
-			)
-		};
-		let rows = vec![
-			field("Formula: u(n)=", ""),
-			field("Initial Terms:", ""),
-			field("n0:", "1"),
-			field("nMax:", "255"),
-			field("nStep:", "1"),
-			field("Ceiling Value:", ""),
-		];
-		let check = |v: &[String]| {
-			model::seqgen(v)
-				.map(|_| ())
-				.map_err(|e| ("Sequence Error", e.to_owned()))
+		let fields = [
+			("Formula: u(n)=", ""),
+			("Initial Terms:", ""),
+			("n0:", "1"),
+			("nMax:", "255"),
+			("nStep:", "1"),
+			("Ceiling Value:", ""),
+		]
+		.map(|(label, text)| (label, super::wizards::entry(text)));
+		let row = |(label, e): &(&str, gtk::Entry)| ((*label).to_owned(), super::wizards::Input::Plain(e.clone()));
+		let rows = fields.iter().map(row).collect();
+		let check = move |v: &[String]| {
+			let wrong = |(i, title, text): (usize, _, &str)| {
+				// The keyboard is there after the message **[TI]**.
+				fields[i].1.grab_focus();
+				(title, text.to_owned())
+			};
+			model::seqgen(v).map(|_| ()).map_err(wrong)
 		};
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
@@ -1972,7 +1972,7 @@ impl ListsView {
 	/// Before cells move: a run under way stores its values by column and row.
 	fn settle(&self) {
 		if let Some(tab) = self.tab.upgrade() {
-			super::sheetstore::settle(&tab);
+			super::sheetstore::settle_cells(&tab);
 		}
 	}
 
@@ -2358,7 +2358,9 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 		let mut jobs = model::followers(&sheet, &names);
 		jobs.extend(model::captures(&sheet, Some(&names)));
 		if !jobs.is_empty() {
-			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+			let mut run = model::Run::new(&sheet, jobs, Vec::new());
+			run.follows = tab.newest_step();
+			spawn(tab, pane, Weak::new(), run);
 		}
 	}
 }

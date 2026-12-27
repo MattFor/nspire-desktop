@@ -224,6 +224,8 @@ pub struct TabInner {
 	pub(super) moving: RefCell<HashMap<(usize, String), nspire_cas::Definition>>,
 	/// Spreadsheet stores that wait for their values.
 	pub(super) stores: RefCell<Vec<Rc<super::sheetstore::Pending>>>,
+	/// A step has cells without their values, which Undo and Redo can bring back.
+	pub(super) bare_steps: Cell<bool>,
 	/// A question about what was typed is open: the text is not in the document.
 	pub(super) asking: Cell<bool>,
 	/// Set once a variable or the TI compatibility mode changed: math box results stored before may be out of date.
@@ -430,6 +432,7 @@ impl DocTab {
 			seen: RefCell::default(),
 			steps: RefCell::new(steps),
 			stores: RefCell::default(),
+			bare_steps: Cell::default(),
 			asking: Cell::default(),
 			page: Cell::new(PageId { problem: 0, page: 0 }),
 			active: Cell::new(0),
@@ -1133,6 +1136,7 @@ impl DocTab {
 	/// The newest step had the id `with`.
 	fn newest_was(&self, with: Option<u64>) {
 		let newest = self.newest_step();
+		super::sheetstore::newest_was(self, with, newest);
 		// An entry that runs since that step is still the first that Undo takes back.
 		let mut runs = self.runs.borrow_mut();
 		runs.iter_mut()
@@ -1394,6 +1398,7 @@ impl DocTab {
 			self.active.set(p.pane);
 		}
 		self.changed(&changes, None, false, Follow::Nothing);
+		super::sheetstore::fill_bare(self, &changes);
 		if let Some(p) = place {
 			self.show_pane(p);
 		}
