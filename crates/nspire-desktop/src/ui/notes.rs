@@ -3474,6 +3474,7 @@ impl NotesView {
 		let anchor = self.insert_keep(&mut it, inline, Some(&texture(&image)));
 		self.pending.borrow_mut().push(Edit::AddImage { image });
 		if self.store() {
+			super::program::show_caret(&self.view);
 			return true;
 		}
 		// Refused (the error is shown): the text goes back to what the document holds.
