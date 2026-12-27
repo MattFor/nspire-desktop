@@ -3360,6 +3360,19 @@ fn own_names_of_the_engine_stay_inside() {
 	}
 }
 
+/// The variable of a sum, a limit or `zeros` inside needs no value.
+#[test]
+fn numeric_commands_over_sums_and_limits() {
+	auto(&[
+		("nInt(Σ(k*x,k,1,3),x,0,1)", "3."),
+		("nInt(limit(k*x,k,2),x,0,1)", "1."),
+		("nInt(k*Σ(k*x,k,1,3),x,0,1)", "nInt(k*∑(k*x,k,1,3),x,0,1)"),
+		("nSolve(limit(k*x,k,2)=14,x=2)", "7."),
+		("nDerivative(limit(x^2*t,t,2),x=3)", "12"),
+		("nDerivative(x+max(zeros(k^2-4,k)),x=3)", "1"),
+	]);
+}
+
 /// A derivative and an integral without bounds have the value at the stored x.
 #[test]
 fn slopes_of_limits_and_integrals_at_a_stored_variable() {

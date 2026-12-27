@@ -54,7 +54,7 @@ pub(super) fn nsolve(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<Ma
 	let Some(compiled) = host.compiled(&f, name) else {
 		let unknown =
 			|n: &String| !nspire_math::same_name(n, name) && host.recall(n).is_none() && host.type_of(n) == "NONE";
-		return match crate::engine::free_names(&f).iter().any(unknown) {
+		return match crate::engine::open_names(&f).iter().any(unknown) {
 			true => Err(CasError::ti(310)),
 			false => Ok(None),
 		};

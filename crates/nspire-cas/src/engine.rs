@@ -1482,7 +1482,7 @@ impl GiacCas {
 		if let MathNode::Call { name, args } = &n
 			&& name.eq_ignore_ascii_case("nInt")
 			&& args.len() == 4
-			&& !free_names(&n).is_empty()
+			&& !open_names(&n).is_empty()
 		{
 			return Ok(n);
 		}
@@ -6214,10 +6214,11 @@ fn own_names(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 	}
 }
 
+const RUNS: [&str; 7] = ["limit", "lim", "seq", "∑", "sumseq", "∏", "prodseq"];
+
 /// The variables of a definite integral, a limit, a sum, a sequence, a command that solves or a slope between two
 /// places.
 fn over(n: &MathNode) -> Vec<&str> {
-	const RUNS: [&str; 7] = ["limit", "lim", "seq", "∑", "sumseq", "∏", "prodseq"];
 	fn named(n: &MathNode) -> Vec<&str> {
 		match n {
 			// A name that ends in _ is complex.
@@ -6365,6 +6366,25 @@ pub(crate) fn public_names(n: MathNode) -> Result<MathNode, CasError> {
 		true => Err(CasError::Unsupported("engine result: a name of the engine".into())),
 		false => Ok(n),
 	}
+}
+
+/// The names in `n` that need a value: not the k of Σ(k*x,k,1,3), which [`free_names`] has too.
+pub(crate) fn open_names(n: &MathNode) -> Vec<String> {
+	const NUMBERS: [&str; 5] = ["zeros", "czeros", "nsolve", "nfmin", "nfmax"];
+	fn closed(n: &MathNode) -> MathNode {
+		let mut n = map_children(n, |c| Ok(closed(c))).unwrap_or_else(|_| n.clone());
+		if let MathNode::Call { name, args } = &mut n
+			&& let [f, v, rest @ ..] = args.as_mut_slice()
+			&& let MathNode::Symbol(k) = &*v
+			&& let name = name.to_lowercase()
+			&& (NUMBERS.contains(&name.as_str()) || RUNS.contains(&name.as_str()) && !rest.is_empty())
+		{
+			*f = substitute(f, k, &MathNode::int(1));
+			*v = MathNode::int(1);
+		}
+		n
+	}
+	free_names(&closed(n))
 }
 
 /// The body of a function as it is worked out: what its conditions name can get a value in each call.

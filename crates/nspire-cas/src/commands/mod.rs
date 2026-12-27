@@ -1870,7 +1870,7 @@ fn numeric_derivative(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<M
 	let mut f = f.clone();
 	if exact.is_some() {
 		// Any number for a name without a value: x²+y has the slope 4 at 2, whatever y is.
-		for name in crate::engine::free_names(&f) {
+		for name in crate::engine::open_names(&f) {
 			let symbol = MathNode::Symbol(name.clone());
 			if name != nspire_math::name_key(&var) && host.evaluate(&symbol).is_ok_and(|v| v == symbol) {
 				f = crate::engine::substitute(&f, &name, &float(0.7310585786));
