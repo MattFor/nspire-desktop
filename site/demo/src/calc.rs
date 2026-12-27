@@ -66,9 +66,17 @@ fn escaped(text: &str) -> String {
 /// The drawing, with `under` behind it and `over` before it.
 fn svg(l: &Layout, name: &str, under: &str, over: &str) -> String {
 	let (w, h) = (l.width + 2.0, l.ascent + l.descent + 2.0);
+	// An empty line has only a caret, which is nothing to read out
+	let role = if name.is_empty() {
+		r#"aria-hidden="true""#.to_owned()
+	} else {
+		format!(
+			r#"role="img" aria-label="{}""#,
+			escaped(&nspire_math::chars::to_unicode(name))
+		)
+	};
 	let mut out = format!(
-		r#"<svg role="img" aria-label="{}" width="{w:.1}" height="{h:.1}" viewBox="-1 {:.1} {w:.1} {h:.1}">{under}"#,
-		escaped(&nspire_math::chars::to_unicode(name)),
+		r#"<svg {role} width="{w:.1}" height="{h:.1}" viewBox="-1 {:.1} {w:.1} {h:.1}">{under}"#,
 		-l.ascent - 1.0
 	);
 	for item in &l.items {

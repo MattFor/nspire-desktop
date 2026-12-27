@@ -918,14 +918,15 @@ export const DEMOS = {
 
 // One engine for all demos of a page: a second init() would swap the memory under the first
 let engine;
+export const ready = () => (engine ??= init());
 
 /** `motion` has what the page moves with: slide() and resize(). */
 export async function start(place, motion) {
     const name = place.dataset.demo;
     if (name === 'entry') return (await import('../app/entry.js')).open(place);
-    if (name !== 'exact') await (engine ??= init());
-    if (name === 'window') return (await import('./window.js')).open(place, motion);
     if (name === 'page') return (await import('../app/live.js')).open(place);
+    if (name !== 'exact') await ready();
+    if (name === 'window') return (await import('./window.js')).open(place, motion);
     if (name !== 'exact') {
         place.classList.add('live');
         place.replaceChildren();

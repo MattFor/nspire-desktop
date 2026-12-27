@@ -2368,6 +2368,6 @@ globalThis.nspireMeasure = (text, italic, bold) => {
 
 export async function open(place) {
     // The typesetting measures with the real letters
-    await Promise.all(['', 'italic '].map((style) => document.fonts.load(`${style}17px 'DejaVu Serif Web'`)));
+    await Promise.allSettled(['', 'italic '].map((style) => document.fonts.load(`${style}17px 'DejaVu Serif Web'`)));
     new Program(place);
 }

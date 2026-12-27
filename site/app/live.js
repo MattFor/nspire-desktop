@@ -1,6 +1,7 @@
 // A document of the program in a page of the website: a bar with its tools over one or two applications.
 // /demo/demo.js opens it in `<div data-demo="page" data-page="folds">` when that comes near the view.
 import { Doc } from '../demo/window.js';
+import { ready } from '../demo/demo.js';
 import icons from '../demo/icons.js';
 import { make, popup } from './pages.js';
 
@@ -117,6 +118,9 @@ export async function open(place) {
     );
     const modules = await Promise.all(apps.map((name) => import(`./${name}.js`)));
     await Promise.allSettled(letters);
+    // The variables of the document are in the wasm of the demos. Geometry and Python show without them
+    const quick = apps.every((name) => name === 'geometry' || name === 'python');
+    if (!quick) await ready();
     const doc = Object.assign(new Doc(), { first });
 
     const title = make('span', { className: 'nd-of' });
@@ -177,5 +181,6 @@ export async function open(place) {
         const all = active.page.menus.flatMap(({ items }) => items);
         all.find(({ label }) => label === 'Zoom – Data').run();
     };
+    ready();
     if (empty && !still.matches) root.animate({ opacity: [0, 1] }, { duration: 350, easing: 'ease-out' });
 }
