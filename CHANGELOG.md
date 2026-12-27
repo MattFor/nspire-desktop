@@ -96,6 +96,7 @@
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - More inequalities with a sum, a product or a limit have an answer: `solve(Σ(k^2,k,1,n)>100,n)|n>0` was an error.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
+  An integral over a gap has its value: `∫(sin(x-2)^2/(x-2)^2,x,1,3)` and `nInt(−sin(x)/x,x,−1.3,1.3)` were errors.
 - The derivative of an integral by its bounds is right for `g(x):=∫(sin(t^2),t,0,x)` too: `d(g(x^2),x)` was
   `16*x^15*sin(x^32)`, and `d(∫(floor(t),t,0,x),x)|x=5/2` was 0. It is undefined where the integral has no value.
 - Integrals of `abs`, `sign`, `min`, `max` and roots of squares with letters no longer give a value that is wrong for

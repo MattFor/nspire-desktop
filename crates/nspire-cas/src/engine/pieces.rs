@@ -104,6 +104,9 @@ impl GiacCas {
 		if !slope(&worked) {
 			return self.expression(&of("nInt", worked), s).map(Some);
 		}
+		if self.summing {
+			return Ok(Some(n.clone()));
+		}
 		let whole = self.expression(&of(nspire_math::INTEGRAL, f.clone()), s)?;
 		Ok(Some(match solve::value_of(&whole, s) {
 			Some(_) => self.decimals(&whole, s)?,

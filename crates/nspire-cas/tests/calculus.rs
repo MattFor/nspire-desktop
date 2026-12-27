@@ -242,8 +242,20 @@ fn integrals_over_a_pole_have_no_value() {
 		("∫(x^(−99/100),x,0,1)", "100"),
 		("∫(1/x,x,−a,a)", "undef"),
 		("∫(1/(x-a),x,0,2)|a=1", "undef"),
+		("∫((@e^(x)-1)/x^2,x,−0.7,2.1)", "undef"),
 	] {
 		assert_eq!(session.text(entry), value, "{entry}");
+	}
+	// Neither a function that is steep beside 0 nor one with a gap has a pole.
+	for (entry, value) in [
+		("∫((1-@e^(−10^6*x))/x,x,0,1)", 14.392_726_2),
+		("∫(−sin(x)/x,x,−1.3,1.3)", -2.367_916_0),
+		("∫(sin(x-2)^2/(x-2)^2,x,1,3)", 1.794_679_1),
+		("∫(tan((x+0.3)/2)/(x+0.3),x,−0.4,−0.2)", 0.100_027_8),
+	] {
+		let answer = session.ask(entry).expect(entry);
+		let answer = session.function(&answer, "x").expect(entry).eval(0.0);
+		assert!(close(answer, value, 1e-6), "{entry} is {answer}");
 	}
 	let Some(mut session) = Session::new(AngleMode::Degree) else {
 		return;

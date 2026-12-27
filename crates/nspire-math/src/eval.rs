@@ -3058,7 +3058,16 @@ fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) 
 		let part = |t: f64| (b - a) * t * t * (3.0 - 2.0 * t);
 		if t < 0.5 { a + part(t) } else { b - part(1.0 - t) }
 	};
-	let mut inside = |t: f64| f(place(t)) * 6.0 * t * (1.0 - t) * (b - a);
+	let mut inside = |t: f64| {
+		let x = place(t);
+		let mut y = f(x);
+		if y.is_nan() {
+			// sin(x)/x has a gap at 0, which weighs nothing: the places beside it tell the value.
+			let beside = 1e-6 * (b - a);
+			y = 0.5 * (f(x - beside) + f(x + beside));
+		}
+		y * 6.0 * t * (1.0 - t) * (b - a)
+	};
 	// The edge, the value there, and whether the function grows without bound: then `inside` does not fall to 0.
 	let mut end = |mut edge: f64, at: fn(f64) -> f64| {
 		// x²−y² may have no digit left there.
@@ -3140,6 +3149,14 @@ fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) 
 				let (c, d) = (place(p.from), place(p.to));
 				p.to > 2.0 * left && p.from < 1.0 - 2.0 * right && d - c <= 1e-15 * c.abs().max(d.abs())
 			};
+			// h·f(p±h) of a pole does not fall with h. Its rounded values can have an integral: 1/x² from −1.4 to 0.3.
+			let least = |p: &&Piece| p.to - p.from <= 1e-15 && p.to > 2.0 * left && p.from < 1.0 - 2.0 * right;
+			if let Some(at) = (pieces.iter().find(least).map(|p| p.from)).filter(|at| (0.002..0.998).contains(at)) {
+				let mut around = |h: f64| h * (g(at - h).abs() + g(at + h).abs());
+				if around(1e-6) > 0.99 * around(1e-3) {
+					return f64::NAN;
+				}
+			}
 			let doubt = hidden + pieces.iter().filter(narrow).fold(0.0, |m, p| p.size.max(m));
 			let doubt = error + doubt;
 			let doubtful = doubt > (accuracy.limit * size).max(f64::MIN_POSITIVE);
@@ -3911,12 +3928,17 @@ mod tests {
 			("nInt(cos(100*x)^2,x,0,π)", PI / 2.0),
 			("nInt(nInt(x*y,y,0,x),x,0,2)", 2.0),
 			("nInt(1/√(1-x),x,0,1)", 2.0),
+			("nInt(-sin(x)/x,x,-1.3,1.3)", -2.367_916_018_152_124),
+			("nInt((x^2-4)/(x-2),x,0,4)", 16.0),
+			("nInt((x^2-4)/(x-2),x,1,5)", 20.0),
+			("nInt(x*ln(abs(x)),x,-1.3,1.3)", 0.0),
+			("nInt(1/√(abs(x)),x,-0.25,1)", 3.0),
 			("nInt(nInt(1/√(x^2-y^2),y,-x,x),x,0,1)", PI),
 			("nInt(5,x,10^6,10^6+2^(-20))", 5.0 / 1_048_576.0),
 		] {
 			let v = evaluate(&parse(t).expect("valid"), &NoEnvironment, &DisplaySettings::default()).expect(t);
 			let v = v.as_num().expect(t).to_f64();
-			let near = if t.contains("1/√(1-x") || t.contains("x^2-y^2") {
+			let near = if t.contains("1/√(1-x") || t.contains("1/√(abs(x)") || t.contains("x^2-y^2") {
 				1e-8
 			} else {
 				2e-13
@@ -3927,6 +3949,8 @@ mod tests {
 		for t in [
 			"nInt(1/x,x,-1,1)",
 			"nInt(1/x,x,-1,2)",
+			"nInt(1/x^2,x,-1.4,0.3)",
+			"nInt((1-cos(x))/x^3,x,-0.7,2.1)",
 			"nInt(1/x,x,0,1)",
 			"nInt(1/(x-0.3),x,0,1)",
 			"nInt(1/x,x,1,∞)",

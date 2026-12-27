@@ -1747,6 +1747,8 @@ fn integrals_of_slopes_with_max_and_of_unknown_functions() {
 		("∫(d(g(x),x),x,0,2)", "∫(d(g(x),x),x,0,2)"),
 		("∫(d(max(x,a),x),x,0,2)", "∫(d(max(x,a),x),x,0,2)"),
 		("2*∫(d(g(x),x),x,0,2)+1", "2*∫(d(g(x),x),x,0,2)+1"),
+		("nInt(d(g(x),x),x,0,2)", "nInt(d(g(x),x),x,0,2)"),
+		("nInt(nInt(d(g(x),x),x,0,t),t,0,1)", "nInt(nInt(d(g(x),x),x,0,t),t,0,1)"),
 	]);
 }
 

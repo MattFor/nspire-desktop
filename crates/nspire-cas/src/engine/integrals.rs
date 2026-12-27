@@ -1098,12 +1098,17 @@ fn growth(g: &dyn Fn(f64) -> f64, at: f64, place: Place, scale: f64, right: bool
 		return None;
 	}
 	let mut sign = last > 0.0;
+	// The least |v|*d of a pole so far; 0 once the function has left it.
+	let mut held = 0.0;
 	for (k, d) in steps.iter().enumerate().skip(1) {
 		let v = value(*d);
 		// 1/x-1000 changes its sign on the way to the pole.
 		if v.is_finite() && v != 0.0 && (v > 0.0) != sign {
-			(last, run, pole, sign) = (v, 0, false, v > 0.0);
+			(last, run, pole, sign, held) = (v, 0, false, v > 0.0, 0.0);
 			continue;
+		}
+		if v != 0.0 && v.abs() * d < held {
+			held = 0.0;
 		}
 		if v.is_finite() && v.abs() < 1e250 && v != 0.0 {
 			let power = (v / last).abs().log10() / unit;
@@ -1114,6 +1119,9 @@ fn growth(g: &dyn Fn(f64) -> f64, at: f64, place: Place, scale: f64, right: bool
 			if power > least {
 				run += 1;
 				last = v;
+				if finite && run >= enough {
+					held = 0.2 * v.abs() * d;
+				}
 				continue;
 			}
 			// Beside a double zero as in 1/(x^2-2*x+1) the rounded denominator is 0 here and there.
@@ -1127,7 +1135,9 @@ fn growth(g: &dyn Fn(f64) -> f64, at: f64, place: Place, scale: f64, right: bool
 		}
 		let noise = finite && steps[k..].iter().any(|d| !value(*d).is_finite());
 		let grows = run >= enough && (v.abs() >= 1e250 || v.is_nan() || noise);
-		return (grows || pole && v.is_infinite()).then_some(sign);
+		// (ℯ^x-1)/x^2 is 0 where ℯ^x rounds to 1.
+		let rounded = held > 0.0 && steps[k..].iter().all(|d| value(*d) == 0.0);
+		return (grows || rounded || pole && v.is_infinite()).then_some(sign);
 	}
 	(run >= enough).then_some(sign)
 }

@@ -98,6 +98,8 @@ pub struct GiacCas {
 	sent_mode: Option<(u8, u8, u8, String)>,
 	/// Set while an entry has a `when` or `piecewise`: the variables for which a point does not count.
 	points: Option<String>,
+	/// Set while an ∫ without an answer asks for its nInt, which must not ask for that ∫ again.
+	summing: bool,
 	/// What the engine does not know yet, in order: by lowercase name, the code that defines or purges it. Sent
 	/// together before the next request, so a loop that stores does not ask the engine each time.
 	unsent: Vec<(String, String)>,
@@ -184,6 +186,7 @@ impl GiacCas {
 			vars: Vec::new(),
 			sent_mode: None,
 			points: None,
+			summing: false,
 			unsent: Vec::new(),
 			ans: None,
 			locked: Vec::new(),
@@ -2544,20 +2547,30 @@ impl GiacCas {
 			&& let [f, x @ MathNode::Symbol(t), a, b] = args.as_slice()
 		{
 			let exact = self.engine_answer_unchecked(&MathNode::call("integral", args.clone()), s);
+			// The engine meets the gap of tan(x/2)/x where a decimal bound puts a step on it.
+			if exact == Ok(MathNode::Constant(Constant::Undef))
+				&& [a, b].iter().all(|end| self.number(end, s).is_some_and(f64::is_finite))
+				&& let Ok(v @ Value::Number(_)) = evaluate(&MathNode::call("nInt", args.clone()), &self.env(), s)
+			{
+				return Ok(v.to_node());
+			}
+			let ends = free_names(&MathNode::List(vec![a.clone(), b.clone()])).is_empty();
+			let number = ends
+				&& !free_names(f)
+					.iter()
+					.any(|v| *v != name_key(t) && self.find(v).is_none());
+			let stopped = exact.as_ref().is_err_and(|e| e.code() == 40);
 			match &exact {
 				Ok(r) if !mentions_call(r, "erf") && !mentions_call(r, "erfc") => return exact,
 				Err(CasError::Unsupported(what)) if what.starts_with("engine result") => {}
 				Ok(_) => {}
 				// ∫(sin(x*t^2),t,0,1) through erf of complex numbers.
 				Err(e) if e.code() == 800 && self.is_real_somewhere(f, x, a, b, s) => {}
+				// The engine stops at the gap of sin(x-2)^2/(x-2)^2.
+				Err(_) if stopped && number => {}
 				Err(_) => return exact,
 			}
-			let ends = free_names(&MathNode::List(vec![a.clone(), b.clone()])).is_empty();
-			if ends
-				&& !free_names(f)
-					.iter()
-					.any(|v| *v != name_key(t) && self.find(v).is_none())
-			{
+			if number {
 				let sum = MathNode::call("nInt", vec![f.clone(), x.clone(), a.clone(), b.clone()]);
 				if let Ok(v @ Value::Number(_)) = evaluate(&sum, &self.env(), s) {
 					return Ok(v.to_node());
@@ -2567,10 +2580,16 @@ impl GiacCas {
 				return Ok(match self.engine_answer_unchecked(&closed, s) {
 					Err(e) if e.code() == 180 => return Err(e),
 					Ok(r) if self.number(&r, s).is_some_and(f64::is_finite) => r,
-					_ => match self.symbolic(&sum, s)? {
-						MathNode::List(_) => n.clone(),
-						r => r,
-					},
+					_ => {
+						let asked = std::mem::replace(&mut self.summing, true);
+						let r = self.symbolic(&sum, s);
+						self.summing = asked;
+						match r? {
+							r if !matches!(r, MathNode::List(_)) && !mentions_call(&r, "nInt") => r,
+							_ if stopped => return exact,
+							_ => n.clone(),
+						}
+					}
 				});
 			}
 			return Ok(n.clone());
