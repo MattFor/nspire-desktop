@@ -481,21 +481,14 @@ pub fn plotted(name: &str, expression: &str, shown: &str, function: bool) -> Plo
 
 /// Draws the plotted values and functions over a plot of a numeric list, `width` x `height`: a value as a vertical
 /// line, a function as its graph; the selected one thick. A label stands where TI first placed it (run 6).
-pub fn overlay(
-	s: &mut Scene,
-	items: &[Overlay],
-	page: Option<&DataStats>,
-	selected: Option<&Selected>,
-	width: f64,
-	height: f64,
-) {
+pub fn overlay(s: &mut Scene, items: &[Overlay], page: Option<&DataStats>, selected: Option<&Selected>, width: f64) {
 	let Some([lo, hi, vlo, vhi, left, right, bottom]) = s.frame else {
 		return;
 	};
 	if !(hi > lo && vhi > vlo && right > left && bottom > 0.0) {
 		return;
 	}
-	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+	let unit = s.unit;
 	let px = |v: f64| left + (v - lo) / (hi - lo) * (right - left);
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
 	let window = nspire_plot::Window {
@@ -506,6 +499,17 @@ pub fn overlay(
 	};
 	let columns = ((right - left) as usize).clamp(2, 4000);
 	let labelled = labelled(page, selected);
+	// With nothing selected the last value has its label too, beside that of a function or fit **[TI]**.
+	let value = |o: &&Overlay| matches!(o.draw, Drawn::Value(_));
+	let value = items.iter().rev().find(value).filter(|_| {
+		let newest = |n: &str| {
+			items
+				.iter()
+				.filter(value)
+				.any(|o| nspire_doc::sym::same_name(&o.name, n))
+		};
+		selected.is_none() && !matches!(&labelled, Some(Selected::Plotted(n)) if newest(n))
+	});
 	for o in items {
 		let is =
 			|s: Option<&Selected>| matches!(s, Some(Selected::Plotted(n)) if nspire_doc::sym::same_name(n, &o.name));
@@ -539,7 +543,7 @@ pub fn overlay(
 		};
 		let of = Coloured::Plotted(o.name.clone());
 		s.line(is(selected), page, &of, pieces);
-		if is(labelled.as_ref()) {
+		if is(labelled.as_ref()) || value.is_some_and(|v| std::ptr::eq(v, o)) {
 			s.label(page, &of, (shown(&o.label), at.0, at.1, 0.0, 0.0));
 		}
 	}
@@ -601,7 +605,7 @@ pub fn residual_plot(s: &mut Scene, points: &[(f64, f64)], width: f64, height: f
 	let Some([lo, hi, _, _, left, right, bottom]) = s.frame else {
 		return;
 	};
-	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+	let unit = s.unit;
 	let top = bottom + BAND_X * unit;
 	s.side = Some(("Residual".into(), (top + height) / 2.0));
 	let Some((rlo, rhi)) = data_range(points.iter().map(|p| p.1)).filter(|_| height > top) else {
@@ -1207,6 +1211,8 @@ const MAX_DECIMALS: usize = 330;
 /// What the page draws, in pixels of the drawing area.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene {
+	/// The pixels of a handheld pixel.
+	pub unit: f64,
 	/// The axis bands: `(x, y, width, height)`.
 	pub bands: Vec<(f64, f64, f64, f64)>,
 	/// Grid lines at the ticks: `(x0, y0, x1, y1)`.
@@ -1573,13 +1579,31 @@ pub fn layout(
 	width: f64,
 	height: f64,
 ) -> Scene {
-	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+	layout_scaled(columns, page, fits, selected, width, height, scale(width, height))
+}
+
+/// The scale of a plot that fills `width` x `height` as TI's fills the handheld's page.
+pub fn scale(width: f64, height: f64) -> f64 {
+	(width / PAGE.0).min(height / PAGE.1).max(0.1)
+}
+
+/// [`layout`] with `unit` pixels for a handheld pixel: a small pane needs more than its own scale for its texts.
+pub fn layout_scaled(
+	columns: &[Column],
+	page: Option<&DataStats>,
+	fits: &[Fit],
+	selected: Option<&Selected>,
+	width: f64,
+	height: f64,
+	unit: f64,
+) -> Scene {
 	let x = find(columns, page.and_then(|p| p.x.as_deref()));
 	let y = find(columns, page.and_then(|p| p.y.as_deref()));
 	let split = y.filter(|c| !c.is_numeric());
 	let upright = x.is_none_or(|c| !c.is_numeric()) && y.is_some_and(Column::is_numeric);
 	let sort = page.and_then(|p| p.plots.first()).map(|p| p.sort).unwrap_or_default();
 	let mut s = Scene {
+		unit,
 		radius: RADIUS * unit,
 		x_caption: x.map(|c| c.name.clone()),
 		y_caption: y.map(|c| c.name.clone()),
@@ -1776,6 +1800,16 @@ pub fn layout(
 				s
 			}
 		};
+		if spec.kind == PlotKind::PieChart
+			&& let Some(l) = sums
+		{
+			let free = if x.is_some() {
+				&mut s.y_caption
+			} else {
+				&mut s.x_caption
+			};
+			*free = Some(l.name.clone());
+		}
 		if x.is_some() || spec.kind == PlotKind::PieChart {
 			return draw(s, &spec, [left, bottom, width, unit]);
 		}
@@ -2404,8 +2438,7 @@ pub fn area_text(v: f64) -> String {
 
 /// A curve's page for an area of `width` x `height` pixels: the axes of its window, the density drawn thick, the
 /// shaded region in grey with its area, and the label where TI first places it.
-pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
-	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+pub fn curve_layout(c: &Curve, width: f64, height: f64, unit: f64) -> Scene {
 	let left = BAND_CURVE * unit;
 	let bottom = height - BAND_X * unit;
 	// A z test's axis reads z, a normal density's x.
@@ -2414,6 +2447,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 		_ => StatCurve::names(c.subtype).map(|n| to_unicode(n.4)),
 	};
 	let mut s = Scene {
+		unit,
 		x_caption: caption,
 		y_caption: Some("Density".into()),
 		..Scene::default()
@@ -3004,16 +3038,20 @@ mod tests {
 		});
 		let labels = |page: &DataStats, selected: Option<Selected>| {
 			let mut s = layout(&cols, Some(page), &[], selected.as_ref(), 318.0, 212.0);
-			overlay(&mut s, &items, Some(page), selected.as_ref(), 318.0, 212.0);
+			overlay(&mut s, &items, Some(page), selected.as_ref(), 318.0);
 			assert_eq!(s.fits.is_empty(), selected.is_none());
 			s.anchored.into_iter().map(|a| a.0).collect::<Vec<_>>()
 		};
 		page.plots[0].newest = Some(Coloured::Plotted("V2".into()));
 		assert_eq!(labels(&page, None), ["v2:=3."]);
 		assert_eq!(labels(&page, Some(Selected::Plotted("v1".into()))), ["v1:=3."]);
+		// TI's page with a value and a function has both labels.
 		page.plots[0].newest = Some(Coloured::NormalPdf);
 		let label = labels(&page, None);
-		assert!(label.len() == 1 && label[0].contains("normPdf"), "{label:?}");
+		assert!(
+			label.len() == 2 && label[0].contains("normPdf") && label[1] == "v2:=3.",
+			"{label:?}"
+		);
 	}
 
 	/// Lists of different lengths pair case by case; a void on either side leaves the case out.
@@ -3811,7 +3849,7 @@ mod tests {
 		assert_eq!(labels(&page("a1", "b1", 2)).len(), 5);
 		assert_eq!(labels(&page("a1", "b1", 2))[1], "[2.000, 3.000) b1 = 9");
 		let s = layout(&cols, Some(&page("cats", "b1", 9)), &[], None, 318.0, 212.0);
-		assert!(!s.wedges.is_empty() && s.y_caption.is_none());
+		assert!(!s.wedges.is_empty() && s.y_caption.as_deref() == Some("b1"));
 		// A pie and a histogram draw nothing when a sum is below zero.
 		for (x, l, galileo) in [("a1", "low", 2), ("ones", "counts", 2), ("five", "counts", 9)] {
 			let page = page(x, l, galileo);
@@ -4355,7 +4393,7 @@ mod tests {
 		assert_eq!(c.shade, [[f64::NEG_INFINITY, 1.0]]);
 		assert_eq!(c.window, [-3.5, 3.5, 0.0, 0.5]);
 		assert!(curve(&page, &vars[..2]).is_none());
-		let s = curve_layout(&c, 318.0, 212.0);
+		let s = curve_layout(&c, 318.0, 212.0, 1.0);
 		assert_eq!(s.x_caption.as_deref(), Some("x"));
 		assert_eq!(s.y_caption.as_deref(), Some("Density"));
 		assert!(s.fits.len() > 200);

@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
@@ -564,6 +565,17 @@ fn computed(cell: &apps::Cell) -> bool {
 	!(constant || text.is_empty())
 }
 
+/// A name for a plotted value or function that problem `problem` does not have: `wanted`, or the first free one of
+/// `v1`, `v2`… or `f1`, `f2`…
+fn free_name(tab: &DocTab, problem: usize, wanted: Option<String>, function: bool) -> Option<String> {
+	let taken = (tab.doc.borrow().problem(problem)).map(|p| p.variables());
+	let taken = taken.unwrap_or_default();
+	let stem = if function { "f" } else { "v" };
+	(wanted.into_iter())
+		.chain((1..1000).map(|i| format!("{stem}{i}")))
+		.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
+}
+
 /// The edits that put `line` on the page and its function in the problem.
 fn line_edits(pane: PaneId, line: Movable) -> Vec<Edit> {
 	let (params, kind) = if line.vertical {
@@ -1004,7 +1016,7 @@ impl DataStatsView {
 		let width = f64::from(self.area.width().max(1));
 		let height = f64::from(self.area.height().max(1));
 		let cases = self.selected_cases();
-		let (scene, curve, stops) = {
+		let build = |unit: f64| {
 			let s = self.state.borrow();
 			// A line being dragged is drawn where the pointer has it.
 			let dragged = s.drag.as_ref().and_then(|d| {
@@ -1015,18 +1027,18 @@ impl DataStatsView {
 			});
 			let page = dragged.as_ref().or(s.page.as_ref());
 			let scene = match &s.curve {
-				Some(c) => model::curve_layout(c, width, height),
+				Some(c) => model::curve_layout(c, width, height, unit),
 				None => {
 					let rubber = s
 						.rubber
 						.map(|[a, b]| (a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs()));
-					let mut scene = model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height);
-					model::overlay(&mut scene, &s.overlays, page, s.selected.as_ref(), width, height);
+					let selected = s.selected.as_ref();
+					let mut scene = model::layout_scaled(&s.columns, page, &s.fits, selected, width, height, unit);
+					model::overlay(&mut scene, &s.overlays, page, selected, width);
 					// A plot of two lists draws its lines with its fits.
 					if let Some(p) = page
 						&& p.kind().is_some_and(|k| !k.two_lists())
 					{
-						let unit = (width / model::PAGE.0).min(height / model::PAGE.1).max(0.1);
 						model::vertical_lines(&mut scene, p, s.selected.as_ref(), width, unit);
 					}
 					if let Some(p) = page
@@ -1050,13 +1062,18 @@ impl DataStatsView {
 					scene
 				}
 			};
-			let unit = (width / model::PAGE.0).min(height / model::PAGE.1).max(0.1);
 			let stops = match page {
 				Some(p) if s.curve.is_none() => model::stops(&scene, &s.columns, p, unit),
 				_ => Default::default(),
 			};
 			(scene, s.curve.is_some(), stops)
 		};
+		let unit = model::scale(width, height);
+		let (mut scene, curve, mut stops) = build(unit);
+		let more = self.crowded(&scene, width, height);
+		if more > 1.0 {
+			(scene, _, stops) = build(unit * more);
+		}
 		// The entry sits in the middle of the horizontal axis band, as TI's.
 		if self.entry_row.is_visible() {
 			let (ew, eh) = size(&self.entry_row);
@@ -1213,6 +1230,29 @@ impl DataStatsView {
 			(s.scene, s.stops, s.dark) = (scene, stops, dark);
 		}
 		self.area.queue_draw();
+	}
+
+	/// How many times its scale `scene` needs for its axis texts: they keep their size in a small pane, and would
+	/// lie on each other there.
+	fn crowded(&self, scene: &model::Scene, width: f64, height: f64) -> f64 {
+		let [Some(side), Some(foot)] = [scene.bands.first(), scene.bands.get(1)] else {
+			return 1.0;
+		};
+		let wide = |t: &str| size(&label(t, "datastats-mark")).0;
+		let numbers = scene.y_texts.iter().map(|t| wide(&t.0)).fold(0.0, f64::max);
+		let mut need = (size(&self.y_caption).1 + numbers + 4.0 * scene.unit) / side.2;
+		if numbers == 0.0 {
+			need = 1.0;
+		}
+		if scene.slot.is_none() {
+			let texts: Vec<(f64, f64)> = scene.texts.iter().map(|t| (t.1, wide(&t.0))).collect();
+			for w in texts.windows(2) {
+				let room = (w[1].0 - w[0].0).abs().max(1.0);
+				need = need.max(((w[0].1 + w[1].1) / 2.0 + 4.0) / room);
+			}
+		}
+		// The bands take at most half of the pane.
+		need.min(width / side.2 / 2.0).min(height / foot.3 / 2.0)
 	}
 
 	fn draw(&self, cr: &gtk::cairo::Context) {
@@ -1408,7 +1448,7 @@ impl DataStatsView {
 		} else {
 			Vec::new()
 		};
-		let (choices, usable) = {
+		let (choices, usable, used) = {
 			let s = self.state.borrow();
 			let x = s.page.as_ref().and_then(|p| p.x.clone());
 			let y = s.page.as_ref().and_then(|p| p.y.clone());
@@ -1440,7 +1480,15 @@ impl DataStatsView {
 					s.columns.is_empty() || model::spec(&s.columns, x, y, kind).is_some()
 				})
 				.collect();
-			(choices, usable)
+			let plot = s.page.as_ref().and_then(|p| p.plots.first());
+			let used = match pick {
+				Pick::Axis(_) => current.clone(),
+				Pick::Caption => s.scene.caption.clone(),
+				Pick::Split => s.page.as_ref().and_then(|p| p.split.clone()),
+				Pick::Summary(_) => plot.and_then(|p| p.summary.clone()),
+			};
+			let used = used.and_then(|u| choices.iter().position(|c| nspire_doc::sym::same_name(c, &u)));
+			(choices, usable, used)
 		};
 		let list = gtk::ListBox::new();
 		for (n, ok) in choices.iter().zip(&usable) {
@@ -1465,7 +1513,15 @@ impl DataStatsView {
 				}
 			}
 		});
-		let popover = gtk::Popover::builder().child(&list).has_arrow(false).build();
+		// The window can be lower than the names of a long problem.
+		let scroll = gtk::ScrolledWindow::builder()
+			.child(&list)
+			.hscrollbar_policy(gtk::PolicyType::Never)
+			.propagate_natural_height(true)
+			.max_content_height((self.area.height() - 20).max(120))
+			.build();
+		list.add_controller(self.find_typed());
+		let popover = gtk::Popover::builder().child(&scroll).has_arrow(false).build();
 		popover.set_parent(&self.area);
 		let open = self.popup.clone();
 		popover.connect_closed(move |p| {
@@ -1502,15 +1558,54 @@ impl DataStatsView {
 			popover.set_pointing_to(Some(&r));
 		}
 		popover.popup();
-		let first = usable
-			.iter()
-			.position(|&ok| ok)
+		let first = used
+			.filter(|&i| usable[i])
+			.or_else(|| usable.iter().position(|&ok| ok))
 			.and_then(|i| list.row_at_index(i as i32));
 		if let Some(first) = first {
 			list.select_row(Some(&first));
 			first.grab_focus();
 		}
 		*self.popup.borrow_mut() = Some(popover);
+	}
+
+	/// Typed letters go to the first name of the open list that starts with them.
+	fn find_typed(&self) -> gtk::EventControllerKey {
+		const PAUSE: Duration = Duration::from_secs(2);
+		let keys = super::keypad::controller();
+		let weak = Rc::downgrade(&self.0);
+		let typed = RefCell::new((Instant::now(), String::new()));
+		keys.connect_key_pressed(move |keys, key, _, state| {
+			let letter = key.to_unicode().filter(|c| c.is_alphanumeric() || "._".contains(*c));
+			let list = keys.widget().and_downcast::<gtk::ListBox>();
+			let (Some(c), Some(list), Some(v)) = (letter, list, weak.upgrade()) else {
+				return glib::Propagation::Proceed;
+			};
+			if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+				return glib::Propagation::Proceed;
+			}
+			let mut typed = typed.borrow_mut();
+			if typed.0.elapsed() > PAUSE {
+				typed.1.clear();
+			}
+			typed.0 = Instant::now();
+			typed.1.extend(c.to_lowercase());
+			let row = |start: &str| {
+				let s = v.state.borrow();
+				let names = (0..)
+					.zip(&s.choices)
+					.filter(|(_, n)| n.to_lowercase().starts_with(start));
+				names
+					.filter_map(|(i, _)| list.row_at_index(i))
+					.find(|r| r.is_sensitive())
+			};
+			if let Some(r) = row(&typed.1) {
+				list.select_row(Some(&r));
+				r.grab_focus();
+			}
+			glib::Propagation::Stop
+		});
+		keys
 	}
 
 	fn close_popup(&self) {
@@ -1526,6 +1621,18 @@ impl DataStatsView {
 	/// For tests: whether a variable list is open.
 	pub fn picking(&self) -> bool {
 		self.popup.borrow().as_ref().is_some_and(|p| p.is_visible())
+	}
+
+	/// The row of the open variable list that Enter takes.
+	pub fn choice(&self) -> Option<String> {
+		let popup = self.popup.borrow().clone()?;
+		let view = popup.child().and_downcast::<gtk::ScrolledWindow>()?.child();
+		let list = view
+			.and_downcast::<gtk::Viewport>()?
+			.child()
+			.and_downcast::<gtk::ListBox>()?;
+		let row = usize::try_from(list.selected_row()?.index()).ok()?;
+		self.state.borrow().choices.get(row).cloned()
 	}
 
 	/// Take a row of the open variable list: put that list on the axis, or take the variable off with `<none>`.
@@ -2361,17 +2468,7 @@ impl DataStatsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let taken = tab
-			.doc
-			.borrow()
-			.problem(self.pane.problem)
-			.map(|p| p.variables())
-			.unwrap_or_default();
-		let stem = if function { "f" } else { "v" };
-		let Some(name) = (1..1000)
-			.map(|i| format!("{stem}{i}"))
-			.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
-		else {
+		let Some(name) = free_name(&tab, self.pane.problem, None, function) else {
 			return;
 		};
 		let prompt = if function {
@@ -2412,9 +2509,9 @@ impl DataStatsView {
 		if text.is_empty() {
 			return;
 		}
-		let pane = self.pane;
+		let app = tab.app_number(self.pane);
 		let settings = stats_settings(&tab.doc.borrow());
-		let cas = tab.cas(pane.problem);
+		let cas = tab.cas(self.pane.problem);
 		let weak = tab.downgrade();
 		let view = Rc::downgrade(&self.0);
 		glib::spawn_future_local(async move {
@@ -2440,12 +2537,16 @@ impl DataStatsView {
 			};
 			let (shown, variable) = match out {
 				Ok(r) => r,
-				Err(msg) => {
-					// The entry stays for a correction.
-					if let Some(v) = view.upgrade().map(DataStatsView) {
+				Err(mut msg) => {
+					let view = view.upgrade().map(DataStatsView);
+					if let Some(v) = view.filter(|v| v.state.borrow().entering.is_none()) {
+						// The entry stays for a correction.
 						v.open_entry(function);
 						v.entry.set_text(&text);
 						v.entry.set_position(-1);
+					} else {
+						// Another one is being typed there, or the page is gone.
+						msg = format!("{text}: {msg}");
 					}
 					if let Some(w) = tab.window() {
 						super::dialogs::show_error(w.win.upcast_ref(), msg);
@@ -2453,23 +2554,14 @@ impl DataStatsView {
 					return;
 				}
 			};
-			let existing = tab
-				.doc
-				.borrow()
-				.problem(pane.problem)
-				.map(|p| p.variables())
-				.unwrap_or_default();
-			let variable = match existing
-				.iter()
-				.find(|v| nspire_doc::sym::same_name(&v.name, &variable.name))
-			{
-				Some(old) => Variable {
-					name: old.name.clone(),
-					flags: old.flags,
-					..variable
-				},
-				None => variable,
+			// Meanwhile pages can have moved, and another entry can have taken the name.
+			let Some(pane) = app.and_then(|a| tab.pane_of(a)) else {
+				return;
 			};
+			let Some(name) = free_name(&tab, pane.problem, Some(variable.name.clone()), function) else {
+				return;
+			};
+			let variable = Variable { name, ..variable };
 			let element = model::plotted(&variable.name, &text, &shown, function);
 			let name = variable.name.clone();
 			let edits = vec![

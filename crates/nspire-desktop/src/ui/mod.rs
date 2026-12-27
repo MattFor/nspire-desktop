@@ -180,7 +180,7 @@ checkbutton > check:not(:checked):not(:indeterminate), checkbutton > radio:not(:
 .paper *:not(label) { background-color: transparent; background-image: none; box-shadow: none;
 	border-color: alpha(currentColor, 0.25); outline-color: transparent; transition: none; }
 .paper *:not(label):not(widget) { color: inherit; }
-.paper entry.flat { border-color: transparent; }
+.paper entry.flat, .paper button.flat { border-color: transparent; }
 .paper separator { background-color: alpha(currentColor, 0.25); }
 .doc-tile { border: 2px solid alpha(currentColor, 0.15); }
 .doc-tile.current { border-color: @theme_selected_bg_color; }

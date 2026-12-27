@@ -57,6 +57,7 @@ fn stored_parameters_draw_in_time() {
 								},
 								636.0,
 								424.0,
+								2.0,
 							);
 						}
 					});

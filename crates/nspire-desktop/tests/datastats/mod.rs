@@ -25,7 +25,7 @@ fn menu_labels(menu: &gtk::gio::Menu) -> Vec<String> {
 }
 
 /// The items of `menu`, and whether each can be used.
-fn menu_items(menu: &gtk::gio::Menu) -> Vec<(String, bool)> {
+pub fn menu_items(menu: &gtk::gio::Menu) -> Vec<(String, bool)> {
 	fn walk(m: &gtk::gio::MenuModel, out: &mut Vec<(String, bool)>) {
 		for i in 0..m.n_items() {
 			let text = |name: &str| {
@@ -136,10 +136,13 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	c.wait("dot plot again", || {
 		page().is_ok_and(|d| d.kind() == Some(PlotKind::Dot))
 	})?;
-	// A string list on the vertical axis: one row per category.
+	// A string list on the vertical axis: one row per category. Its first letter finds it in the list.
 	v.y_caption.emit_clicked();
 	c.wait("variable list", || v.picking())?;
-	v.choose("zcat");
+	focus_main(c)?;
+	c.h.xdotool(&["key", "z"])?;
+	c.wait("the name with z", || v.choice().as_deref() == Some("zcat"))?;
+	c.h.xdotool(&["key", "Return"])?;
 	c.wait("split", || page().is_ok_and(|d| d.y.as_deref() == Some("zcat")))?;
 	let colours: std::collections::BTreeSet<u32> = v.dots().iter().map(|d| d.2).collect();
 	check(colours.len() == 3, || format!("{:?}", v.dots()))?;
@@ -158,6 +161,9 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	check(v.choices().first().map(String::as_str) == Some("<none>"), || {
 		format!("{:?}", v.choices())
 	})?;
+	// The list opens on the variable in use, not on the row that takes it off.
+	check(v.choice().as_deref() == Some("zcat"), || format!("{:?}", v.choice()))?;
+	c.h.shot("datastats-variable-in-use.png")?;
 	v.choose("<none>");
 	c.wait("split removed", || page().is_ok_and(|d| d.y.is_none()))?;
 	w.activate("undo");
@@ -547,6 +553,24 @@ pub fn editor_datastats_plotted(c: &Ctx) -> Result<(), String> {
 	c.wait("the entry stays", || {
 		v.entry_prompt().as_deref() == Some("f1(x) :=") && v.entry.text() == "2x+"
 	})?;
+	// Another entry is open when the error of the first one comes: what is typed there stays.
+	v.entry.set_text("2x+");
+	v.entry.emit_activate();
+	menu("plot-value")?;
+	c.wait("value entry", || v.entry_prompt().as_deref() == Some("v2 :="))?;
+	v.entry.set_text("12");
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("2x+"), || said.clone())?;
+	check(
+		v.entry_prompt().as_deref() == Some("v2 :=") && v.entry.text() == "12",
+		|| format!("{:?} {}", v.entry_prompt(), v.entry.text()),
+	)?;
+	focus_main(c)?;
+	v.entry.grab_focus();
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the value entry closed", || v.entry_prompt().is_none())?;
+	menu("plot-function")?;
+	c.wait("function entry", || v.entry_prompt().as_deref() == Some("f1(x) :="))?;
 	v.entry.set_text("x+1");
 	v.entry.emit_activate();
 	c.wait("function plotted", || plotted().len() == 2)?;
@@ -568,6 +592,23 @@ pub fn editor_datastats_plotted(c: &Ctx) -> Result<(), String> {
 	// Remove Plotted Function on the selected f1: the graph goes, f1 stays (run 6).
 	menu("remove")?;
 	c.wait("function removed", || plotted() == [("v1".to_owned(), false)])?;
+	// Two values typed while the engine is busy get a name each.
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	let (gate, held) = std::sync::mpsc::channel::<()>();
+	let _busy = t.cas(0).start(move |_| held.recv());
+	for text in ["4", "5"] {
+		menu("plot-value")?;
+		c.wait("value entry", || v.entry_prompt().as_deref() == Some("v2 :="))?;
+		v.entry.set_text(text);
+		v.entry.emit_activate();
+	}
+	drop(gate);
+	c.wait("two values", || {
+		plotted().len() == 3 && [var("v2"), var("v3")] == [Some("4.".to_owned()), Some("5.".to_owned())]
+	})?;
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("one value", || plotted().len() == 1 && var("v2").is_none())?;
 	check(var("f1").as_deref() == Some("x+1"), || format!("{:?}", var("f1")))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

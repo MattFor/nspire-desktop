@@ -14,6 +14,7 @@ use crate::{Ctx, check, focus_main};
 pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_window", editor_datastats_window),
 	("editor_datastats_residual_plot", editor_datastats_residual_plot),
+	("editor_datastats_narrow", editor_datastats_narrow),
 	("editor_datastats_histogram", editor_datastats_histogram),
 	("editor_datastats_categories", editor_datastats_categories),
 	("editor_datastats_select", editor_datastats_select),
@@ -191,6 +192,55 @@ impl<'c> Page<'c> {
 		self.c.h.answer("Save Document", "No")?;
 		self.c.wait("closed", || self.c.w.document_titles().len() == self.open)
 	}
+}
+
+/// In a narrow pane the names of the vertical axes stand beside the numbers.
+fn editor_datastats_narrow(c: &Ctx) -> Result<(), String> {
+	let lists = [("hours", "{1,2,3,4,5,6,7,8}"), ("score", "{52,55,61,64,70,71,78,83}")];
+	let p = Page::new(c, &lists, Some("hours"), Some("score"))?;
+	p.menu("regression-0")?;
+	c.wait("fit", || p.view().is_ok_and(|v| v.fit_label().is_some()))?;
+	p.menu("residual-plot")?;
+	c.wait("residuals", || p.view().is_ok_and(|v| v.residual_points().len() == 8))?;
+	p.t.apply(Edit::SetLayout {
+		page: PAGE.page_id(),
+		layout: nspire_doc::Layout::LEFT_RIGHT,
+	});
+	c.h.pump(300);
+	p.t.set_active(0);
+	c.wait("the plot", || p.view().is_ok())?;
+	c.h.pump(300);
+	c.h.shot("datastats-narrow.png")?;
+	let v = p.view()?;
+	let texts = texts_of(v.root.upcast_ref(), v.root.upcast_ref());
+	let (names, numbers): (Vec<_>, Vec<_>) = texts
+		.into_iter()
+		.filter(|t| t.1.x() < 60.0 && t.1.y() > 0.0)
+		.partition(|t| t.0 == "Residual" || t.0 == "score");
+	let over = |n: &(String, gtk::graphene::Rect)| numbers.iter().find(|t| n.1.intersection(&t.1).is_some());
+	let hit = names.iter().find_map(|n| Some((n, over(n)?)));
+	check(names.len() == 2 && numbers.len() > 4 && hit.is_none(), || {
+		format!("{hit:?} of {names:?} {numbers:?}")
+	})?;
+	p.t.content.add_css_class("paper");
+	c.h.pump(300);
+	c.h.shot("datastats-paper.png")?;
+	p.t.content.remove_css_class("paper");
+	p.close()
+}
+
+/// The shown labels under `w` and where they stand in `root`.
+fn texts_of(w: &gtk::Widget, root: &gtk::Widget) -> Vec<(String, gtk::graphene::Rect)> {
+	let mut out = Vec::new();
+	if let Some(l) = w.downcast_ref::<gtk::Label>().filter(|l| l.is_mapped()) {
+		out.extend(l.compute_bounds(root).map(|b| (l.text().to_string(), b)));
+	}
+	let mut child = w.first_child();
+	while let Some(x) = child {
+		out.extend(texts_of(&x, root));
+		child = x.next_sibling();
+	}
+	out
 }
 
 /// Analyze ▸ Residuals ▸ Show Residual Plot on a fit (run 7): a point per case under the scatter plot; the plot moves to
