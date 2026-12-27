@@ -526,10 +526,11 @@ fn set_number(e: &mut Element, ns: &Ns, name: &str, v: f64) {
 	}
 }
 
-/// The text of an axis end value: two decimals at most, also before an exponent (`6.79<U+F000>−19`).
+/// The text of an axis end value: [`nspire_plot::end_label`], from 100000 on also with an exponent
+/// (`2.6<U+F000>+5`).
 fn end_text(v: f64) -> String {
 	if ti_number(v).contains('\u{F000}') {
-		ti_number(format!("{v:.2e}").parse().unwrap_or(v))
+		ti_number(format!("{v:.1e}").parse().unwrap_or(v))
 	} else {
 		nspire_plot::end_label(v)
 	}
@@ -2707,8 +2708,19 @@ mod tests {
 			);
 			assert_eq!(f.expect(text).eval(0.0), v, "{text} in an expression");
 		}
-		let ends = [6.794_289_124_546_8e-19, 2.6e5, 99_999.99, 6.6666].map(end_text);
-		assert_eq!(ends, ["6.79\u{F000}−19", "2.6\u{F000}+5", "99999.99", "6.67"]);
+		// As TI's software writes them.
+		let ends = [
+			6.794_289_124_546_8e-19,
+			262_403.703_092_32,
+			99_999.99,
+			6.6666,
+			-0.000_217,
+		]
+		.map(end_text);
+		assert_eq!(
+			ends,
+			["6.8\u{F000}−19", "2.6\u{F000}+5", "99999.99", "6.67", "−0.00022"]
+		);
 	}
 
 	#[test]
@@ -2729,7 +2741,7 @@ mod tests {
 		let xml = w.to_xml();
 		for part in [
 			"<gg:umin>6.7942891245468\u{F000}−19<",
-			"1 6.79\u{F000}−19\n",
+			"1 6.8\u{F000}−19\n",
 			"<gg:tge></gg:tge>",
 			"<gg:num>2\u{F000}−18<",
 			"1 2.5\u{F000}+6\n",

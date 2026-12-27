@@ -673,20 +673,16 @@ fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> String {
 	to_unicode(&nspire_doc::apps::point_text(at, window, digits))
 }
 
-/// A number beside an axis with at most `decimals` decimals; one of eleven digits or more, or next to 0, in E
+/// A number beside an axis with at most `decimals` decimals; one of eleven digits or more, or below 0.0001, in E
 /// notation.
 fn axis_number(v: f64, decimals: usize) -> String {
-	let e_notation = |digits| coordinate_text(v, DisplayDigits::FloatN(digits)).replace(".ᴇ", "ᴇ");
 	if v.abs() >= 1e10 {
-		return e_notation(6);
+		return coordinate_text(v, DisplayDigits::FloatN(6)).replace(".ᴇ", "ᴇ");
 	}
-	if v != 0.0 && v.abs() < 1e-10 {
-		return e_notation(2);
+	if decimals == 2 || v.abs() < 1e-4 {
+		return nspire_plot::end_label(v);
 	}
-	match decimals {
-		2 => nspire_plot::end_label(v),
-		n => nspire_plot::number(v, n),
-	}
+	nspire_plot::number(v, decimals)
 }
 
 /// The end values of an axis, with more decimals where two would make them the same.
@@ -4779,6 +4775,12 @@ mod tests {
 		assert_eq!(end_values(0.009_528, 0.009_548), ["0.00953", "0.00955"]);
 		assert_eq!(end_values(6.794e-19, 1.0068e-16), ["6.8ᴇ\u{2212}19", "1ᴇ\u{2212}16"]);
 		assert_eq!(end_values(-1e-17, 10.0), ["0", "10"]);
+		assert_eq!(end_values(-3.62e-5, 6e-5), ["\u{2212}3.6ᴇ\u{2212}5", "6ᴇ\u{2212}5"]);
+		assert_eq!(end_values(-2.17e-4, 4e-4), ["\u{2212}0.00022", "0.0004"]);
+		assert_eq!(
+			[2e-6, 0.0005, 0.005].map(|step| axis_number(step, 6)),
+			["2ᴇ\u{2212}6", "0.0005", "0.005"]
+		);
 	}
 
 	/// A graph that sums many terms of another one is drawn without the engine, which would write out every term.

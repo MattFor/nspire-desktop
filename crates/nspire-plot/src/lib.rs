@@ -141,9 +141,18 @@ pub fn page_colour(rgb: u32, dark: bool) -> u32 {
 		})
 }
 
-/// An axis end label as TI shows it: two decimals at most, U+2212 for minus (`6.67`, `−13`, `107.02`).
+/// An axis end label as TI shows it: two decimals at most, two digits below 0.1, those with an exponent below 0.0001
+/// (`6.67`, `−13`, `0.011`, `−0.00022`, `2ᴇ−6`). U+2212 for minus.
 pub fn end_label(v: f64) -> String {
-	number((v * 100.0).round() / 100.0, 2)
+	let size = v.abs();
+	if size >= 0.1 || v == 0.0 || v.is_nan() {
+		return number((v * 100.0).round() / 100.0, 2);
+	}
+	if size < 1e-4 {
+		let text = format!("{v:.1e}").replace(".0e", "e");
+		return text.replace('e', "ᴇ").replace('-', "\u{2212}");
+	}
+	number(v, 1 + (-size.log10()).ceil() as usize)
 }
 
 /// A number with at most `decimals` decimals, trailing zeros dropped, U+2212 for minus.
@@ -219,7 +228,22 @@ mod tests {
 		assert_eq!(end_label(20.0 / 3.0), "6.67");
 		assert_eq!(end_label(-13.001_213_789_806_7), "\u{2212}13");
 		assert_eq!(end_label(107.019_774_530_251_5), "107.02");
-		assert_eq!(end_label(-0.001), "0");
+		assert_eq!(end_label(-0.001), "\u{2212}0.001");
+		// Ends of small windows in documents that TI's software saved.
+		let small = [
+			0.011_283_018_867_9,
+			0.043_726_415_094_3,
+			-0.001_273_584_905_7,
+			-0.000_216_981_132_1,
+		];
+		assert_eq!(
+			small.map(end_label),
+			["0.011", "0.044", "\u{2212}0.0013", "\u{2212}0.00022"]
+		);
+		assert_eq!(
+			[2e-6, 6.794e-19, 0.0].map(end_label),
+			["2ᴇ\u{2212}6", "6.8ᴇ\u{2212}19", "0"]
+		);
 		assert_eq!(number(-20.0 / 3.0, 13), "\u{2212}6.6666666666667");
 		assert_eq!(number(10.0, 13), "10");
 	}
