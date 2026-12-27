@@ -275,7 +275,7 @@ impl GraphsView {
 				(a.min(b)..=a.max(b)).contains(&at).then_some(())?;
 				c.at(at)?
 			}
-			Target::Sequence(_) | Target::Solution(_) => return None,
+			_ => return None,
 		};
 		(x.is_finite() && y.is_finite()).then_some((x, y))
 	}
@@ -314,7 +314,7 @@ impl GraphsView {
 					let graph = points.iter().enumerate().map(|(k, q)| (value(k), *q)).collect();
 					(graph, c.colour, c.weight, c.style)
 				}
-				Target::Sequence(_) | Target::Solution(_) => continue,
+				_ => continue,
 			};
 			let colour = colour.unwrap_or(fg);
 			let stroke = |points: &mut dyn Iterator<Item = Option<(f64, f64)>>| {

@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{cairo, gio, glib};
-use nspire_math::BinaryOp::{self, Eq, Ge, Gt, Lt};
+use nspire_math::BinaryOp::{self, Eq, Ge, Gt};
 use nspire_math::eval::{CompiledFunction, Slot};
 use nspire_math::format::AngleMode;
 use nspire_plot::Viewport;
 
-use super::{GraphsView, HANDHELD, curve_point};
+use super::{GraphsView, curve_point};
 
 /// What one redraw may make itself.
 const AT_ONCE: Duration = Duration::from_millis(12);
@@ -50,7 +50,7 @@ pub(super) struct Shape {
 	/// The region: left, top and width of bars, each `cell` high.
 	pub region: Vec<[f64; 3]>,
 	pub cell: f64,
-	/// The boundary, broken where it is not part of the region.
+	/// The boundary.
 	pub line: Pieces,
 }
 
@@ -175,7 +175,11 @@ impl Work {
 				if give_up() {
 					return None;
 				}
-				let s = shape(&values, cols, cell, *op);
+				let at = |x, y| {
+					let (x, y) = vp.from_px(x, y);
+					f(x, y)
+				};
+				let s = shape(&values, cols, cell, *op, at);
 				if s.region.len() + s.line.iter().map(Vec::len).sum::<usize>() > parts {
 					return None;
 				}
@@ -204,7 +208,8 @@ pub(super) fn grid(f: impl Fn(f64, f64) -> f64, vp: &Viewport, cell: f64) -> (Ve
 	(values, cols)
 }
 
-fn shape(values: &[f64], cols: usize, cell: f64, op: BinaryOp) -> Shape {
+/// The picture from samples; `f` gives the value at a pixel between them.
+fn shape(values: &[f64], cols: usize, cell: f64, op: BinaryOp, f: impl Fn(f64, f64) -> f64) -> Shape {
 	let inside = |v: f64| match op {
 		Eq => false,
 		Gt | Ge => v > 0.0,
@@ -221,19 +226,7 @@ fn shape(values: &[f64], cols: usize, cell: f64, op: BinaryOp) -> Shape {
 			col += bar.len();
 		}
 	}
-	let segments = nspire_plot::Grid { values, cols, cell }.contour();
-	let line = if matches!(op, Lt | Gt) {
-		// A strict boundary keeps the segments in every other square of a fine checkerboard, which reads as TI's
-		// dotted line in any direction.
-		let square = 1.5 * HANDHELD;
-		let kept = segments.iter().filter(|[(x0, y0), (x1, y1)]| {
-			let (mx, my) = ((x0 + x1) / (2.0 * square), (y0 + y1) / (2.0 * square));
-			(mx.floor() + my.floor()) as i64 % 2 == 0
-		});
-		kept.map(|s| s.to_vec()).collect()
-	} else {
-		nspire_plot::chains(&segments)
-	};
+	let line = nspire_plot::chains(&nspire_plot::Grid { values, cols, cell }.contour(f));
 	Shape { region, cell, line }
 }
 
@@ -539,7 +532,7 @@ mod tests {
 		assert_eq!(s.region.len(), 20);
 		assert_eq!(s.region[0], [-1.0, -1.0, 40.0]);
 		assert_eq!(s.region.iter().map(|r| r[2]).sum::<f64>(), 2.0 * 210.0);
-		assert!(!s.line.is_empty());
+		assert_eq!(s.line.len(), 1, "one line, so that its dots are even");
 		assert!(work.run(&vp, FINE, 1000, &|| true).is_none());
 		assert!(work.run(&vp, FINE, 20, &|| false).is_none());
 	}

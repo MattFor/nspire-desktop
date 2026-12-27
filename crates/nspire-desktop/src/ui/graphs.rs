@@ -198,6 +198,8 @@ struct Relation {
 	closed: bool,
 	angle: AngleMode,
 	drawn: Rc<Kept<Shape>>,
+	/// The graph object's id.
+	id: u32,
 	/// Its label `x²+y²=9` and the label's top left corner in graph units (`nspire_doc::apps::Relation::label`).
 	label: MathView,
 	anchor: Option<[f64; 2]>,
@@ -218,6 +220,7 @@ impl Relation {
 				weight: r.weight,
 				style: r.style,
 				visible: r.visible,
+				id: r.id.unwrap_or(0),
 				compiled: o.compiled.filter(|_| o.closed),
 				..o
 			});
@@ -241,6 +244,7 @@ impl Relation {
 			weight: r.weight,
 			style: r.style,
 			drawn: Rc::default(),
+			id: r.id.unwrap_or(0),
 			body,
 			op,
 			colour,
@@ -252,6 +256,45 @@ impl Relation {
 	fn value(&self, x: f64, y: f64) -> f64 {
 		let here = self.compiled.as_ref().map(|c| &c.0);
 		here.map_or(f64::NAN, |f| sampling::value(f, x, y))
+	}
+
+	/// Its line as drawn last, in pixels of `vp`.
+	fn lines(&self, vp: &Viewport) -> Vec<Vec<(f64, f64)>> {
+		let Some((at, shape)) = self.drawn.last() else {
+			return Vec::new();
+		};
+		let here = |&(x, y): &(f64, f64)| {
+			let (x, y) = at.from_px(x, y);
+			vp.to_px(x, y)
+		};
+		shape.line.iter().map(|l| l.iter().map(here).collect()).collect()
+	}
+
+	/// The point of its line beside pixel `p`, in pixels, by Newton's steps.
+	fn settle(&self, vp: &Viewport, p: (f64, f64)) -> Option<(f64, f64)> {
+		const H: f64 = 1e-3;
+		let f = |x: f64, y: f64| {
+			let (x, y) = vp.from_px(x, y);
+			self.value(x, y)
+		};
+		let (mut x, mut y) = p;
+		for _ in 0..20 {
+			let v = f(x, y);
+			let gx = (f(x + H, y) - f(x - H, y)) / (2.0 * H);
+			let gy = (f(x, y + H) - f(x, y - H)) / (2.0 * H);
+			let g = gx * gx + gy * gy;
+			if !(v.is_finite() && g.is_finite()) {
+				return None;
+			}
+			if g == 0.0 {
+				break;
+			}
+			(x, y) = (x - v * gx / g, y - v * gy / g);
+			if v * v <= g * 1e-18 {
+				break;
+			}
+		}
+		((x - p.0).hypot(y - p.1) < 4.0 * HANDHELD).then_some((x, y))
 	}
 
 	/// Whether its line passes within `reach` pixels of `(px, py)`: `lhs − rhs` changes sign around it.
@@ -297,6 +340,7 @@ enum Target {
 	Curve(usize),
 	Sequence(usize),
 	Solution(usize),
+	Relation(usize),
 }
 
 /// What the entry line defines.
@@ -573,6 +617,8 @@ pub struct Inner {
 	trace: Cell<Option<(Target, f64)>>,
 	/// Where the last trace was: Graph Trace starts there again, as TI does.
 	last_trace: Cell<Option<(Target, f64)>>,
+	/// Trace on a relation: its point in graph units and the way of Right in pixels.
+	on_line: Cell<nspire_plot::Place>,
 	/// Trace All: the trace's x on every function graph at once.
 	trace_all: Cell<bool>,
 	/// `x=`, or `t=` / `θ=` beside the typed trace position.
@@ -1075,6 +1121,7 @@ impl GraphsView {
 			mouse: Cell::default(),
 			trace: Cell::new(None),
 			last_trace: Cell::new(None),
+			on_line: Cell::default(),
 			trace_all: Cell::new(false),
 			trace_prompt,
 			trace_label,
@@ -2069,8 +2116,8 @@ impl GraphsView {
 			}
 			let _ = cr.stroke();
 		}
-		// Relations: an inequality's region in its colour, lightened, then the boundary, broken where it is not
-		// part of the region (TI, s8, J and K).
+		// Relations: an inequality's region in its colour, lightened, then the boundary, dotted where it is not part
+		// of the region (TI, s8, J and K).
 		for r in self.relations.borrow().iter().filter(|r| r.visible || hide_show) {
 			let c = colour(r.colour.as_ref(), r.visible);
 			let Some((from, shape)) = r.drawn.last() else {
@@ -2089,8 +2136,14 @@ impl GraphsView {
 			set(&c);
 			let under = matches!(self.tool.get(), Tool::Conic(_)) && self.under.borrow().as_ref() == Some(&r.name);
 			let picked = under || self.is_picked(&r.name);
-			pen(cr, r.weight, r.style, picked);
-			cr.set_line_cap(gtk::cairo::LineCap::Round);
+			let style = match r.style {
+				0 if matches!(r.op, BinaryOp::Lt | BinaryOp::Gt) => 1,
+				style => style,
+			};
+			pen(cr, r.weight, style, picked);
+			if style == 0 {
+				cr.set_line_cap(gtk::cairo::LineCap::Round);
+			}
 			sampling::in_view(cr, &from, &vp, || {
 				for line in &shape.line {
 					cr.new_sub_path();
@@ -2503,6 +2556,7 @@ impl GraphsView {
 			Target::Curve(i) => self.params.borrow().get(i).and_then(|c| c.names.first().cloned()),
 			Target::Sequence(i) => self.sequences.borrow().get(i).map(|s| s.name.clone()),
 			Target::Solution(i) => self.diffeq.solutions.borrow().get(i).map(|s| s.name.clone()),
+			Target::Relation(i) => self.relations.borrow().get(i).map(|r| r.name.clone()),
 		}
 	}
 
@@ -2532,6 +2586,17 @@ impl GraphsView {
 				let s = solutions.get(i)?;
 				let (x, y) = *s.points.get(s.nearest(v)?)?;
 				Some((s.colour, x, y))
+			}
+			Target::Relation(i) => {
+				let relations = self.relations.borrow();
+				let r = relations.get(i)?;
+				let (vp, at) = (self.viewport(), self.on_line.get().at);
+				// A slider can have moved the line.
+				let px = r.settle(&vp, vp.to_px(at.0, at.1));
+				let (x, y) = px.map_or(at, |p| vp.from_px(p.0, p.1));
+				let w = vp.window;
+				let whole = |v: f64, size: f64| if v.abs() < 1e-9 * size { 0.0 } else { v };
+				Some((r.colour, whole(x, w.xmax - w.xmin), whole(y, w.ymax - w.ymin)))
 			}
 		}
 	}
@@ -2577,6 +2642,11 @@ impl GraphsView {
 				let (at, x, y) = (self.coordinate(v), self.coordinate(x), self.coordinate(y));
 				Some((colour, format!("<i>{name}:</i> ( {x} , {y} ), <i>x</i>= {at}")))
 			}
+			Target::Relation(_) => {
+				let (colour, x, y) = self.traced()?;
+				let (name, x, y) = (self.traced_name()?, self.coordinate(x), self.coordinate(y));
+				Some((colour, format!("<b>{name}:</b> ( {x} , {y} )")))
+			}
 			_ => self.graph_text(target, v, self.snapped.get() == Some(nspire_plot::Interest::Zero)),
 		}
 	}
@@ -2584,7 +2654,7 @@ impl GraphsView {
 	/// The coordinates of a function's or curve's point at `v`, and its colour; `zero` when it was found as a zero.
 	fn graph_text(&self, target: Target, v: f64, zero: bool) -> Option<(Option<gdk::RGBA>, String)> {
 		match target {
-			Target::Sequence(_) | Target::Solution(_) => None,
+			Target::Sequence(_) | Target::Solution(_) | Target::Relation(_) => None,
 			Target::Function(i) => {
 				let curves = self.curves.borrow();
 				let c = curves.get(i)?;
@@ -2989,16 +3059,24 @@ impl GraphsView {
 		self.trace_all.set(all);
 		self.show_entry(false, true);
 		if let Some((target, v)) = self.last_trace.get().filter(|(t, _)| list.contains(t)) {
-			return self.trace_to(target, v, None);
+			return match target {
+				Target::Relation(_) => self.arrive(target, self.on_line.get().at),
+				_ => self.trace_to(target, v, None),
+			};
 		}
 		let w = self.window.get();
 		let step = self.trace_step.get().value().unwrap_or_else(|| trace_step(&w));
 		let middle = ((w.xmin + w.xmax) / 2.0 / step).round() * step;
-		self.arrive(first, (middle, (w.ymin + w.ymax) / 2.0));
+		// TI starts at the upper left of a circle around the middle.
+		let aside = match first {
+			Target::Relation(_) => (w.xmax - w.xmin) / 10.0,
+			_ => 0.0,
+		};
+		self.arrive(first, (middle - aside, (w.ymin + w.ymax) / 2.0 + aside));
 	}
 
 	/// Trace arrives on `target` from graph point `at` (start, Up, Down): a function at the same x, a parametric
-	/// or polar graph at its point nearest `at`.
+	/// or polar graph and a relation at the point nearest `at`.
 	fn arrive(&self, target: Target, at: (f64, f64)) {
 		match target {
 			Target::Function(i) => self.trace_on(i, at.0),
@@ -3028,6 +3106,26 @@ impl GraphsView {
 					self.trace_to(target, x, None);
 				}
 			}
+			Target::Relation(i) => {
+				self.trace_line(i, |lines, vp| nspire_plot::Place::nearest(lines, vp.to_px(at.0, at.1)))
+			}
+		}
+	}
+
+	/// Trace goes to the place that `find` has on the line of relation `i`, in pixels.
+	fn trace_line(&self, i: usize, find: impl Fn(&[Vec<(f64, f64)>], &Viewport) -> Option<nspire_plot::Place>) {
+		let vp = self.viewport();
+		let place = self.relations.borrow().get(i).and_then(|r| {
+			let place = find(&r.lines(&vp), &vp)?;
+			let at = r.settle(&vp, place.at)?;
+			Some(nspire_plot::Place {
+				at: vp.from_px(at.0, at.1),
+				..place
+			})
+		});
+		if let Some(place) = place {
+			self.on_line.set(place);
+			self.trace_to(Target::Relation(i), place.at.0, None);
 		}
 	}
 
@@ -3119,6 +3217,14 @@ impl GraphsView {
 					.filter(|(_, s)| s.visible && !s.points.is_empty())
 					.map(|(i, s)| (s.id, Target::Solution(i))),
 			)
+			.chain(
+				self.relations
+					.borrow()
+					.iter()
+					.enumerate()
+					.filter(|(_, r)| r.visible && r.drawn.last().is_some_and(|(_, s)| !s.line.is_empty()))
+					.map(|(i, r)| (r.id, Target::Relation(i))),
+			)
 			.collect();
 		list.sort_by_key(|t| t.0);
 		list.into_iter().map(|t| t.1).collect()
@@ -3134,9 +3240,14 @@ impl GraphsView {
 		// A parametric or polar graph steps in t on a 64th of its range (0.1 for 0 to 2π, as TI).
 		let range = match target {
 			Target::Curve(i) => self.params.borrow().get(i).map(|c| c.range),
-			Target::Function(_) | Target::Sequence(_) | Target::Solution(_) => None,
+			_ => None,
 		};
-		let auto = range.map_or_else(|| trace_step(&w), |[t0, t1, _]| one_digit((t1 - t0) / 64.0));
+		let auto = match (target, range) {
+			(_, Some([t0, t1, _])) => one_digit((t1 - t0) / 64.0),
+			// TI's steps on x²+y²=9 are 0.2157 long in a window of 20.
+			(Target::Relation(_), _) => (w.xmax - w.xmin) / 92.7,
+			_ => trace_step(&w),
+		};
 		let step = self.trace_step.get().value().unwrap_or(auto);
 		let next = |delta: isize| {
 			let list = self.traceable();
@@ -3177,6 +3288,12 @@ impl GraphsView {
 							self.trace_to(target, x, None);
 						}
 					}
+					(Target::Relation(i), _) => self.trace_line(i, |lines, vp| {
+						let nspire_plot::Place { at, way } = self.on_line.get();
+						let at = vp.to_px(at.0, at.1);
+						let step = dir * step * vp.width / (w.xmax - w.xmin);
+						nspire_plot::Place { at, way }.along(lines, step)
+					}),
 					// shortcut: TI's behaviour past tmin or tmax was not seen; the point stops there.
 					(_, Some([t0, t1, _])) => self.trace_to(target, to.clamp(t0, t1), None),
 					// Trace All steps by the trace step only (TI: 0 to 0.3).
@@ -3203,6 +3320,8 @@ impl GraphsView {
 					Target::Curve(i) => self.params.borrow().get(i).map_or("t".into(), |c| c.var.clone()),
 					Target::Function(_) | Target::Solution(_) => "x".into(),
 					Target::Sequence(_) => "n".into(),
+					// shortcut: a relation can have several points at one x; what TI asks was not seen.
+					Target::Relation(_) => return false,
 				};
 				return self.ask_number(key, &var, self.viewport().to_px(here.0, here.1));
 			}

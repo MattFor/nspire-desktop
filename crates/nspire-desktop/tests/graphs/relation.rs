@@ -82,6 +82,36 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 	c.wait("rel1 shown", || relations() == [true, false])?;
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Escape"])?;
+	// Graph Trace goes along the circle, in TI from ( -2.121 , 2.121 ) with two Rights to ( -2.403 , 1.795 ).
+	c.wait("the circle drawn again", || {
+		view().is_some_and(|v| v.relation_shapes().first().is_some_and(|s| s.0 > 50))
+	})?;
+	let v = view().ok_or("no Graphs view")?;
+	let traced = || -> Option<(f64, f64)> {
+		let text = v.trace_text()?.replace('\u{2212}', "-");
+		let (x, y) = text.strip_prefix("rel1: ( ")?.strip_suffix(" )")?.split_once(" , ")?;
+		Some((x.parse().ok()?, y.parse().ok()?))
+	};
+	let near = |x: f64, y: f64| traced().is_some_and(|t| (t.0 - x).hypot(t.1 - y) < 0.06);
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"graph-trace".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.wait("the trace on the circle", || near(-2.121, 2.121))
+		.map_err(|e| format!("{e}: {:?}", v.trace_text()))?;
+	let start = traced().ok_or("no point")?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Right", "Right"])?;
+	c.wait("two steps on", || near(-2.403, 1.795))
+		.map_err(|e| format!("{e}: {:?}", v.trace_text()))?;
+	c.h.shot("graphs-relation-trace.png")?;
+	let round = traced().map_or(0.0, |(x, y)| x.hypot(y));
+	check((round - 3.0).abs() < 2e-3, || format!("{round} from the centre"))?;
+	c.h.xdotool(&["key", "Left", "Left"])?;
+	c.wait("back", || {
+		traced().is_some_and(|t| (t.0 - start.0).hypot(t.1 - start.1) < 5e-3)
+	})
+	.map_err(|e| format!("{e}: {:?}, {start:?}", v.trace_text()))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("no trace", || v.trace_text().is_none())?;
 	// A new relation from the menu.
 	let v = view().ok_or("no Graphs view")?;
 	let menu = |cmd: &str| {

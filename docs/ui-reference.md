@@ -3344,6 +3344,9 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   Each conic is one smooth curve; TI draws a parabola out to the window's edge.
 - Trace ▸ Geometry Trace takes a point; while the tool is on, each step of a drag of that point leaves a copy of
   it. The copies are not saved. Erase Geometry Trace takes them away.
+- Graph Trace takes a relation too. On `x^2+y^2=9` it starts at `rel1: ( -2.121 , 2.121 )`, and two Rights go
+  counter-clockwise along the circle to `( -2.403 , 1.795 )`: 0.2157 units a step in a window of 20. TI's start and
+  direction on other relations were not seen: here an open line goes to the right.
 - Actions ▸ Redefine takes a point, then where it goes: a click on a segment puts it on the segment. TI then saves
   the point after the segment and gives the objects new ids.
 - View ▸ Show Analytic Window keeps the Plane Geometry view and shows the analytic window in its small rectangle
