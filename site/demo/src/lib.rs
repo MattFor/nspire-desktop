@@ -12,10 +12,42 @@ mod menus;
 #[path = "../../../crates/nspire-desktop/src/model"]
 mod model {
 	pub mod calcmenu;
+	pub mod geometrymenu;
+	pub mod graphsmenu;
 	pub mod keypad;
 	pub mod mathwiz;
 	pub mod symbols;
+	pub mod template;
 	pub mod wizards;
+
+	/// The colours in the menu of a graph; those for areas and texts have nothing to colour here.
+	pub mod mathbox {
+		use super::calcmenu::Item::{self, Action};
+
+		macro_rules! colours {
+			($($name:literal),*) => { &[$(Action($name, concat!("line-color::", $name))),*] };
+		}
+
+		pub const LINE_COLORS: &[Item] = colours![
+			"Navy",
+			"Blue",
+			"Brown",
+			"Red",
+			"Magenta",
+			"Green",
+			"Dodger Blue",
+			"Orange",
+			"Yellow",
+			"White",
+			"Light Gray",
+			"Medium Gray",
+			"Gray",
+			"Dark Gray",
+			"Black"
+		];
+		pub const FILL_COLORS: &[Item] = &[];
+		pub const TEXT_COLORS: &[Item] = &[];
+	}
 }
 
 // The few functions that these files ask of two crates which this one does without
@@ -60,7 +92,7 @@ use nspire_math::{BinaryOp, MathNode, parse, same_name};
 use nspire_plot::ode::{Method, solve};
 use nspire_plot::space::{Camera, Colouring, Item, Look, Mesh, Show, Space, picture};
 use nspire_plot::{Grid, Window, chains, end_label, page_colour, sample, tick_step, ticks};
-use nspire_plot::{Interest, locate};
+use nspire_plot::{Interest, locate, next_interest};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Collects the names that an entry reads besides its variables.
@@ -146,6 +178,66 @@ fn sides(node: MathNode) -> Result<(MathNode, MathNode), MathNode> {
 	}
 }
 
+/// The nodes of Kronrod's rule with their weights; each second one is a node of Gauss's rule.
+const KRONROD: [(f64, f64); 8] = [
+	(0.991_455_371_120_812_6, 0.022_935_322_010_529_225),
+	(0.949_107_912_342_758_5, 0.063_092_092_629_978_55),
+	(0.864_864_423_359_769_1, 0.104_790_010_322_250_18),
+	(0.741_531_185_599_394_4, 0.140_653_259_715_525_92),
+	(0.586_087_235_467_691_1, 0.169_004_726_639_267_9),
+	(0.405_845_151_377_397_2, 0.190_350_578_064_785_4),
+	(0.207_784_955_007_898_47, 0.204_432_940_075_298_9),
+	(0.0, 0.209_482_141_084_727_82),
+];
+const GAUSS: [f64; 4] = [
+	0.129_484_966_168_869_7,
+	0.279_705_391_489_276_64,
+	0.381_830_050_505_118_9,
+	0.417_959_183_673_469_4,
+];
+
+/// The integral of `f` from `a` to `b`: the piece with the largest error is halved until the sum stands. NaN when it
+/// does not, as over a pole.
+fn integrate(f: impl Fn(f64) -> f64, a: f64, b: f64) -> f64 {
+	let piece = |a: f64, b: f64| {
+		let (middle, half) = ((a + b) / 2.0, (b - a) / 2.0);
+		let (mut fine, mut coarse) = (0.0, 0.0);
+		for (i, (x, weight)) in KRONROD.iter().enumerate() {
+			let v = match i {
+				7 => f(middle),
+				_ => f(middle - half * x) + f(middle + half * x),
+			};
+			fine += weight * v;
+			if i % 2 == 1 {
+				coarse += GAUSS[i / 2] * v;
+			}
+		}
+		(a, b, fine * half, ((fine - coarse) * half).abs())
+	};
+	let step = (b - a) / 16.0;
+	let mut pieces: Vec<_> = (0..16)
+		.map(|i| piece(a + step * f64::from(i), a + step * f64::from(i + 1)))
+		.collect();
+	for _ in 0..1000 {
+		let sum: f64 = pieces.iter().map(|p| p.2).sum();
+		let size: f64 = pieces.iter().map(|p| p.2.abs()).sum();
+		let error: f64 = pieces.iter().map(|p| p.3).sum();
+		if !(size.is_finite() && error.is_finite()) {
+			return f64::NAN;
+		}
+		if error <= 1e-9 * size {
+			return if sum.abs() <= 1e-9 * size { 0.0 } else { sum };
+		}
+		let worst = (0..pieces.len())
+			.max_by(|i, j| pieces[*i].3.total_cmp(&pieces[*j].3))
+			.unwrap_or(0);
+		let (a, b, ..) = pieces.swap_remove(worst);
+		let middle = (a + b) / 2.0;
+		pieces.extend([piece(a, middle), piece(middle, b)]);
+	}
+	f64::NAN
+}
+
 fn joined(curves: impl IntoIterator<Item = Vec<(f64, f64)>>) -> Vec<f64> {
 	let mut out = Vec::new();
 	for curve in curves {
@@ -210,6 +302,29 @@ impl Entries {
 		];
 		let second = |x| other.value(x);
 		locate(kinds[kind], &|x| self.value(x), Some(&second), lower, upper).unwrap_or(f64::NAN)
+	}
+
+	/// The integral of the first entry between two bounds; NaN where it has none.
+	pub fn integral(&self, from: f64, to: f64) -> f64 {
+		integrate(|x| self.value(x), from, to)
+	}
+
+	/// The area between two graphs.
+	pub fn between(&self, other: &Entries, from: f64, to: f64) -> f64 {
+		integrate(|x| (self.value(x) - other.value(x)).abs(), from, to)
+	}
+
+	/// What Trace meets on the way from `from` to `to`: a zero (0), a minimum or a maximum, and its x; or nothing.
+	pub fn interest(&self, from: f64, to: f64) -> Vec<f64> {
+		let met = next_interest(&|x| self.value(x), &[], from, to);
+		met.map_or(Vec::new(), |(x, kind)| {
+			let kind = match kind {
+				Interest::Zero => 0.0,
+				Interest::Minimum => 1.0,
+				_ => 2.0,
+			};
+			vec![kind, x]
+		})
 	}
 
 	/// A parametric graph from 0 to `end` in `steps` steps.
@@ -286,7 +401,7 @@ impl Entries {
 
 	/// The slopes of a system at each of `points`.
 	pub fn field(&self, points: &[f64]) -> Vec<f64> {
-		points.chunks_exact(2).flat_map(|p| self.slopes(p)).collect()
+		points.as_chunks::<2>().0.iter().flat_map(|p| self.slopes(p)).collect()
 	}
 
 	/// A surface over t from 0 to `t` and u from −`u` to `u`, seen from (`theta`, `phi`) on an area `size` pixels
@@ -399,6 +514,27 @@ mod tests {
 			assert!(Entries::function(bad).is_err(), "{bad}");
 		}
 		assert!(Entries::relation("x+y").is_err());
+	}
+
+	#[test]
+	fn integrals_stand_or_are_no_number() {
+		let of = |text: &str, a: f64, b: f64| Entries::function(text).unwrap().integral(a, b);
+		for (text, a, b, value) in [
+			("x^22", -1.0, 1.0, 2.0 / 23.0),
+			("√(x)", 0.0, 4.0, 16.0 / 3.0),
+			("1/√(x)", 0.0, 1.0, 2.0),
+			("abs(x-1/3)", 0.0, 1.0, 5.0 / 18.0),
+			("sin(x)", -1.0, 1.0, 0.0),
+			("x", 2.0, 0.0, -2.0),
+			("exp(-x^2)", -60.0, 60.0, (TAU / 2.0).sqrt()),
+		] {
+			assert!((of(text, a, b) - value).abs() < 1e-7, "{text}: {}", of(text, a, b));
+		}
+		for (text, a, b) in [("1/x", -1.0, 2.0), ("√(x)", -1.0, 1.0), ("1/x^2", -1.0, 1.0)] {
+			assert!(of(text, a, b).is_nan(), "{text}: {}", of(text, a, b));
+		}
+		let (f, g) = (Entries::function("x^3").unwrap(), Entries::function("x").unwrap());
+		assert!((f.between(&g, -1.0, 1.0) - 0.5).abs() < 1e-9);
 	}
 
 	#[test]

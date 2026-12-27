@@ -19,6 +19,18 @@ export class Entries {
         wasm.__wbg_entries_free(ptr, 0);
     }
     /**
+     * The area between two graphs.
+     * @param {Entries} other
+     * @param {number} from
+     * @param {number} to
+     * @returns {number}
+     */
+    between(other, from, to) {
+        _assertClass(other, Entries);
+        const ret = wasm.entries_between(this.__wbg_ptr, other.__wbg_ptr, from, to);
+        return ret;
+    }
+    /**
      * A relation's curves in a window `width` × `height` pixels, from a value every `cell` pixels.
      * @param {number} xmin
      * @param {number} xmax
@@ -97,6 +109,35 @@ export class Entries {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             wasm.entries_graph(retptr, this.__wbg_ptr, xmin, xmax, ymin, ymax, columns);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The integral of the first entry between two bounds; NaN where it has none.
+     * @param {number} from
+     * @param {number} to
+     * @returns {number}
+     */
+    integral(from, to) {
+        const ret = wasm.entries_integral(this.__wbg_ptr, from, to);
+        return ret;
+    }
+    /**
+     * What Trace meets on the way from `from` to `to`: a zero (0), a minimum or a maximum, and its x; or nothing.
+     * @param {number} from
+     * @param {number} to
+     * @returns {Float64Array}
+     */
+    interest(from, to) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.entries_interest(retptr, this.__wbg_ptr, from, to);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var v1 = getArrayF64FromWasm0(r0, r1).slice();
@@ -788,6 +829,27 @@ export function digits(value, many) {
 }
 
 /**
+ * An equation template: its text and the names of its coefficients.
+ * @param {string} command
+ * @returns {string[]}
+ */
+export function equation_template(command) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(command, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.equation_template(retptr, ptr0, len0);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v2 = getArrayJsValueFromWasm0(r0, r1);
+        wasm.__wbindgen_export3(r0, r1 * 4, 4);
+        return v2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * The answer to an entry under the settings `modes`, pairs of a mode and its value as in setMode. An entry for the
  * algebra engine gives the error `CAS`.
  * @param {string} text
@@ -859,6 +921,30 @@ export function glyphs(text) {
         const ptr0 = passStringToWasm0(text, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         const len0 = WASM_VECTOR_LEN;
         wasm.glyphs(retptr, ptr0, len0);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred2_0 = r0;
+        deferred2_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export3(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * The menu of Graphs, of a graph there, of a result or of the empty page.
+ * @param {string} of
+ * @returns {string}
+ */
+export function graphs_menu(of) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(of, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.graphs_menu(retptr, ptr0, len0);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         deferred2_0 = r0;
@@ -1049,6 +1135,35 @@ export function symbols() {
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
         wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * The relation of a template with `values` for its coefficients and its label, or the program's message.
+ * @param {string} command
+ * @param {string[]} values
+ * @returns {string[]}
+ */
+export function template_relation(command, values) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(command, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayJsValueToWasm0(values, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.template_relation(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v3 = getArrayJsValueFromWasm0(r0, r1);
+        wasm.__wbindgen_export3(r0, r1 * 4, 4);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
     }
 }
 

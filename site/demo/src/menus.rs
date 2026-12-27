@@ -5,9 +5,11 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::calc::Entry;
 use crate::model::calcmenu::{self, CALCULATIONS, Item, MENU};
+use crate::model::graphsmenu;
 use crate::model::keypad::{self, Act, Look, Nav, Section};
 use crate::model::mathwiz;
 use crate::model::symbols::SYMBOLS;
+use crate::model::template;
 use crate::model::wizards::{self, Kind};
 
 fn text(s: &str) -> String {
@@ -44,6 +46,47 @@ fn menu(items: &[Item]) -> String {
 #[wasm_bindgen]
 pub fn calculator_menu(notes: bool) -> String {
 	menu(if notes { CALCULATIONS } else { MENU })
+}
+
+/// The menu of Graphs, of a graph there, of a result or of the empty page.
+#[wasm_bindgen]
+pub fn graphs_menu(of: &str) -> String {
+	menu(match of {
+		"graph" => graphsmenu::GRAPH_CONTEXT,
+		"result" => graphsmenu::RESULT_CONTEXT,
+		"page" => graphsmenu::PAGE_CONTEXT,
+		_ => graphsmenu::MENU,
+	})
+}
+
+/// An equation template: its text and the names of its coefficients.
+#[wasm_bindgen]
+pub fn equation_template(command: &str) -> Vec<String> {
+	let equation = template::equation(command).unwrap_or_default();
+	let mut out = vec![String::new()];
+	for piece in template::pieces(equation) {
+		let text = match piece {
+			template::Piece::Text(text) => template::shown(text),
+			template::Piece::Field(name) => {
+				if !out[1..].iter().any(|n| n == name) {
+					out.push(name.to_owned());
+				}
+				name.to_owned()
+			}
+		};
+		out[0] += &text;
+	}
+	out
+}
+
+/// The relation of a template with `values` for its coefficients and its label, or the program's message.
+#[wasm_bindgen]
+pub fn template_relation(command: &str, values: Vec<String>) -> Result<Vec<String>, String> {
+	let names = equation_template(command).split_off(1);
+	let value = |name: &str| names.iter().position(|n| n == name).map_or("", |i| values[i].as_str());
+	let equation = template::equation(command).unwrap_or_default();
+	let relation = template::relation(equation, value)?;
+	Ok(vec![nspire_math::to_linear(&relation), template::form(equation, value)])
 }
 
 fn choices<T: AsRef<str>>(all: impl IntoIterator<Item = (T, i32)>) -> String {

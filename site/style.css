@@ -2091,6 +2091,28 @@ footer {
     justify-self: start;
 }
 
+.nw-point span {
+    display: block;
+}
+
+.nw-names .faint {
+    opacity: 0.4;
+}
+
+.nw-graphs canvas.aims {
+    cursor: crosshair;
+}
+
+.nw-write {
+    position: absolute;
+    width: 8rem;
+    padding: 0.1rem 0.3rem;
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: inherit;
+    font: inherit;
+}
+
 .nw-asks {
     position: absolute;
     left: 0.6rem;

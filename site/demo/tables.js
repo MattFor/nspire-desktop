@@ -2,6 +2,9 @@
 import { ask, make, popup } from '../app/pages.js';
 import {
     calculator_menu,
+    equation_template,
+    graphs_menu,
+    template_relation,
     coefficients,
     de_solve_command,
     dialog,
@@ -11,7 +14,7 @@ import {
 } from './engine.js';
 
 /** Asks until `take` can use the values. What it throws says what is wrong. */
-async function form(home, title, fields, take) {
+export async function form(home, title, fields, take) {
     for (let values; ;) {
         const now = values ?? [];
         values = await ask(home, title, { fields: fields.map((f, i) => ({ ...f, value: now[i] ?? f.value })) });
@@ -139,6 +142,34 @@ export function calculatorMenu({ home, doc, field, enter, actions }) {
         return { label, run: actions[spec], enabled: Boolean(actions[spec]) };
     };
     return { menus: JSON.parse(calculator_menu(false)).map(read), open };
+}
+
+/**
+ * A menu of Graphs from the program's own table. `work` gives what a command does here: a function, `true` for a state that
+ * is so now, or nothing, which is grey. `names` has other names of commands.
+ */
+export function graphsMenu(of, work, names = {}) {
+    const read = (item) => {
+        if (item === '-') return item;
+        const [label, what, spec] = item;
+        if (Array.isArray(what)) {
+            const items = what.map(read);
+            // "Settings..." holds itself alone
+            if (items.length === 1 && items[0].label === label) return items[0];
+            return { label, items, enabled: items.some((i) => i.enabled) };
+        }
+        const run = spec && work(spec);
+        const now = run === true ? { checked: true } : {};
+        return { label: names[spec] ?? label, run, enabled: typeof run === 'function', ...now };
+    };
+    return JSON.parse(graphs_menu(of)).map(read);
+}
+
+/** The dialog of an equation template gives its equation. */
+export function templateDialog(home, command) {
+    const [equation, ...names] = equation_template(command);
+    const fields = names.map((name) => ({ label: `${name} =` }));
+    return form(home, equation, fields, (values) => template_relation(command, values));
 }
 
 /** The keypad: each key does on the entry line what the keyboard does there. */

@@ -524,7 +524,7 @@ pub fn digits(value: f64, many: u8) -> String {
 pub fn evaluate(text: &str, modes: &[u8]) -> Result<String, String> {
 	let node = parse(text).map_err(|e| format!("Error: {}", e.message))?;
 	let mut settings = DisplaySettings::default();
-	for pair in modes.chunks_exact(2) {
+	for pair in modes.as_chunks::<2>().0 {
 		settings.set_mode(pair[0], pair[1]);
 	}
 	if matches!(&node, MathNode::Command { name, .. } if name.eq_ignore_ascii_case("DelVar")) {

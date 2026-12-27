@@ -7,6 +7,18 @@ const setting = await import('../demo/engine.js').catch(() => ({}));
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const GAP = '\u200b';
 const SIGNS = ['None', '▸', '=', '≠', '≈', '≅', '⇒'];
+
+/** The brackets that are still open at the end are closed, as the program's editor does. */
+function closed(text) {
+    const open = [];
+    // Not those in a string
+    for (const [c] of text.replace(/"[^"]*("|$)/g, '').matchAll(/[()[\]{}]/g)) {
+        const end = { '(': ')', '[': ']', '{': '}' }[c];
+        if (end) open.unshift(end);
+        else if (c === open[0]) open.shift();
+    }
+    return text + open.join('');
+}
 const SHOWS = ['Show Input & Output', 'Hide Input', 'Hide Output', 'No Calculation'];
 const DIGITS = [
     'Auto',
@@ -363,6 +375,7 @@ class Page {
     async calculate(el, mode = '') {
         if (mode) el.dataset.mode = mode;
         else delete el.dataset.mode;
+        el.dataset.text = closed(el.dataset.text ?? '');
         this.ran.delete(el);
         await this.queued(el);
     }
