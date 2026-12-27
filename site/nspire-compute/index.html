@@ -53,140 +53,133 @@
             >
         </header>
         <main id="main">
+            <style>
+                fieldset input {
+                    position: absolute;
+                    clip-path: inset(50%);
+                }
+                .term {
+                    min-width: 0;
+                }
+                .term .root {
+                    margin-bottom: 0;
+                }
+                .term pre {
+                    min-height: 15rem;
+                }
+                .term .out {
+                    display: block;
+                }
+                @media (prefers-reduced-motion: no-preference) {
+                    .term .way i {
+                        animation: appear 0.1s calc(var(--n) * 0.9s) backwards;
+                    }
+                    .term .way b {
+                        animation: typed 0.5s steps(24) calc(var(--n) * 0.9s) backwards;
+                    }
+                    .term .way .out {
+                        animation: appear 0.25s calc(var(--n) * 0.9s + 0.6s) backwards;
+                    }
+                    @keyframes typed {
+                        from {
+                            clip-path: inset(0 100% 0 0);
+                        }
+                    }
+                }
+            </style>
             <h1>Nspire Compute</h1>
-            <p class="lead">TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh.</p>
-            <p>Version 1.1.0 for Linux, under the MIT licence.</p>
+            <p class="lead">TI-Nspire CX CAS answers on the command line, for scripts and AI agents.</p>
             <ul class="links">
                 <li><a class="main" href="#install">Install</a></li>
-                <li><a href="#commands">Commands</a></li>
-                <li><a href="#agents">AI agents</a></li>
                 <li><a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md">Documentation</a></li>
+                <li><a href="https://github.com/MattFor/nspire-compute/blob/master/CHANGELOG.md">Changelog</a></li>
                 <li><a href="https://github.com/MattFor/nspire-compute">GitHub</a></li>
                 <li><a href="https://codeberg.org/MattFor/nspire-compute">Codeberg</a></li>
             </ul>
             <figure>
-                <div class="root">
-                    <dl class="history">
-                        <div>
-                            <dt>solve(x^2=2,x)</dt>
-                            <dd>x=−√(2) or x=√(2)</dd>
+                <div class="download term">
+                    <fieldset>
+                        <legend>Field</legend>
+                        <label><input type="radio" name="field" value="0" checked />Algebra</label>
+                        <label><input type="radio" name="field" value="1" />Calculus</label>
+                        <label><input type="radio" name="field" value="2" />Statistics, finance</label>
+                        <label><input type="radio" name="field" value="3" />Options</label>
+                    </fieldset>
+                    <div class="way">
+                        <div class="root">
+                            <pre><code><i style="--n: 0">$ </i><b style="--n: 0">nspire-compute eval 'solve(x^2=2,x)'</b>
+<span class="out" style="--n: 0">x=−√(2) or x=√(2)</span><i style="--n: 1">$ </i><b style="--n: 1">nspire-compute eval 'factor(x^4-1)'</b>
+<span class="out" style="--n: 1">(x-1)*(x+1)*(x^2+1)</span><i style="--n: 2">$ </i><b style="--n: 2">nspire-compute eval 'solve({x+y=5,x-y=1},{x,y})'</b>
+<span class="out" style="--n: 2">x=3 and y=2</span><i style="--n: 3">$ </i><b style="--n: 3">nspire-compute eval '[[1,2][3,4]]^(-1)'</b>
+<span class="out" style="--n: 3">[[−2,1][3/2,−1/2]]</span></code></pre>
                         </div>
-                        <div>
-                            <dt>solve({x+y=5,x-y=1},{x,y})</dt>
-                            <dd>x=3 and y=2</dd>
-                        </div>
-                        <div>
-                            <dt>factor(x^4-1)</dt>
-                            <dd>(x-1)*(x+1)*(x^2+1)</dd>
-                        </div>
-                        <div>
-                            <dt>d(sin(x)^2,x)</dt>
-                            <dd>2*sin(x)*cos(x)</dd>
-                        </div>
-                        <div>
-                            <dt>∫(sin(x)^2,x,0,π)</dt>
-                            <dd>π/2</dd>
-                        </div>
-                        <div>
-                            <dt>Σ(1/k^2,k,1,∞)</dt>
-                            <dd>π^2/6</dd>
-                        </div>
-                        <div>
-                            <dt>[[1,2][3,4]]^(-1)</dt>
-                            <dd>[[−2,1][3/2,−1/2]]</dd>
-                        </div>
-                        <div>
-                            <dt>normCdf(-1,1,0,1)</dt>
-                            <dd>0.682689</dd>
-                        </div>
-                        <div>
-                            <dt>tvmPmt(360,4.5,-250000,0,12,12)</dt>
-                            <dd>1266.71</dd>
-                        </div>
-                    </dl>
-                </div>
-                <figcaption>Expressions given to <code>nspire-compute eval</code>, and what it prints</figcaption>
-            </figure>
-
-            <section class="row" id="features" aria-labelledby="features-title">
-                <h2 id="features-title">What it does</h2>
-                <div>
-                    <ul>
-                        <li>Exact algebra, calculus, equation solving, matrices, statistics and finance in TI-Nspire forms.</li>
-                        <li>An MCP server with one tool, <code>calculate</code>, for AI agents.</li>
-                        <li>
-                            Mesh placement through <a href="https://github.com/MattFor/shared-compute">shared-compute</a>: calculations go to the best free machine, and run locally when no mesh is
-                            available.
-                        </li>
-                        <li>Angle mode, calculation mode, display digits and a time limit on every call. Each expression passes as one argument, never through a shell or as Giac code.</li>
-                    </ul>
-                </div>
-            </section>
-            <section class="row" id="limits" aria-labelledby="limits-title">
-                <h2 id="limits-title">What does not work yet</h2>
-                <div>
-                    <ul>
-                        <li>
-                            Handheld mode types a checked expression into the Scratchpad of a real TI-Nspire and returns a screen image. It is experimental and off by default. On hardware only
-                            <code>1+1</code>, <code>x^2+1</code> and <code>1/2+3</code> are tested, with a slower build that takes a screenshot after every key.
-                        </li>
-                        <li>Nonlinear systems without a starting guess can give fewer answers than TI.</li>
-                        <li>Each call is a new problem: nothing carries over between calls.</li>
-                        <li>There is no option for the Complex format. <code>cSolve</code> and <code>cZeros</code> give complex answers.</li>
-                    </ul>
-                    <p>The usage page lists <a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md#what-differs-from-ti">what differs from TI</a>.</p>
-                </div>
-            </section>
-            <section class="row" id="install" aria-labelledby="install-title">
-                <h2 id="install-title">Install</h2>
-                <div>
-                    <p>The static archives for x86_64 and aarch64 are on the page of the <a href="https://github.com/MattFor/nspire-compute/releases/latest">newest release</a>.</p>
-                    <div class="copy">
-                        <pre><code>tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz
-install -Dm755 nspire-compute-x86_64-unknown-linux-musl-v*/nspire-compute <span>~/.local/bin/nspire-compute</span></code></pre>
-                        <button type="button" aria-label="Copy: tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz">Copy</button>
                     </div>
-                    <p>From source, with Rust 1.92 or newer:</p>
+                    <div class="way">
+                        <div class="root">
+                            <pre><code><i style="--n: 0">$ </i><b style="--n: 0">nspire-compute eval 'd(sin(x)^2,x)'</b>
+<span class="out" style="--n: 0">2*sin(x)*cos(x)</span><i style="--n: 1">$ </i><b style="--n: 1">nspire-compute eval '∫(sin(x)^2,x,0,π)'</b>
+<span class="out" style="--n: 1">π/2</span><i style="--n: 2">$ </i><b style="--n: 2">nspire-compute eval 'Σ(1/k^2,k,1,∞)'</b>
+<span class="out" style="--n: 2">π^2/6</span><i style="--n: 3">$ </i><b style="--n: 3">nspire-compute eval "deSolve(y'=y,x,y)"</b>
+<span class="out" style="--n: 3">y=𝑐1*ℯ^x</span></code></pre>
+                        </div>
+                    </div>
+                    <div class="way">
+                        <div class="root">
+                            <pre><code><i style="--n: 0">$ </i><b style="--n: 0">nspire-compute eval 'normCdf(-1,1,0,1)'</b>
+<span class="out" style="--n: 0">0.682689</span><i style="--n: 1">$ </i><b style="--n: 1">nspire-compute eval 'tvmPmt(360,4.5,-250000,0,12,12)'</b>
+<span class="out" style="--n: 1">1266.71</span></code></pre>
+                        </div>
+                    </div>
+                    <div class="way">
+                        <div class="root">
+                            <pre><code><i style="--n: 0">$ </i><b style="--n: 0">nspire-compute eval --angle degree 'sin(30)'</b>
+<span class="out" style="--n: 0">1/2</span><i style="--n: 1">$ </i><b style="--n: 1">nspire-compute eval --mode approx --digits fix3 'π^2/6'</b>
+<span class="out" style="--n: 1">1.645</span><i style="--n: 2">$ </i><b style="--n: 2">nspire-compute eval --json 'factor(x^4-1)'</b>
+<span class="out" style="--n: 2">{"exit":0,"answer":"(x-1)*(x+1)*(x^2+1)"}</span></code></pre>
+                        </div>
+                    </div>
+                </div>
+                <figcaption>Real output</figcaption>
+            </figure>
+            <section class="download" id="install" aria-labelledby="install-title">
+                <h2 id="install-title">Install</h2>
+                <fieldset>
+                    <legend>Way</legend>
+                    <label><input type="radio" name="system" value="0" checked />Any Linux</label>
+                    <label><input type="radio" name="system" value="1" />Rust</label>
+                </fieldset>
+                <div class="way">
+                    <p>The .tgz file of the <a href="https://github.com/MattFor/nspire-compute/releases/latest">newest release</a>, then in its folder:</p>
                     <div class="copy">
-                        <pre><code>git clone <span>https://github.com/MattFor/nspire-compute</span>
-cargo install <span>--locked</span> <span>--path</span> nspire-compute</code></pre>
+                        <pre><code>tar -xzf nspire-compute-*.tgz
+install -Dm755 nspire-compute-*/nspire-compute ~/.local/bin/nspire-compute</code></pre>
+                        <button type="button" aria-label="Copy: tar -xzf nspire-compute-*.tgz">Copy</button>
+                    </div>
+                </div>
+                <div class="way">
+                    <div class="copy">
+                        <pre><code>git clone https://github.com/MattFor/nspire-compute
+cargo install --locked --path nspire-compute</code></pre>
                         <button type="button" aria-label="Copy: git clone https://github.com/MattFor/nspire-compute">Copy</button>
                     </div>
-                    <p>It needs <code>giac</code>: <code>apt install xcas</code> on Debian and Ubuntu, <code>xbps-install giac</code> on Void. Giac runs as a separate process and is never linked.</p>
+                    <p>It needs a current Rust.</p>
                 </div>
+                <p>It needs Giac: <code>apt install xcas</code> on Debian and Ubuntu, <code>xbps-install giac</code> on Void.</p>
             </section>
-            <section class="row" id="commands" aria-labelledby="commands-title">
-                <h2 id="commands-title">Commands</h2>
-                <div>
-                    <dl class="history">
-                        <div>
-                            <dt>nspire-compute eval 'solve(x^2=2,x)'</dt>
-                            <dd>x=−√(2) or x=√(2)</dd>
-                        </div>
-                        <div>
-                            <dt>nspire-compute eval --angle degree 'sin(30)'</dt>
-                            <dd>1/2</dd>
-                        </div>
-                        <div>
-                            <dt>nspire-compute eval --mode approx --digits fix3 'π^2/6'</dt>
-                            <dd>1.645</dd>
-                        </div>
-                        <div>
-                            <dt>nspire-compute eval --json 'factor(x^4-1)'</dt>
-                            <dd>a JSON reply</dd>
-                        </div>
-                    </dl>
-                </div>
-            </section>
-            <section class="row" id="agents" aria-labelledby="agents-title">
-                <h2 id="agents-title">AI agents</h2>
-                <div>
-                    <h3>Claude Code</h3>
+            <section class="download" id="agents" aria-labelledby="agents-title">
+                <h2 id="agents-title">Add to an agent</h2>
+                <fieldset>
+                    <legend>Agent</legend>
+                    <label><input type="radio" name="client" value="0" checked />Claude Code</label>
+                    <label><input type="radio" name="client" value="1" />Other MCP clients</label>
+                </fieldset>
+                <div class="way">
                     <div class="copy">
                         <pre><code>claude mcp add nspire-compute -- nspire-compute mcp</code></pre>
                         <button type="button" aria-label="Copy: claude mcp add nspire-compute -- nspire-compute mcp">Copy</button>
                     </div>
-                    <h3>Other MCP clients</h3>
+                </div>
+                <div class="way">
                     <div class="copy">
                         <pre><code>{
   "mcpServers": {
@@ -196,9 +189,35 @@ cargo install <span>--locked</span> <span>--path</span> nspire-compute</code></p
     }
   }
 }</code></pre>
-                        <button type="button" aria-label="Copy: {">Copy</button>
+                        <button
+                            type="button"
+                            aria-label='Copy: {
+  "mcpServers": {
+    "nspire-compute": {
+      "command": "nspire-compute",
+      "args": ["mcp"]
+    }
+  }
+}'
+                        >
+                            Copy
+                        </button>
                     </div>
-                    <p>Every option, exit code and safety rule is in <a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md">the usage page</a>.</p>
+                </div>
+            </section>
+            <section class="row" id="mesh" aria-labelledby="mesh-title">
+                <h2 id="mesh-title">Several machines</h2>
+                <div>
+                    <p>With <a href="https://github.com/MattFor/shared-compute">shared-compute</a>, the best free machine computes.</p>
+                </div>
+            </section>
+            <section class="row" id="limits" aria-labelledby="limits-title">
+                <h2 id="limits-title">Limits</h2>
+                <div>
+                    <p>
+                        Each call is a new problem. Nonlinear systems without a starting guess can give fewer answers than TI.
+                        <a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md#what-differs-from-ti">All differences</a>
+                    </p>
                 </div>
             </section>
         </main>
