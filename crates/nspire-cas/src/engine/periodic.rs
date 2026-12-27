@@ -270,7 +270,15 @@ impl GiacCas {
 				})
 			};
 			let bound = |b: Option<MathNode>| b.map(|b| (closed(&b), b));
-			return Ok(Some(self.general(spans, x, period, (bound(lower), bound(upper)), s)?));
+			let r = self.general(spans, x, period, (bound(lower), bound(upper)), s)?;
+			let all = conds.iter().map(|c| (*c).clone());
+			// cos(x)<3 holds wherever the bounds do.
+			return match all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+				Some(all) if r == MathNode::Constant(Constant::True) => self
+					.expression(&MathNode::call(name, vec![all, x.clone()]), s)
+					.map(Some),
+				_ => Ok(Some(r)),
+			};
 		}
 		if s.angle != AngleMode::Radian {
 			return self.through_radian_unknown(command, what, &conds, x, s);

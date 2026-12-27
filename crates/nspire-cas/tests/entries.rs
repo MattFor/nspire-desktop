@@ -1164,6 +1164,26 @@ fn domains_with_two_powers() {
 	]);
 }
 
+/// cos(x)<3 holds everywhere, and between bounds there alone.
+#[test]
+fn a_wave_that_always_holds_keeps_its_bounds() {
+	auto(&[
+		("solve(cos(x)<3,x)", "true"),
+		("solve(cos(x)<3,x)|0≤x≤5", "0≤x≤5"),
+		("solve(cos(x)<3 and x>1,x)", "x>1"),
+		("solve(sin(x)+2>0,x)|0≤x≤2*π", "0≤x≤2*π"),
+		("solve(2*sin(x)^2-2*sin(x)+1>0,x)|0≤x<2*π", "0≤x<2*π"),
+		("solve(cos(x)<3,x)|0≤x≤5 and x≠2", "0≤x≤5 and x≠2"),
+		("f(x):=x+sin(x)", "Done"),
+		("solve(d(f(x),x)≥0,x)|0≤x≤2*π", "0≤x≤2*π"),
+	]);
+	let degree = DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(&degree, &[("solve(sin(x)<2,x)|0≤x≤360", "0≤x≤360")]);
+}
+
 /// An inequality works out the sums, limits and derivatives in it, then solves what comes out (TI's software).
 #[test]
 fn inequalities_with_sums_and_limits() {
