@@ -66,6 +66,8 @@
 - `solve` finds the solutions of more equations with decimals, trigonometric functions, `abs`, `max` and `floor`:
   `solve(abs(sin(x))=1,x)` was `false`.
 - `solve` and `zeros` keep solutions that are very near 0: `solve(−log(x,10)=13.2,x)` was `false`.
+- `solve`, `nSolve` and `zeros` take distributions from −∞ or to ∞: `solve(normCdf(−∞,x,0,1)=0.95,x)` was an error.
+- Double integrals in Approximate mode are quick, and one number: `∫(∫(abs(x-y),x,0,1),y,0,1)` was a list of two.
 - Small constants with a variable are not 0: `8.99ᴇ9*(1.6ᴇ−19)^2/r^2` is `2.30144ᴇ−28/r^2`.
 - Fast waves keep all their solutions between bounds: `solve(sin(10^10*x)=1/2,x)|x>0` lost four.
 - Systems of equations with `sin`, `cos` and `tan` give more solutions between bounds, and conditions with `or` count.

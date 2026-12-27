@@ -1805,7 +1805,16 @@ impl GiacCas {
 		} else {
 			n.clone()
 		};
+		// ∫(∫(abs(x-y),x,0,1),y,0,1) takes the engine minutes with decimals, and no time as 1/3.
+		let double = |c: &MathNode| matches!(c, MathNode::Call { name, args } if calculus::is_integral(name) && args.len() == 4 && mentions_call(&args[0], nspire_math::INTEGRAL));
+		let short = s.calculation == CalculationMode::Approximate && calculus::holds(n, &double);
+		let limit = self.timeout;
+		if short {
+			self.timeout = limit.min(Duration::from_secs(3));
+		}
 		let direct = self.symbolic(n, s);
+		self.timeout = limit;
+		let late = short && matches!(direct, Err(CasError::Timeout));
 		// limit(x*sin(π/x),x,∞) is π also with decimals, and ∏(1+1/k^2,k,1,300) a fraction with 1200 digits.
 		if let (CalculationMode::Approximate, Ok(r)) = (s.calculation, &direct) {
 			let mut exact = false;
@@ -1828,7 +1837,7 @@ impl GiacCas {
 		// The engine makes ∞/∞ of a fraction with more digits than a decimal can hold: Σ(1/k,k,1,1000)*1.
 		let lost = matches!(&direct, Ok(MathNode::Constant(Constant::Undef)));
 		let missing = s.calculation == CalculationMode::Approximate
-			&& (matches!(&direct, Err(e) if e.code() != 180) || matches!(&direct, Ok(r) if open(r)));
+			&& (late || matches!(&direct, Err(e) if e.code() != 180) || matches!(&direct, Ok(r) if open(r)));
 		if !(missing || lost && (decimal || s.calculation == CalculationMode::Approximate)) {
 			return direct;
 		}
@@ -1837,6 +1846,7 @@ impl GiacCas {
 		let exact = fractions(n);
 		match self.symbolic(exact.as_ref().unwrap_or(n), &auto) {
 			Ok(r) if !open(&r) => self.decimals(&r, &auto).or(direct),
+			_ if late => self.symbolic(n, s),
 			_ => direct,
 		}
 	}

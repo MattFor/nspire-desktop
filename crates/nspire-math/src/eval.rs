@@ -2628,6 +2628,17 @@ impl Compiler<'_> {
 		inner
 	}
 
+	/// The bound of an integral or of a distribution: also ±∞.
+	fn bound(&self, n: &MathNode) -> Result<F, EvalError> {
+		match n {
+			MathNode::Constant(Constant::Infinity) => Ok(Box::new(|_| f64::INFINITY)),
+			MathNode::Prefix { op: PrefixOp::Neg, arg } if **arg == MathNode::Constant(Constant::Infinity) => {
+				Ok(Box::new(|_| f64::NEG_INFINITY))
+			}
+			n => self.compile(n),
+		}
+	}
+
 	/// The pieces of an integral that is worked out many times.
 	const FEW: usize = 200;
 
@@ -2636,16 +2647,7 @@ impl Compiler<'_> {
 		let [body, MathNode::Symbol(var), lo, hi] = args else {
 			return Err(CAS);
 		};
-		let bound = |n: &MathNode| -> Result<F, EvalError> {
-			match n {
-				MathNode::Constant(Constant::Infinity) => Ok(Box::new(|_| f64::INFINITY)),
-				MathNode::Prefix { op: PrefixOp::Neg, arg } if **arg == MathNode::Constant(Constant::Infinity) => {
-					Ok(Box::new(|_| f64::NEG_INFINITY))
-				}
-				n => self.compile(n),
-			}
-		};
-		let (lo, hi) = (bound(lo)?, bound(hi)?);
+		let (lo, hi) = (self.bound(lo)?, self.bound(hi)?);
 		let before = self.calls.get();
 		let mut within = self.within(std::iter::once(var.as_str()));
 		within.pieces = Self::FEW;
@@ -2735,8 +2737,10 @@ impl Compiler<'_> {
 				_ => {}
 			}
 		}
-		let compiled: Vec<F> = args.iter().map(|a| self.compile(a)).collect::<Result<_, _>>()?;
-		let mut it = compiled.into_iter();
+		// normCdf(−∞,x,0,1)
+		let ends = lower.ends_with("cdf") && self.env.function(name).is_none();
+		let compiled = args.iter().map(|a| if ends { self.bound(a) } else { self.compile(a) });
+		let mut it = compiled.collect::<Result<Vec<F>, _>>()?.into_iter();
 		let unary = |f: fn(f64) -> f64, it: &mut std::vec::IntoIter<F>| -> Result<F, EvalError> {
 			let a = it.next().ok_or(ARGUMENT)?;
 			Ok(Box::new(move |x| f(a(x))))

@@ -3518,3 +3518,35 @@ fn slopes_of_limits_and_integrals_at_a_stored_variable() {
 		("d(∫(x*t,t,0,1),x)", "1/2"),
 	]);
 }
+
+/// An integral of integrals comes at once with decimals, and has the number of the exact one.
+#[test]
+fn integrals_of_integrals_with_decimals() {
+	let s = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	let mut cas = GiacCas::new();
+	let since = std::time::Instant::now();
+	for (entry, want) in [
+		("∫(∫(√(x*y+1),x,0,1),y,0,1)", "1.11395"),
+		("∫(∫(1/(x+y+1),x,0,1),y,0,1)", "0.523248"),
+		("∫(x*∫(√(t*x+1),t,0,1),x,0,1)", "0.575161"),
+		("∫(∫(∫(x*y*z,x,0,1),y,0,1),z,0,1)", "0.125"),
+		("∫(∫(abs(x-y),x,0,1),y,0,1)", "0.333333"),
+	] {
+		let r = cas.evaluate(&nspire_math::parse(entry).expect(entry), &s).expect(entry);
+		assert_eq!(nspire_math::to_linear(&r.display), want, "{entry}");
+	}
+	assert!(since.elapsed().as_secs() < 25, "{:?}", since.elapsed());
+}
+
+#[test]
+fn distributions_from_minus_infinity_in_equations() {
+	auto(&[
+		("solve(normCdf(−∞,x,0,1)=0.95,x)", "x=1.64485"),
+		("nSolve(normCdf(x,∞,100,15)=0.05,x=100)", "124.673"),
+		("solve(tCdf(−∞,x,10)=0.95,x)", "x=1.81246"),
+		("nInt(normCdf(−∞,x,0,1),x,0,1)", "0.684373"),
+	]);
+}

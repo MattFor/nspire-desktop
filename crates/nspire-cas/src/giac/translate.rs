@@ -1252,7 +1252,13 @@ impl<'a> Translator<'a> {
 			},
 			// Giac gives a list of both when its exact integral has another value than its numeric one; either can be wrong.
 			_ if (lower == INTEGRAL || lower == "integral") && n == 4 && !matches!(args[0], MathNode::List(_)) => {
-				format!("li__({all},integrate({all}))")
+				// The check of an integral in an integral does not come to an end: only the innermost one has it, and the
+				// outermost takes one of the engine's two values.
+				const OUTER: &str = "li__(0,0,-infinity,infinity,";
+				match a[0].contains("li__(") {
+					true => format!("{OUTER}integrate({}))", all.replace(OUTER, "(")),
+					false => format!("li__({all},integrate({all}))"),
+				}
 			}
 			_ if lower == INTEGRAL || lower == "integral" => format!("integrate({all})"),
 			// A closed form in a symbolic bound comes factored: n*(n+1)*(2*n+1)/6.
