@@ -2851,7 +2851,7 @@ fn equations_with_a_parameter_keep_their_conditions() {
 			("solve(a*(x-1)*(x-2)=0,x)", "x=1 or x=2 or a=0"),
 			("solve(a*(@e^x+x)=0,x)", "x=−0.567143 or a=0"),
 			("solve(-abs(x)=a,x)", "x=a and a≤0 or x=−a and a≤0"),
-			("solve(a*abs(x)=a,x)", "x=−1 or x=1 or a=0"),
+			("solve(a*abs(x)=a,x)", "x=−1 or x=1"),
 			("solve(abs(x)=a^2,x)", "x=−a^2 or x=a^2"),
 			("solve(√(√(x)+1)=a,x)", "x=(a^2-1)^2 and a≥0 and a^2-1≥0"),
 			("zeros(abs(x)-a,x)", "{piecewise(−a,a≥0),piecewise(a,a≥0)}"),

@@ -88,12 +88,14 @@ impl GiacCas {
 		}))
 	}
 
-	/// `solution` of `eq`, or each factor of the equation without the unknown is 0: `x=0 or a=0` for a*x=0.
+	/// `solution` of `eq`, or each factor of the equation without the unknown is 0: `x=0 or a=0` for a*x=0. One that
+	/// stands on both sides is divided out: m*g*h=1/2*m*v^2 is h=v^2/(2*g).
 	pub(super) fn with_free_factors(
 		&mut self,
 		solution: MathNode,
 		eq: &MathNode,
 		x: &str,
+		conds: &[&MathNode],
 		s: &DisplaySettings,
 	) -> Result<MathNode, CasError> {
 		let MathNode::Binary {
@@ -113,19 +115,94 @@ impl GiacCas {
 			Err(e) if e.code() == 180 => return Err(e),
 			Err(_) => return Ok(solution),
 		};
+		let mut all = Vec::new();
+		split_or(&solution, &mut all);
+		all.retain(|r| *r != MathNode::Constant(Constant::False));
 		let mut factors = Vec::new();
 		quotient_factors(&factored, false, &mut factors);
-		let free = factors.into_iter().filter_map(|(below, f)| {
-			let names = free_names(&f);
-			let polynomial = names.iter().all(|k| is_polynomial(&f, k));
-			(!below && !letters(&f).is_empty() && !mentions(&f, x) && polynomial)
-				.then(|| MathNode::binary(BinaryOp::Eq, f, MathNode::int(0)))
+		factors.retain(|(below, f)| {
+			let polynomial = || free_names(f).iter().all(|k| is_polynomial(f, k));
+			!below && !letters(f).is_empty() && !mentions(f, x) && polynomial()
 		});
-		let all = std::iter::once(solution).filter(|r| *r != MathNode::Constant(Constant::False));
+		let mut factors: Vec<MathNode> = factors.into_iter().map(|(_, f)| base_of(f)).collect();
+		let zero = MathNode::int(0);
+		// The factor of a*(x-1)=2*a*(x+3) comes from all on one side.
+		let apart = mentions(lhs, x) != mentions(rhs, x);
+		if !factors.is_empty() && apart && **lhs != zero && **rhs != zero {
+			let mut sides = Vec::new();
+			for side in [lhs, rhs] {
+				let mut own = Vec::new();
+				match self.symbolic(&MathNode::call("factor", vec![side.as_ref().clone()]), s) {
+					Ok(f) => quotient_factors(&f, false, &mut own),
+					Err(e) if e.code() == 180 => return Err(e),
+					Err(_) => {}
+				}
+				sides.push(own.into_iter().map(|(_, f)| base_of(f)).collect::<Vec<_>>());
+			}
+			factors.retain(|f| !sides.iter().all(|own| own.contains(f)));
+		}
+		for f in factors {
+			let none = MathNode::binary(BinaryOp::Eq, f.clone(), zero.clone());
+			// a-1=0 is a=1, a^2+1=0 is no part.
+			let none = match free_names(&f).as_slice() {
+				[letter] => {
+					let call = MathNode::call("solve", vec![none.clone(), MathNode::Symbol(letter.clone())]);
+					match self.symbolic(&call, s) {
+						Ok(MathNode::Constant(Constant::False)) => continue,
+						Ok(r) if !calculus::holds(&r, &contains_float) => r,
+						Err(e) if e.code() == 180 => return Err(e),
+						_ => none,
+					}
+				}
+				_ if super::letters::always_positive(&f) => continue,
+				_ => none,
+			};
+			let env = self.env();
+			let excluded = |p: &MathNode| {
+				let Some((k, v)) = letter_value(p) else { return false };
+				(conds.iter().map(|c| substitute(c, &k, &v))).any(|c| {
+					periodic::truth(&c, "\u{1}", &env, s.angle).is_some_and(|t| free_names(&c).is_empty() && !t(0.0))
+				})
+			};
+			let mut parts = Vec::new();
+			split_or(&none, &mut parts);
+			for p in parts {
+				if !all.contains(&p) && !excluded(&p) {
+					all.push(p);
+				}
+			}
+		}
 		Ok(all
-			.chain(free)
+			.into_iter()
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 			.unwrap_or(MathNode::Constant(Constant::False)))
+	}
+}
+
+/// The letter and the value of a=0.
+pub(super) fn letter_value(n: &MathNode) -> Option<(String, MathNode)> {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} => match lhs.as_ref() {
+			MathNode::Symbol(k) => Some((name_key(k), rhs.as_ref().clone())),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+/// The a of a^2.
+fn base_of(f: MathNode) -> MathNode {
+	match f {
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} if matches!(*rhs, MathNode::Number(_)) => *lhs,
+		f => f,
 	}
 }
 

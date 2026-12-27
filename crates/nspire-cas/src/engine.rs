@@ -2195,7 +2195,7 @@ impl GiacCas {
 				if lower == "solve"
 					&& let Ok(r) = whole
 				{
-					whole = self.with_free_factors(r, eq, v, s);
+					whole = self.with_free_factors(r, eq, v, &[], s);
 				}
 				// 9^x=3^(2*x+a) holds for a=0.
 				if matches!(whole, Ok(MathNode::Constant(Constant::False)))

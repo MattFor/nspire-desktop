@@ -4222,3 +4222,38 @@ fn matrix_functions_with_a_counter() {
 		("list▶mat(seq(norm(m),x,2,4),3)", "[[√(13),3*√(2),5]]"),
 	]);
 }
+
+#[test]
+fn a_factor_of_both_sides_is_divided_out() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("solve(m*g*h=1/2*m*v^2,h)", "h=v^2/(2*g)"),
+			("solve(a*x=a,x)", "x=1"),
+			("solve(a=2*a*x,x)", "x=1/2"),
+			("solve(a^2*x=a,x)", "x=1/a"),
+			("solve(a^2*x=a^3,x)", "x=a"),
+			("solve((a+b)*x=2*a+2*b,x)", "x=2"),
+			("solve(a*ℯ^(x)=2*a,x)", "x=ln(2)"),
+			("solve(a*sin(x)=a/2,x)|0≤x≤3", "x=π/6 or x=5*π/6"),
+			("solve(q*v*b=m*v^2/r,r)", "r=m*v/(b*q)"),
+			// The factor of a product that is 0, and of an equation with x on both sides, stays.
+			("solve(a*x=0,x)", "x=0 or a=0"),
+			("solve(a*x-a=0,x)", "x=1 or a=0"),
+			("solve(a*(x-1)=2*a*(x+3),x)", "x=−7 or a=0"),
+			("solve(k*x=k*x^2,x)", "x=0 or x=1 or k=0"),
+			("solve(q*v*b=m*v^2/r,v)", "v=0 or v=b*q*r/m"),
+			("solve((a-1)*x=0,x)", "x=0 or a=1"),
+			("solve(a^2*x=0,x)", "x=0 or a=0"),
+			// Parts that never hold.
+			("solve((a^2+1)*x=2*(a^2+1),x)", "x=2"),
+			("solve((a^2+1)*x=0,x)", "x=0"),
+			("solve((a^2+b^2+1)*x=0,x)", "x=0"),
+			("solve(a*sin(x)=0,x)|a>0 and 0<x<9", "x=π or x=2*π"),
+			(
+				"solve({a*cos(x)=0,a*sin(x)=y},{x,y})|a>0 and 0<x<2",
+				"x=π/2 and y=a and a>0",
+			),
+		],
+	);
+}

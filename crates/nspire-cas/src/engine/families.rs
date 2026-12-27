@@ -1,6 +1,7 @@
 //! General solutions as x=@n1*π: the whole numbers for which the entry has a value there and holds.
 
 use super::calculus::{AngleUse, angle_use, holds};
+use super::inverse::letter_value;
 use super::periodic::{Truth, compared, count_in, equal_to};
 use super::*;
 use crate::giac::conditions::isolated;
@@ -705,7 +706,10 @@ impl GiacCas {
 				}
 			}
 			let (mut beside, mut meets) = (Vec::new(), true);
-			let given = conds.iter().map(|c| ((*c).clone(), true));
+			// a=0 beside a>0 is no solution.
+			let fixed: Vec<(String, MathNode)> = own.iter().filter_map(letter_value).collect();
+			let with = |c: &MathNode| fixed.iter().fold(c.clone(), |c, (k, v)| substitute(&c, k, v));
+			let given = conds.iter().map(|c| (with(c), true));
 			for (c, bound) in own.into_iter().map(|c| (c, false)).chain(given) {
 				let put = (unknowns.iter().zip(&row)).fold(c.clone(), |c, (u, at)| match u {
 					MathNode::Symbol(u) => substitute(&c, u, at),

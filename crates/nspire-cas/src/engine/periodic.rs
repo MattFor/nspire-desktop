@@ -230,7 +230,7 @@ impl GiacCas {
 				return Ok(None);
 			}
 			return match self.within(&r, x, &conds, s)? {
-				Some(r) => self.with_free_factors(r, what, v, s).map(Some),
+				Some(r) => self.with_free_factors(r, what, v, &conds, s).map(Some),
 				None => Ok(None),
 			};
 		}

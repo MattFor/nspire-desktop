@@ -322,6 +322,22 @@ fn joined(cases: Vec<(MathNode, When)>) -> MathNode {
 		.unwrap_or(MathNode::Constant(Constant::False))
 }
 
+/// Whether the form of `n` alone shows that it is more than 0: a^2+b^2+1.
+pub(super) fn always_positive(n: &MathNode) -> bool {
+	match n {
+		MathNode::Number(_) => *n != MathNode::int(0),
+		MathNode::Binary {
+			op: BinaryOp::Add,
+			lhs,
+			rhs,
+		} => {
+			let one = |a: &MathNode, b: &MathNode| always_positive(a) && never_negative(b);
+			one(lhs, rhs) || one(rhs, lhs)
+		}
+		_ => false,
+	}
+}
+
 /// Whether the form of `n` alone shows that it is 0 or more: (a-b)^2.
 fn never_negative(n: &MathNode) -> bool {
 	match n {
