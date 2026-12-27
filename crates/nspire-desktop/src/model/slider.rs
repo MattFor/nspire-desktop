@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use nspire_doc::sym::{VarKind, Variable, same_name};
 use nspire_math::eval::{NoEnvironment, compile};
 use nspire_math::format::AngleMode;
-use nspire_math::{DERIVATIVE, INTEGRAL, MathNode, PRODUCT, SUM};
+use nspire_math::{BinaryOp, DERIVATIVE, INTEGRAL, MathNode, PRODUCT, SUM};
 
 /// TI makes at most this many sliders for one function.
 pub const MAX_CREATED: usize = 4;
@@ -188,11 +188,47 @@ fn needed(n: &MathNode, out: &mut BTreeSet<String>) {
 			indices.iter().for_each(|a| needed(a, out));
 		}
 		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => needed(arg, out),
+		// `f|t=x`: the condition gives t its value.
+		MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} => {
+			let mut inner = BTreeSet::new();
+			needed(lhs, &mut inner);
+			given(rhs, &mut inner);
+			out.append(&mut inner);
+		}
 		MathNode::Binary { lhs, rhs, .. } => {
 			needed(lhs, out);
 			needed(rhs, out);
 		}
 		_ => {}
+	}
+}
+
+/// Takes the names that `condition` sets from `out`, and adds those that it needs.
+fn given(condition: &MathNode, out: &mut BTreeSet<String>) {
+	match condition {
+		MathNode::Binary {
+			op: BinaryOp::And,
+			lhs,
+			rhs,
+		} => {
+			given(lhs, out);
+			given(rhs, out);
+		}
+		MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} if matches!(**lhs, MathNode::Symbol(_)) => {
+			let mut set = BTreeSet::new();
+			needed(lhs, &mut set);
+			out.retain(|n| !set.contains(n));
+			needed(rhs, out);
+		}
+		c => needed(c, out),
 	}
 }
 
@@ -320,6 +356,8 @@ mod tests {
 		assert_eq!(of("a*sin(b*x)+f1(x)"), "a b");
 		assert_eq!(of("\u{2211}(k*x^m,k,1,n)"), "m n");
 		assert_eq!(of("\u{222b}(t^2,t,0,x)+piecewise(c,x<0,{d}[1],x>0)"), "c d");
+		assert_eq!(of("nDeriv(t*t,t)|t=x"), "");
+		assert_eq!(of("a*t|t=b*x and a=2 and x>c"), "b c");
 		assert_eq!(free_name(["V1", "v3"].into_iter()), "v2");
 	}
 
