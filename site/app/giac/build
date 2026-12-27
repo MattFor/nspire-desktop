@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds giac.js and giac.wasm from the released sources of Giac, GMP and MPFR: build WORKDIR
+# Builds giac.js, giac.wasm and SHA256SUMS from the released sources of Giac, GMP and MPFR: build WORKDIR
 # Needs emcc (emscripten 7.0.5), make, m4, curl and a C compiler. A step whose result is in WORKDIR is not repeated.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -8,7 +8,7 @@ cd "$1"
 prefix="$PWD/prefix"
 jobs="${JOBS:-$(nproc)}"
 # Giac reports its errors as C++ exceptions, and the prelude of nspire-cas catches them.
-flags='-O2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm'
+flags='-fwasm-exceptions -sSUPPORT_LONGJMP=wasm'
 
 get() { # URL SHA256 FOLDER
     file="${1##*/}"
@@ -25,7 +25,7 @@ get https://www-fourier.univ-grenoble-alpes.fr/~parisse/debian/dists/stable/main
 
 if [ ! -f "$prefix/lib/libgmp.a" ]; then
     cd gmp-6.3.0
-    CFLAGS="$flags" CC_FOR_BUILD=cc \
+    CFLAGS="-O2 $flags" CC_FOR_BUILD=cc \
         emconfigure ./configure --host=none --disable-assembly --disable-shared --prefix="$prefix"
     emmake make -j"$jobs"
     emmake make install
@@ -33,7 +33,7 @@ if [ ! -f "$prefix/lib/libgmp.a" ]; then
 fi
 if [ ! -f "$prefix/lib/libmpfr.a" ]; then
     cd mpfr-4.2.2
-    CFLAGS="$flags" emconfigure ./configure --host=none --disable-shared --with-gmp="$prefix" --prefix="$prefix"
+    CFLAGS="-O2 $flags" emconfigure ./configure --host=none --disable-shared --with-gmp="$prefix" --prefix="$prefix"
     emmake make -j"$jobs"
     emmake make install
     cd ..
@@ -43,7 +43,8 @@ fi
 if [ ! -f giac-2.1.0/src/.libs/libgiac.a ]; then
     cd giac-2.1.0
     ac_cv_lib_pthread_main=no ac_cv_header_pthread_h=no \
-        CPPFLAGS="-I$prefix/include -DTIMEOUT" LDFLAGS="-L$prefix/lib" CFLAGS="$flags" CXXFLAGS="$flags -include iterator" \
+        CPPFLAGS="-I$prefix/include -DTIMEOUT" LDFLAGS="-L$prefix/lib" \
+        CFLAGS="-Os $flags" CXXFLAGS="-Os $flags -include iterator" \
         emconfigure ./configure --host=i686-unknown-linux-gnu --disable-shared --enable-static --disable-fltk \
         --disable-gui --without-x --disable-ao --disable-samplerate --disable-curl --disable-glpk --disable-lapack \
         --disable-gsl --disable-ecm --disable-bernmm --disable-ntl --disable-pari --disable-cocoa --disable-png \
@@ -53,6 +54,10 @@ if [ ! -f giac-2.1.0/src/.libs/libgiac.a ]; then
 fi
 # sigsuspend is missing: Giac waits with it for other processes only.
 # shellcheck disable=SC2086 # one flag for each word
-em++ $flags giac-2.1.0/src/.libs/libgiac.a "$prefix/lib/libmpfr.a" "$prefix/lib/libgmp.a" -o "$here/giac.js" \
-    -sEXPORTED_FUNCTIONS=_caseval -sEXPORTED_RUNTIME_METHODS=cwrap -sENVIRONMENT=worker -sALLOW_MEMORY_GROWTH \
-    -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=16MB -sDYNAMIC_EXECUTION=0 -sERROR_ON_UNDEFINED_SYMBOLS=0
+em++ -Os $flags giac-2.1.0/src/.libs/libgiac.a "$prefix/lib/libmpfr.a" "$prefix/lib/libgmp.a" -o "$here/giac.js" \
+    -sEXPORTED_FUNCTIONS=_caseval -sEXPORTED_RUNTIME_METHODS=cwrap,stackSave,stackRestore,wasmMemory \
+    -sENVIRONMENT=worker -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=16MB \
+    -sDYNAMIC_EXECUTION=0 -sERROR_ON_UNDEFINED_SYMBOLS=0
+chmod 644 "$here/giac.wasm"
+cd "$here/.."
+sha256sum giac/giac.js giac/giac.wasm > giac/SHA256SUMS

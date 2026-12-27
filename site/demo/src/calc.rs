@@ -1,7 +1,7 @@
 //! The entry lines, the typesetting and the numbers of the window. The entry line is the program's own editor, and
 //! the numbers come from its evaluator, which says itself when an entry needs the exact algebra.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -25,7 +25,9 @@ type Extents = HashMap<(String, bool, bool), TextExtent>;
 
 thread_local! {
 	static EXTENTS: RefCell<Extents> = RefCell::default();
-	static BOOK: RefCell<Book> = RefCell::default();
+	/// The names of each document, and the one that is open.
+	static BOOKS: RefCell<HashMap<u32, Book>> = RefCell::default();
+	static OPEN: Cell<u32> = const { Cell::new(0) };
 	/// The last answer of `evaluate` with all its digits, for `note`.
 	static LAST: RefCell<Option<MathNode>> = const { RefCell::new(None) };
 }
@@ -347,9 +349,19 @@ impl Environment for Book {
 	}
 }
 
+fn with_book<T>(run: impl FnOnce(&mut Book) -> T) -> T {
+	BOOKS.with_borrow_mut(|all| run(all.entry(OPEN.get()).or_default()))
+}
+
+/// From here on every name is one of this document.
+#[wasm_bindgen]
+pub fn open_book(document: u32) {
+	OPEN.set(document);
+}
+
 /// A function of the document, for a graph.
 pub fn function(name: &str) -> Option<UserFunction> {
-	BOOK.with_borrow(|b| b.function(name))
+	with_book(|b| b.function(name))
 }
 
 /// What an entry stores: its target and the expression.
@@ -387,7 +399,7 @@ fn parameters(target: &MathNode) -> Option<(&str, Vec<String>)> {
 pub fn note(entry: &str, answer: &str, own: bool) {
 	let full = LAST.take();
 	let Ok(node) = parse(entry) else { return };
-	BOOK.with_borrow_mut(|book| {
+	with_book(|book| {
 		if let MathNode::Command { name, args } = &node
 			&& name.eq_ignore_ascii_case("DelVar")
 		{
@@ -430,7 +442,7 @@ pub fn note(entry: &str, answer: &str, own: bool) {
 /// The names of the document and what they hold, in turn.
 #[wasm_bindgen]
 pub fn names() -> Vec<String> {
-	BOOK.with_borrow(|b| {
+	with_book(|b| {
 		let values = b
 			.values
 			.values()
@@ -449,7 +461,7 @@ pub fn names() -> Vec<String> {
 /// The number that a name holds, or NaN.
 #[wasm_bindgen]
 pub fn value_of(name: &str) -> f64 {
-	match BOOK.with_borrow(|b| b.variable(name)) {
+	match with_book(|b| b.variable(name)) {
 		Some(Value::Number(n)) => n.to_f64(),
 		_ => f64::NAN,
 	}
@@ -489,7 +501,7 @@ pub fn evaluate(text: &str, modes: &[u8]) -> Result<String, String> {
 		Some(_) => return Err("Error: Invalid name".to_owned()),
 		None => &node,
 	};
-	match BOOK.with_borrow(|b| compute(what, b, &settings)) {
+	match with_book(|b| compute(what, b, &settings)) {
 		Ok(_) if matches!(node, MathNode::Define { .. }) => Ok("Done".to_owned()),
 		Ok(v) => {
 			let v = v.to_node();

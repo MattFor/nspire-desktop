@@ -704,6 +704,14 @@ export function note(entry, answer, own) {
 }
 
 /**
+ * From here on every name is one of this document.
+ * @param {number} document
+ */
+export function open_book(document) {
+    wasm.open_book(document);
+}
+
+/**
  * One spelling for entries that read the same.
  * @param {string} text
  * @returns {string}

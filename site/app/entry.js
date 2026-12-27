@@ -1,7 +1,7 @@
 // The line under the terminal of the Compute page that computes. The first entry loads engine.js, and with it Giac.
 import { make } from './pages.js';
 
-// The compiled engine is not in git (compiled.sha256), so a page on the own computer asks for it with `?engine`
+// The compiled engine is not in git (giac/README.md), so a page on the own computer asks for it with `?engine`
 const HERE = /^(localhost|127\.|\[::1\])/.test(location.host);
 
 export function open(place) {
@@ -36,7 +36,7 @@ export function open(place) {
         }
         out.textContent = '…';
         [send.textContent, send.disabled] = ['Break', false];
-        const { ok, linear, error, warnings } = await engine.evaluate(text);
+        const { ok, linear, error, warnings } = await engine.evaluate(text, {}, 'compute');
         return [ok ? linear : error.replace(/ \(at byte \d+\)$/, ''), ...warnings].join('\n');
     };
 

@@ -1,14 +1,12 @@
 // The worker of engine.js: the Calculator (calc.js, calc_bg.wasm) and Giac (giac/) in two WebAssembly modules.
 /* global wasm_bindgen */
-importScripts('calc.js');
 
-const GIAC_BYTES = 23670000; // of giac.wasm, for the progress: the server sends it compressed
+const GIAC_BYTES = 13657474; // of giac.wasm, for the progress: the server sends it compressed
 const PAGE = 1 << 16;
 const MUCH = 256 << 20; // memory of Giac that a phone should not keep
 
 let printed = [];
-let giac; // the exports of giac.wasm
-let caseval;
+let caseval; // of Giac; its other parts are in self.Module
 let fresh; // the pages of Giac's memory after its start that are not empty
 
 // Called by calc.wasm: one line of Giac code; what Giac prints, then its answer.
@@ -27,26 +25,26 @@ self.askGiac = (line) => {
 };
 
 function keepGiac() {
-    const words = new Int32Array(giac.memory.buffer);
+    const words = new Int32Array(self.Module.wasmMemory.buffer);
     fresh = [];
     for (let at = 0; at < words.length; at += PAGE / 4) {
         const page = words.subarray(at, at + PAGE / 4);
         if (page.some((w) => w !== 0)) fresh.push([at, page.slice()]);
     }
-    fresh.stack = giac.emscripten_stack_get_current();
+    fresh.stack = self.Module.stackSave();
 }
 
 function restartGiac() {
-    const words = new Int32Array(giac.memory.buffer).fill(0);
+    const words = new Int32Array(self.Module.wasmMemory.buffer).fill(0);
     for (const [at, page] of fresh) words.set(page, at);
-    giac._emscripten_stack_restore(fresh.stack);
+    self.Module.stackRestore(fresh.stack);
     caseval('print("")'); // ends a line that was half written
     return '';
 }
 
 async function compile(url, onBytes) {
     const response = await fetch(url);
-    if (!response.ok) throw new Error(`${url}: ${response.status}`);
+    if (!response.ok) throw new Error(`app/${url} is missing (${response.status})`);
     const counted = new TransformStream({
         transform(chunk, controller) {
             onBytes?.(chunk.length);
@@ -64,10 +62,7 @@ function startGiac(module) {
             // print() of Giac writes here, next to its remarks; an answer starts with its number.
             printErr: (text) => text.startsWith('@') && printed.push(text),
             instantiateWasm(imports, done) {
-                WebAssembly.instantiate(module, imports).then((instance) => {
-                    giac = instance.exports;
-                    done(instance);
-                }, reject);
+                WebAssembly.instantiate(module, imports).then(done, reject);
                 return {};
             },
             onAbort: reject,
@@ -84,10 +79,23 @@ function startGiac(module) {
 async function start({ kept }) {
     const calc = kept.calc ?? (await compile('calc_bg.wasm'));
     postMessage({ kept: { calc } });
+    importScripts('calc.js');
     await wasm_bindgen({ module_or_path: calc });
 }
 
-async function startEngine({ kept, state }) {
+let states; // of each session, as lines for `restore`
+let session;
+
+/** The names of a session take the place of those of another one. */
+function open(next) {
+    if (next === session) return;
+    const names = wasm_bindgen.variables().filter((_, i) => i % 2 === 0);
+    const gone = names.map((name) => name.replace(/\(.*/, '')).flatMap((name) => [`Unlock ${name}`, `DelVar ${name}`]);
+    wasm_bindgen.restore([...gone, 'Ans=', ...(states[next] ?? [])]);
+    session = next;
+}
+
+async function startEngine({ kept }) {
     let bytes = 0;
     const count = (n) => postMessage({ progress: Math.min((bytes += n) / GIAC_BYTES, 1) });
     const module = kept.giac ?? (await compile('giac/giac.wasm', count));
@@ -96,7 +104,6 @@ async function startEngine({ kept, state }) {
     await calculator;
     wasm_bindgen.prepare();
     keepGiac();
-    if (state.length) wasm_bindgen.restore(state);
 }
 
 const calls = {
@@ -123,23 +130,26 @@ let calculator;
 let engine;
 self.onmessage = async ({ data }) => {
     if (data.start) {
+        states = data.start.states;
         calculator = start(data.start);
         engine = startEngine(data.start);
         engine.catch(() => {}); // told to each call that needs it
         return;
     }
-    const { id, call, args } = data;
+    const { id, call, args, of } = data;
     try {
         await calculator;
         if (!WITHOUT_GIAC.includes(call)) await engine;
     } catch (e) {
-        postMessage({ id, failed: String(e) });
+        postMessage({ id, failed: e.message });
         return;
     }
     try {
+        if (of !== undefined) open(of);
         const value = calls[call](...args);
-        const state = call === 'evaluate' ? wasm_bindgen.state() : undefined;
-        postMessage({ id, value, state, large: giac?.memory.buffer.byteLength > MUCH });
+        if (call === 'evaluate') states[of] = wasm_bindgen.state();
+        const state = call === 'evaluate' ? { [of]: states[of] } : undefined;
+        postMessage({ id, value, state, large: self.Module?.wasmMemory?.buffer.byteLength > MUCH });
     } catch (e) {
         // The calculator is in an unknown state.
         console.error(e);

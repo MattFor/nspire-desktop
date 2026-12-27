@@ -11,6 +11,7 @@ import {
     marks,
     names,
     note,
+    open_book,
     spelled,
     templates,
     typeset,
@@ -46,9 +47,12 @@ function maths(text, size, width = 0) {
 /** What a menu shows and the page cannot do: grey. */
 const no = (label) => ({ label, enabled: false });
 
-/** The document: its settings and its variables. */
+let docs = 0;
+
+/** A problem of a document: its variables, and the settings of the document. */
 export class Doc {
     constructor() {
+        this.id = ++docs;
         this.angle = 'Radian';
         this.display = 'Float 6';
         this.mode = 'Auto';
@@ -115,7 +119,7 @@ export class Doc {
             for (const name of [...this.pending.keys()]) {
                 const what = this.pending.get(name);
                 if (!this.pending.delete(name)) continue;
-                if (typeof what === 'string') await engine.define(name, what);
+                if (typeof what === 'string') await engine.define(name, what, this.id);
                 else await this.ask(engine, ...what);
             }
             const answer = await this.ask(engine, text, all, own);
@@ -131,16 +135,17 @@ export class Doc {
 
     /** The engine has one `Ans` for all pages: that of the Calculator waits in a variable while others ask. */
     async ask(engine, text, all, own = false) {
-        if (own && this.kept) await engine.evaluate(KEPT, {});
+        if (own && this.kept) await engine.evaluate(KEPT, {}, this.id);
         if (own) this.kept = false;
-        else this.kept ||= (await engine.define(KEPT, 'Ans')).ok;
-        const answer = await engine.evaluate(text, all);
+        else this.kept ||= (await engine.define(KEPT, 'Ans', this.id)).ok;
+        const answer = await engine.evaluate(text, all, this.id);
         return { ...answer, error: answer.error?.replace(/ \(at byte \d+\)$/, '') };
     }
 
     /** The Calculator opens with entries: the last answer is `Ans`. */
     last(answer) {
         this.pending.set(Symbol('entry'), [answer, {}, true]);
+        this.open();
         note(answer, answer, true);
     }
 
@@ -149,8 +154,14 @@ export class Doc {
         this.ready?.break();
     }
 
+    /** The names that the program's own numbers read and change are those of this problem. */
+    open() {
+        open_book(this.id);
+    }
+
     /** The answer of the program's own numbers, or a prepared one. An entry for the algebra engine says so. */
     numbers(text, { angle, display, mode }) {
+        this.open();
         const [, form, many = 6] = /^(Float|Fix) ?(\d*)$/.exec(display) ?? [];
         const modes = [
             [1, (form === 'Fix' ? 14 : 1) + Number(many)],
@@ -186,8 +197,15 @@ export class Doc {
 
     /** The names, those of functions with their parameters, and what they hold. */
     held() {
+        this.open();
         const all = names();
         return new Map(all.flatMap((name, i) => (i % 2 ? [] : [[name.toLowerCase(), all[i + 1]]])));
+    }
+
+    /** The number that a name holds, or NaN. */
+    value(name) {
+        this.open();
+        return value_of(name);
     }
 
     names() {
@@ -728,6 +746,7 @@ class Graphs extends Demo {
 
     /** Draws an entry; throws its fault as text. */
     put(kind, n, texts) {
+        this.doc.open();
         const entries = KINDS[kind].read(...texts.map(written));
         const old = this.line(kind, n);
         old?.entries.free();
@@ -735,7 +754,7 @@ class Graphs extends Demo {
         Object.assign(line, { texts, entries });
         if (!old) this.lines.push(line);
         for (const name of entries.letters()) {
-            const value = value_of(name);
+            const value = this.doc.value(name);
             if (this.sliding.has(name)) continue;
             if (Number.isNaN(value)) this.sliding.add(name);
             else entries.set(entries.letters().indexOf(name), value);
@@ -770,7 +789,7 @@ class Graphs extends Demo {
 
     /** A variable of the document has changed. */
     follow(name) {
-        const value = value_of(name);
+        const value = this.doc.value(name);
         const knob = this.knobs.find((k) => k.name.toLowerCase() === name);
         if (knob && !Number.isNaN(value)) {
             // The slider stops where it is, and that is no new value
@@ -1633,13 +1652,10 @@ const SIZE = 17;
 
 class Program {
     constructor(place) {
-        this.doc = new Doc();
         this.zoom = 100;
-        this.pages = PAGES.map((page) => ({ ...page }));
-        this.doc.onprogress = (part) => {
-            this.bar.hidden = part >= 1;
-            this.bar.value = part;
-        };
+        this.busy = new Set();
+        const doc = this.problem();
+        this.pages = PAGES.map((page) => ({ ...page, doc }));
         const { button } = this;
         const off = { disabled: true };
         const under = (b, items) => this.under(b, items);
@@ -1724,13 +1740,6 @@ class Program {
         this.bar = make('progress', { max: 1, value: 0, hidden: true });
         this.bar.setAttribute('aria-label', 'The exact algebra loads');
         this.stop = button('Break (Escape)', 'Break', () => this.doc.break(), { hidden: true });
-        let long;
-        this.doc.onbusy = (waits) => {
-            clearTimeout(long);
-            this.stop.hidden = true;
-            // Only for an entry that takes a while
-            if (waits) long = setTimeout(() => (this.stop.hidden = !this.doc.ready), 400);
-        };
         this.where = make('span');
         this.unit = button('Angle', '', (b) => under(b, this.angleMenu()));
         this.scale = make('output');
@@ -1828,6 +1837,38 @@ class Program {
         if (this.shown === 'Document Tools') this.toolbox(this.shown);
     }
 
+    /** The problem of the page. */
+    get doc() {
+        return (this.pages[this.at] ?? this.pages[0]).doc;
+    }
+
+    problems() {
+        return [...new Set(this.pages.map(({ doc }) => doc))];
+    }
+
+    /** A new problem with the settings of the document. */
+    problem({ angle, display, mode } = new Doc()) {
+        const doc = Object.assign(new Doc(), { angle, display, mode });
+        doc.onprogress = (part) => {
+            this.bar.hidden = part >= 1;
+            this.bar.value = part;
+        };
+        doc.onbusy = (waits) => {
+            this.busy[waits ? 'add' : 'delete'](doc);
+            clearTimeout(this.long);
+            this.stop.hidden = true;
+            // Only for an entry that takes a while
+            if (this.busy.size) this.long = setTimeout(() => (this.stop.hidden = !doc.ready), 400);
+        };
+        return doc;
+    }
+
+    /** The number of a page: that of its problem, then its own in the problem. */
+    number(at) {
+        const { doc } = this.pages[at];
+        return `${this.problems().indexOf(doc) + 1}.${at - this.pages.findIndex((page) => page.doc === doc) + 1}`;
+    }
+
     /** Shows a page; `app` is the application that gets the frame. */
     show(at, app) {
         const page = this.pages[at];
@@ -1846,7 +1887,7 @@ class Program {
         this.choose(page.made.find((made) => made.app === app) ?? page.made[0]);
         this.back.disabled = at === 0;
         this.on.disabled = at === this.pages.length - 1;
-        this.place.value = this.where.textContent = `1.${at + 1}`;
+        this.place.value = this.where.textContent = this.number(at);
         this.title.textContent = this.named(page);
         if (this.shown === 'Page Sorter') this.toolbox(this.shown);
         if (by && !calm.matches)
@@ -1888,8 +1929,16 @@ class Program {
     }
 
     insert(kind, state) {
-        this.pages.splice(this.at + 1, 0, { apps: [[kind, state]] });
+        this.pages.splice(this.at + 1, 0, { apps: [[kind, state]], doc: this.doc });
         this.show(this.at + 1);
+        this.app.focus();
+    }
+
+    /** A new problem comes after the one that is open, with an empty page. */
+    insertProblem() {
+        const at = this.pages.findLastIndex(({ doc }) => doc === this.doc) + 1;
+        this.pages.splice(at, 0, { apps: [['empty']], doc: this.problem(this.doc) });
+        this.show(at);
         this.app.focus();
     }
 
@@ -1973,7 +2022,7 @@ class Program {
             '-',
             {
                 label: 'Group',
-                enabled: Boolean(next) && made.length + (next.made ?? next.apps).length <= 4,
+                enabled: next?.doc === page.doc && made.length + (next.made ?? next.apps).length <= 4,
                 run: () => {
                     // The next page makes its applications when it is shown
                     this.show(this.at + 1);
@@ -1993,7 +2042,8 @@ class Program {
                     const rest = made.splice(1).map((one) => ({
                         el: make('div', {}, one.el),
                         made: [one],
-                        layout: 0
+                        layout: 0,
+                        doc: page.doc
                     }));
                     page.layout = 0;
                     this.pages.splice(this.at + 1, 0, ...rest);
@@ -2004,7 +2054,7 @@ class Program {
     }
 
     turn(angle) {
-        this.doc.angle = angle;
+        for (const doc of this.problems()) doc.angle = angle;
         this.angles.textContent = this.unit.textContent = { Radian: 'RAD', Degree: 'DEG', Gradian: 'GRAD' }[angle];
     }
 
@@ -2036,15 +2086,18 @@ class Program {
                 picture.append(make('picture', {}, dark, light));
             } else picture.append(...page.made.map(({ kind }) => make('span', { textContent: APPS[kind][0] })));
             const b = this.button(
-                `Page 1.${i + 1}, ${this.named(page)}`,
-                [make('b', { textContent: `1.${i + 1}` }), picture],
+                `Page ${this.number(i)}, ${this.named(page)}`,
+                [make('b', { textContent: this.number(i) }), picture],
                 () => this.show(i)
             );
             b.title = this.named(page);
             if (i === this.at) b.setAttribute('aria-current', 'page');
             return b;
         });
-        return [make('p', { textContent: 'Problem 1' }), make('div', { className: 'nw-sorter' }, ...list)];
+        return this.problems().flatMap((doc, i) => [
+            make('p', { textContent: `Problem ${i + 1}` }),
+            make('div', { className: 'nw-sorter' }, ...list.filter((_, at) => this.pages[at].doc === doc))
+        ]);
     }
 
     toolPane() {
@@ -2211,7 +2264,15 @@ class Program {
 
     Insert() {
         const all = this.apps((kind, state) => this.insert(kind, state));
-        return [no('Problem'), ...all.slice(0, 8), '-', no('Image...'), all[8], no('Script Editor'), all[9]];
+        return [
+            { label: 'Problem', run: () => this.insertProblem() },
+            ...all.slice(0, 8),
+            '-',
+            no('Image...'),
+            all[8],
+            no('Script Editor'),
+            all[9]
+        ];
     }
 
     Tools() {
@@ -2278,7 +2339,7 @@ class Program {
             items: values.map((value) => ({
                 label: value,
                 checked: this.doc[key] === value,
-                run: () => (this.doc[key] = value)
+                run: () => this.problems().forEach((doc) => (doc[key] = value))
             }))
         });
         return [

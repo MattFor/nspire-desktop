@@ -1,9 +1,12 @@
 #!/bin/sh
-# Builds ../calc.js and ../calc_bg.wasm from the crates of the program. Needs wasm-bindgen 0.2.127 and npx.
+# Builds ../calc.js, ../calc_bg.wasm and SHA256SUMS from the crates of the program. Needs wasm-bindgen 0.2.127 and npx.
 set -eu
 cd "$(dirname "$0")"
 target="${CARGO_TARGET_DIR:-$PWD/../../../target/site}"
-export RUSTFLAGS="-C link-arg=-zstack-size=16777216 --remap-path-prefix=$HOME=~ --remap-path-prefix=$(cd ../../.. && pwd)=."
+root="$(cd ../../.. && pwd)"
+export RUSTFLAGS="-C link-arg=-zstack-size=16777216 --remap-path-prefix=$HOME=~ --remap-path-prefix=$root=."
 cargo build --release --locked --target wasm32-unknown-unknown --target-dir "$target"
 wasm-bindgen --target no-modules --no-typescript --out-dir .. "$target/wasm32-unknown-unknown/release/calc.wasm"
 npx --yes prettier@3.9.6 --write ../calc.js
+cd ..
+sha256sum calc.js calc_bg.wasm > calc/SHA256SUMS
