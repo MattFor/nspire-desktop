@@ -569,6 +569,26 @@ fn editor_shell_fields(c: &Ctx) -> Result<(), String> {
 	check(s.entry.attributes().is_none_or(|a| a.attributes().is_empty()), || {
 		"room in the empty line".into()
 	})?;
+	// Keys after a click in the text above go to the line, and a wrapped word gets no hyphen.
+	let text = common::find_class(s.root.upcast_ref(), "python-shell").ok_or("no text")?;
+	let at = gtk::graphene::Point::new(60.0, 60.0);
+	let at = text.compute_point(&w.win, &at).ok_or("no place")?;
+	let (x, y) = ((at.x() as i32).to_string(), (at.y() as i32).to_string());
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	c.h.pump(200);
+	c.h.shot("shell-clicked.png")?;
+	check(!s.entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN), || {
+		"the click missed the text".into()
+	})?;
+	c.h.xdotool(&["type", "--delay", "40", "print(300*'word')"])?;
+	c.wait("the typed line", || s.entry.text() == "print(300*'word')")
+		.map_err(|e| format!("{e}: {:?}", s.entry.text()))?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.wait("the words", 20, || {
+		!t.python.running() && t.python.transcript().contains(&"word".repeat(300))
+	})?;
+	c.h.pump(300);
+	c.h.shot("shell-words.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

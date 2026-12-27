@@ -2472,7 +2472,44 @@ impl ShellView {
 			glib::Propagation::Stop
 		});
 		v.entry.add_controller(keys);
+		v.setup_transcript(tab);
 		v
+	}
+
+	/// The text above the input line is there to read and copy: what is typed after a click in it goes to the program
+	/// that runs, else to the input line.
+	fn setup_transcript(&self, tab: &DocTab) {
+		let keys = super::keypad::controller();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let (weak, shell) = (tab.downgrade(), Rc::downgrade(&self.0));
+		keys.connect_key_pressed(move |keys, key, _, state| {
+			let (Some(tab), Some(s)) = (weak.upgrade(), shell.upgrade()) else {
+				return glib::Propagation::Proceed;
+			};
+			if tab.python.running() && !tab.python.waiting.get() {
+				return program_key(&tab, key, state);
+			}
+			let with = state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+			let ours = match key {
+				gdk::Key::v | gdk::Key::V => !state.contains(gdk::ModifierType::ALT_MASK),
+				gdk::Key::BackSpace | gdk::Key::Delete | gdk::Key::Return | gdk::Key::KP_Enter => !with,
+				gdk::Key::Escape | gdk::Key::F12 => tab.python.running(),
+				_ => !with && super::im::typed(key).is_some(),
+			};
+			if !ours {
+				return glib::Propagation::Proceed;
+			}
+			s.entry.grab_focus_without_selecting();
+			let field = s.entry.delegate().and_upcast::<gtk::Widget>();
+			let typed = !with && super::im::typed(key).is_some() && keys.current_event().is_some();
+			if !(typed && field.is_some_and(|f| keys.forward(&f)))
+				&& let Some(win) = s.entry.root().and_downcast::<gtk::Window>()
+			{
+				super::keypad::press(&win, key, state);
+			}
+			glib::Propagation::Stop
+		});
+		self.view.add_controller(keys);
 	}
 
 	fn setup_screen(&self, tab: &DocTab) {
@@ -2692,7 +2729,18 @@ impl ShellView {
 	}
 
 	fn append(&self, text: &str) {
+		let start = self.buffer.char_count();
 		insert_program(&self.view, &mut self.buffer.end_iter(), text);
+		// A line that wraps gets no hyphen: the program did not print one.
+		let plain = self
+			.buffer
+			.tag_table()
+			.lookup("output")
+			.or_else(|| self.buffer.create_tag(Some("output"), &[("insert-hyphens", &false)]));
+		if let Some(t) = plain {
+			let start = self.buffer.iter_at_offset(start);
+			self.buffer.apply_tag(&t, &start, &self.buffer.end_iter());
+		}
 		self.scroll_to_end();
 	}
 
