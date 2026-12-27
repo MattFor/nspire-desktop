@@ -22,3 +22,16 @@ for (const pre of document.querySelectorAll('#download pre, #install pre, #agent
     pre.replaceWith(box);
     box.append(pre, button);
 }
+
+// The demos load when they come near the view. Without them the still picture stays
+const near = new IntersectionObserver(
+    (entries) => {
+        for (const { target, isIntersecting } of entries) {
+            if (!isIntersecting) continue;
+            near.unobserve(target);
+            import('/demo/demo.js').then((demo) => demo.start(target)).catch(console.warn);
+        }
+    },
+    { rootMargin: '600px' }
+);
+document.querySelectorAll('[data-demo]').forEach((place) => near.observe(place));

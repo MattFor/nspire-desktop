@@ -5,6 +5,12 @@
     font-display: swap;
 }
 
+@font-face {
+    font-family: 'DejaVu Math';
+    src: url('fonts/dejavu-math.woff2') format('woff2');
+    font-display: swap;
+}
+
 :root {
     color-scheme: light dark;
     --page: #fff;
@@ -332,26 +338,178 @@ figcaption {
     font-size: 0.95rem;
 }
 
-img,
-video {
+img {
     display: block;
     width: 100%;
     height: auto;
 }
 
-/* The film lies over the still, which stays when it is not loaded */
-.film {
+/* A drawing that the visitor changes, with its controls beside it or below */
+.demos {
+    padding-left: 0;
+}
+
+.demos > img,
+.demos > picture {
+    padding-left: 10px;
+}
+
+.tabs {
+    display: flex;
+    margin-top: -10px;
+    border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+    margin: 0;
+    padding: 0.8rem 0.9rem 0.6rem;
+    border: 0;
+    border-bottom: 4px solid transparent;
+}
+
+.tabs button:hover {
+    border-color: var(--line);
+}
+
+.tabs [aria-selected='true'],
+.tabs [aria-selected='true']:hover {
+    border-color: var(--teal);
+    font-weight: 700;
+}
+
+.demos .live {
     display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 1.25rem 2rem;
+    padding: 1.25rem 0 0 1.25rem;
 }
 
-.film > * {
-    grid-area: 1 / 1;
+.live .exact,
+.live > :only-child {
+    grid-column: 1 / -1;
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .film video {
-        display: none;
-    }
+.live p {
+    margin-bottom: 0.75rem;
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 53 / 36;
+    border: 1px solid var(--line);
+    color: var(--soft);
+    background: var(--page);
+    touch-action: pan-y;
+}
+
+.plates .controls {
+    margin-top: 0.75rem;
+}
+
+.entry {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+}
+
+.entry span {
+    white-space: nowrap;
+}
+
+.entry input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--soft);
+    border-radius: 0;
+    background: var(--page);
+    color: var(--text);
+    font: inherit;
+}
+
+.entry [aria-invalid] {
+    border-color: #c0392b;
+}
+
+.controls .fault {
+    min-height: 1.55em;
+    margin: 0.35rem 0;
+    color: var(--soft);
+}
+
+.slider {
+    display: grid;
+    grid-template-columns: minmax(1.5rem, auto) minmax(5rem, 1fr) 3.2rem;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.5rem;
+}
+
+.slider input {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--teal);
+}
+
+.slider output {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.controls button {
+    padding: 0.25rem 0.7rem;
+    margin: 0 0.4rem 0.4rem 0;
+}
+
+.controls .others button {
+    border: 0;
+    padding: 0.25rem 0;
+    margin-right: 0.9rem;
+    color: var(--teal);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+math {
+    font-family: 'DejaVu Math', math;
+}
+
+.exact .history {
+    font-family: inherit;
+    font-size: inherit;
+}
+
+.exact .history > div {
+    align-items: center;
+    min-height: 4rem;
+}
+
+/* Firefox reserves more width for a formula than it draws */
+.exact dd {
+    text-align: right;
+}
+
+.exact dt {
+    position: relative;
+}
+
+.waits dt math,
+.waits dd,
+.answers dd {
+    opacity: 0;
+}
+
+.exact dd {
+    transition: opacity 0.3s;
+}
+
+.typed {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    transform: translateY(-50%);
+    white-space: nowrap;
 }
 
 button {
@@ -418,7 +576,6 @@ main > .plates {
 }
 
 .plates img,
-.plates video,
 .plates .history {
     border: 1px solid var(--line);
 }
@@ -455,13 +612,6 @@ main > .plates {
 .plates pre {
     margin: 0;
     font-size: 0.85em;
-}
-
-.plates figcaption > button {
-    float: right;
-    margin: 0 0 0 1rem;
-    padding: 0.05rem 0.7rem;
-    font-size: 0.95rem;
 }
 
 /* Three pages under one bar */
@@ -630,13 +780,6 @@ footer {
     font-size: 0.95rem;
 }
 
-/* Without a script nothing starts these films, and their controls would cover the still */
-@media (scripting: none) {
-    .plates video {
-        display: none;
-    }
-}
-
 @media (max-width: 56rem) {
     nav a {
         padding-inline: 0.7rem;
@@ -718,6 +861,24 @@ footer {
         gap: 2.25rem;
     }
 
+    .demos .live {
+        grid-template-columns: minmax(0, 1fr);
+        padding-left: 0;
+    }
+
+    .tabs {
+        flex-wrap: wrap;
+        margin-top: -6px;
+    }
+
+    .tabs button {
+        padding: 0.55rem 0.7rem;
+    }
+
+    .demos canvas {
+        aspect-ratio: 1;
+    }
+
     dl > div,
     .questions > div {
         grid-template-columns: minmax(0, 1fr);
@@ -734,9 +895,19 @@ footer {
         height: 42px;
     }
 
+    /* The demos need the whole width: only the bar stays */
+    .demos {
+        margin-left: 0;
+        padding-left: 0;
+        border-left: 0;
+    }
+
+    .demos::before {
+        display: none;
+    }
+
     /* The whole window would be too small to read: one side of it at a time */
-    .root.film img,
-    .root.film video {
+    .window img {
         aspect-ratio: 816 / 920;
         object-fit: cover;
         object-position: left;

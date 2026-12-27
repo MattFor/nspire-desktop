@@ -25,7 +25,7 @@
         <meta property="og:image:height" content="630" />
         <meta property="og:image:alt" content="Blue lines that wrap an ellipse inside a circle" />
         <meta name="twitter:card" content="summary_large_image" />
-        <script src="/copy.js" defer></script>
+        <script src="/page.js" defer></script>
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -57,7 +57,10 @@
                 <li class="root">
                     <h2><a href="/nspire-desktop/">Nspire Desktop</a></h2>
                     <p class="who">For nearly everybody</p>
-                    <p class="what">Exact algebra and calculus, graphs, geometry, statistics and Python in one window. It opens, edits and saves TI-Nspire documents. No calculator is needed.</p>
+                    <p class="what">
+                        Exact algebra and calculus, graphs, geometry, statistics and Python in one window. It opens, edits and saves TI-Nspire documents. No calculator is needed.
+                        <a href="#try">Try the mathematics</a> in this page.
+                    </p>
                     <p class="get"><a class="main" href="#download-desktop" aria-label="Download Nspire Desktop">Download</a></p>
                 </li>
                 <li>
@@ -268,25 +271,234 @@ nspire-compute eval 'solve(x^2=2,x)'</code></pre>
             <section class="row" id="support" aria-labelledby="support-title">
                 <h2 id="support-title">Support</h2>
                 <div>
-                    <p>The four programs cost nothing, and there is no paid version. MattFor takes voluntary payments for the work on them on Ko-fi.</p>
+                    <p>The four programs are free, and there is no paid version. Support on Ko-fi pays for the work on them.</p>
                     <p><a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a></p>
                 </div>
             </section>
 
-            <section class="part" id="look" aria-labelledby="look-title">
-                <h2 id="look-title">Nspire Desktop at work</h2>
-                <p>Exact answers on the left, a graph with a slider on the right. <a href="/mathematics/">Nine pieces of mathematics</a> show more, each with the entry to type.</p>
-                <div class="root film">
+            <section class="part" id="try" aria-labelledby="try-title">
+                <h2 id="try-title">Try the mathematics</h2>
+                <p>
+                    These drawings run in the page, with the code that Nspire Desktop uses for graphs and geometry. <a href="/mathematics/">Nine pieces of mathematics</a> have the entries for the
+                    program.
+                </p>
+                <div class="root window demos" data-demo="function folds rose strip field relation exact">
                     <picture
                         ><source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
                         <img
                             src="/images/calculator-light.webp"
                             width="1640"
                             height="920"
-                            alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
+                            alt="Nspire Desktop with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
                             loading="lazy"
                     /></picture>
                 </div>
+                <template id="exact">
+                    <div>
+                        <div class="exact">
+                            <dl class="history">
+                                <div data-entry="Σ(1/k^2,k,1,∞)">
+                                    <dt>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><munderover
+                                                    ><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow
+                                                    ><mrow><mi>∞</mi></mrow></munderover
+                                                ><mfrac
+                                                    ><mrow><mn>1</mn></mrow
+                                                    ><mrow
+                                                        ><msup
+                                                            ><mi>k</mi><mrow><mn>2</mn></mrow></msup
+                                                        ></mrow
+                                                    ></mfrac
+                                                ></mrow
+                                            ></math
+                                        >
+                                    </dt>
+                                    <dd>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mfrac
+                                                    ><mrow
+                                                        ><msup
+                                                            ><mi>π</mi><mrow><mn>2</mn></mrow></msup
+                                                        ></mrow
+                                                    ><mrow><mn>6</mn></mrow></mfrac
+                                                ></mrow
+                                            ></math
+                                        >
+                                    </dd>
+                                </div>
+                                <div data-entry="∫(ℯ^(−x^2),x,−∞,∞)">
+                                    <dt>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><msubsup
+                                                    ><mo>∫</mo><mrow><mo form="prefix">−</mo><mi>∞</mi></mrow
+                                                    ><mrow><mi>∞</mi></mrow></msubsup
+                                                ><msup
+                                                    ><mi>ℯ</mi
+                                                    ><mrow
+                                                        ><mo form="prefix">−</mo
+                                                        ><msup
+                                                            ><mi>x</mi><mrow><mn>2</mn></mrow></msup
+                                                        ></mrow
+                                                    ></msup
+                                                ><mspace width="0.2em" /><mi mathvariant="normal">d</mi><mi>x</mi></mrow
+                                            ></math
+                                        >
+                                    </dt>
+                                    <dd>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><msqrt><mi>π</mi></msqrt></mrow
+                                            ></math
+                                        >
+                                    </dd>
+                                </div>
+                                <div data-entry="∫(√(tan(x)),x,0,π/2)">
+                                    <dt>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><msubsup
+                                                    ><mo>∫</mo><mrow><mn>0</mn></mrow
+                                                    ><mrow><mi>π</mi><mo>/</mo><mn>2</mn></mrow></msubsup
+                                                ><msqrt
+                                                    ><mi>tan</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></msqrt
+                                                ><mspace width="0.2em" /><mi mathvariant="normal">d</mi><mi>x</mi></mrow
+                                            ></math
+                                        >
+                                    </dt>
+                                    <dd>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mfrac
+                                                    ><mrow
+                                                        ><mi>π</mi><mo>·</mo><msqrt><mn>2</mn></msqrt></mrow
+                                                    ><mrow><mn>2</mn></mrow></mfrac
+                                                ></mrow
+                                            ></math
+                                        >
+                                    </dd>
+                                </div>
+                                <div data-entry="solve(x^4-10*x^2+1=0,x)">
+                                    <dt>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mi>solve</mi><mo>&#x2061;</mo
+                                                ><mrow
+                                                    ><mo>(</mo
+                                                    ><msup
+                                                        ><mi>x</mi><mrow><mn>4</mn></mrow></msup
+                                                    ><mo>−</mo><mn>10</mn><mo>·</mo
+                                                    ><msup
+                                                        ><mi>x</mi><mrow><mn>2</mn></mrow></msup
+                                                    ><mo>+</mo><mn>1</mn><mo>=</mo><mn>0</mn><mo>,</mo><mi>x</mi><mo>)</mo></mrow
+                                                ></mrow
+                                            ></math
+                                        >
+                                    </dt>
+                                    <dd>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mi>x</mi><mo>=</mo><mo form="prefix">−</mo
+                                                ><mrow
+                                                    ><mo>(</mo><msqrt><mn>3</mn></msqrt
+                                                    ><mo>+</mo><msqrt><mn>2</mn></msqrt
+                                                    ><mo>)</mo></mrow
+                                                ><mtext>&nbsp;or&nbsp;</mtext></mrow
+                                            ></math
+                                        >
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mi>x</mi><mo>=</mo><mo form="prefix">−</mo
+                                                ><mrow
+                                                    ><mo>(</mo><msqrt><mn>3</mn></msqrt
+                                                    ><mo>−</mo><msqrt><mn>2</mn></msqrt
+                                                    ><mo>)</mo></mrow
+                                                ><mtext>&nbsp;or&nbsp;</mtext></mrow
+                                            ></math
+                                        >
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mi>x</mi><mo>=</mo><msqrt><mn>3</mn></msqrt
+                                                ><mo>−</mo><msqrt><mn>2</mn></msqrt
+                                                ><mtext>&nbsp;or&nbsp;</mtext></mrow
+                                            ></math
+                                        >
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mi>x</mi><mo>=</mo><msqrt><mn>3</mn></msqrt
+                                                ><mo>+</mo><msqrt><mn>2</mn></msqrt></mrow
+                                            ></math
+                                        >
+                                    </dd>
+                                </div>
+                                <div data-entry="factor(2^67-1)">
+                                    <dt>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mi>factor</mi><mo>&#x2061;</mo
+                                                ><mrow
+                                                    ><mo>(</mo
+                                                    ><msup
+                                                        ><mn>2</mn><mrow><mn>67</mn></mrow></msup
+                                                    ><mo>−</mo><mn>1</mn><mo>)</mo></mrow
+                                                ></mrow
+                                            ></math
+                                        >
+                                    </dt>
+                                    <dd>
+                                        <math displaystyle="true"
+                                            ><mrow><mn>193707721</mn><mo>·</mo><mn>761838257287</mn></mrow></math
+                                        >
+                                    </dd>
+                                </div>
+                                <div data-entry="[[1,1][1,0]]^10">
+                                    <dt>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><msup
+                                                    ><mrow
+                                                        ><mo>[</mo
+                                                        ><mtable
+                                                            ><mtr
+                                                                ><mtd><mn>1</mn></mtd
+                                                                ><mtd><mn>1</mn></mtd></mtr
+                                                            ><mtr
+                                                                ><mtd><mn>1</mn></mtd
+                                                                ><mtd><mn>0</mn></mtd></mtr
+                                                            ></mtable
+                                                        ><mo>]</mo></mrow
+                                                    ><mrow><mn>10</mn></mrow></msup
+                                                ></mrow
+                                            ></math
+                                        >
+                                    </dt>
+                                    <dd>
+                                        <math displaystyle="true"
+                                            ><mrow
+                                                ><mrow
+                                                    ><mo>[</mo
+                                                    ><mtable
+                                                        ><mtr
+                                                            ><mtd><mn>89</mn></mtd
+                                                            ><mtd><mn>55</mn></mtd></mtr
+                                                        ><mtr
+                                                            ><mtd><mn>55</mn></mtd
+                                                            ><mtd><mn>34</mn></mtd></mtr
+                                                        ></mtable
+                                                    ><mo>]</mo></mrow
+                                                ></mrow
+                                            ></math
+                                        >
+                                    </dd>
+                                </div>
+                            </dl>
+                        </div>
+                        <p>These entries and answers come from Nspire Desktop. Its exact algebra does not run in the page.</p>
+                    </div>
+                </template>
             </section>
 
             <section class="row" id="questions" aria-labelledby="questions-title">
