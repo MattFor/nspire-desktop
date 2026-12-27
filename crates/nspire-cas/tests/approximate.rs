@@ -162,6 +162,14 @@ fn a_root_is_right_to_its_last_digit() {
 		(auto, rectangular, "(−4.)^(3/2)", "−8.*\u{F02F}"),
 		(auto, rectangular, "(−64)^(1/3)", "2+2*√(3)*\u{F02F}"),
 		(approximate, rectangular, "(−1000)^(1/3)-(5+5*√(3)*𝒊)", "0."),
+		(auto, real, "nSolve((x-0.25)^2*(@e^(x)+1)=0,x)", "0.25"),
+		(auto, real, "nSolve((x-3.2)^2*@e^(x)=0,x)", "3.2"),
+		(
+			auto,
+			real,
+			"solve(1-sin(x)=(x-π/2)^2*@e^(x),x)|1<x<2",
+			"x=1.5707963267949",
+		),
 	] {
 		let s = DisplaySettings {
 			calculation,

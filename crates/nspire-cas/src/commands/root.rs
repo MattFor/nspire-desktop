@@ -308,7 +308,8 @@ fn touching(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Vec<f64> {
 	}
 	// The least value is flat to 8 digits only; its slope is 0 to more.
 	let h = 1e-4 * m.abs().max(1.0);
-	let slope = |x: f64| f(x + h) - f(x - h);
+	// The wider pair takes the bend of the curve out.
+	let slope = |x: f64| 8.0 * (f(x + h) - f(x - h)) - (f(x + 2.0 * h) - f(x - 2.0 * h));
 	let (mut p, mut q) = (m - h / 10.0, m + h / 10.0);
 	if (slope(p) < 0.0) != (slope(q) < 0.0) {
 		let falls = slope(p) < 0.0;
@@ -317,7 +318,10 @@ fn touching(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Vec<f64> {
 			if (slope(m) < 0.0) == falls { p = m } else { q = m }
 		}
 		if f(p).abs() <= least {
-			return vec![neat(f, p)];
+			// 4*π is known to more digits than the 11 of the short number, which is as good a root.
+			let short = neat(f, p);
+			let same = (short - p).abs() <= 1e-11 * p.abs().max(1.0);
+			return vec![if same { short } else { p }];
 		}
 	}
 	vec![neat(f, m)]
