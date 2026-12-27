@@ -1084,6 +1084,50 @@ fn sums_and_products_up_to_a_letter() {
 	]);
 }
 
+/// An inequality works out the sums, limits and derivatives in it, then solves what comes out (TI's software).
+#[test]
+fn inequalities_with_sums_and_limits() {
+	auto(&[
+		("solve(Σ(2*3^(k-1),k,1,n)>1000,n)", "n>log(1001,3)"),
+		("solve(Σ(k,k,1,n)>1000,n)", "n<−(3*√(889)+1)/2 or n>(3*√(889)-1)/2"),
+		("solve(Σ(k,k,1,n)>1000,n)|n>0", "n>(3*√(889)-1)/2"),
+		("solve(Σ(k,k,1,n)≤100,n)|n≥1", "1≤n≤(3*√(89)-1)/2"),
+		("solve(Σ(k,k,1,n)≠55,n)|n>0", "n>0 and n≠10"),
+		("solve(Σ((1/2)^k,k,0,n)>1.9,n)", "n>3.32193"),
+		("solve(100*Σ(1.05^k,k,0,n-1)≥2000,n)", "n≥14.2067"),
+		("s(n):=Σ(100*1.05^(k-1),k,1,n)", "Done"),
+		("solve(s(n)>2000,n)", "n>14.2067"),
+		("solve(Σ(k*x,k,1,3)>12,x)|x>0", "x>2"),
+		("solve(Σ(k*x,k,1,3)>12 and limit(x+h,h,0)<9,x)", "2<x<9"),
+		("solve(Σ(x^k,k,0,2)>0,x)", "true"),
+		("solve(Σ(x^k,k,0,2)<0,x)", "false"),
+		("solve(Σ(x^k,k,0,3)≥0,x)|x<2", "−1≤x<2"),
+		("solve(sum(seq(x^k,k,0,2))>3,x)", "x<−2 or x>1"),
+		("solve(Π(x+k,k,0,2)>0,x)", "−2<x<−1 or x>0"),
+		("solve(limit((x+h)^2,h,0)>4,x)|x>0", "x>2"),
+		("solve(limit((x+h)^2,h,0)≠4,x)", "x≠−2 and x≠2"),
+		("f(x):=x^2-4*x", "Done"),
+		("m(x):=limit((f(x+h)-f(x))/h,h,0)", "Done"),
+		("solve(m(x)>0,x)|x<9", "2<x<9"),
+		("g(t):=d(i^3,i)|i=t", "Done"),
+		("solve(g(t)>8,t)|t>0", "t>2*√(6)/3"),
+		("q(t):=max(zeros(i^2-5*i+6,i))*t", "Done"),
+		("solve(q(t)>9,t)|t>0", "t>3"),
+		("l(t):=limit((1+t/i)^i,i,∞)", "Done"),
+		("solve(l(t)>8,t)", "t>3*ln(2)"),
+		("solve(Σ(k^2,k,1,n)>100,n)|n>0", "n>6.20678"),
+		("solve(x^2>1,x)|x>Σ(k,k,1,2)", "x>3"),
+		("solve(x^2>4,x)|x<Σ(k,k,1,2) and x>0", "2<x<3"),
+		("solve(limit(@e^(−a*t),t,∞)<x,x)|a>0", "x>0 and a>0"),
+		("w(a):=solve(limit(x+h,h,0)>a,x)|x<10", "Done"),
+		("w(2)", "2<x<10"),
+		("w(20)", "false"),
+		// Without a closed form the entry stays.
+		("solve(Σ(1/k,k,1,n)>3,n)", "∑(1/k,k,1,n)>3"),
+		("solve(limit(sin(n),n,∞)<x,x)", "limit(sin(n),n,∞)<x"),
+	]);
+}
+
 /// zeros( ) has the order of its answer inside an expression too, and a list of a command after `|` is one list.
 #[test]
 fn zeros_in_an_expression() {

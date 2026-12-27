@@ -27,6 +27,35 @@ pub(super) enum Shape {
 }
 
 impl GiacCas {
+	/// `n` under the conditions `given`, with the answer of each operation in it that can end in a plain expression:
+	/// x^2+x+1 for Σ(x^k,k,0,2), 2*x for limit(((x+h)^2-x^2)/h,h,0). `None` where there is none.
+	fn worked_out(
+		&mut self,
+		n: &MathNode,
+		given: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		if is_operation(n) {
+			let names = free_names(n);
+			let about = given.iter().filter(|c| free_names(c).iter().all(|k| names.contains(k)));
+			let about = about.cloned().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+			let asked = about.map_or(n.clone(), |c| MathNode::binary(BinaryOp::With, n.clone(), c));
+			let open = |c: &MathNode| is_operation(c) || *c == MathNode::Constant(Constant::Undef);
+			return match self.expression(&asked, s) {
+				Ok(answer) => Ok(Some(answer).filter(|a| !holds(a, &open))),
+				Err(e) if e.code() == 180 => Err(e),
+				Err(_) => Ok(None),
+			};
+		}
+		let mut changed = false;
+		let n = map_children(n, |c| {
+			let new = self.worked_out(c, given, s)?;
+			changed |= new.is_some();
+			Ok(new.unwrap_or_else(|| c.clone()))
+		})?;
+		Ok(changed.then_some(n))
+	}
+
 	/// The answer to `solve(inequality,x)`, with bounds or other relations beside it or not; `None` for other entries.
 	pub(super) fn inequality(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
 		let (body, conds) = match n {
@@ -72,6 +101,23 @@ impl GiacCas {
 			MathNode::binary(BinaryOp::And, what.clone(), c.clone())
 		});
 		let whole = self.with_definitions(&whole, DEPTH);
+		if holds(&whole, &is_operation) {
+			let mut given = self.conditions_on(&whole, v, &free_names(&whole));
+			given.retain(|c| !holds(c, &is_operation));
+			let side = self.worked_out(&self.with_definitions(what, DEPTH), &given, s)?;
+			let bounds = match conds {
+				Some(c) => self.worked_out(&self.with_definitions(c, DEPTH), &given, s)?,
+				None => None,
+			};
+			if side.is_some() || bounds.is_some() {
+				let solve = MathNode::call(name, vec![side.unwrap_or_else(|| what.clone()), x.clone()]);
+				let n = match bounds.as_ref().or(conds) {
+					Some(c) => MathNode::binary(BinaryOp::With, solve, c.clone()),
+					None => solve,
+				};
+				return self.expression(&n, s).map(Some);
+			}
+		}
 		// x<1.ᴇ400 has no end among the numbers of a machine, nor has x<10^(−400).
 		let past = |c: &MathNode| match c {
 			MathNode::Number(_) => value_of(c, s).is_none(),
@@ -917,6 +963,24 @@ impl Shape {
 			Shape::Both(a, b) => a.holds(relation) && b.holds(relation),
 			Shape::Either(a, b) => a.holds(relation) || b.holds(relation),
 		}
+	}
+}
+
+/// A sum, a product, a limit, a slope, a value at a place or a number of a list with one of them in it.
+fn is_operation(n: &MathNode) -> bool {
+	let MathNode::Call { name, args } = n else {
+		return matches!(n, MathNode::Binary { op: BinaryOp::With, .. });
+	};
+	let over = |names: &[&str]| {
+		let named =
+			|c: &MathNode| matches!(c, MathNode::Call { name, .. } if names.contains(&name.to_lowercase().as_str()));
+		args.iter().any(|a| holds(a, &named))
+	};
+	match name.to_lowercase().as_str() {
+		"limit" | "lim" | "d" | "derivative" | nspire_math::DERIVATIVE => true,
+		"sum" | "product" => over(&["seq"]),
+		"max" | "min" | "mean" => over(&["seq", "zeros"]),
+		_ => sums::sum_or_product(name).is_some(),
 	}
 }
 
