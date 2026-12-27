@@ -5740,30 +5740,51 @@ pub(crate) fn is_polynomial(n: &MathNode, x: &str) -> bool {
 
 /// TI merges bounds on one variable joined by `and`/`or`: `x≥3 and x≥4` is `x≥4`, `x≥3 or x≥4` is `x≥3`.
 fn merge_bounds(n: MathNode) -> MathNode {
-	let n = map_children(&n, |c| Ok(merge_bounds(c.clone()))).unwrap_or(n);
 	let op = match &n {
 		MathNode::Binary {
 			op: op @ (BinaryOp::And | BinaryOp::Or),
 			..
 		} => *op,
-		_ => return n,
+		_ => return map_children(&n, |c| Ok(merge_bounds(c.clone()))).unwrap_or(n),
 	};
+	// All terms of one `or` at once: with 1000 solutions a merge at each level takes minutes.
+	let mut own = Vec::new();
+	flatten_op(&n, op, &mut own);
 	let mut terms = Vec::new();
-	flatten_op(&n, op, &mut terms);
+	for t in own {
+		flatten_op(&merge_bounds(t), op, &mut terms);
+	}
 	let (neutral, decisive) = match op {
 		BinaryOp::And => (Constant::True, Constant::False),
 		_ => (Constant::False, Constant::True),
 	};
 	let (neutral, decisive) = (MathNode::Constant(neutral), MathNode::Constant(decisive));
+	loop {
+		let before = terms.len();
+		let Some(merged) = merged_terms(op, terms, &neutral, &decisive) else {
+			return decisive;
+		};
+		terms = merged;
+		if terms.len() == before {
+			break;
+		}
+	}
+	(terms.into_iter())
+		.reduce(|a, b| MathNode::binary(op, a, b))
+		.unwrap_or(neutral)
+}
+
+/// The terms of `and` or `or` with those that go together as one; `None` where `decisive` decides them all.
+fn merged_terms(op: BinaryOp, terms: Vec<MathNode>, neutral: &MathNode, decisive: &MathNode) -> Option<Vec<MathNode>> {
 	// 1<x is x>1 beside another bound.
 	let merged = |a: &MathNode, b: &MathNode| merge_two(op, &name_first(a), &name_first(b));
 	let mut kept: Vec<MathNode> = Vec::new();
 	for t in terms {
 		// b or not b, x=1 or x≠1
-		if t == decisive || kept.contains(&negated(&t)) {
-			return decisive;
+		if t == *decisive || kept.contains(&negated(&t)) {
+			return None;
 		}
-		if t == neutral || kept.contains(&t) {
+		if t == *neutral || kept.contains(&t) {
 			continue;
 		}
 		match kept.iter().position(|k| merged(k, &t).is_some()) {
@@ -5771,9 +5792,7 @@ fn merge_bounds(n: MathNode) -> MathNode {
 			None => kept.push(t),
 		}
 	}
-	kept.into_iter()
-		.reduce(|a, b| MathNode::binary(op, a, b))
-		.unwrap_or(neutral)
+	Some(kept)
 }
 
 pub(crate) fn flatten_op(n: &MathNode, op: BinaryOp, out: &mut Vec<MathNode>) {
