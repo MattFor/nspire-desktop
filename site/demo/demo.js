@@ -918,6 +918,7 @@ export async function start(place, motion) {
     const name = place.dataset.demo;
     if (name !== 'exact') await (engine ??= init());
     if (name === 'window') return (await import('./window.js')).open(place, motion);
+    if (name === 'page') return (await import('../app/live.js')).open(place);
     if (name !== 'exact') {
         place.classList.add('live');
         place.replaceChildren();

@@ -537,6 +537,10 @@
     min-height: 0;
 }
 
+.nd-python section[hidden] {
+    display: none;
+}
+
 .nd-python section + section {
     border-top: 1px solid var(--rule);
 }
@@ -641,6 +645,12 @@
 .nd-code textarea::selection {
     background: color-mix(in srgb, var(--teal) 35%, transparent);
     color: transparent;
+}
+
+/* The line under the header shows the pane that has the focus */
+.nd-python textarea:focus-visible,
+.nd-python input:focus-visible {
+    outline: 0;
 }
 
 .nd-python section:focus-within > header {
@@ -756,6 +766,163 @@
     /* Below 16 pixels a phone zooms to the text */
     .nd-code,
     .nd-lines {
+        font-size: 1rem;
+    }
+}
+
+/* Notes */
+.nd-notes {
+    --asked: #1f4fc4;
+    --told: #14722f;
+    overflow-y: auto;
+}
+
+@media (prefers-color-scheme: dark) {
+    .nd-notes {
+        --asked: #8fb6ff;
+        --told: #74cc88;
+    }
+}
+
+.nd-notes .nd-text,
+.nd-notes .nd-in input {
+    outline: 0;
+}
+
+.nd-text {
+    max-width: 46rem;
+    padding: 0.9rem 1.1rem;
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.nd-text p {
+    margin: 0 0 0.35rem;
+}
+
+.nd-title {
+    font-size: 1.2em;
+}
+
+.nd-box,
+.nd-slide {
+    color: var(--text);
+    font-weight: normal;
+    font-style: normal;
+}
+
+.nd-box {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.4rem;
+    max-width: 100%;
+    padding: 0.1rem 0.35rem;
+    border: 1px dashed transparent;
+    vertical-align: middle;
+    line-height: 1.3;
+}
+
+.nd-box:hover,
+.nd-box:focus-within {
+    border-color: var(--soft);
+}
+
+.nd-box:not([data-for]) {
+    border-color: var(--rule);
+}
+
+.nd-box.nd-off {
+    background: var(--tint);
+}
+
+.nd-box [hidden] {
+    display: none;
+}
+
+.nd-in {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0.75rem;
+    min-height: 1.4em;
+    color: var(--asked);
+}
+
+.nd-in input {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-family: ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+    font-size: 0.9375rem;
+}
+
+/* The entry as the program sets it, until the caret comes: the field lies over it and takes the click */
+.nd-box:not(:focus-within) .nd-in input:not(:only-child) {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    opacity: 0;
+}
+
+.nd-box:focus-within .nd-in input ~ * {
+    display: none;
+}
+
+.nd-quiet:not(:focus-within) .nd-in {
+    position: absolute;
+    opacity: 0;
+}
+
+.nd-out {
+    color: var(--told);
+}
+
+/* A long calculation: the old answer fades */
+.nd-runs .nd-out {
+    opacity: 0.45;
+    transition: opacity 0.2s 0.3s;
+}
+
+.nd-sign {
+    color: var(--soft);
+}
+
+.nd-wrong {
+    color: var(--soft);
+    font-size: 0.9em;
+}
+
+.nd-slide {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    max-width: 100%;
+    padding: 0.2rem 0.6rem;
+    border: 1px solid var(--rule);
+    vertical-align: middle;
+}
+
+.nd-slide span {
+    min-width: 5.5rem;
+}
+
+.nd-slide input {
+    width: 14rem;
+    min-width: 0;
+    accent-color: var(--teal);
+    touch-action: pan-y;
+}
+
+@media (pointer: coarse) {
+    .nd-slide input {
+        height: 2.25rem;
+    }
+
+    .nd-in input {
         font-size: 1rem;
     }
 }

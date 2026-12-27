@@ -1640,8 +1640,8 @@ footer {
     padding: 0.4rem;
 }
 
-.nw-sorter [aria-current],
-.nw-sorter [aria-current]:hover {
+.nw .nw-sorter [aria-current],
+.nw .nw-sorter [aria-current]:hover {
     background: color-mix(in srgb, var(--teal) 32%, transparent);
 }
 
@@ -1684,6 +1684,10 @@ footer {
     width: 100%;
     padding: 0.35rem 0.75rem;
     text-align: left;
+}
+
+.nw-toollist [aria-pressed='true'] {
+    box-shadow: inset 3px 0 var(--teal);
 }
 
 .nw-toollist div div {
@@ -2052,10 +2056,14 @@ footer {
 }
 
 /* Letters over the curves stand on paper */
-.nw-graphs .sliders,
+.nw-graphs .slider > :not(input),
 .nw-names button,
 .nw-point {
     background: color-mix(in srgb, var(--page) 88%, transparent);
+}
+
+.nw-graphs .slider output {
+    justify-self: start;
 }
 
 .nw-graphs .sliders {

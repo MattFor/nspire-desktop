@@ -1,5 +1,5 @@
 // Python: an editor and the Shell beside it. The programs run in MicroPython (python-worker.js).
-import { ask, make, popup } from './pages.js';
+import { ask, make, number, popup } from './pages.js';
 import { SNIPPETS } from './python-menus.js';
 import { sheetOf } from './spreadsheet.js';
 
@@ -143,6 +143,13 @@ class Shell {
         this.view?.change();
     }
 
+    /** A variable of the document. A number comes as a number or as the text of an answer. */
+    value(name) {
+        const value = this.doc.get(name);
+        const plain = number(value);
+        return typeof value === 'string' && !Number.isNaN(plain) ? plain : value;
+    }
+
     send(command) {
         const { doc } = this;
         const vars = {};
@@ -150,7 +157,7 @@ class Shell {
         for (const [, , name] of [command.source, ...Object.values(command.files ?? {})]
             .join('\n')
             .matchAll(/(["'])(\p{L}[\p{L}\d_.]*)\1/gu)) {
-            const value = doc.get(name);
+            const value = this.value(name);
             if (typeof value === 'number' || Array.isArray(value))
                 vars[name.toLowerCase()] = Array.isArray(value) ? [...value] : value;
         }
@@ -251,7 +258,7 @@ class Shell {
                 ? { value: answer }
                 : { error: 'NameError', message: `${name} is not defined` };
         } else {
-            const got = this.doc.get(name);
+            const got = this.value(name);
             const fits = op === 'recall' ? typeof got === 'number' : Array.isArray(got) && got.every(Number.isFinite);
             const message =
                 got === undefined
@@ -265,16 +272,45 @@ class Shell {
 }
 
 const states = new WeakMap();
+const all = new WeakMap();
+
+/** The programs of a document by name; all its pages have the same ones. */
+export function programsOf(doc) {
+    if (!all.has(doc)) all.set(doc, { ...PROGRAMS });
+    return all.get(doc);
+}
+
+/** A dialog for a name that is free; `type` asks for the type too. */
+async function nameFor(home, title, value, files, type) {
+    const fields = [{ label: 'Name:', value }];
+    if (type) fields.push({ label: 'Type:', value: 'Blank Program', options: Object.keys(TYPES) });
+    const got = await ask(home, title, { fields });
+    if (!got) return null;
+    const name = got[0].replace(/\.py$/, '');
+    const wrong = !/^[^\W\d]\w*$/u.test(name)
+        ? 'A name has letters, digits and _, and starts with a letter.'
+        : name in files && `${name}.py exists.`;
+    if (!wrong) return [name, got[1]];
+    await ask(home, title, { text: wrong });
+    return nameFor(home, title, got[0], files, type);
+}
+
+/** The dialog of a new program over `home`; the answer is its name, or null after Cancel. */
+export async function create(home, doc) {
+    const got = await nameFor(home, 'New', '', programsOf(doc), true);
+    if (got) programsOf(doc)[got[0]] = TYPES[got[1]];
+    return got?.[0] ?? null;
+}
 
 class Page {
-    constructor(root, doc) {
-        this.first = !states.has(doc);
-        if (this.first) {
-            // The program "pendulum" reads the lists of the spreadsheet
-            sheetOf(doc);
-            states.set(doc, { files: { ...PROGRAMS }, name: 'sunflower', shell: new Shell(doc) });
-        }
-        this.state = states.get(doc);
+    /** `name` of a page that comes new: a program to open, or '' for the Shell alone. */
+    constructor(root, doc, name) {
+        this.first = name === undefined && !states.has(doc);
+        // The program "pendulum" reads the lists of the spreadsheet
+        sheetOf(doc);
+        const fresh = (program) => ({ files: programsOf(doc), name: program, shell: new Shell(doc) });
+        if (this.first) states.set(doc, fresh('sunflower'));
+        this.state = name === undefined ? states.get(doc) : fresh(name || Object.keys(programsOf(doc))[0]);
         this.shell = this.state.shell;
         this.shell.view = this;
         this.shell.checked = (error) => this.checked(error);
@@ -313,6 +349,7 @@ class Page {
             { className: 'nd-page nd-python', tabIndex: -1 },
             make('div', {}, this.editor, this.side)
         );
+        this.editor.hidden = name === '';
         root.append(this.root);
         this.listen();
         this.open(this.state.name);
@@ -497,23 +534,8 @@ class Page {
         if (Number(got?.[0])) this.go(Math.trunc(Number(got[0])));
     }
 
-    /** A dialog for a name that is free; `type` asks for the type too. */
-    async named(title, value, type) {
-        const fields = [{ label: 'Name:', value }];
-        if (type) fields.push({ label: 'Type:', value: 'Blank Program', options: Object.keys(TYPES) });
-        const got = await ask(this.root, title, { fields });
-        if (!got) return null;
-        const name = got[0].replace(/\.py$/, '');
-        const wrong = !/^[^\W\d]\w*$/u.test(name)
-            ? 'A name has letters, digits and _, and starts with a letter.'
-            : name in this.state.files && `${name}.py exists.`;
-        if (!wrong) return [name, got[1]];
-        await ask(this.root, title, { text: wrong });
-        return this.named(title, got[0], type);
-    }
-
     async create() {
-        const got = await this.named('New', '', true);
+        const got = await nameFor(this.root, 'New', '', this.state.files, true);
         if (!got) return;
         this.state.files[got[0]] = TYPES[got[1]];
         this.open(got[0]);
@@ -522,7 +544,7 @@ class Page {
 
     async copy(rename) {
         const { files, name } = this.state;
-        const got = await this.named(rename ? 'Rename' : 'Create Copy', name);
+        const got = await nameFor(this.root, rename ? 'Rename' : 'Create Copy', name, files);
         if (!got) return;
         files[got[0]] = files[name];
         if (rename) delete files[name];
@@ -709,7 +731,13 @@ class Page {
                             run: () => this.run(shell.last),
                             enabled: shell.last in state.files
                         },
-                        { label: 'Go to Python Editor', run: () => this.area.focus({ preventScroll: true }) },
+                        {
+                            label: 'Go to Python Editor',
+                            run: () => {
+                                this.editor.hidden = false;
+                                this.area.focus({ preventScroll: true });
+                            }
+                        },
                         {
                             label: 'Run...',
                             items: other.map((name) => ({ label: `${name}.py`, run: () => this.run(name) }))
@@ -797,8 +825,8 @@ class Page {
 
     focus() {
         // On a phone the keyboard comes only when a text is touched
-        const to = matchMedia('(pointer: coarse)').matches ? this.root : this.area;
-        to.focus({ preventScroll: true });
+        const text = this.editor.hidden ? this.entry : this.area;
+        (matchMedia('(pointer: coarse)').matches ? this.root : text).focus({ preventScroll: true });
     }
 
     history(what) {
@@ -817,8 +845,8 @@ class Page {
 
 const picked = (area) => document.activeElement === area && area.selectionStart !== area.selectionEnd;
 
-export function mount(root, doc) {
-    const page = new Page(root, doc);
+export function mount(root, doc, name) {
+    const page = new Page(root, doc, name);
     return {
         resize: () => page.resize(),
         focus: () => page.focus(),

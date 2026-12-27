@@ -41,7 +41,7 @@ function maths(text, size, width = 0) {
 const no = (label) => ({ label, enabled: false });
 
 /** The document: its settings and its variables. */
-class Doc {
+export class Doc {
     constructor() {
         this.angle = 'Radian';
         this.display = 'Float 6';
@@ -1111,24 +1111,26 @@ class Mounted {
 /** A pane without an application: the list of what it can hold, with the number keys. */
 class Empty {
     constructor(win, place) {
-        const can = win.apps((kind) => win.fill(this, kind));
+        this.run = (kind, state) => win.fill(this, kind, state);
+        const can = win.apps(this.run);
         this.menus = can;
         this.list = make(
             'div',
             { className: 'nw-add' },
-            ...can.map(({ label, run }, i) =>
-                win.button(`Add ${label}`, [make('span', { textContent: '123456789A'[i] }), `Add ${label}`], run, {
-                    disabled: !run
-                })
-            )
+            ...can.map(({ label, enabled, run, items }, i) => {
+                const more = items ? ' ▸' : '';
+                const inside = [make('span', { textContent: '123456789A'[i] }), `Add ${label}${more}`];
+                const go = (b) => (items ? win.under(b, win.python(this.run)) : run());
+                return win.button(`Add ${label}`, inside, go, { disabled: enabled === false });
+            })
         );
         place.append(this.list);
         place.addEventListener('keydown', (e) => {
-            const { run } = can['123456789a'.indexOf(e.key.toLowerCase())] ?? {};
-            if (!run) return;
+            const b = this.list.children['123456789a'.indexOf(e.key.toLowerCase())];
+            if (!b || b.disabled || e.ctrlKey || e.metaKey || e.altKey) return;
             // The key is not the first letter of the new entry
             e.preventDefault();
-            run();
+            b.click();
         });
     }
 
@@ -1147,14 +1149,17 @@ const APPS = {
     surface: ['3D Graphing', Drawing],
     slopes: ['Graphs', Drawing],
     sheet: ['Lists & Spreadsheet', Mounted],
-    statistics: ['Data & Statistics', Mounted]
+    statistics: ['Data & Statistics', Mounted],
+    notes: ['Notes', Mounted],
+    python: ['Python', Mounted]
 };
 
 /** The pages of ../app as they are when they come new into the document. */
 const FRESH = {
     geometry: { file: 'geometry', empty: true },
     sheet: { file: 'spreadsheet', empty: true },
-    statistics: { file: 'statistics', empty: true }
+    statistics: { file: 'statistics', empty: true },
+    notes: { file: 'notes', empty: true }
 };
 
 /** The layouts of a page in the program's order, and how many panes each has. */
@@ -1242,7 +1247,9 @@ const PAGES = [
         ]
     },
     { name: 'Pendulum', still: 'sheet', apps: [['sheet', { file: 'spreadsheet' }]] },
-    { name: 'Period of a pendulum', still: 'plot', apps: [['statistics', { file: 'statistics' }]] }
+    { name: 'Period of a pendulum', still: 'plot', apps: [['statistics', { file: 'statistics' }]] },
+    { name: 'Text and mathematics', still: 'notes', apps: [['notes', { file: 'notes' }]] },
+    { name: 'Python programs', still: 'python', apps: [['python', { file: 'python' }]] }
 ];
 
 const SIZE = 17;
@@ -1258,19 +1265,7 @@ class Program {
         };
         const { button } = this;
         const off = { disabled: true };
-        const under = (b, items) => {
-            const { left, bottom } = b.getBoundingClientRect();
-            const menu = popup(this.el, left, bottom, items);
-            // The menu stands still in the view: it closes when the window goes away under it
-            const from = scrollY;
-            const away = new AbortController();
-            const leave = () => {
-                if (menu.isConnected && Math.abs(scrollY - from) < 60) return;
-                if (menu.isConnected) menu.hidePopover();
-                away.abort();
-            };
-            addEventListener('scroll', leave, { passive: true, signal: away.signal });
-        };
+        const under = (b, items) => this.under(b, items);
         this.menubar = make(
             'div',
             { className: 'nw-menubar' },
@@ -1388,6 +1383,7 @@ class Program {
             this.doc.load();
             // The columns of the sheet are variables on all pages, also before its page was open
             this.doc.sheet = import('../app/spreadsheet.js').then(({ sheetOf }) => sheetOf(this.doc));
+            import('../app/python.js').then((programs) => (this.programs = programs));
         };
         for (const event of ['pointerdown', 'keydown'])
             this.el.addEventListener(event, use, { once: true, capture: true });
@@ -1399,6 +1395,21 @@ class Program {
         this.toolbox('Page Sorter');
         this.show(0);
         this.resize(100);
+    }
+
+    /** A menu under a button. */
+    under(b, items) {
+        const { left, bottom } = b.getBoundingClientRect();
+        const menu = popup(this.el, left, bottom, items);
+        // The menu stands still in the view: it closes when the window goes away under it
+        const from = scrollY;
+        const away = new AbortController();
+        const leave = () => {
+            if (menu.isConnected && Math.abs(scrollY - from) < 60) return;
+            if (menu.isConnected) menu.hidePopover();
+            away.abort();
+        };
+        addEventListener('scroll', leave, { passive: true, signal: away.signal });
     }
 
     /** A button of the window. The entry line keeps the focus. */
@@ -1465,6 +1476,12 @@ class Program {
         const made = { kind, el, app: new App(this, el, state ?? FRESH[kind] ?? {}) };
         made.app.ready?.then(() => this.shown === 'Document Tools' && this.toolbox(this.shown));
         el.addEventListener('pointerdown', () => this.choose(made), true);
+        // The menus of Python change with the pane that has the focus
+        el.addEventListener('focusin', () => {
+            this.choose(made);
+            const now = made.app.menus.map(({ label }) => label).join();
+            if (this.shown === 'Document Tools' && now !== this.listed) this.toolbox(this.shown);
+        });
         page.made.splice(at, 0, made);
         return made;
     }
@@ -1482,8 +1499,8 @@ class Program {
         return page.name ?? kinds.map((kind) => APPS[kind][0]).join(', ');
     }
 
-    insert(kind) {
-        this.pages.splice(this.at + 1, 0, { apps: [[kind]] });
+    insert(kind, state) {
+        this.pages.splice(this.at + 1, 0, { apps: [[kind, state]] });
         this.show(this.at + 1);
         this.app.focus();
     }
@@ -1504,10 +1521,10 @@ class Program {
         this.show(this.at, app);
     }
 
-    fill(empty, kind) {
+    fill(empty, kind, state) {
         const page = this.pages[this.at];
         const at = page.made.findIndex(({ app }) => app === empty);
-        const { app } = this.host(page, kind, undefined, at);
+        const { app } = this.host(page, kind, state, at);
         this.close(page, page.made[at + 1]);
         this.laid(app);
         app.focus();
@@ -1643,28 +1660,43 @@ class Program {
     }
 
     toolPane() {
-        const list = (items) =>
-            items.map((item) => {
-                if (item === '-') return make('hr');
-                const disabled = typeof item.enabled === 'function' ? !item.enabled() : item.enabled === false;
-                const inner = item.items && make('div', { hidden: true }, ...list(item.items));
-                const b = this.button(
-                    item.label,
-                    item.label,
-                    () => {
-                        if (!inner) return item.run();
-                        inner.hidden = !inner.hidden;
-                        b.setAttribute('aria-expanded', !inner.hidden);
-                    },
-                    { disabled }
-                );
-                b.removeAttribute('title');
-                if (!inner) return b;
-                b.className = 'nw-more';
-                b.setAttribute('aria-expanded', false);
-                return make('div', {}, b, inner);
-            });
-        return [make('div', { className: 'nw-toollist' }, ...list(this.app.menus))];
+        const { app } = this;
+        const all = make('div', { className: 'nw-toollist' });
+        // What an item says and can do is read when its group opens, and again after each use
+        const list = (home, path) => {
+            const items = path.reduce((menu, label) => menu.find((i) => i.label === label)?.items ?? [], app.menus);
+            home.replaceChildren(
+                ...items.map((item) => {
+                    if (item === '-') return make('hr');
+                    const disabled = typeof item.enabled === 'function' ? !item.enabled() : item.enabled === false;
+                    const inner = item.items && make('div', { hidden: true });
+                    const b = this.button(
+                        item.label,
+                        item.label,
+                        async () => {
+                            if (!inner) {
+                                await item.run();
+                                if (home.isConnected && path.length) list(home, path);
+                                return;
+                            }
+                            inner.hidden = !inner.hidden;
+                            b.setAttribute('aria-expanded', !inner.hidden);
+                            if (!inner.hidden) list(inner, [...path, item.label]);
+                        },
+                        { disabled }
+                    );
+                    b.removeAttribute('title');
+                    if (item.checked !== undefined) b.setAttribute('aria-pressed', item.checked);
+                    if (!inner) return b;
+                    b.className = 'nw-more';
+                    b.setAttribute('aria-expanded', false);
+                    return make('div', {}, b, inner);
+                })
+            );
+        };
+        list(all, []);
+        this.listed = app.menus.map(({ label }) => label).join();
+        return [all];
     }
 
     /** The entry line that a menu writes into. */
@@ -1760,15 +1792,37 @@ class Program {
 
     /** The applications of the program in its order; those that are not here yet are grey. */
     apps(run) {
-        const here = ['calculator', 'graphs', 'geometry', 'sheet', 'statistics'];
+        const here = ['calculator', 'graphs', 'geometry', 'sheet', 'statistics', 'notes'];
         return [
             ...here.map((kind) => ({ label: APPS[kind][0], run: () => run(kind) })),
-            ...['Notes', 'Vernier DataQuest', 'Widget', 'Program Editor', 'Python'].map(no)
+            ...['Vernier DataQuest', 'Widget', 'Program Editor'].map(no),
+            { label: 'Python', items: this.python(run) }
+        ];
+    }
+
+    python(run) {
+        const open = (name) => run('python', { file: 'python', empty: name });
+        const names = this.programs ? Object.keys(this.programs.programsOf(this.doc)) : [];
+        return [
+            {
+                label: 'New...',
+                run: async () => {
+                    const { create } = await import('../app/python.js');
+                    const name = await create(this.el, this.doc);
+                    if (name) open(name);
+                }
+            },
+            {
+                label: 'Open...',
+                enabled: names.length > 0,
+                items: names.map((name) => ({ label: `${name}.py`, run: () => open(name) }))
+            },
+            { label: 'Shell', run: () => open('') }
         ];
     }
 
     Insert() {
-        const all = this.apps((kind) => this.insert(kind));
+        const all = this.apps((kind, state) => this.insert(kind, state));
         return [no('Problem'), ...all.slice(0, 8), '-', no('Image...'), all[8], no('Script Editor'), all[9]];
     }
 
