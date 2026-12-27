@@ -562,15 +562,17 @@
                 </fieldset>
                 <div class="way">
                     <p class="files">
-                        <a class="main" href="https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak">Download for x86_64</a>
-                        <a class="get" href="https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak">Download for aarch64</a>
+                        <a class="main" href="/flatpak/nspire-desktop.flatpakref" download>Install</a>
                     </p>
                     <p>Or in a terminal:</p>
                     <div class="copy">
-                        <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-$(uname -m).flatpak</span>
-flatpak install --user nspire-desktop-$(uname -m).flatpak</code></pre>
-                        <button type="button" aria-label="Copy: curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-$(uname -m).flatpak">Copy</button>
+                        <pre><code>flatpak install --user <span>https://nspire.mattfor.com/flatpak/nspire-desktop.flatpakref</span></code></pre>
+                        <button type="button" aria-label="Copy: flatpak install --user https://nspire.mattfor.com/flatpak/nspire-desktop.flatpakref">Copy</button>
                     </div>
+                    <p>
+                        New versions come through the software centre or <code>flatpak update</code>. The source of Giac is on the
+                        <a href="https://github.com/MattFor/nspire-desktop/releases/latest">releases page</a>.
+                    </p>
                 </div>
                 <div class="way">
                     <p class="files">

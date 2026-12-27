@@ -157,10 +157,13 @@
                 <div>
                     <p>On any Linux, as a Flatpak with Giac inside:</p>
                     <div class="copy">
-                        <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-$(uname -m).flatpak</span>
-flatpak install --user nspire-desktop-$(uname -m).flatpak</code></pre>
-                        <button type="button" aria-label="Copy: curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-$(uname -m).flatpak">Copy</button>
+                        <pre><code>flatpak install --user <span>https://nspire.mattfor.com/flatpak/nspire-desktop.flatpakref</span></code></pre>
+                        <button type="button" aria-label="Copy: flatpak install --user https://nspire.mattfor.com/flatpak/nspire-desktop.flatpakref">Copy</button>
                     </div>
+                    <p>
+                        New versions come through the software centre or <code>flatpak update</code>. The source of Giac is on the
+                        <a href="https://github.com/MattFor/nspire-desktop/releases/latest">releases page</a>.
+                    </p>
                     <p><a href="/#download">Packages for Debian, Ubuntu, Fedora, Arch and others</a></p>
                 </div>
             </section>
