@@ -2755,7 +2755,7 @@ fn powers_of_related_bases() {
 		("solve(8^x=2^(3*x),x)", "true"),
 		("solve(4^x=2^(3*x+1),x)", "x=−1"),
 		("solve(9^x=3^(2*x+a),x)", "9^x=3^(2*x+a)"),
-		("solve(2^x=a*2^x,x)", "a-1=0"),
+		("solve(2^x=a*2^x,x)", "a=1"),
 	]);
 }
 
@@ -4254,6 +4254,26 @@ fn a_factor_of_both_sides_is_divided_out() {
 				"solve({a*cos(x)=0,a*sin(x)=y},{x,y})|a>0 and 0<x<2",
 				"x=π/2 and y=a and a>0",
 			),
+		],
+	);
+}
+
+#[test]
+fn ranges_that_meet_are_one() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("h(t):=piecewise(t^2,t<2,4*t-4,t≥2)", "Done"),
+			("solve(h(t)>1,t)", "t<−1 or t>1"),
+			("solve(h(t)≥1,t)", "t≤−1 or t≥1"),
+			("k(t):=when(t>2,t-1,3-t)", "Done"),
+			("solve(k(t)<2,t)", "1<t<3"),
+			("p(x):=piecewise(x,x<0,0,x=0,−x,x>0)", "Done"),
+			("solve(p(x)≥−1,x)", "−1≤x≤1"),
+			// No side has a value at 1.
+			("q(x):=piecewise(x,x<1,x,x>1)", "Done"),
+			("solve(q(x)<3,x)", "x<1 or 1<x<3"),
+			("solve(x^2=1,x)", "x=−1 or x=1"),
 		],
 	);
 }

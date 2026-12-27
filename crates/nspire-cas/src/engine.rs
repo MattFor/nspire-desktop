@@ -1553,6 +1553,7 @@ impl GiacCas {
 			r => r?,
 		};
 		let answer = self.unless_solutions_lost(&n, answer, s);
+		let answer = self.with_pieces_joined(&n, &answer, s).unwrap_or(answer);
 		if commands::has_waited(&answer) {
 			return self.expression(&answer, s);
 		}

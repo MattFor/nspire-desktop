@@ -2,7 +2,7 @@
 //! finds an answer the engine does not have, and a wrong one. For other functions the answer must hold at many points.
 
 use super::calculus::{DEPTH, holds};
-use super::periodic::{compared, count_in, equal_to, truth, unsolved};
+use super::periodic::{compared, count_in, equal_to, lone_bounds, truth, unsolved};
 use super::*;
 use num_traits::Signed;
 
@@ -315,6 +315,75 @@ impl GiacCas {
 			is_comparison(c) && names.iter().all(|k| *k != name_key(x) && letters.contains(k))
 		});
 		all.into_iter().cloned().collect()
+	}
+
+	/// The answer `r` to `n` with ranges that meet as one: t<−1 or 1<t<2 or t≥2 is t<−1 or t>1. `None` for another one.
+	pub(super) fn with_pieces_joined(&self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let call = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				..
+			} => lhs,
+			n => n,
+		};
+		let MathNode::Call { name, args } = call else {
+			return None;
+		};
+		let [_, x @ MathNode::Symbol(v)] = args.as_slice() else {
+			return None;
+		};
+		let mut alts = Vec::new();
+		split_or(r, &mut alts);
+		if alts.len() < 2 || !name.eq_ignore_ascii_case("solve") || free_names(r) != [name_key(v)] {
+			return None;
+		}
+		let mut bounds = Vec::new();
+		for alt in &alts {
+			let mut parts = Vec::new();
+			split_and(alt, &mut parts);
+			for p in parts {
+				match equal_to(p.clone(), x) {
+					Some(_) => bounds.push(p.clone()),
+					None if lone_bounds(p, v, &mut bounds) => {}
+					None => return None,
+				}
+			}
+		}
+		let mut ends: Vec<(MathNode, f64)> = Vec::new();
+		for b in &bounds {
+			let MathNode::Binary { lhs, rhs, .. } = b else { continue };
+			let end = if **lhs == *x { rhs } else { lhs };
+			let at = self.number(end, s).filter(|t| t.is_finite())?;
+			if !ends.iter().any(|(known, _)| *known == **end) {
+				ends.push((end.as_ref().clone(), at));
+			}
+		}
+		// Each end is in one place of the answer alone.
+		if ends.len() == bounds.len() {
+			return None;
+		}
+		ends.sort_by(|a, b| a.1.total_cmp(&b.1));
+		let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs());
+		if ends.windows(2).any(|w| close(w[0].1, w[1].1)) {
+			return None;
+		}
+		let holds = compared(r, v, &self.env(), s.angle, close)?;
+		let mut parts = Vec::new();
+		for k in 0..=ends.len() {
+			parts.push(holds(
+				match (k.checked_sub(1).map(|k| ends[k].1), ends.get(k).map(|e| e.1)) {
+					(Some(a), Some(b)) => f64::midpoint(a, b),
+					(Some(a), None) => a + 1.0 + a.abs(),
+					(None, b) => b? - 1.0 - b?.abs(),
+				},
+			));
+			parts.extend(ends.get(k).map(|e| holds(e.1)));
+		}
+		let joined = written(&parts, &ends, x, false);
+		let mut fewer = Vec::new();
+		split_or(&joined, &mut fewer);
+		(fewer.len() < alts.len()).then_some(joined)
 	}
 
 	/// `r` without the places where a denominator of the entry is 0: x>0 and x≠a for x*(x-a)/(x-a)>0.

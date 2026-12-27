@@ -1418,7 +1418,7 @@ pub(super) fn binder(n: &MathNode) -> bool {
 }
 
 /// Puts the bounds of `x` that `n` is (x>1, 0≤x≤9) into `out`; false when it is something else.
-fn lone_bounds(n: &MathNode, x: &str, out: &mut Vec<MathNode>) -> bool {
+pub(super) fn lone_bounds(n: &MathNode, x: &str, out: &mut Vec<MathNode>) -> bool {
 	let is_x = |n: &MathNode| matches!(n, MathNode::Symbol(v) if name_key(v) == name_key(x));
 	let free = |n: &MathNode| !free_names(n).contains(&name_key(x));
 	let MathNode::Binary { op, lhs, rhs } = n else {
