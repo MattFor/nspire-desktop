@@ -878,6 +878,10 @@ impl ProgramView {
 		let id = glib::timeout_add_local_once(FLUSH_DELAY, move || {
 			if let Some(v) = weak.upgrade() {
 				v.timer.borrow_mut().take();
+				// GTK drops its scroll to the line that is typed when the text grows in the middle of it.
+				if v.view.has_focus() {
+					v.view.scroll_mark_onscreen(&v.buffer.get_insert());
+				}
 				ProgramView(v.clone()).flush();
 				if let Some(t) = v.tab.upgrade() {
 					t.undo_changed();

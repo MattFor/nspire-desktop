@@ -958,13 +958,12 @@ pub fn editor_program_in_sight(c: &Ctx) -> Result<(), String> {
 		c.h.xdotool(&["key", "Return"])?;
 		c.h.pump(60);
 	}
-	c.h.pump(700);
 	let b = v.buffer();
-	let caret = v.view.iter_location(&b.iter_at_mark(&b.get_insert()));
-	let seen = v.view.visible_rect();
-	check(
-		top() > 0.0 && caret.y() + caret.height() <= seen.y() + seen.height(),
-		|| format!("the caret is at {caret:?}, the page shows {seen:?}"),
-	)?;
+	let caret = || v.view.iter_location(&b.iter_at_mark(&b.get_insert()));
+	let seen = || v.view.visible_rect();
+	c.wait("the caret in sight", || {
+		v.body().len() == 23 && top() > 0.0 && caret().y() + caret().height() <= seen().y() + seen().height()
+	})
+	.map_err(|e| format!("{e}: the caret is at {:?}, the page shows {:?}", caret(), seen()))?;
 	close_unsaved(c)
 }
