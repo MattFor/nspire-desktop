@@ -3583,5 +3583,10 @@ fn a_piece_does_not_reach_its_open_end() {
 		("solve(piecewise(2*x-x^2,x≤1,−x)=1,x)", "x=1"),
 		("solve(piecewise(2*x-x^2,x<1,x^2)=1,x)", "x=1"),
 		("solve(piecewise(x-0.9999999,x<1,9)=0,x)", "x=1."),
+		("solve(piecewise(x^2+6*x+7,x<−3,2*x^2-1)=−2,x)", "false"),
+		("solve(piecewise(x^2-3*x+5/4,2*x<3,3*x-7)=−1,x)", "x=2"),
+		("zeros(piecewise(−x^2-6*x-9,x<−3,−2*x^2+x+3),x)", "{−1,3/2}"),
+		("solve(piecewise(−x^2-3,x≠0,2*x+6)=−3,x)", "false"),
+		("solve(6*x-x^2=9,x)|x≠3", "false"),
 	]);
 }

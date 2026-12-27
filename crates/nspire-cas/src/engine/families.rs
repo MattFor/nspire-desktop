@@ -47,9 +47,12 @@ impl Test {
 
 	/// Whether the sides only come to each other at the open end of a piece: 2*x-x^2 for x<1 does not reach 1.
 	pub(super) fn is_open_end(&self, t: f64) -> bool {
+		// Rounding changes the sign of 2*x-x^2-1 beside 1.
+		let sign = |t: f64| Some(self.difference(t)).filter(|d| d.abs() > 1e-13 * self.size.eval(t));
 		self.ends.iter().any(|end| {
 			let beside = (t - end).abs();
-			let crosses = self.difference(t - 0.5 * beside) * self.difference(t + 0.5 * beside) < 0.0;
+			let signs = (sign(t - 0.5 * beside), sign(t + 0.5 * beside));
+			let crosses = matches!(signs, (Some(a), Some(b)) if a * b < 0.0);
 			beside <= 1e-6 * (1.0 + end.abs()) && !crosses && self.difference(*end).abs() > 1e-6 * self.size.eval(*end)
 		})
 	}
@@ -312,7 +315,9 @@ impl GiacCas {
 		divisors.retain(|d| free_names(d).contains(&name_key(x)));
 		let mut ends = Vec::new();
 		let mut end_of = |c: &MathNode| match c {
-			MathNode::Binary { op, lhs, rhs } if is_relation(*op) && **lhs == MathNode::sym(x) => {
+			MathNode::Binary { op, lhs, rhs }
+				if (is_relation(*op) || *op == BinaryOp::Ne) && **lhs == MathNode::sym(x) =>
+			{
 				ends.extend(value_of(rhs, s));
 			}
 			_ => {}

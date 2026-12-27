@@ -868,8 +868,8 @@ impl GiacCas {
 	fn loses_with(&self, e: &Entry, numbers: &[f64], at: Option<f64>, s: &DisplaySettings) -> Option<Option<bool>> {
 		let env = self.env();
 		let put = |n: &MathNode| put(n, &e.letters, numbers, None);
-		// 1.41421356237 is the √(2) of x≠√(2).
-		let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs());
+		// 1.41421356237 is the √(2) of x≠√(2), and a search finds the 3 of (x-3)^2=0 to 8 digits.
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-6 * (1.0 + a.abs());
 		let conds: Vec<_> = (e.conds.iter())
 			.map(|c| match c {
 				MathNode::Binary { op: BinaryOp::Ne, .. } => compared(&put(c), e.x, &env, s.angle, near),
