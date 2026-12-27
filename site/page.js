@@ -1,9 +1,68 @@
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+const SOFT = { duration: 300, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
+const appear = (node) => still || node.animate({ opacity: [0.2, 1] }, SOFT);
+
+/** The mark of the item that is chosen now comes from the place of the mark before. */
+function slide(from, to) {
+    if (still || !from || from === to) return;
+    const [a, b] = [from, to].map((item) => item.getBoundingClientRect());
+    if (!a.width || !b.width) return;
+    const start = `translate(${a.left - b.left}px, ${a.top - b.top}px) scaleX(${a.width / b.width})`;
+    to.animate({ transform: [start, 'none'] }, { ...SOFT, pseudoElement: '::after' });
+}
+
+/** A box goes from its height before to the one that it has now. */
+function resize(box, before, now = box.offsetHeight) {
+    if (still || before === now) return;
+    return box.animate({ height: [`${before}px`, `${now}px`], overflow: ['clip', 'clip'] }, SOFT);
+}
+
+const closing = new WeakSet();
+
+function fold(part) {
+    const before = part.offsetHeight;
+    const opens = !part.open || closing.has(part);
+    part.getAnimations().forEach((one) => one.cancel());
+    part.open = opens;
+    const now = part.offsetHeight;
+    part.open = true;
+    closing[opens ? 'delete' : 'add'](part);
+    const move = resize(part, before, now);
+    const end = () => {
+        closing.delete(part);
+        part.open = false;
+    };
+    if (opens) return;
+    if (move) move.onfinish = end;
+    else end();
+}
+
+// One way of a choice is shown at a time
+const chosen = new WeakMap();
+
+document.addEventListener('change', ({ target }) => {
+    const choice = target.closest('fieldset');
+    if (!choice) return;
+    const labels = [...choice.querySelectorAll('label')];
+    const ways = choice.parentElement.querySelectorAll('.way');
+    const [before, now] = [chosen.get(choice) ?? 0, labels.findIndex((label) => label.contains(target))];
+    chosen.set(choice, now);
+    // The way before shows once more, for its height
+    ways[before].style.display = 'flow-root';
+    const height = ways[before].offsetHeight;
+    ways[before].style.display = '';
+    resize(ways[now], height);
+    appear(ways[now]);
+    slide(labels[before], labels[now]);
+});
+
 // "Copy: flatpak install" becomes "Copied: flatpak install"
 function say(button, word) {
+    if (button.textContent === word) return;
     button.setAttribute('aria-label', button.getAttribute('aria-label').replace(/^[^:]*/, word));
     button.textContent = word;
+    appear(button);
 }
 
 async function copy(button) {
@@ -66,7 +125,7 @@ document.addEventListener('pointerover', ({ target, pointerType }) => {
     if (film && pointerType === 'mouse' && !still && !stopped.has(film)) next(film);
 });
 
-const start = (place) => import('/demo/demo.js').then((demo) => demo.start(place));
+const start = (place) => import('/demo/demo.js').then((demo) => demo.start(place, { slide, resize }));
 
 // The demos load when they come near the view. Without them the still picture stays
 const demos = new IntersectionObserver(
@@ -109,25 +168,71 @@ async function live(button) {
         button.disabled = false;
     }
     const on = place.hidden;
+    const height = figure.offsetHeight;
     film.hidden = on;
     place.hidden = !on;
     // The row stays under the picture, above the controls of the drawing
     (on ? place.querySelector('.stage') : film).after(row);
+    appear(on ? place : film);
+    resize(figure, height);
     say(button, !on ? 'Try it live' : still || !film.querySelector('video') ? 'Show the picture' : 'Show the film');
     button.focus({ preventScroll: true });
 }
 
-document.addEventListener('click', ({ target }) => {
-    const button = target.closest('.copy button, .switch button, .pause');
+document.addEventListener('click', (event) => {
+    const button = event.target.closest('.copy button, .switch button, .pause, summary');
     if (!button) return;
-    if (button.matches('.pause')) hold(button);
+    if (button.matches('summary')) {
+        event.preventDefault();
+        fold(button.parentElement);
+    } else if (button.matches('.pause')) hold(button);
     else if (button.matches('.switch button')) live(button);
     else copy(button);
 });
 
 for (const event of ['play', 'pause']) {
-    document.addEventListener(event, ({ target }) => say(pause(target), event === 'play' ? 'Pause' : 'Play'), true);
+    document.addEventListener(
+        event,
+        ({ target }) => target.ended || say(pause(target), event === 'play' ? 'Pause' : 'Play'),
+        true
+    );
 }
+
+// The film blends in over the still. At its end it blends out, and starts again
+document.addEventListener('playing', ({ target }) => target.classList.add('on'), true);
+document.addEventListener(
+    'ended',
+    ({ target }) => {
+        target.classList.remove('on');
+        setTimeout(() => target === running && target.ended && run(target), 400);
+    },
+    true
+);
+
+// A block comes in softly when the page is scrolled to it for the first time
+const BLOCKS = '.gallery > *, .plates > *, .pages > *, .program > *, .programs > *, .row, .download, main h2';
+let scrolled = { at: -1000, y: 0, speed: 0 };
+addEventListener(
+    'scroll',
+    ({ timeStamp: at }) => {
+        const y = scrollY;
+        scrolled = { at, y, speed: Math.abs(y - scrolled.y) / Math.max(at - scrolled.at, 1) };
+    },
+    { passive: true }
+);
+
+const blocks = new IntersectionObserver(
+    (entries) => {
+        for (const { target, isIntersecting } of entries) {
+            if (!isIntersecting) continue;
+            blocks.unobserve(target);
+            // On a fast way it would only be pale
+            if (performance.now() - scrolled.at > 200 || scrolled.speed > 2) continue;
+            target.animate({ opacity: [0.4, 1], transform: ['translateY(16px)', 'none'] }, { ...SOFT, duration: 450 });
+        }
+    },
+    { rootMargin: '0px 0px 24px' }
+);
 
 /** What changes from page to page. It is kept, so a page comes back as it was left. */
 function parts(page) {
@@ -135,7 +240,9 @@ function parts(page) {
     for (const node of nodes) {
         if (node.ownerDocument !== document) document.adoptNode(node);
         node.querySelectorAll('[data-demo]').forEach((place) => demos.observe(place));
-        if (!still) node.querySelectorAll('.film video').forEach((film) => films.observe(film));
+        if (still) continue;
+        node.querySelectorAll('.film video').forEach((film) => films.observe(film));
+        node.querySelectorAll(BLOCKS).forEach((block) => blocks.observe(block));
     }
     return { nodes, title: page.title, address: page.querySelector('link[rel="canonical"]').href };
 }
@@ -168,28 +275,39 @@ function pictures() {
 
 async function show(event, { pathname, hash }) {
     const { nodes, title, address } = await get(pathname);
+    let marks = [];
     const change = () => {
         if (event.signal.aborted) return;
         document.querySelectorAll('main, body > footer').forEach((node, i) => node.replaceWith(nodes[i]));
         document.title = title;
         document.querySelector('link[rel="canonical"]').href = address;
-        for (const link of document.querySelectorAll('nav a')) {
-            if (link.pathname === pathname) link.setAttribute('aria-current', 'page');
-            else link.removeAttribute('aria-current');
-        }
+        const links = [...document.querySelectorAll('nav a')];
+        const [before, now] = [
+            links.find((link) => link.hasAttribute('aria-current')),
+            links.find((link) => link.pathname === pathname)
+        ];
+        before?.removeAttribute('aria-current');
+        now.setAttribute('aria-current', 'page');
+        marks = [before, now];
         document.querySelector('#pages').hidePopover?.();
         // Firefox restores a place in the layout of the page before, so the places are kept here
         const place = places.get(event.destination.key);
-        if (place === undefined) event.scroll();
-        else scrollTo({ top: place, behavior: 'instant' });
-        const heading = (hash && document.getElementById(hash.slice(1))) || document.querySelector('h1');
+        const anchor = hash && document.getElementById(hash.slice(1));
+        // After a reload only the browser knows the places
+        if (place === undefined && event.navigationType === 'traverse') event.scroll();
+        else if (place === undefined && anchor) anchor.scrollIntoView({ behavior: 'instant' });
+        else scrollTo({ top: place ?? 0, behavior: 'instant' });
+        const heading = anchor || document.querySelector('h1');
         heading.tabIndex = -1;
         heading.focus({ preventScroll: true });
         return pictures();
     };
     if (!document.startViewTransition) return change();
     const { ready, updateCallbackDone } = document.startViewTransition(change);
-    ready.catch(() => {});
+    ready.then(
+        () => slide(...marks),
+        () => {}
+    );
     return updateCallbackDone;
 }
 

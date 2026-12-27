@@ -219,9 +219,32 @@ nav a:hover {
 }
 
 /* A stroke, not a bold font: the links beside it keep their place */
-nav a[aria-current] {
-    border-top-color: var(--teal);
+nav a[aria-current],
+fieldset label:has(:checked) {
     -webkit-text-stroke: 0.045em;
+}
+
+/* The mark of a chosen page, drawing or system. It slides to the next one */
+nav a,
+fieldset label,
+.reel button {
+    position: relative;
+}
+
+nav a[aria-current]::after,
+fieldset label:has(:checked)::after,
+.reel [aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 -4px;
+    height: 4px;
+    background: var(--teal);
+    transform-origin: 0 0;
+}
+
+nav a[aria-current]::after {
+    inset: -5px 0 auto;
+    height: 5px;
 }
 
 nav .name {
@@ -254,16 +277,51 @@ img {
     }
 }
 
-/* The new page fades in over the old one, which stays: the header does not change its brightness */
-::view-transition-old(root),
-::view-transition-new(root) {
+/* The new page fades in over the old one, which stays. The header is the same one: only its mark moves */
+header {
+    view-transition-name: header;
+}
+
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
     animation: none;
     mix-blend-mode: normal;
 }
 
+::view-transition-old(header) {
+    display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+    html {
+        scroll-behavior: smooth;
+    }
+
     ::view-transition-new(root) {
-        animation: 0.15s ease-out appear;
+        animation: 0.25s ease-out appear;
+    }
+
+    a,
+    button,
+    summary,
+    input,
+    fieldset label {
+        transition: 0.15s ease-out;
+        transition-property: color, background-color, border-color, text-decoration-color;
+    }
+
+    .film video {
+        transition: opacity 0.35s ease-out;
+    }
+
+    /* The list of the pages on a small screen */
+    nav ul[popover] {
+        transition:
+            opacity 0.2s ease-out,
+            transform 0.2s ease-out,
+            display 0.2s allow-discrete,
+            overlay 0.2s allow-discrete;
     }
 }
 
@@ -335,15 +393,17 @@ ul {
     text-decoration: none;
 }
 
+/* The heart has the colour of the frame, the cup that of the text */
 .kofi {
-    background: var(--text);
+    background: none;
+    box-shadow: inset 0 0 0 2px var(--teal);
+    color: var(--text);
 }
 
-.kofi img {
-    display: inline-block;
-    width: 25px;
+.kofi svg {
     margin-right: 0.5rem;
     vertical-align: -0.2em;
+    fill: var(--teal);
 }
 
 header .main,
@@ -353,7 +413,16 @@ header .kofi {
 
 .main:hover,
 .kofi:hover {
-    text-decoration: underline;
+    background: color-mix(in srgb, var(--teal) 82%, var(--text));
+}
+
+.kofi:hover {
+    background: var(--teal);
+    color: var(--page);
+}
+
+.kofi:hover svg {
+    fill: var(--page);
 }
 
 details {
@@ -460,6 +529,10 @@ video {
     display: none;
 }
 
+.film video:not(.on) {
+    opacity: 0;
+}
+
 /* Without a script nothing starts a film, and its controls would cover the still */
 @media (prefers-reduced-motion: reduce), (scripting: none) {
     .film video,
@@ -547,11 +620,28 @@ video {
 
     .plates [data-demo] > picture {
         display: block;
-        padding-bottom: 8.25rem;
+        padding-bottom: 10.45rem;
     }
 
+    /* Its examples take one, two or three lines */
     .plates [data-demo='relation'] > picture {
         padding-bottom: 14.1rem;
+    }
+
+    .plates figure {
+        container-type: inline-size;
+    }
+
+    @container (max-width: 36rem) {
+        .plates [data-demo='relation'] > picture {
+            padding-bottom: 16.64rem;
+        }
+    }
+
+    @container (max-width: 22rem) {
+        .plates [data-demo='relation'] > picture {
+            padding-bottom: 19.18rem;
+        }
     }
 }
 
@@ -615,7 +705,6 @@ video {
 
 .reel [aria-pressed='true'] {
     border-color: var(--teal);
-    box-shadow: 0 3px 0 var(--teal);
 }
 
 @media (scripting: none) {
@@ -744,11 +833,6 @@ fieldset label:hover {
     border-color: var(--line);
 }
 
-fieldset label:has(:checked) {
-    border-color: var(--teal);
-    -webkit-text-stroke: 0.045em;
-}
-
 fieldset label:has(:focus-visible) {
     outline: 3px solid var(--teal);
 }
@@ -767,12 +851,28 @@ fieldset label:has(:focus-visible) {
     fieldset:has(label:nth-of-type(7) :checked) ~ .way:nth-of-type(7),
     fieldset:has(label:nth-of-type(8) :checked) ~ .way:nth-of-type(8),
     fieldset:has(label:nth-of-type(9) :checked) ~ .way:nth-of-type(9) {
-        display: block;
+        display: flow-root;
     }
+}
+
+/* Its height counts the space under the last line */
+.way {
+    display: flow-root;
 }
 
 .download pre {
     font-size: 1rem;
+}
+
+.stage {
+    position: relative;
+}
+
+/* The drawing before, on its way out */
+canvas.before {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
 }
 
 canvas {
@@ -1173,6 +1273,8 @@ footer {
 
     nav ul[popover]:not(:popover-open) {
         display: none;
+        opacity: 0;
+        transform: translateY(-0.6rem);
     }
 
     nav ul[popover]:popover-open {
@@ -1184,14 +1286,23 @@ footer {
         border-bottom: 1px solid var(--line);
     }
 
+    @starting-style {
+        nav ul[popover]:popover-open {
+            opacity: 0;
+            transform: translateY(-0.6rem);
+        }
+    }
+
     nav li a {
         padding: 0.6rem 0.8rem;
         border: solid transparent;
         border-width: 0 0 0 5px;
     }
 
-    nav li a[aria-current] {
-        border-color: var(--teal);
+    nav li a[aria-current]::after {
+        inset: 0 auto 0 -5px;
+        width: 5px;
+        height: auto;
     }
 
     .row {
