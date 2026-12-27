@@ -57,6 +57,14 @@ fn explorer_many_files(c: &Ctx) -> Result<(), String> {
 			c.h.pump(1);
 			check(pane.selected().len() == 1, || "one row".into())
 		})?;
+		// Without the keyboard its text is as that of the other rows: the theme makes the row grey there.
+		pane.select_names(&["doc-0000.tns"]);
+		let name = find_label(pane.view.upcast_ref(), "doc-0000.tns").ok_or("no row")?;
+		gtk::prelude::GtkWindowExt::set_focus(&w.win, gtk::Widget::NONE);
+		c.h.pump(1);
+		let colours = (name.color(), pane.view.color());
+		check(colours.0 == colours.1, || format!("{colours:?}"))?;
+		pane.view.grab_focus();
 		c.h.shot(&format!("explorer-many-{name}.png").to_lowercase())?;
 	}
 	Ok(())

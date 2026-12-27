@@ -104,6 +104,7 @@ const CSS: &str = r"
 .ce-empty { color: alpha(currentColor, 0.75); }
 columnview.ce-list > listview > row > cell { padding-top: 1px; padding-bottom: 1px; }
 columnview.ce-list > listview > row { min-height: 20px; }
+listview:not(:focus-within) > row:selected { color: @theme_text_color; }
 .ce-pane dropdown > button { padding-left: 6px; padding-right: 4px; }
 .os-cas { color: #2a6fdb; }
 .os-numeric { color: #d0352b; }
@@ -162,7 +163,8 @@ const CONTENT_CSS: &str = r"
 	background-color: alpha(currentColor, 0.10); border: 1px solid alpha(currentColor, 0.15); }
 .utilities-list row.utilities-category { border: 1px solid alpha(currentColor, 0.25); border-radius: 3px;
 	padding: 2px 6px; }
-.utilities-list row:selected, .widget-list row:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }
+.utilities-list row:selected, .widget-list row:selected { background-color: alpha(@theme_selected_bg_color, 0.45);
+	color: @theme_fg_color; }
 .utilities-list box { background-color: transparent; background-image: none; }
 .page-sorter row:selected { background-color: alpha(@theme_selected_bg_color, 0.45); color: @theme_fg_color; }
 .page-sorter row:selected > box { background-color: transparent; background-image: none; }
