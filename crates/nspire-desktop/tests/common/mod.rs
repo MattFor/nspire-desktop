@@ -294,6 +294,8 @@ fn run_child(name: &str, wrap: &[String], env: &[(&str, String)], log: Option<&s
 		.env("NO_AT_BRIDGE", "1")
 		.env("GSETTINGS_BACKEND", "memory")
 		.env("GTK_USE_PORTAL", "0")
+		// The same for GTK 4.22, which waits 25 s for a portal before it shows its own file dialog.
+		.env("GDK_DEBUG", "no-portals")
 		// Dead keys and Compose, and never the input method of the desktop the tests are started from.
 		.env("GTK_IM_MODULE", "gtk-im-context-simple")
 		.env("DBUS_SESSION_BUS_ADDRESS", address.trim())

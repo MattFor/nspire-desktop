@@ -15,6 +15,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("ux_accessible_names", ux_accessible_names),
 	("ux_looks", ux_looks),
 	("ux_save_as", ux_save_as),
+	("ux_save_as_again", ux_save_as_again),
 	("ux_press_selects_row", ux_press_selects_row),
 	("ux_drop_opens", ux_drop_opens),
 ];
@@ -545,6 +546,58 @@ fn ux_save_as(c: &Ctx) -> Result<(), String> {
 	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
 	listed?;
 	check(header, || "the page header still shows the old name".into())
+}
+
+/// A folder that takes no file: after the message Save As is back with the typed name.
+fn ux_save_as_again(c: &Ctx) -> Result<(), String> {
+	use std::os::unix::fs::PermissionsExt;
+	let w = &c.w;
+	// GTK's own dialog has other entries and no title: the one with the name of a document.
+	fn name_entry(w: &gtk::Widget) -> Option<gtk::Entry> {
+		let named = w.downcast_ref::<gtk::Entry>().filter(|e| e.text().ends_with(".tns"));
+		let children = std::iter::successors(w.first_child(), gtk::Widget::next_sibling);
+		named
+			.cloned()
+			.or_else(|| children.into_iter().find_map(|c| name_entry(&c)))
+	}
+	let chooser = || -> Result<(gtk::Widget, gtk::Entry), String> {
+		let find = || {
+			let mut all = gtk::Window::list_toplevels()
+				.into_iter()
+				.filter(gtk::Widget::is_visible);
+			all.find_map(|d| Some((d.clone(), name_entry(&d)?)))
+		};
+		c.wait("the save dialog", || find().is_some())?;
+		find().ok_or_else(|| "no save dialog".into())
+	};
+	close_documents(c, &[]);
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.h.pump(200);
+	let locked = c.h.home.join("locked");
+	std::fs::create_dir_all(&locked).map_err(|e| e.to_string())?;
+	let lock = |mode| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode));
+	lock(0o555).map_err(|e| e.to_string())?;
+	w.activate("save-as");
+	let (dlg, name) = chooser()?;
+	name.set_text(&locked.join("typed.tns").to_string_lossy());
+	c.h.pump(300);
+	find_button(&dlg, "Save").ok_or("no Save")?.emit_clicked();
+	drop((name, dlg));
+	let told = c.h.answer("Error", "OK")?;
+	let (dlg, name) = chooser()?;
+	let kept = c.wait("the typed name", || name.text() == "typed.tns");
+	let text = name.text();
+	c.h.shot("ux-save-as-again.png")?;
+	lock(0o755).map_err(|e| e.to_string())?;
+	c.h.pump(300);
+	find_button(&dlg, "Save").ok_or("no Save")?.emit_clicked();
+	drop((name, dlg));
+	let saved = c.wait("saved there", || locked.join("typed.tns").is_file());
+	w.activate("close-document");
+	c.h.pump(300);
+	kept.map_err(|e| format!("{e}: {text:?} after {told:?}"))?;
+	saved
 }
 
 /// A drag that starts on a row that is not selected carries that row: the press selects it before the drag

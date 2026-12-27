@@ -784,24 +784,27 @@ const SAVE_TITLE: &str = "Save TI-Nspire\u{2122} Document";
 const NAME_TAKEN: &str =
 	"This File name already exists. Do you want to replace the contents of the existing file with this new file?";
 
-/// The Save As dialog; `None` when cancelled. Adds `.tns` when missing.
-pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
+/// The Save As dialog; `None` when cancelled. Adds `.tns` when missing. It starts with `last`, a name that could not be
+/// taken, else with the document's own.
+async fn choose_save_path(w: &Window, tab: &DocTab, last: Option<&Path>) -> Option<PathBuf> {
 	let filter = gtk::FileFilter::new();
 	filter.set_name(Some("TI-Nspire\u{2122} Documents (*.tns)"));
 	filter.add_suffix("tns");
 	let filters = gio::ListStore::new::<gtk::FileFilter>();
 	filters.append(&filter);
-	let folder = tab
-		.path()
+	let own = tab.path();
+	let folder = last
+		.or(own.as_deref())
 		.and_then(|p| p.parent().map(Path::to_path_buf))
 		.unwrap_or_else(|| w.config.borrow().open_folder());
+	let name = last.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
 	let dialog = gtk::FileDialog::builder()
 		.title(SAVE_TITLE)
 		.modal(true)
 		.filters(&filters)
 		.default_filter(&filter)
 		.initial_folder(&gio::File::for_path(folder))
-		.initial_name(format!("{}.tns", tab.name()))
+		.initial_name(name.unwrap_or_else(|| format!("{}.tns", tab.name())))
 		.build();
 	loop {
 		let mut path = dialog.save_future(Some(&w.win)).await.ok()?.path()?;
@@ -825,38 +828,43 @@ pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
 		return w.save_scratchpad(&tab).await;
 	}
 	let mut own = tab.path().filter(|p| !ask && !tab.is_read_only() && p.exists());
-	let path = loop {
+	let mut last: Option<PathBuf> = None;
+	loop {
+		let asked = own.is_none();
 		let path = match own.take() {
 			Some(p) => p,
-			None => match choose_save_path(&w, &tab).await {
+			None => match choose_save_path(&w, &tab, last.as_deref()).await {
 				Some(p) => p,
 				None => return false,
 			},
 		};
+		last = Some(path.clone());
 		if w.open_elsewhere(&tab, &path) {
 			dialogs::ask(&w.win, dialogs::WARNING, errors::OPEN_NAME, &["OK"], 0).await;
-		} else if files::write_protected(&path) || (tab.is_read_only() && tab.is_file(&path)) {
+			continue;
+		}
+		if files::write_protected(&path) || (tab.is_read_only() && tab.is_file(&path)) {
 			dialogs::ask(&w.win, SAVE_TITLE, &errors::read_only_file(&path), &["OK"], 0).await;
-		} else if tab.changed_outside(&path) {
+			continue;
+		}
+		if tab.changed_outside(&path) {
 			let msg = format!(
 				"{} was changed by another program after it was opened here.\nDo you want to replace it with this document?",
 				path.file_name().unwrap_or_default().to_string_lossy()
 			);
 			match dialogs::ask(&w.win, dialogs::WARNING, &msg, &["Replace", "Save As...", "Cancel"], 1).await {
-				Some(0) => break path,
-				Some(1) => {}
+				Some(0) => {}
+				Some(1) => continue,
 				_ => return false,
 			}
-		} else {
-			break path;
 		}
-	};
-	tab.save_scripts().await;
-	match w.save_tab_to(&tab, &path) {
-		Ok(()) => true,
-		Err(msg) => {
-			dialogs::error(&w.win, &msg).await;
-			false
+		tab.save_scripts().await;
+		match w.save_tab_to(&tab, &path) {
+			Ok(()) => return true,
+			Err(msg) => dialogs::error(&w.win, &msg).await,
+		}
+		if !asked {
+			return false;
 		}
 	}
 }
