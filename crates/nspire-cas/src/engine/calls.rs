@@ -49,7 +49,9 @@ impl GiacCas {
 			_ => false,
 		});
 		let runs = self.runs_over_stored(body, params);
-		if params.len() != args.len() || !(matrix || self.calls_own(body) || runs) {
+		// solve(x^2=t,x)|x>0: the engine takes the condition for one on the answer.
+		let asks = calculus::holds(body, &solves_under_conditions);
+		if params.len() != args.len() || !(matrix || self.calls_own(body) || runs || asks) {
 			return Ok(None);
 		}
 		let (params, mut body) = (params.clone(), working_body(&read_texts(body)));

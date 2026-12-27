@@ -3228,3 +3228,39 @@ fn sums_and_sequences_over_a_stored_variable() {
 		("Σ(f(x),x,1,n)", "∑(f(x),x,1,n)"),
 	]);
 }
+
+/// The solutions name the unknown, whatever is stored in it.
+#[test]
+fn solutions_for_a_stored_variable_in_commands_and_functions() {
+	auto(&[
+		("f(t):=solve(x^2=t,x)|x>0", "Done"),
+		("g(t):=zeros(x^2-t,x)|x<0", "Done"),
+		("h(x):=x^2|x>0", "Done"),
+		("f(4)", "x=2"),
+		("x:=7", "7"),
+		("f(4)", "x=2"),
+		("right(f(4))", "2"),
+		("g(4)", "{−2}"),
+		("h(−1)", "undef"),
+		("h(3)", "9"),
+		("exp▶list(solve(x^2=4,x),x)", "{−2,2}"),
+		// The guess is the stored x.
+		("nSolve(cos(x)=x,x=x)", "0.739085"),
+	]);
+}
+
+/// A derivative and an integral without bounds have the value at the stored x.
+#[test]
+fn slopes_of_limits_and_integrals_at_a_stored_variable() {
+	auto(&[
+		("x:=7", "7"),
+		("d(x^2,x)", "14"),
+		("∫(x^2,x)", "343/3"),
+		("d(limit(x^2*t,t,2),x)", "28"),
+		("1+x*d(limit(x*t,t,2),x)", "15"),
+		("∫(limit(x*t,t,2),x)", "49"),
+		("x:={1,2}", "{1,2}"),
+		("d(∫(x^2*t,t,0,1),x)", "{1,2}"),
+		("d(∫(x*t,t,0,1),x)", "1/2"),
+	]);
+}

@@ -2980,8 +2980,13 @@ pub fn split_domain(body: &MathNode) -> Option<(&MathNode, &MathNode)> {
 }
 
 /// Makes each `x²|x>0` in `body` the `piecewise(x²,x>0)` that TI keeps for a graph: its software draws the first
-/// without the condition. A `|` that puts a value in stays.
+/// without the condition. A `|` that puts a value in stays, as does that of `solve(x²=t,x)|x>0`.
 pub fn domains_to_pieces(body: &mut MathNode) {
+	const SOLVE: [&str; 9] = [
+		"solve", "csolve", "zeros", "czeros", "nsolve", "fmin", "fmax", "nfmin", "nfmax",
+	];
+	let solves =
+		|n: &MathNode| matches!(n, MathNode::Call { name, .. } if SOLVE.contains(&name.to_lowercase().as_str()));
 	match body {
 		MathNode::List(items) | MathNode::Call { args: items, .. } => items.iter_mut().for_each(domains_to_pieces),
 		MathNode::Matrix(rows) => rows.iter_mut().flatten().for_each(domains_to_pieces),
@@ -2991,7 +2996,7 @@ pub fn domains_to_pieces(body: &mut MathNode) {
 		MathNode::Binary { op, lhs, rhs } => {
 			domains_to_pieces(lhs);
 			domains_to_pieces(rhs);
-			if *op == BinaryOp::With && is_domain(rhs) {
+			if *op == BinaryOp::With && is_domain(rhs) && !solves(lhs) {
 				let parts = vec![(**lhs).clone(), (**rhs).clone()];
 				*body = MathNode::call("piecewise", parts);
 			}
