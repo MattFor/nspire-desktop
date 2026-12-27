@@ -204,10 +204,8 @@ fn compose_script(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	c.h.xdotool(&["mousemove", "700", "300", "click", "1"])?;
 	keys(c, &["dead_acute", "e", "a"])?;
-	c.h.pump(400);
-	let green = super::lua::count(c, "compose-script.png", [0, 200, 0])?;
-	check(green > 1000, || {
-		format!("{green} green pixels: the script did not get é and a")
+	c.wait("the script got é and a", || {
+		super::lua::count(c, "compose-script.png", [0, 200, 0]).is_ok_and(|green| green > 1000)
 	})?;
 	c.w.activate("close-document");
 	c.wait("closed", || c.w.document_titles().len() == open)
