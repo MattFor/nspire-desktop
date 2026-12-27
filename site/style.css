@@ -1702,13 +1702,18 @@ footer {
     box-shadow: inset 3px 0 var(--teal);
 }
 
-.nw-toollist div div {
+.nw-toollist .nw-more + div {
     padding-left: 0.9rem;
+}
+
+.nw-toollist .nw-more {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.25rem;
 }
 
 .nw-toollist .nw-more::after {
     content: '▸';
-    float: right;
 }
 
 .nw-toollist .nw-more[aria-expanded='true']::after {
