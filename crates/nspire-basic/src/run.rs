@@ -1260,9 +1260,15 @@ impl<'a> Interpreter<'a> {
 		let own = |v: &str| format!("{LOCAL}{}", name_key(v));
 		let names = || vars.iter().chain(skip);
 		let n = names().fold(n, |n, v| replaced(&n, v, &MathNode::Symbol(own(v))));
-		let value = self.evaluate(&n)?.value;
-		let value = names().fold(value, |n, v| replaced(&n, &own(v), &MathNode::Symbol(v.clone())));
-		self.prepare(f, &value, skip, true)
+		let mut value = self.evaluate(&n)?.value;
+		// Not by `prepare`: it would work out an integral without a closed form again and again.
+		for v in vars.iter().filter(|v| !skip.iter().any(|k| same_name(k, v))) {
+			value = match f.local(v) {
+				Some(x) => released(&value, &own(v), x.as_ref())?,
+				None => replaced(&value, &own(v), &MathNode::Symbol(self.resolve(f, v))),
+			};
+		}
+		Ok(names().fold(value, |n, v| replaced(&n, &own(v), &MathNode::Symbol(v.clone()))))
 	}
 
 	/// The conditions after `|`: the names they give values to are `inner`'s, their values the frame's.
@@ -1669,6 +1675,57 @@ fn replaced(n: &MathNode, name: &str, value: &MathNode) -> MathNode {
 			}
 		}
 		other => map(other, &mut |c| Ok(replaced(c, name, value))).unwrap_or_else(|_| other.clone()),
+	}
+}
+
+/// `n` with the value of a local where the engine left `own`, its name for the local. A sum, a limit or an integral
+/// with bounds that is left keeps its variable; a slope is the one at the value.
+fn released(n: &MathNode, own: &str, value: Option<&MathNode>) -> Result<MathNode, Halt> {
+	const CLOSED: [&str; 9] = [
+		"limit",
+		"nInt",
+		"arcLen",
+		"zeros",
+		"cZeros",
+		"polyRoots",
+		"cPolyRoots",
+		"nSolve",
+		"linSolve",
+	];
+	let is = |n: &MathNode| matches!(n, MathNode::Symbol(s) if same_name(s, own));
+	let gives = |conditions: &MathNode| {
+		let mut names = Vec::new();
+		given(conditions, &mut names);
+		names.iter().any(|k| same_name(k, own))
+	};
+	let over = |v: &MathNode| is(v) || matches!(v, MathNode::List(v) if v.iter().any(is));
+	match n {
+		n if is(n) => value.cloned().ok_or(CasError::ti(960).into()),
+		MathNode::Binary {
+			op: BinaryOp::With,
+			rhs,
+			..
+		} if gives(rhs) => Ok(n.clone()),
+		MathNode::Call { name, args } if args.get(1).is_some_and(over) => {
+			let listed = |all: &[&str]| all.iter().any(|b| name.eq_ignore_ascii_case(b));
+			if indexed(name) || listed(&CLOSED) || listed(&[INTEGRAL]) && args.len() == 4 {
+				let bounds = args.iter().skip(2).map(|a| released(a, own, value));
+				let args = args[..2].iter().cloned().map(Ok).chain(bounds);
+				return Ok(MathNode::Call {
+					name: name.clone(),
+					args: args.collect::<Result<_, _>>()?,
+				});
+			}
+			match value {
+				Some(x @ MathNode::Symbol(_)) => Ok(replaced(n, own, x)),
+				Some(x) => {
+					let at = MathNode::binary(BinaryOp::Eq, MathNode::sym(own), x.clone());
+					Ok(MathNode::binary(BinaryOp::With, n.clone(), at))
+				}
+				None => Err(CasError::ti(960).into()),
+			}
+		}
+		other => map(other, &mut |c| released(c, own, value)),
 	}
 }
 

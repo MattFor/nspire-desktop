@@ -4930,7 +4930,7 @@ impl Cas for GiacCas {
 		if settings.complex == ComplexFormat::Real && has_imaginary(entry) {
 			wide.complex = ComplexFormat::Rectangular;
 		}
-		let value = match self.entry(entry, &wide).and_then(public_names) {
+		let value = match self.entry(entry, &wide).and_then(|v| public_names(v, entry)) {
 			// The entry stays as typed when the engine's answer has no form in TI's syntax.
 			Err(CasError::Unsupported(what)) if what.starts_with("engine result") && !stores => entry.clone(),
 			Err(CasError::Unsupported(what)) => return Err(CasError::Unsupported(what.replace(['\u{1}', HELD], ""))),
@@ -4979,7 +4979,7 @@ impl Cas for GiacCas {
 	fn define(&mut self, name: &str, definition: Definition, settings: &DisplaySettings) -> Result<(), CasError> {
 		check_name(name)?;
 		let definition = match definition {
-			Definition::Value(v) => Definition::Value(public_names(v)?),
+			Definition::Value(v) => Definition::Value(public_names(v, &MathNode::Void)?),
 			other => other,
 		};
 		if matches!(&definition, Definition::Value(v) if nested_list(v)) {
@@ -6442,10 +6442,17 @@ fn shared_names(n: MathNode) -> MathNode {
 	if calculus::holds(&n, &own) { shared(&n) } else { n }
 }
 
-/// `n` as it leaves the engine. With a name in it that only the engine has, there is no answer.
-pub(crate) fn public_names(n: MathNode) -> Result<MathNode, CasError> {
+/// `n` as it leaves the engine. With a name in it that only the engine has, there is no answer. A program has such
+/// names in `entry` for its locals.
+pub(crate) fn public_names(n: MathNode, entry: &MathNode) -> Result<MathNode, CasError> {
 	let n = shared_names(n);
-	let own = |v: &str| v.contains(['\u{1}', '\u{2}', HELD]);
+	let given = |v: &str| {
+		calculus::holds(
+			entry,
+			&|c| matches!(c, MathNode::Symbol(s) if nspire_math::same_name(s, v)),
+		)
+	};
+	let own = |v: &str| v.contains(['\u{1}', '\u{2}', HELD]) && !given(v);
 	let inside = |c: &MathNode| matches!(c, MathNode::Symbol(v) | MathNode::Call { name: v, .. } if own(v));
 	match calculus::holds(&n, &inside) {
 		true => Err(CasError::Unsupported("engine result: a name of the engine".into())),

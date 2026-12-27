@@ -155,3 +155,39 @@ fn an_integral_over_a_variable_of_its_function() {
 		assert_eq!(got, ["c^3/3", "49*c/2", "3*c^2/2+12", "9", "c^3/3"]);
 	}
 }
+
+/// An integral or a limit without a closed form comes back with its variable, and is not worked out again and again.
+#[test]
+fn what_has_no_closed_form_stays_over_its_variable() {
+	let out = answers(vec![
+		block("si(t)", "Func\nLocal z\nReturn ∫(sin(z)/z,z,0,t)\nEndFunc"),
+		"si(a)".into(),
+		block("cubic(x)", "Func\nReturn ∫(√(x^3+1),x)\nEndFunc"),
+		"cubic(a)".into(),
+		block("near(t)", "Func\nLocal z\nReturn limit(q(z),z,t)\nEndFunc"),
+		"near(3)".into(),
+		block("slopes(x)", "Func\nReturn {d(x^2,x),d(p(x),x)-d(p(3),3)}\nEndFunc"),
+		"slopes(3)".into(),
+		block("both(t)", "Func\nLocal z\nz:=t\nReturn z+∫(sin(z*c)/z,z,0,z)\nEndFunc"),
+		"both(c)".into(),
+		block("under(x)", "Func\nReturn (p(x)|x>0)+x\nEndFunc"),
+		"under(3)".into(),
+		block("roots(t)", "Func\nLocal z\nReturn zeros(z^5+z+t,z)\nEndFunc"),
+		"roots(a)".into(),
+	]);
+	if !out.is_empty() {
+		let got: Vec<_> = [1, 3, 5, 7, 9, 11, 13].iter().map(|i| out[*i].as_str()).collect();
+		assert_eq!(
+			got,
+			[
+				"∫(sin(z)/z,z,0,a)",
+				"2*a*√(a^3+1)/5+∫(3/(5*√(a^3+1)),a)",
+				"limit(q(z),z,3)",
+				"{6,0}",
+				"∫(sin(c*z)/z,z,0,c)+c",
+				"p(3)+3",
+				"zeros(z^5+z+a,z)",
+			]
+		);
+	}
+}
