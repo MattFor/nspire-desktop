@@ -97,6 +97,11 @@ impl BoxIo {
 		out
 	}
 
+	/// Whether TI's Break ended the run, not a change of a variable.
+	pub fn broken(&self) -> bool {
+		self.worker.breaks.load(Ordering::Relaxed) != self.breaks
+	}
+
 	fn late(&self) -> bool {
 		self.limit.zip(self.since).is_some_and(|(limit, (start, work))| {
 			let clock = start.elapsed();
@@ -115,10 +120,9 @@ impl nspire_basic::Io for BoxIo {
 	fn text(&mut self, _: &str) {}
 
 	fn interrupted(&self) -> bool {
-		let w = &self.worker;
-		w.breaks.load(Ordering::Relaxed) != self.breaks
+		self.broken()
 			|| self.end.load(Ordering::Relaxed)
-			|| !self.outlives && w.replaced.load(Ordering::Relaxed)
+			|| !self.outlives && self.worker.replaced.load(Ordering::Relaxed)
 			|| self.late()
 	}
 }

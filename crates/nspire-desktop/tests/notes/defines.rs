@@ -74,6 +74,30 @@ pub(super) fn editor_notes_slow_box(c: &Ctx) -> Result<(), String> {
 	}
 	c.h.shot("notes-slow-box.png")?;
 	check(v.results() == stopped, || format!("{:?}", v.results()))?;
+	// A file has no results of the old value, but the boxes stay evaluated; the next change gives them new ones.
+	let saved = || -> Result<Vec<(Option<String>, bool)>, String> {
+		let file = nspire_doc::Document::open(&t.bytes()?).map_err(|e| e.to_string())?;
+		let Ok(App::Notes(n)) = file.pane(t.active_pane()).and_then(|p| p.app()) else {
+			return Err("no Notes page".into());
+		};
+		let result = |m: &nspire_doc::apps::MathBox| Some(nspire_math::to_linear(&m.result()?.ok()?));
+		Ok(n.boxes().map(|m| (result(m), m.evaluated())).collect())
+	};
+	let of = |r: [Option<&str>; 4]| r.map(|r| (r.map(str::to_owned), true)).to_vec();
+	let now = saved()?;
+	check(now == of([Some("1"), None, None, Some("5")]), || {
+		format!("saved {now:?}")
+	})?;
+	m.set_text("a:=0");
+	m.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.wait("results again", 40, || v.results() == ["0", "0", "1", "5"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	c.h.pump(500);
+	let now = saved()?;
+	check(now == of([Some("0"), Some("0"), Some("1"), Some("5")]), || {
+		format!("saved {now:?}")
+	})?;
 	drop((m, v, t));
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
@@ -789,6 +813,24 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 		stays("Enter, then another value", last)?;
 		check(v.results() == [last], || format!("on the page: {:?}", v.results()))?;
 	}
+	// Break after such a value ends the box: it does not start again.
+	let long = |more: i64| (slow.saturating_mul(20) + more).to_string();
+	set(0, &long(0), false)?;
+	c.h.pump(300);
+	m.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.pump(300);
+	set(0, &long(1), false)?;
+	c.h.pump(300);
+	c.h.xdotool(&["key", "Escape"])?;
+	c.h.wait("Break", 10, || v.results() == ["Error: Break"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	c.h.pump(2000);
+	check(v.results() == ["Error: Break"], || {
+		format!("after Break: {:?}", v.results())
+	})?;
+	set(0, "6", false)?;
+	is("a value after Break", "6")?;
 	// Text typed while the box runs: Undo takes it back alone, and Redo brings it again.
 	let last = (slow + 5).to_string();
 	set(0, &last, false)?;

@@ -312,13 +312,22 @@ pub(super) fn run_followers(tab: &DocTab, problem: usize) {
 				(before, c.variables(), results, values)
 			})
 			.await;
-		let (Some((before, after, results, values)), Some(tab)) = (ran, weak.upgrade()) else {
+		let Some(tab) = weak.upgrade() else { return };
+		let Some(problem) = tab.problem_of(&mark) else { return };
+		let Some((before, after, results, values)) = ran else {
+			// The engine ended in a panic: the same run would end the next one too.
+			if tab.is_engine(problem, &cas) {
+				runs.iter().for_each(|m| tab.box_ran(m, false));
+				tab.followed(&mark, &causes);
+			}
 			return;
 		};
-		let Some(problem) = tab.problem_of(&mark) else { return };
 		// Undo or another change came meanwhile: these results are of values that are gone.
 		if !tab.is_engine(problem, &cas) {
 			return run_followers(&tab, problem);
+		}
+		for (m, o) in runs.iter().zip(&results) {
+			tab.box_ran(m, o.is_some());
 		}
 		let with = |m: &MathBox, o: Outcome| m.with_result(&o.display, &o.full, m.setting("comp") == Some("3"));
 		let mut swaps: Vec<_> = runs
@@ -347,6 +356,32 @@ pub(super) fn run_followers(tab: &DocTab, problem: usize) {
 			}
 		}
 	});
+}
+
+/// `doc` as a file gets it: a box whose stored result is of older values, and whose run with the new ones failed, has
+/// no result there. `None` when there is no such box.
+pub fn without_stale(tab: &DocTab, doc: &nspire_doc::Document) -> Option<nspire_doc::Document> {
+	let failed = tab.failed.borrow();
+	if failed.is_empty() {
+		return None;
+	}
+	let mut copy = None;
+	for p in doc.problems() {
+		let panes = p.pages().flat_map(|p| p.panes().map(|p| p.id()).collect::<Vec<_>>());
+		let old = panes.flat_map(|p| tab.outdated(p)).filter(|m| failed.contains(m));
+		let swaps: Vec<_> = old
+			.map(|m| {
+				// It stays an evaluated box, so it runs when the document opens and after the next change.
+				let comp = m.setting("comp").unwrap_or("2").to_owned();
+				let new = m.without_result().with_setting("comp", &comp);
+				(m, new)
+			})
+			.collect();
+		for e in mathbox::swap(&p, &swaps) {
+			let _ = copy.get_or_insert_with(|| doc.clone()).apply(e);
+		}
+	}
+	copy
 }
 
 /// The tag that sets a shape on the text's baseline; formats leave it alone.
@@ -1527,7 +1562,7 @@ impl NotesView {
 		let Some(m) = self.box_of(entry) else { return false };
 		let w: gtk::Widget = match m.result() {
 			Some(Ok(n)) => MathView::new(Some(&n)).upcast(),
-			Some(Err(text)) => gtk::Label::new(Some(&text)).upcast(),
+			Some(Err(text)) => error_label(&text),
 			None => return false,
 		};
 		show_result(result, mathbox::symbol(m.setting("symbol")), Some(w));
@@ -3728,15 +3763,16 @@ impl NotesView {
 			let ran = cas
 				.call(move |c| {
 					let before = c.variables();
-					(io.run(c, &node, &settings), before, c.variables())
+					let out = io.run(c, &node, &settings);
+					(out, io.broken(), before, c.variables())
 				})
 				.await;
 			if let Some(v) = weak.upgrade() {
 				v.running.set(v.running.get() - usize::from(asked));
 			}
-			let (out, before, after) = match ran {
-				Some((out, before, after)) => (Some(out), before, after),
-				None => (None, Vec::new(), Vec::new()),
+			let (out, broken, before, after) = match ran {
+				Some((out, broken, before, after)) => (Some(out), broken, before, after),
+				None => (None, false, Vec::new(), Vec::new()),
 			};
 			let current = |t: &DocTab| t.is_current(problem, &cas, sets);
 			if asked && !tab.upgrade().is_some_and(|t| current(&t)) {
@@ -3749,7 +3785,13 @@ impl NotesView {
 					if tab.is_engine(problem, &cas) {
 						tab.reset_cas(problem);
 					}
-					v.evaluate_box(&e, &r, store);
+					if broken {
+						let text = model::error_text(&nspire_cas::CasError::ti(180));
+						show(&r, Some(error_label(&text)));
+						v.update_actions();
+					} else {
+						v.evaluate_box(&e, &r, store);
+					}
 				}
 				return;
 			}
@@ -3763,6 +3805,10 @@ impl NotesView {
 			// Every box of the page runs again since.
 			if !asked && weak.upgrade().is_some_and(|v| v.refreshed.get() != refreshed) {
 				return;
+			}
+			let shown = weak.upgrade().is_some_and(|v| !v.detached.get());
+			if let Some(tab) = tab.upgrade().filter(|_| shown) {
+				tab.box_ran(&m, matches!(out, Some(Ok(_))));
 			}
 			// The box can hold another text by now, which this is no answer for.
 			if e.text() == text {

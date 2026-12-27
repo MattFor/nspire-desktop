@@ -234,6 +234,8 @@ pub struct TabInner {
 	pub own_boxes: RefCell<Vec<MathBox>>,
 	/// Which stored results of math boxes are of older values ([`DocTab::outdated`]).
 	ages: RefCell<Ages>,
+	/// The math boxes whose last run failed ([`notes::without_stale`]).
+	pub(super) failed: RefCell<Vec<MathBox>>,
 	/// The changes of variables whose math boxes have to run, or ran for a later step.
 	pub(super) follows: RefCell<Vec<notes::Follow>>,
 	/// How often in a row the results of math boxes led spreadsheets on.
@@ -467,6 +469,7 @@ impl DocTab {
 			vars_changed: Cell::new(false),
 			own_boxes: RefCell::default(),
 			ages: RefCell::default(),
+			failed: RefCell::default(),
 			follows: RefCell::default(),
 			rounds: Cell::default(),
 			sets: Cell::default(),
@@ -990,7 +993,9 @@ impl DocTab {
 		self.flush_all();
 		let doc = self.doc.borrow();
 		let stopped = super::calc::with_runs(self, &doc);
-		stopped.as_ref().unwrap_or(&doc).save().map_err(|e| e.to_string())
+		let doc = stopped.as_ref().unwrap_or(&doc);
+		let fresh = notes::without_stale(self, doc);
+		fresh.as_ref().unwrap_or(doc).save().map_err(|e| e.to_string())
 	}
 
 	// ----- edits -----
@@ -1199,6 +1204,15 @@ impl DocTab {
 	/// Where the problem `mark` stands now; `None` when it was deleted.
 	pub(super) fn problem_of(&self, mark: &ProblemMark) -> Option<usize> {
 		self.doc.borrow().problems().position(|p| p.mark() == *mark)
+	}
+
+	/// The run of a math box ended, with a result or without one.
+	pub(super) fn box_ran(&self, m: &MathBox, ok: bool) {
+		let mut failed = self.failed.borrow_mut();
+		failed.retain(|f| f != m);
+		if !ok {
+			failed.push(m.clone());
+		}
 	}
 
 	/// The changes in `problem` whose math boxes have to run, oldest first.
