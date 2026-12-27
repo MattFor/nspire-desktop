@@ -342,8 +342,7 @@ fn colour_of(stored: Option<u32>, fg: &gdk::RGBA) -> gdk::RGBA {
 	if rgb == 0 || rgb == 0x01_0000 {
 		return *fg;
 	}
-	let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
-	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
+	super::graphs::rgba(nspire_plot::page_colour(rgb, super::graphs::is_dark(fg)))
 }
 
 /// Farther than this from the widget, in pixels, cairo's fixed-point coordinates no longer hold a curve.
@@ -842,6 +841,16 @@ impl GeometryView {
 				GeometryView(v).draw(cr);
 			}
 		});
+		// The texts at the edge of the page go with it, once the page has its size.
+		let weak = Rc::downgrade(&v.0);
+		v.area.connect_resize(move |_, _, _| {
+			let weak = weak.clone();
+			glib::idle_add_local_once(move || {
+				if let Some(v) = weak.upgrade() {
+					GeometryView(v).place_marks();
+				}
+			});
+		});
 		v.add_pointer();
 		let keys = super::keypad::controller();
 		if v.host.is_some() {
@@ -1148,10 +1157,7 @@ impl GeometryView {
 					|| self.taken.borrow().contains(&o.id)
 					|| self.under.get() == Some(o.id);
 				let alpha = if o.shown { 1.0 } else { 0.35 };
-				// An angle's mark keeps its line: its `apst` is no line style.
-				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
-				let (weight, style) = if mark { (0, 0) } else { (o.weight, o.style) };
-				super::graphs::pen(cr, weight, style, selected);
+				super::graphs::pen(cr, o.weight, o.style, selected);
 				set(&colour, alpha);
 				// An arrow head at pixel (x, y) pointing along screen angle `ang`.
 				let arrow = |x: f64, y: f64, ang: f64| {
@@ -1445,6 +1451,28 @@ impl GeometryView {
 			}
 		}
 		drop(put);
+		// The edge of the page does not cut the text of a measurement.
+		for (l, _) in labels
+			.iter()
+			.filter(|(_, id)| id.is_some_and(|id| measured.contains_key(&id)))
+		{
+			let fit = |at: f64, long: i32, room: i32| {
+				let (long, room) = (f64::from(long), f64::from(room));
+				if at < room && at + long > 0.0 {
+					at.min(room - long).max(0.0)
+				} else {
+					at
+				}
+			};
+			let (at, size) = (self.marks.child_position(l), l.preferred_size().1);
+			let to = (
+				fit(at.0, size.width(), self.area.width()),
+				fit(at.1, size.height(), self.area.height()),
+			);
+			if to != at {
+				self.marks.move_(l, to.0, to.1);
+			}
+		}
 		old.for_each(|(l, _)| self.marks.remove(&l));
 		*self.labels.borrow_mut() = labels;
 		drop(naming);
@@ -2552,8 +2580,13 @@ impl GeometryView {
 			let to = labels.iter().find(|(_, l)| *l == Some(id));
 			let to = to.map(|(l, _)| self.marks.child_position(l));
 			drop(labels);
+			// Its own place can be past the edge of the page.
+			let own = self.page.borrow().as_ref().and_then(|p| {
+				let texts = p.texts(&self.figure.borrow().shapes(), &self.ti.borrow());
+				texts.get(&id).map(|(_, at)| *at)
+			});
 			if let Some((x, y)) = to {
-				let by = self.page_at(x, y) - self.page_at(px, py);
+				let by = self.page_at(x, y) - own.unwrap_or_else(|| self.page_at(px, py));
 				self.apply("Move", GeometryEdit::MoveText { id, by: [by.x, by.y] });
 			}
 			return;
@@ -2626,6 +2659,7 @@ impl GeometryView {
 					v.click(x, y);
 				}
 				v.drag_update(x + dx, y + dy);
+				v.hide_guide();
 			}
 		});
 		let weak = Rc::downgrade(&self.0);
@@ -2648,6 +2682,8 @@ impl GeometryView {
 				v.area.queue_draw();
 			} else if moved {
 				v.drag_end();
+				v.pointer.set(Some((x + dx, y + dy)));
+				v.place_guide();
 			} else {
 				v.drag.borrow_mut().take();
 				v.commit_name();
@@ -3246,6 +3282,18 @@ impl GeometryView {
 mod tests {
 	use super::*;
 	use gtk::cairo::{Context, Format, ImageSurface, PathSegment};
+
+	#[test]
+	fn a_chosen_blue_shows_on_a_dark_page() {
+		let blue = Some(0x01_00FF);
+		let grey = |c: gdk::RGBA| (c.red() + c.green()) / 2.0;
+		assert_eq!(
+			grey(colour_of(blue, &gdk::RGBA::BLACK)),
+			0.0,
+			"TI's blue on a light page"
+		);
+		assert!(grey(colour_of(blue, &gdk::RGBA::WHITE)) > 0.3);
+	}
 
 	/// The widget the tests draw in, and the view of a new Geometry page.
 	const W: f64 = 480.0;

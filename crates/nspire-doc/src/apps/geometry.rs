@@ -866,7 +866,8 @@ impl Measurement {
 				nspire_geo::angle_mark(*a, *v, *c)?.at(t)
 			}
 			(Measurement::DirAngle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
-				nspire_geo::dir_angle_mark(*a, *v, *c)?.at(t)
+				let on = nspire_geo::dir_angle_mark(*a, *v, *c)?.at(t)?;
+				Some(*v + (on - *v) * (nspire_geo::ANGLE_MARK / nspire_geo::DIR_ANGLE_MARK))
 			}
 			(_, [Shape::Point(a), Shape::Point(b)]) => Shape::Segment(*a, *b).at(t),
 			(_, [p @ Shape::Polygon(_)]) => {

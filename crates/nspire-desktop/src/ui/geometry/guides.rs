@@ -110,6 +110,11 @@ impl GeometryView {
 		self.marks.move_(&self.guide, left, top);
 	}
 
+	/// A drag began: the words would stay there, as no motion comes here while the button is down.
+	pub(in crate::ui) fn hide_guide(&self) {
+		self.guide.set_visible(false);
+	}
+
 	/// Tab goes on to the next object under the pointer; false where there is no other.
 	pub(super) fn turn_guide(&self) -> bool {
 		let more = self

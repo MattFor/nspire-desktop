@@ -368,7 +368,10 @@ fn loci_trace_their_point() {
 fn directed_angle_marks_turn_counter_clockwise() {
 	let (a, v, c) = (Pt::new(46.44, 56.5), Pt::new(36.78, 56.5), Pt::new(38.39, 48.45));
 	let sweep = |a, c| match crate::dir_angle_mark(a, v, c) {
-		Some(Shape::Arc { sweep, .. }) => sweep.to_degrees(),
+		Some(Shape::Arc { sweep, radius, .. }) => {
+			assert_eq!(radius, 2.67, "as large as in TI's pictures, whatever the arms");
+			sweep.to_degrees()
+		}
 		s => panic!("{s:?}"),
 	};
 	assert!((sweep(a, c) - 281.3099).abs() < 1e-3, "{}", sweep(a, c));

@@ -467,7 +467,33 @@ pub fn editor_geometry_guides(c: &Ctx) -> Result<(), String> {
 	check(labels.0.iter().chain(&labels.1).any(show), || format!("{labels:?}"))?;
 	w.activate_with("geometry-menu", "selection-guides");
 	point_to(45.2, 50.0)?;
-	c.wait("shown again", || shows(Some("segment")))
+	c.wait("shown again", || shows(Some("segment")))?;
+
+	// In a drag the name is not left behind, and the edge of the page does not cut the length's text.
+	w.activate_with("geometry-menu", "length");
+	click(c, &v, 45.2, 50.0)?;
+	click(c, &v, 60.0, 52.0)?;
+	let length = || v.mark_texts().into_iter().find(|t| t.ends_with(" cm"));
+	c.wait("the length", || length().is_some_and(|t| t.starts_with("10")))?;
+	w.activate_with("geometry-menu", "pointer");
+	point_to(50.0, 50.0)?;
+	c.wait("the end again", || shows(Some("point  tab")))?;
+	c.h.xdotool(&["mousedown", "1"])?;
+	for x in [51.0, 54.0, 58.0] {
+		point_to(x, 50.0)?;
+	}
+	c.wait("the end dragged", || length().is_some_and(|t| t.starts_with("18")))
+		.map_err(|e| format!("{e}: {:?}", length()))?;
+	check(shows(None), || format!("{:?}", v.guide_shown()))?;
+	c.h.pump(100);
+	c.h.shot("geometry-guides-drag.png")?;
+	let text = find_label(v.root.upcast_ref(), &length().ok_or("no length")?).ok_or("no text")?;
+	let right = text.compute_bounds(&v.area).map_or(f32::MAX, |b| b.x() + b.width());
+	check(right <= v.area.width() as f32, || {
+		format!("{right} of {}", v.area.width())
+	})?;
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.wait("the name again", || shows(Some("point  tab")))
 }
 
 /// Tools on conics, with real clicks: the crossings of an ellipse with a segment and with a parabola, a point on the

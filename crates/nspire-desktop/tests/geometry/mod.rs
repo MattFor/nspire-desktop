@@ -12,7 +12,7 @@ use nspire_doc::apps::{Geometry, GraphsEdit};
 use nspire_doc::{Document, Edit, PaneId};
 use nspire_geo::{Pt, Shape};
 
-use super::{Ctx, Test, check, focus_main, keep_sample, tab};
+use super::{Ctx, Test, check, find_label, focus_main, keep_sample, tab};
 
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry", editor_geometry),

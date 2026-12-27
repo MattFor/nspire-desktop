@@ -644,7 +644,7 @@ pub(super) fn colour_of(stored: u32, dark: bool) -> Option<gdk::RGBA> {
 	Some(rgba(nspire_plot::page_colour(rgb, dark)))
 }
 
-fn rgba(rgb: u32) -> gdk::RGBA {
+pub(super) fn rgba(rgb: u32) -> gdk::RGBA {
 	let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
 	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
 }
@@ -3340,6 +3340,9 @@ impl GraphsView {
 			let Some(v) = weak.upgrade().map(GraphsView) else {
 				return;
 			};
+			if let Some(f) = v.figure() {
+				f.hide_guide();
+			}
 			if v.label_follows(dx, dy) {
 				return;
 			}

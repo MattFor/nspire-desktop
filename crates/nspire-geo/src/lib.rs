@@ -1688,13 +1688,16 @@ pub fn angle_mark(a: Pt, v: Pt, c: Pt) -> Option<Shape> {
 /// How many places a locus is worked out at (TI's `nmpt`).
 pub const LOCUS_POINTS: usize = 40;
 
-/// The mark of the directed angle at `v` from `a` to `c`: the arc of radius [`ANGLE_MARK`] from the side of `a`
+/// The radius a directed angle's mark is drawn with, page units; its text is placed from [`ANGLE_MARK`] (TI 6.3).
+pub const DIR_ANGLE_MARK: f64 = 2.67;
+
+/// The mark of the directed angle at `v` from `a` to `c`: the arc of radius [`DIR_ANGLE_MARK`] from the side of `a`
 /// counter-clockwise (y up) to the side of `c`, 0 to 2π.
 pub fn dir_angle_mark(a: Pt, v: Pt, c: Pt) -> Option<Shape> {
 	let (u, w) = ((a - v).unit()?, (c - v).unit()?);
 	Some(Shape::Arc {
 		centre: v,
-		radius: ANGLE_MARK,
+		radius: DIR_ANGLE_MARK,
 		start: u.angle(),
 		sweep: u.cross(w).atan2(u.dot(w)).rem_euclid(TAU),
 	})
