@@ -781,6 +781,7 @@ export function mount(root, doc, empty) {
     return {
         resize() {},
         focus: () => page.focus(),
+        box: () => page.insertBox(),
         get menus() {
             return page.menus;
         },

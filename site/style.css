@@ -2232,6 +2232,8 @@ footer {
 }
 
 .nw-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
     height: 2.2rem;
     border-top: 1px solid var(--line);
     background: color-mix(in srgb, var(--text) 9%, transparent);
@@ -2239,10 +2241,24 @@ footer {
 
 .nw-tabs > span {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 0.4rem;
     height: 100%;
-    padding: 0 1.1rem;
+    padding: 0 0.6rem 0 1.1rem;
+}
+
+.nw-tabs button {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 100%;
+    padding: 0;
+}
+
+.nw-tabs button + button {
+    padding: 0 0.35rem;
+    color: var(--soft);
 }
 
 .nw-tab {
@@ -2362,7 +2378,8 @@ footer {
 
     .nw-tools button:disabled,
     .nw-tools hr,
-    .nw-tabs,
+    .nw:not(.nw-many) .nw-tabs,
+    .nw-tabs > .nw-off,
     .nw-status > .nw-first {
         display: none;
     }

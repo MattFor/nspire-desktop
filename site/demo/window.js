@@ -286,7 +286,7 @@ class Field {
         });
         for (const kind of ['copy', 'cut'])
             area.addEventListener(kind, (e) => {
-                const text = kind === 'copy' ? this.entry.copy() : this.entry.cut();
+                const text = kind === 'copy' ? this.selected : this.entry.cut();
                 e.preventDefault();
                 if (text) e.clipboardData.setData('text/plain', text);
                 this.draw();
@@ -309,6 +309,11 @@ class Field {
         el.addEventListener('pointermove', (e) => this.held && point(e, true));
         for (const end of ['pointerup', 'pointercancel']) el.addEventListener(end, () => (this.held = false));
         this.reset();
+    }
+
+    /** The marked part of the line, or the marked entry of the history. */
+    get selected() {
+        return this.entry.copy() ?? this.owner.marked?.dataset.text;
     }
 
     get text() {
@@ -1439,6 +1444,12 @@ class Mounted {
         this.page.focus();
     }
 
+    /** A new math box of Notes. */
+    async box() {
+        await this.ready;
+        this.page.box();
+    }
+
     undo(again) {
         this.page?.[again ? 'redo' : 'undo']?.();
     }
@@ -1598,8 +1609,10 @@ class Program {
     constructor(place) {
         this.zoom = 100;
         this.busy = new Set();
-        const doc = this.problem();
-        this.pages = PAGES.map((page) => ({ ...page, doc }));
+        this.files = [this.mathematics()];
+        this.file = this.files[0];
+        this.pages = this.file.pages;
+        this.untitled = 0;
         const { button } = this;
         const off = { disabled: true };
         const under = (b, items) => this.under(b, items);
@@ -1619,7 +1632,7 @@ class Program {
         this.tools = make(
             'div',
             { className: 'nw-tools' },
-            button('New document', icon('document-new'), null, off),
+            button('New document', icon('document-new'), () => this.newDocument()),
             button('Opens a document', icon('document-open'), null, off),
             button('Saves a document', icon('document-save'), null, off),
             gap(),
@@ -1657,12 +1670,12 @@ class Program {
             this.angles
         );
         this.sheet = make('div', { className: 'nw-paper' });
-        const tabs = make(
-            'div',
-            { className: 'nw-tabs' },
-            make('span', { className: 'nw-off', textContent: 'Handheld' }),
-            make('span', { className: 'nw-tab' }, icon('document'), 'Mathematics')
-        );
+        // A document that nobody has touched closes without a question
+        for (const event of ['pointerdown', 'keydown', 'input'])
+            this.sheet.addEventListener(event, () => (this.file.touched = true), true);
+        this.tabs = make('div', { className: 'nw-tabs' });
+        this.tabs.setAttribute('role', 'group');
+        this.tabs.setAttribute('aria-label', 'Documents');
         this.pane = make('div', { className: 'nw-pane' });
         this.sides = [
             ['Document Tools', 'tools', () => this.toolPane()],
@@ -1710,7 +1723,12 @@ class Program {
             { className: 'nw' },
             this.menubar,
             this.tools,
-            make('div', { className: 'nw-body' }, side, make('div', { className: 'nw-work' }, bar, this.sheet, tabs)),
+            make(
+                'div',
+                { className: 'nw-body' },
+                side,
+                make('div', { className: 'nw-work' }, bar, this.sheet, this.tabs)
+            ),
             status,
             this.keyRow()
         );
@@ -1718,10 +1736,8 @@ class Program {
         this.el.setAttribute('aria-label', 'Nspire Desktop');
         // The exact algebra comes when somebody uses the window
         const use = () => {
-            if (this.doc.sheet) return;
             this.el.classList.add('awake');
-            // The columns of the sheet are variables on all pages, also before its page was open
-            this.doc.sheet = import('../app/spreadsheet.js').then(({ sheetOf }) => sheetOf(this.doc));
+            this.wake(this.files[0].pages[0].doc);
             import('../app/python.js').then((programs) => (this.programs = programs));
         };
         for (const event of ['pointerdown', 'keydown'])
@@ -1735,6 +1751,72 @@ class Program {
         this.toolbox('Page Sorter');
         this.show(0);
         this.resize(100);
+        this.label();
+    }
+
+    // The documents
+
+    /** The document that the window opens with. */
+    mathematics() {
+        const doc = this.problem();
+        return { name: 'Mathematics', pages: PAGES.map((page) => ({ ...page, doc })), at: 0 };
+    }
+
+    /** The columns of its sheet are variables on all pages, also before the page with it was open. */
+    wake(doc) {
+        doc.sheet ??= import('../app/spreadsheet.js').then(({ sheetOf }) => sheetOf(doc));
+    }
+
+    newDocument() {
+        const pages = [{ apps: [['empty']], doc: this.problem(this.doc) }];
+        this.open({ name: `Document${++this.untitled}`, pages, at: 0 });
+        this.app.focus();
+    }
+
+    recent() {
+        this.open(this.files.find(({ name }) => name === 'Mathematics') ?? this.mathematics());
+        this.wake(this.pages[0].doc);
+    }
+
+    open(file) {
+        if (!this.files.includes(file)) this.files.push(file);
+        this.file.at = this.at;
+        this.file = file;
+        this.pages = file.pages;
+        this.at = undefined;
+        this.show(file.at);
+        this.label();
+    }
+
+    async closeDocument(file) {
+        if (file.touched) {
+            const text = `Close ${file.name}? This page does not save documents.`;
+            if (!(await ask(this.el, 'Close', { text, agree: true }))) return;
+        }
+        const at = this.files.indexOf(file);
+        if (at < 0) return;
+        // shortcut: the window always has a document; the program can stand without one
+        if (this.files.length === 1) this.newDocument();
+        else if (file === this.file) this.open(this.files[at + 1] ?? this.files[at - 1]);
+        this.files.splice(at, 1);
+        for (const { made } of file.pages) for (const { app } of made ?? []) app.end?.();
+        this.label();
+    }
+
+    /** The tabs of the documents. */
+    label() {
+        this.el.classList.toggle('nw-many', this.files.length > 1);
+        this.tabs.replaceChildren(
+            make('span', { className: 'nw-off', textContent: 'Handheld' }),
+            ...this.files.map((file) => {
+                const name = this.button(file.name, [icon('document'), file.name], () => this.open(file));
+                if (file === this.file) name.setAttribute('aria-current', 'true');
+                const close = this.button(`Close ${file.name}`, '×', () => this.closeDocument(file));
+                return make('span', { className: file === this.file ? 'nw-tab' : '' }, name, close);
+            })
+        );
+        const { offsetLeft, offsetWidth } = this.tabs.querySelector('.nw-tab');
+        this.tabs.scrollLeft = offsetLeft + offsetWidth - this.tabs.offsetLeft - this.tabs.clientWidth;
     }
 
     /** A menu under a button. */
@@ -2111,10 +2193,14 @@ class Program {
             await this.app.focus?.();
     }
 
-    /** Text at the caret (`▮` in it: where the caret goes then): in the program's editor, or in the page's own field. */
-    async put(text) {
+    /**
+     * Text at the caret (`▮` in it: where the caret goes then): in the program's editor, or in the page's own field.
+     * Notes gets a math box for it, unless the text is `plain`.
+     */
+    async put(text, plain) {
         if (this.line) return this.line.change((entry) => entry.menu(text));
         await this.enter(true);
+        if (this.kind === 'notes' && !plain && !document.activeElement.matches('input')) await this.app.box();
         const [before, after = ''] = glyphs(text.replace(/^Ans (?=_)/, '')).split('▮');
         let rest = before + after;
         // A cell opens with the first character
@@ -2140,6 +2226,40 @@ class Program {
         else if (key === 'Enter' && typed.nodeName !== 'INPUT') document.execCommand('insertLineBreak');
         else if (typed.isContentEditable && by) getSelection().modify('move', by < 0 ? 'left' : 'right', 'character');
         else if (by) typed.setSelectionRange(...Array(2).fill(Math.max(0, typed.selectionStart + by)));
+    }
+
+    /** The marked text; to `cut` it, it must not be an answer. */
+    selection(cut) {
+        if (this.line) return cut ? this.line.entry.copy() : this.line.selected;
+        const { typed } = this;
+        if (typed?.value !== undefined) return typed.value.slice(typed.selectionStart, typed.selectionEnd);
+        if (this.kind === 'sheet') return 'the cells';
+        return typed ? String(getSelection()) : '';
+    }
+
+    /** Cut, Copy and Paste of the menu do what the keys do: the pages get the same event. */
+    async clip(what) {
+        await this.enter();
+        const at = document.activeElement;
+        const data = new DataTransfer();
+        const free = () =>
+            at.dispatchEvent(
+                Object.assign(new Event(what, { bubbles: true, cancelable: true }), { clipboardData: data })
+            );
+        if (what === 'paste') {
+            const text = (await navigator.clipboard?.readText?.().catch(() => '')) || this.copied;
+            if (!text) return ask(this.el, 'Paste', { text: 'The clipboard has no text for this page.' });
+            data.setData('text/plain', text);
+            if (this.line) this.line.paste(text.trim());
+            else if (free()) document.execCommand('insertText', false, text);
+            return;
+        }
+        let text = this.selection(what === 'cut');
+        if (!free()) text = data.getData('text/plain');
+        else if (what === 'cut') document.execCommand('delete');
+        if (!text) return;
+        this.copied = text;
+        await navigator.clipboard?.writeText(text).catch(() => {});
     }
 
     utility(name) {
@@ -2170,9 +2290,9 @@ class Program {
 
     File() {
         return [
-            no('New TI-Nspire Document'),
+            { label: 'New TI-Nspire Document', run: () => this.newDocument() },
             no('Open Document...'),
-            no('Close'),
+            { label: 'Close', run: () => this.closeDocument(this.file) },
             '-',
             no('Save Document'),
             no('Save As...'),
@@ -2181,7 +2301,7 @@ class Program {
             no('Print...'),
             '-',
             { label: 'Settings', items: this.settingsMenu() },
-            no('Recent Documents')
+            { label: 'Recent Documents', items: [{ label: 'Mathematics', run: () => this.recent() }] }
         ];
     }
 
@@ -2190,9 +2310,9 @@ class Program {
             { label: 'Undo', run: () => this.app.undo(false) },
             { label: 'Redo', run: () => this.app.undo(true) },
             '-',
-            no('Cut'),
-            no('Copy'),
-            no('Paste'),
+            { label: 'Cut', run: () => this.clip('cut'), enabled: Boolean(this.selection(true)) },
+            { label: 'Copy', run: () => this.clip('copy'), enabled: Boolean(this.selection()) },
+            { label: 'Paste', run: () => this.clip('paste'), enabled: this.takes },
             '-',
             { label: 'Page Layout', items: this.layoutMenu() }
         ];
@@ -2286,7 +2406,13 @@ class Program {
                 checked: this.el.classList.contains('alone'),
                 run: () => this.el.classList.toggle('alone')
             },
-            no('Show Documents in Tiles')
+            no('Show Documents in Tiles'),
+            '-',
+            ...this.files.map((file) => ({
+                label: file.name,
+                checked: file === this.file,
+                run: () => this.open(file)
+            }))
         ];
     }
 

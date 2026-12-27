@@ -147,7 +147,7 @@ export function keypad(win) {
     const root = make('div', { className: 'nw-keypad' });
     const type = (text) => {
         if (win.line) win.line.change((entry) => [...text].forEach((c) => entry.write(c)));
-        else win.put(text);
+        else win.put(text, true);
     };
     const after = (put) => {
         const { line } = win;
@@ -157,7 +157,8 @@ export function keypad(win) {
     const acts = {
         type,
         operator: (text) => after(() => type(text)),
-        literal: (text) => after(() => (win.line ? win.line.change((entry) => entry.literal(text)) : win.put(text))),
+        literal: (text) =>
+            after(() => (win.line ? win.line.change((entry) => entry.literal(text)) : win.put(text, true))),
         key: (...key) => win.press(...key),
         template: (n) => win.line.change((entry) => entry.template(n)),
         clear: () => (win.line.text = ''),
