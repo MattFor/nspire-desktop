@@ -31,6 +31,8 @@ struct Entry<'a> {
 	x: &'a str,
 	unequal: bool,
 	complex: bool,
+	/// Places of the answer next to one without a value, at which the entry has one.
+	sure: Vec<MathNode>,
 	answer: MathNode,
 }
 
@@ -80,7 +82,7 @@ impl GiacCas {
 			};
 		};
 		if !entry.complex && !entry.unequal && s.complex == ComplexFormat::Real {
-			entry.answer = self.real_places(&entry, s);
+			(entry.answer, entry.sure) = self.real_places(&entry, s);
 		}
 		if !entry.unequal && !entry.letters.is_empty() {
 			entry.answer = self.under_conditions(&entry, s);
@@ -394,6 +396,7 @@ impl GiacCas {
 			x: v,
 			unequal: false,
 			complex: false,
+			sure: Vec::new(),
 			answer: systems::alternatives(places, std::slice::from_ref(x)),
 		};
 		if let Some(r) = r {
@@ -419,7 +422,7 @@ impl GiacCas {
 			let Some(at) = at else { continue };
 			entry.answer = at;
 			// x=−2 of x^2+√(x)^2=2
-			entry.answer = self.real_places(&entry, s);
+			(entry.answer, entry.sure) = self.real_places(&entry, s);
 			if let Some(rows) = systems::rows_of(&entry.answer, std::slice::from_ref(x))
 				&& self.loses_a_solution(&entry, s) == Some(false)
 			{
@@ -705,19 +708,32 @@ impl GiacCas {
 			x: v,
 			unequal: *op == BinaryOp::Ne,
 			complex: command.starts_with('c'),
+			sure: Vec::new(),
 			answer: r.clone(),
 		})
 	}
 
-	/// The answer without x=0 of x*√(x-1)=0, nor x=−3 of abs(x+3)*(x+3)/(x+3)=0.
-	fn real_places(&mut self, e: &Entry, s: &DisplaySettings) -> MathNode {
+	/// The answer without x=0 of x*√(x-1)=0, nor x=−3 of abs(x+3)*(x+3)/(x+3)=0, and its places that only look like
+	/// one without a value.
+	fn real_places(&mut self, e: &Entry, s: &DisplaySettings) -> (MathNode, Vec<MathNode>) {
+		let mut sure = Vec::new();
+		let answer = self.places_with_values(e, &mut sure, s);
+		(answer, sure)
+	}
+
+	fn places_with_values(&mut self, e: &Entry, sure: &mut Vec<MathNode>, s: &DisplaySettings) -> MathNode {
 		let x = MathNode::sym(e.x);
 		let zero = MathNode::binary(BinaryOp::Eq, e.f.clone(), MathNode::int(0));
 		let test = self.test_of(&zero, e.x, false, s);
 		let mut real = |at: &MathNode| {
 			self.number(at, s).is_none_or(|t| {
 				let hole = (test.as_ref()).is_some_and(|test| test.is_hole(t, 1e-5 * (1.0 + t.abs())));
-				!hole && !self.is_not_real(&e.f, e.x, (at, t), s)
+				let known = hole && self.divides_at(&e.f, e.x, at, s);
+				if known {
+					sure.push(at.clone());
+				}
+				let far = test.as_ref().is_some_and(|test| test.is_no_root(t));
+				(!hole || known) && !far && !self.is_not_real(&e.f, e.x, (at, t), s)
 			})
 		};
 		if let MathNode::List(l) = &e.answer {
@@ -893,6 +909,7 @@ impl GiacCas {
 		// −1 is no zero of a*x*(x+1)/((x+1)*(x-3)).
 		let hole = |at: &MathNode| {
 			count_in(at).is_none()
+				&& !e.sure.contains(at)
 				&& (self.number(at, s)).is_some_and(|t| meets(t) && test.is_hole(t, 1e-5 * (1.0 + t.abs())))
 		};
 		// With the a of a solution x^2/(x+a) can lose its value at 0.

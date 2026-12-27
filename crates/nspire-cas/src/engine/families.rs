@@ -16,8 +16,8 @@ type Curve = nspire_math::eval::CompiledFunction;
 pub(super) struct Test {
 	left: Curve,
 	right: Curve,
-	/// The terms of the sides.
-	terms: Vec<Curve>,
+	/// The terms of the sides, each without its sign.
+	size: Curve,
 	/// What a value of the entry divides by.
 	never_zero: Vec<Curve>,
 	/// Whether the sides may be complex: only a division by 0 tells then.
@@ -33,6 +33,13 @@ impl Test {
 	pub(super) fn equal(&self, t: f64) -> Option<bool> {
 		let (a, b) = (self.left.eval(t), self.right.eval(t));
 		(a.is_finite() && b.is_finite()).then(|| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()))
+	}
+
+	/// Whether the sides are far from equal at `t`: 1/√(x)=−2*10^(−13) squared has the root 2.5*10^25.
+	pub(super) fn is_no_root(&self, t: f64) -> bool {
+		let apart = |t: f64| Some(self.difference(t)).filter(|d| d.abs() > 0.5 * self.size.eval(t));
+		let around = [t - 1e-14 * t.abs(), t, t + 1e-14 * t.abs()].map(apart);
+		around.iter().all(|d| d.is_some_and(|d| d > 0.0)) || around.iter().all(|d| d.is_some_and(|d| d < 0.0))
 	}
 
 	/// `near`: a distance that is small beside that to the next solution.
@@ -60,19 +67,25 @@ impl Test {
 			let change = [-step, step].map(|d| (f.eval(t + d) - f.eval(t)).abs());
 			let change = change.into_iter().fold(f64::NAN, f64::max);
 			let rounded = change.is_nan() || f.eval(t).abs() <= 8.0 * change;
-			rounded
-				&& Test::zero(&|t| f.eval(t), t, near) == Some(true)
-				&& !self.meets_beside(t, f.eval(t).abs() * step / change)
+			rounded && Test::zero(&|t| f.eval(t), t, near) == Some(true) && !self.meets_beside(t, f, step)
 		})
 	}
 
-	/// Whether the sides meet at `t` and part within its distance `gap` to a place without a value: 1/x=2*10^12 has the
-	/// solution 5*10^(−13), which is not 0.
-	fn meets_beside(&self, t: f64, gap: f64) -> bool {
-		let [before, after] = [t - 0.1 * gap, t + 0.1 * gap].map(|t| self.difference(t));
-		let size = self.terms.iter().map(|f| f.eval(t).abs()).fold(0.0, f64::max);
-		let apart = 1e-12 * size + 2.0 * self.difference(t).abs();
-		before.min(after) < -apart && before.max(after) > apart
+	/// Whether the sides meet at `t` and part before the next zero of the divisor `f`: 1/x=2*10^12 has the solution
+	/// 5*10^(−13), which is not 0.
+	fn meets_beside(&self, t: f64, f: &Curve, step: f64) -> bool {
+		let at = f.eval(t);
+		let close = |d: f64| [t - d, t + d].iter().all(|t| (f.eval(*t) - at).abs() <= 0.5 * at.abs());
+		let mut steps = std::iter::successors(Some(step), |d| Some(d / 2.0)).take_while(|d| *d > 1e-13 * t.abs());
+		let Some(d) = steps.find(|d| close(*d)) else {
+			return false;
+		};
+		// (√(x)-1)/(x-1)-1/2 is only rounding beside 1.
+		let rounding = (-3..=3).map(|k| self.difference(t + f64::from(k) * 5e-3 * d).abs());
+		let rounding = rounding.fold(0.0, f64::max);
+		[t - d, t + d]
+			.iter()
+			.all(|t| self.difference(*t).abs() > 10.0 * rounding)
 	}
 
 	/// Whether `f` is 0 at `t`, as its values at the distance `near` tell.
@@ -244,6 +257,24 @@ fn pattern(known: &[(i64, bool)]) -> Option<Vec<Members>> {
 }
 
 impl GiacCas {
+	/// Whether `n` divides by nothing that is 0 at the exact place `at`: -3+10^(−24) is no zero of x+3. False with
+	/// decimals, which end somewhere.
+	pub(super) fn divides_at(&mut self, n: &MathNode, x: &str, at: &MathNode, s: &DisplaySettings) -> bool {
+		if contains_float(n) || contains_float(at) {
+			return false;
+		}
+		let mut divisors = Vec::new();
+		visit(n, &mut |c| divisors.extend(divisor(c)));
+		divisors.retain(|d| free_names(d).contains(&name_key(x)));
+		divisors.into_iter().all(|d| {
+			let there = Translator::new(s).expr(&substitute(&d, x, at));
+			// With as many digits as it needs; 0 is only what stays 0.
+			let value = there.and_then(|n| self.giac(&format!("ap__({n})"), s));
+			let value = value.ok().and_then(|v| self.read_tree(&v, s));
+			value.is_some_and(|v| self.number(&v, s).is_some_and(|v| v != 0.0))
+		})
+	}
+
 	/// The equation `what` as a test of numbers for `x`.
 	pub(super) fn test_of(&self, what: &MathNode, x: &str, complex: bool, s: &DisplaySettings) -> Option<Test> {
 		let MathNode::Binary {
@@ -260,20 +291,8 @@ impl GiacCas {
 		let mut divisors = Vec::new();
 		visit(what, &mut |c| divisors.extend(divisor(c)));
 		divisors.retain(|d| free_names(d).contains(&name_key(x)));
-		fn terms<'a>(n: &'a MathNode, all: &mut Vec<&'a MathNode>) {
-			match n {
-				MathNode::Binary {
-					op: BinaryOp::Add | BinaryOp::Sub,
-					lhs,
-					rhs,
-				} => [lhs, rhs].into_iter().for_each(|n| terms(n, all)),
-				n => all.push(n),
-			}
-		}
-		let mut parts = Vec::new();
-		[lhs, rhs].into_iter().for_each(|n| terms(n, &mut parts));
 		Some(Test {
-			terms: parts.into_iter().map(curve).collect::<Option<_>>()?,
+			size: curve(&MathNode::binary(BinaryOp::Add, size_of(lhs), size_of(rhs)))?,
 			left: curve(lhs)?,
 			right: curve(rhs)?,
 			never_zero: divisors.iter().map(curve).collect::<Option<_>>()?,
@@ -917,13 +936,44 @@ fn divisor(n: &MathNode) -> Option<MathNode> {
 	}
 }
 
-/// `n` where the root of a value next to 0 is 0: 1-cos(2*π) can come out as −2ᴇ−17.
+/// What `n` would be with each of its terms positive: its rounding is a part of that.
+fn size_of(n: &MathNode) -> MathNode {
+	use BinaryOp::{Add, Div, Mul, Pow, Sub};
+	let abs = |n: &MathNode| MathNode::call("abs", vec![n.clone()]);
+	match n {
+		MathNode::Binary {
+			op: Add | Sub,
+			lhs,
+			rhs,
+		} => MathNode::binary(Add, size_of(lhs), size_of(rhs)),
+		MathNode::Binary { op: Mul, lhs, rhs } => MathNode::binary(Mul, size_of(lhs), size_of(rhs)),
+		MathNode::Binary { op: Div, lhs, rhs } => MathNode::binary(Div, size_of(lhs), abs(rhs)),
+		MathNode::Binary { op: Pow, lhs, rhs } if free_names(rhs).is_empty() => match rhs.as_ref() {
+			MathNode::Prefix { op: PrefixOp::Neg, .. } => abs(n),
+			_ => MathNode::binary(Pow, size_of(lhs), rhs.as_ref().clone()),
+		},
+		MathNode::Call { name, args } if name == nspire_math::SQRT && args.len() == 1 => {
+			MathNode::call(name, vec![size_of(&args[0])])
+		}
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => size_of(arg),
+		MathNode::Number(_) | MathNode::Symbol(_) | MathNode::Constant(_) => abs(n),
+		n => MathNode::binary(Add, MathNode::int(1), abs(n)),
+	}
+}
+
+/// `n` where the root of a value next to 0 is 0, beside its terms: 1-cos(2*π) can come out as −2ᴇ−17.
 fn rounded_roots(n: &MathNode) -> MathNode {
 	let n = map_children(n, |c| Ok(rounded_roots(c))).unwrap_or_else(|_| n.clone());
 	match n {
 		MathNode::Call { name, args } if name == nspire_math::SQRT && args.len() == 1 => {
-			let size = MathNode::call("abs", args.clone());
-			let small = MathNode::binary(BinaryOp::Le, size, commands::float(1e-8));
+			// A far member of a family makes cos(x) less exact.
+			let part = if holds(&args[0], &|c| matches!(c, MathNode::Call { .. })) {
+				1e-8
+			} else {
+				1e-12
+			};
+			let limit = MathNode::binary(BinaryOp::Mul, commands::float(part), size_of(&args[0]));
+			let small = MathNode::binary(BinaryOp::Le, MathNode::call("abs", args.clone()), limit);
 			let u = MathNode::call("when", vec![small, MathNode::int(0), args[0].clone()]);
 			MathNode::call(&name, vec![u])
 		}
