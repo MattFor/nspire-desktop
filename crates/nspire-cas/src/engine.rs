@@ -679,12 +679,14 @@ impl GiacCas {
 				},
 				_ => None,
 			})
-		} else if self.runs_over_stored(n, &[]) {
-			n.clone()
 		} else {
-			return None;
+			n.clone()
 		};
-		let own = own_places(&opened, &|v| self.is_taken(v, &[]));
+		let given = given_names(&opened);
+		if !self.runs_over_stored(&opened, &given) {
+			return None;
+		}
+		let own = own_places(&opened, &|v| self.is_taken(v, &given));
 		(own != *n).then_some(own)
 	}
 
@@ -6206,8 +6208,10 @@ fn own_names(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 	}
 }
 
-/// The variables of a definite integral, a limit, a command that solves or a slope between two places.
+/// The variables of a definite integral, a limit, a sum, a sequence, a command that solves or a slope between two
+/// places.
 fn over(n: &MathNode) -> Vec<&str> {
+	const RUNS: [&str; 7] = ["limit", "lim", "seq", "∑", "sumseq", "∏", "prodseq"];
 	fn named(n: &MathNode) -> Vec<&str> {
 		match n {
 			// A name that ends in _ is complex.
@@ -6222,13 +6226,32 @@ fn over(n: &MathNode) -> Vec<&str> {
 	match n {
 		MathNode::Call { name, args } => match args.as_slice() {
 			[_, v @ MathNode::Symbol(_), _, _] if calculus::is_integral(name) => named(v),
-			[_, v @ MathNode::Symbol(_), _, ..] if ["limit", "lim"].contains(&name.to_lowercase().as_str()) => named(v),
+			[_, v @ MathNode::Symbol(_), _, ..] if RUNS.contains(&name.to_lowercase().as_str()) => named(v),
 			[_, v @ MathNode::Symbol(_), ..] if between_places(name) => named(v),
 			[_, v, ..] if solves(n) => named(v),
 			_ => Vec::new(),
 		},
 		_ => Vec::new(),
 	}
+}
+
+/// The names in the values behind `|`: the x of Σ(x*b,x,1,n)|b=x is not that of b.
+fn given_names(n: &MathNode) -> Vec<String> {
+	let mut names = Vec::new();
+	visit(n, &mut |c| {
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			rhs,
+			..
+		} = c
+		{
+			visit(rhs, &mut |c| {
+				let value = condition(c).map(|(_, value)| free_names(value));
+				names.extend(value.into_iter().flatten().filter(|v| !v.ends_with('\u{1}')));
+			});
+		}
+	});
+	names
 }
 
 fn solves(n: &MathNode) -> bool {

@@ -3179,3 +3179,35 @@ fn integrals_and_limits_over_a_stored_variable() {
 		("x", "7"),
 	]);
 }
+
+/// The variable of a sum or a sequence is its own, whatever is stored in it.
+#[test]
+fn sums_and_sequences_over_a_stored_variable() {
+	let stored = [
+		("x:=7", "7"),
+		("x:={1,2}", "{1,2}"),
+		("x:=[1,2;3,4]", "[[1,2][3,4]]"),
+		("x:=\"ab\"", "\"ab\""),
+		("x(t):=t^2", "Done"),
+		("x:=c+1", "c+1"),
+	];
+	for store in stored {
+		auto(&[
+			store,
+			("seq(∫(t^x,t,0,1),x,1,3)", "{1/2,1/3,1/4}"),
+			("seq(limit(t^x,t,2),x,1,3)", "{2,4,8}"),
+			("Σ(∫(t*x,t,0,1),x,1,n)", "n*(n+1)/4"),
+			("Σ(x^2,x,1,10)", "385"),
+		]);
+	}
+	auto(&[
+		("Σ(x*b,x,1,n)|b=x", "n*(n+1)*x/2"),
+		("x:=7", "7"),
+		("Σ(x*b,x,1,n)|b=x", "7*n*(n+1)/2"),
+		("Π(x*b,x,1,2)|b=x", "98"),
+		("Σ(x,x,1,x)|x=3", "6"),
+		("g(x):=Σ(x^2,x,1,x)+x", "Done"),
+		("g(n)", "n^3/3+n^2/2+7*n/6"),
+		("Σ(f(x),x,1,n)", "∑(f(x),x,1,n)"),
+	]);
+}
