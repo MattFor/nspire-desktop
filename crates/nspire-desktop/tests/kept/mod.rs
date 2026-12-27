@@ -472,7 +472,7 @@ fn editor_notes_shape_control_char(c: &Ctx) -> Result<(), String> {
 }
 
 /// A stored answer with a CR line end (TI's writer stores CR as `&#13;`) opens unchanged: the box shows a LF, and a
-/// flush with no edit leaves the tab clean and the answer as stored.
+/// flush with no edit leaves the tab clean and the answer as stored. Ctrl+Z has nothing to undo there.
 fn editor_question_answer_stored_cr(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	use nspire_doc::apps::{Answer, QuestionEdit};
@@ -494,6 +494,10 @@ fn editor_question_answer_stored_cr(c: &Ctx) -> Result<(), String> {
 		other => format!("{other:?}"),
 	};
 	let v = t.question_view().ok_or("question")?;
+	v.text.clone().ok_or("no text box")?.grab_focus();
+	c.h.pump(100);
+	c.h.xdotool(&["key", "ctrl+z"])?;
+	c.h.pump(300);
 	v.flush();
 	c.h.pump(100);
 	let after = match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {

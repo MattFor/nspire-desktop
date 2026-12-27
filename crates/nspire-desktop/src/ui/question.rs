@@ -476,12 +476,15 @@ impl QuestionView {
 					e.set_text(&chem_text(&t));
 				}
 				if let Some(b) = self.text.as_ref().map(TextViewExt::buffer) {
+					// Else Ctrl+Z takes the stored answer away.
+					b.begin_irreversible_action();
 					for run in answer_runs(&t) {
 						match run {
 							AnswerRun::Text(t) => b.insert(&mut b.end_iter(), &t),
 							held => _ = self.insert_box(&mut b.end_iter(), &held),
 						}
 					}
+					b.end_irreversible_action();
 				}
 			}
 			_ => {}
