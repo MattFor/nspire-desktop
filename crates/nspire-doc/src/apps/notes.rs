@@ -1478,7 +1478,8 @@ pub(crate) fn parse_inner(text: &str, what: &str) -> Result<XmlDoc, Error> {
 fn read_inline(e: &Element, items: &mut Vec<Inline>) {
 	let name = e.attr("name");
 	match (e.name.as_str(), name.as_deref()) {
-		("leaf", Some("1word")) => {
+		// The last three are styles, which a page with the root `1doc` still names: it has no table for their looks.
+		("leaf", Some("1word" | "1title" | "1subhead" | "1keyword")) => {
 			for (format, text) in runs_of(e) {
 				push_text(items, TextRun { text, format });
 			}
@@ -1683,6 +1684,48 @@ fn keep_second_format(root: &mut Element) -> Result<(), Error> {
 	Ok(())
 }
 
+/// Whether TI's software drops a look of a Notes page in `e` that nobody edited ([`keep_second_format`]).
+pub(crate) fn loses_format(e: &Element) -> bool {
+	if e.local_name() != "wdgt" {
+		return e.elements().any(loses_format);
+	}
+	let Some(ns) = notes_ns(e) else { return false };
+	let entries = |e: &Element| {
+		let table = e.elements().find(|c| c.name == "formatManager");
+		table.map_or(0, |t| t.elements().count())
+	};
+	let (_, first, second) = parts(e, &ns);
+	[first, second].iter().any(|local| {
+		let text = ns.text(e, local).filter(|t| t.contains("<formatEntry"));
+		let Some(mut inner) = text.and_then(|t| parse_inner(&t, local).ok()) else {
+			return false;
+		};
+		name_formats(&mut inner.root).is_ok() && {
+			let had = entries(&inner.root);
+			keep_second_format(&mut inner.root).is_ok() && entries(&inner.root) > had
+		}
+	})
+}
+
+/// Gives each such page in `e` the entry that keeps the look.
+pub(crate) fn keep_formats(e: &mut Element) {
+	if e.local_name() != "wdgt" {
+		let inner = e.children.iter_mut().filter_map(Node::as_element_mut);
+		inner.for_each(keep_formats);
+	} else if let Some(ns) = notes_ns(e).filter(|_| loses_format(e)) {
+		// A page that cannot be read stays as it is.
+		let _ = change_text(e, &ns, false, Vec::new());
+		if !parts(e, &ns).2.is_empty() {
+			let _ = change_text(e, &ns, true, Vec::new());
+		}
+	}
+}
+
+fn notes_ns(widget: &Element) -> Option<Ns> {
+	let kind = super::AppKind::of(widget);
+	(kind == super::AppKind::Notes).then(|| kind.ns(widget).ok())?
+}
+
 /// Applies `edits` to the text of the page, or of its `answer`.
 fn change_text(w: &mut Element, ns: &Ns, answer: bool, edits: Vec<NotesEdit>) -> Result<(), Error> {
 	let (_, first, second) = parts(w, ns);
@@ -1878,6 +1921,7 @@ mod tests {
 		let ns = Ns::fixed("np", "urn:TI.Notepad");
 		Element::new("wdgt")
 			.attr_with("xmlns:np", "urn:TI.Notepad")
+			.attr_with("type", "TI.Notepad")
 			.child_with(ns.text_element("fmtxt", fmtxt))
 	}
 
@@ -1907,6 +1951,23 @@ mod tests {
 		assert_eq!((formats[2].id, formats[2].format.bold), (2, false));
 		// TI 6.3's own table has the default.
 		assert_eq!(page(1).len(), 2);
+		// The save gives a page that nobody edited the default too.
+		for (first, want) in [(0, 3), (1, 2)] {
+			let table = [entry(0, first, 0), entry(1, 16_711_681, 1)].concat();
+			let word = "<leaf name=\"1word\" np=\"1\" id0=\"1\" pp0=\"3\">red</leaf><node name=\"0el\"><leaf \
+			            name=\"0text\">x</leaf></node>";
+			let mut card = Element::new("card");
+			card.children.push(Node::Element(widget(&format!(
+				"<r2dtotree version=\"1\"><formatManager>{table}</formatManager><node name=\"1doc\"><node name=\"1para\">\
+				 <node name=\"1rtline\">{word}</node></node></node></r2dtotree>"
+			))));
+			assert_eq!(loses_format(&card), want == 3);
+			keep_formats(&mut card);
+			let w = card.elements().next().unwrap();
+			let n = read(w, &Ns::of(w, "urn:TI.Notepad").unwrap()).unwrap();
+			assert_eq!(n.formats.len(), want);
+			assert!(!loses_format(&card));
+		}
 	}
 
 	/// Text of an older version, as TI's activities hold it: the formats are on the words. TI 6.3 saves them in a table
@@ -2005,6 +2066,16 @@ mod tests {
 			"{xml}"
 		);
 		assert!(xml.contains("<node name=\"0el\" id0=\"3\"><leaf"), "{xml}");
+	}
+
+	#[test]
+	fn styles_without_a_table_are_text() {
+		let line = "<leaf name=\"1title\">T </leaf><leaf name=\"1subhead\">S </leaf><leaf name=\"1keyword\">K</leaf>";
+		let w = widget(&format!(
+			"<node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\">{line}</node></node></node>"
+		));
+		let n = read(&w, &Ns::of(&w, "urn:TI.Notepad").unwrap()).unwrap();
+		assert_eq!(n.plain_text(), "T S K");
 	}
 
 	/// TI 6.3 saves the three styles of older versions as formats of plain words (its Save As, 2026-12-26).

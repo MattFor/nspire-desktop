@@ -518,6 +518,9 @@ impl Document {
 				apps::keep_lines(&mut p.to_mut().root);
 			}
 		}
+		for p in problems.iter_mut().filter(|p| apps::loses_format(&p.root)) {
+			apps::keep_formats(&mut p.to_mut().root);
+		}
 		let parts = std::iter::once(&self.doc_xml).chain(problems.iter().map(|p| &**p));
 		if files > nspire_tns::MAX_TOTAL - nspire_tns::MAX_XML
 			|| parts.map(|x| x.root.items()).sum::<usize>() > xml::MAX_ITEMS
