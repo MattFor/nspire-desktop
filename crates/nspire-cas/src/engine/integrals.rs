@@ -44,22 +44,22 @@ fn part_way(a: &MathNode, b: &MathNode, part: f64) -> MathNode {
 	MathNode::binary(BinaryOp::Add, a.clone(), width)
 }
 
-/// What is 0 at the corners and jumps of `f`: x-a for abs(x-a), √((x-a)^2), max(x,a) and when(x<a,0,1).
-fn corners_in(f: &MathNode, x: &str) -> Vec<MathNode> {
+/// What is 0 at the corners and jumps of `f`: x-a for abs(x-a), √((x-a)^2), max(x,a) and when(x<a,0,1). `slope` is
+/// that of a written-out square.
+fn corners_in(f: &MathNode, x: &str, slope: impl Fn(&MathNode) -> Option<MathNode>) -> Vec<MathNode> {
 	let mut all = Vec::new();
 	let apart = |u: &MathNode, v: &MathNode| MathNode::binary(BinaryOp::Sub, u.clone(), v.clone());
+	let under_root = |v: &MathNode| match v {
+		MathNode::Binary {
+			op: BinaryOp::Pow, lhs, ..
+		} => Some(lhs.as_ref().clone()),
+		_ => slope(v),
+	};
 	visit(f, &mut |c| match c {
 		MathNode::Call { name, args } => match (name.to_lowercase().as_str(), args.as_slice()) {
 			("abs" | "sign", [u]) => all.push(u.clone()),
 			("max" | "min", [u, v]) => all.push(apart(u, v)),
-			(
-				nspire_math::SQRT,
-				[
-					MathNode::Binary {
-						op: BinaryOp::Pow, lhs, ..
-					},
-				],
-			) => all.push(lhs.as_ref().clone()),
+			(nspire_math::SQRT, [v]) => all.extend(under_root(v)),
 			_ => {}
 		},
 		// ((x-a)^2)^(1/2)
@@ -67,14 +67,7 @@ fn corners_in(f: &MathNode, x: &str) -> Vec<MathNode> {
 			op: BinaryOp::Pow,
 			lhs,
 			rhs,
-		} if !matches!(rhs.as_ref(), MathNode::Number(_)) => {
-			if let MathNode::Binary {
-				op: BinaryOp::Pow, lhs, ..
-			} = lhs.as_ref()
-			{
-				all.push(lhs.as_ref().clone());
-			}
-		}
+		} if !matches!(rhs.as_ref(), MathNode::Number(_)) => all.extend(under_root(lhs)),
 		MathNode::Binary { op, lhs, rhs } if is_relation(*op) => all.push(match lhs.as_ref() {
 			MathNode::Binary { op, rhs: middle, .. } if is_relation(*op) => apart(middle, rhs),
 			_ => apart(lhs, rhs),
@@ -267,7 +260,7 @@ impl GiacCas {
 		if !is_integral(name) || names.is_empty() {
 			return false;
 		}
-		let corners = corners_in(f, x);
+		let corners = corners_in(f, x, |v| self.slope_of_square(v, x, s));
 		if corners.is_empty() {
 			return false;
 		}
@@ -337,6 +330,36 @@ impl GiacCas {
 		});
 		self.warnings.replace(before);
 		wrong || !met
+	}
+
+	/// What is 0 where the root of `v` has corners, if `v` is a square times a number: x^4-8*x^2+16 is (x^2-4)^2.
+	fn slope_of_square(&self, v: &MathNode, x: &str, s: &DisplaySettings) -> Option<MathNode> {
+		let mut auto = *s;
+		auto.calculation = CalculationMode::Auto;
+		let v = solve::fractions(v).filter(|v| free_names(v).contains(&name_key(x)))?;
+		let at = |place: i64| {
+			let letters = (free_names(&v).into_iter()).filter(|n| *n == name_key(x) || self.find(n).is_none());
+			let v = letters.zip(0..).fold(v.clone(), |v, (name, k)| {
+				let value = if name == name_key(x) { place } else { 101 + 110 * k };
+				substitute(&v, &name, &commands::integer(value))
+			});
+			match evaluate(&v, &self.env(), &auto) {
+				Ok(Value::Number(Num::Exact(v))) if *v.numer() > 0.into() => Some(v),
+				_ => None,
+			}
+		};
+		// Between values of another polynomial the ratios are no squares.
+		let square = |n: &num_bigint::BigInt| n.sqrt().pow(2) == *n;
+		let first = at(1009)?;
+		for place in [2003, 3001, 4001] {
+			let ratio = at(place)? / &first;
+			(square(ratio.numer()) && square(ratio.denom())).then_some(())?;
+		}
+		let beside = |step: f64| {
+			let to = MathNode::binary(BinaryOp::Add, MathNode::sym(x), commands::float(step));
+			substitute(&v, x, &to)
+		};
+		Some(MathNode::binary(BinaryOp::Sub, beside(1e-4), beside(-1e-4)))
 	}
 
 	/// Numbers for the letters of the integral with these `args` that meet `conds`: by the ends of these, of both signs
