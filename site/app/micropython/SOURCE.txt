@@ -1,0 +1,8 @@
+micropython.mjs, micropython.wasm: MicroPython 1.29.0-6, variant pyscript, unchanged, MIT licence (LICENSE.txt)
+  npm: @micropython/micropython-webassembly-pyscript 1.29.0-6
+  micropython-webassembly-pyscript-1.29.0-6.tgz  sha256 416fd43c3ff9c60c871e520cda90e725ad866339b5f59668ef79388330454444
+  micropython.mjs   sha256 26cc7a99064a16518ab9a695e848efb248bfce504aee56ae73b2af35f3dcbf8b
+  micropython.wasm  sha256 d5913c9327072e71d3e7a2e9384ea326f7d784bcc2f50a01b602c52bd2bdcafd
+
+ti_draw.py, ti_image.py, ti_plotlib.py, ti_system.py, time.py: copies of crates/nspire-python/python
+_app.py: what they and the runner need from the page

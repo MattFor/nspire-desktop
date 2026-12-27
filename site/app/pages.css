@@ -502,3 +502,260 @@
 .nd-hint:empty {
     display: none;
 }
+
+/* Python */
+.nd-python {
+    --word: #3465a4;
+    --string: #3d7a00;
+    --note: #6b6b6b;
+    --number: #865e00;
+    container-type: inline-size;
+    outline: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+    .nd-python {
+        --word: #729fcf;
+        --string: #73c04a;
+        --note: #9a9996;
+        --number: #c4a000;
+    }
+}
+
+.nd-python > div {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.nd-python section {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.nd-python section + section {
+    border-top: 1px solid var(--rule);
+}
+
+.nd-python header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2rem;
+    padding: 0 0.5rem;
+    border-bottom: 1px solid var(--rule);
+    background: var(--tint);
+}
+
+.nd-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nd-python header button {
+    padding: 0.15rem 0.7rem;
+    border: 1px solid var(--line);
+    background: var(--page);
+}
+
+.nd-python header button:hover {
+    background: var(--mark);
+}
+
+.nd-code {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.nd-code,
+.nd-lines {
+    font-family: ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+    font-size: 0.875rem;
+    line-height: 1.45;
+}
+
+.nd-code > div:last-child {
+    position: relative;
+    flex: 1 0 auto;
+    min-height: 100%;
+    height: max-content;
+}
+
+.nd-numbers {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    height: max-content;
+    min-width: 2.6rem;
+    min-height: 100%;
+    padding: 0.35rem 0.5rem 0.35rem 0;
+    border-right: 1px solid var(--rule);
+    background: var(--page);
+    color: var(--note);
+    text-align: right;
+    user-select: none;
+}
+
+.nd-numbers .nd-here {
+    color: var(--text);
+}
+
+.nd-code pre,
+.nd-code textarea {
+    margin: 0;
+    padding: 0.35rem 1.5rem 0.35rem 0.5rem;
+    border: 0;
+    background: none;
+    font: inherit;
+    letter-spacing: 0;
+    tab-size: 2;
+    white-space: pre;
+}
+
+.nd-code pre {
+    min-width: 100%;
+    width: max-content;
+}
+
+/* The text that is typed lies over the colours, itself invisible */
+.nd-code textarea {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    resize: none;
+    outline: 0;
+    color: transparent;
+    caret-color: var(--text);
+}
+
+.nd-code textarea::selection {
+    background: color-mix(in srgb, var(--teal) 35%, transparent);
+    color: transparent;
+}
+
+.nd-python section:focus-within > header {
+    box-shadow: inset 0 -2px var(--teal);
+}
+
+.nd-code i {
+    color: var(--rule);
+    font-style: normal;
+}
+
+.nd-word {
+    color: var(--word);
+}
+
+.nd-string {
+    color: var(--string);
+}
+
+.nd-note {
+    color: var(--note);
+}
+
+.nd-number {
+    color: var(--number);
+}
+
+.nd-shell {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+.nd-lines {
+    position: absolute;
+    inset: 0;
+    padding: 0.35rem 0.5rem;
+    overflow-y: auto;
+}
+
+.nd-lines pre {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    outline: 0;
+}
+
+.nd-lines label {
+    display: flex;
+}
+
+.nd-lines label span {
+    white-space: pre;
+}
+
+.nd-lines input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+}
+
+.nd-paper {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    opacity: 0;
+    background: var(--page);
+    transition:
+        opacity 0.18s ease-out,
+        visibility 0.18s;
+}
+
+.nd-paper.nd-on {
+    visibility: visible;
+    opacity: 1;
+}
+
+.nd-paper canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    image-rendering: pixelated;
+}
+
+@container (min-width: 640px) {
+    .nd-python > div {
+        flex-direction: row;
+    }
+
+    .nd-python section + section {
+        border-top: 0;
+        border-left: 1px solid var(--rule);
+    }
+}
+
+@media (pointer: coarse) {
+    .nd-python header {
+        min-height: 2.75rem;
+    }
+
+    .nd-python header button {
+        min-height: 2.25rem;
+    }
+
+    /* Below 16 pixels a phone zooms to the text */
+    .nd-code,
+    .nd-lines {
+        font-size: 1rem;
+    }
+}
