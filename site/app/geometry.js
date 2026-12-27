@@ -137,7 +137,7 @@ class Page {
         this.doc = doc;
         this.first = !empty && !states.has(doc);
         const fresh = (items) => ({ items, notes: [], centre: [0, 0], half: 5.8, scale: true });
-        if (this.first) states.set(doc, fresh(structuredClone(FOLDS)));
+        if (this.first) states.set(doc, fresh(structuredClone(doc.first?.items ?? FOLDS)));
         this.state = empty ? fresh([]) : states.get(doc);
         this.steps = this.state.steps ??= new Steps(
             () => structuredClone([this.state.items, this.state.notes]),

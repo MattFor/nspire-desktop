@@ -26,9 +26,48 @@ for y in range(6, 198, 3):
   row = [(a + b) % 2 for a, b in zip([0]+row, row+[0])]
 `;
 
+/** The nine-point circle of a triangle, its circumcircle, and the Euler line through their centres. */
+const point = (...n) => ({ kind: 'point', on: [], n, big: true });
+const made = (kind, ...on) => ({ kind, on, n: kind === 'intersection' ? [0] : [] });
+const helper = (...of) => ({ ...made(...of), hidden: true });
+const TRIANGLE = [
+    point(-3.08, -1.44),
+    point(2.88, -1.8),
+    point(-1.27, 3.15),
+    made('triangle', 0, 1, 2),
+    // 4 to 6: the centre of the circumcircle
+    helper('bisector', 0, 1),
+    helper('bisector', 1, 2),
+    made('intersection', 4, 5),
+    // 7 to 13: the sides, the altitudes, and the point where these meet
+    helper('line', 0, 1),
+    helper('line', 1, 2),
+    helper('line', 2, 0),
+    helper('perpendicular', 7, 2),
+    helper('perpendicular', 8, 0),
+    helper('perpendicular', 9, 1),
+    made('intersection', 10, 11),
+    // The nine points: 14 to 16 the middles of the sides, then the feet, then half-way to the altitudes' point
+    made('midpoint', 0, 1),
+    made('midpoint', 1, 2),
+    made('midpoint', 2, 0),
+    made('intersection', 7, 10),
+    made('intersection', 8, 11),
+    made('intersection', 9, 12),
+    made('midpoint', 0, 13),
+    made('midpoint', 1, 13),
+    made('midpoint', 2, 13),
+    // Its centre: 23
+    made('midpoint', 6, 13),
+    { ...made('circle', 23, 14), colour: '#ff9933' },
+    { ...made('circle', 6, 0), colour: '#1e91ff' },
+    { ...made('line', 6, 13), colour: '#008000' }
+];
+
 /** Every document has its applications; `first` is what they show in place of the examples of the front page. */
 const DOCUMENTS = {
     folds: { apps: ['geometry'] },
+    triangle: { apps: ['geometry'], first: { items: TRIANGLE } },
     ball: { apps: ['notes'] },
     sunflower: { apps: ['python'] },
     pendulum: { apps: ['spreadsheet', 'statistics'] },
