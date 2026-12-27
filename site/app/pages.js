@@ -120,18 +120,27 @@ export function popup(home, x, y, items) {
 }
 
 /**
- * A dialog over the page. `fields` are `{label, value, options}`; the answer is the list of their values, or null
- * after Cancel. Without fields it says `text` and has the button OK; `agree` gives it a second one, Cancel.
+ * A dialog over the page. `fields` are `{label, value, options}`, with a `hint` for an empty one and `known` values to
+ * choose from, or `{label, note}` for a line of text; the answer is the list of their values, or null after Cancel.
+ * Without fields it says `text` and has the button OK; `agree` gives it a second one, Cancel.
  */
+let lists = 0;
 export function ask(home, title, { text, fields = [], agree = fields.length > 0 } = {}) {
     return new Promise((done) => {
         const form = make('form', { method: 'dialog' });
         const ok = make('button', { value: 'ok' }, 'OK');
-        const inputs = fields.map(({ value = '', options }) => {
+        const inputs = fields.map(({ value, options, hint, known }) => {
             const input = options
                 ? make('select', {}, ...options.map((o) => make('option', { value: o }, o)))
                 : make('input', { type: 'text', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
-            input.value = value;
+            if (value !== undefined) input.value = value;
+            if (hint) input.placeholder = hint;
+            if (known?.length) {
+                const list = make('datalist', { id: `nd-known-${++lists}` });
+                list.append(...known.map((name) => make('option', { value: name })));
+                form.append(list);
+                input.setAttribute('list', list.id);
+            }
             input.onkeydown = (e) => {
                 if (e.key !== 'Enter') return;
                 e.preventDefault();
@@ -141,7 +150,9 @@ export function ask(home, title, { text, fields = [], agree = fields.length > 0 
         });
         const dialog = make('dialog', { className: 'nd-dialog', 'aria-label': title }, make('h2', {}, title), form);
         if (text) form.append(make('p', {}, text));
-        fields.forEach(({ label }, i) => form.append(make('label', {}, make('span', {}, label), inputs[i])));
+        fields.forEach(({ label, note }, i) =>
+            form.append(note ? make('p', {}, label) : make('label', {}, make('span', {}, label), inputs[i]))
+        );
         const buttons = make('div', { className: 'nd-buttons' }, ok);
         if (agree)
             buttons.append(make('button', { value: '', type: 'button', onclick: () => dialog.close('') }, 'Cancel'));

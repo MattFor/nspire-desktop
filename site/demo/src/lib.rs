@@ -3,6 +3,51 @@
 //! Points come as `x, y, x, y, …` in graph units, with NaN between two curves.
 
 mod calc;
+#[cfg(not(test))]
+mod menus;
+
+/// The tables of the program that need no window toolkit, from its own files.
+#[cfg(not(test))]
+#[allow(dead_code)]
+#[path = "../../../crates/nspire-desktop/src/model"]
+mod model {
+	pub mod calcmenu;
+	pub mod keypad;
+	pub mod mathwiz;
+	pub mod wizards;
+}
+
+// The few functions that these files ask of two crates which this one does without
+#[cfg(not(test))]
+extern crate self as nspire_cas;
+#[cfg(not(test))]
+extern crate self as nspire_doc;
+#[cfg(not(test))]
+pub mod compat {
+	pub fn on() -> bool {
+		false
+	}
+}
+#[cfg(not(test))]
+pub mod apps {
+	pub fn parse_number(text: &str) -> Option<f64> {
+		text.trim()
+			.replace('\u{2212}', "-")
+			.replace('\u{F000}', "e")
+			.parse()
+			.ok()
+	}
+}
+#[cfg(not(test))]
+pub mod sym {
+	pub fn valid_name(name: &str) -> bool {
+		matches!(nspire_math::parse(name), Ok(nspire_math::MathNode::Symbol(_)))
+	}
+
+	pub fn free_name(name: &str) -> bool {
+		valid_name(name) && nspire_math::reserved(name).is_none()
+	}
+}
 
 use std::cell::RefCell;
 use std::f64::consts::TAU;

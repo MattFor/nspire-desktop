@@ -96,6 +96,14 @@
     padding-left: 1.9rem;
 }
 
+.nd-menu .nd-inner .nd-inner button {
+    padding-left: 2.8rem;
+}
+
+.nd-menu .nd-inner .nd-inner .nd-inner button {
+    padding-left: 3.7rem;
+}
+
 .nd-menu hr {
     margin: 0.25rem 0;
     border: 0;

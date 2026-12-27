@@ -2380,3 +2380,57 @@ footer {
     color: var(--soft);
     font-size: 0.875rem;
 }
+
+/* The keypad: around the touchpad, the digits and operators, the letters */
+.nw-keypad {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.4rem;
+}
+
+.nw-keypad > div {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 1px;
+}
+
+.nw-keypad button {
+    position: relative;
+    min-width: 0;
+    height: 1.9rem;
+    padding: 0.5rem 0 0;
+    border: 1px solid var(--line);
+    background: var(--page);
+    font-size: 0.75rem;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.nw-keypad .nw-long {
+    margin: 0 -2px;
+    font-size: 0.5625rem;
+    letter-spacing: -0.02em;
+}
+
+.nw-keypad small {
+    position: absolute;
+    inset: 0.05rem -2px auto;
+    color: var(--teal);
+    font-size: 0.5625rem;
+    letter-spacing: -0.03em;
+}
+
+.nw-keypad .nw-key-number,
+.nw-keypad .nw-key-letter {
+    font-size: 0.875rem;
+}
+
+.nw-keypad .nw-key-letter {
+    padding: 0;
+    height: 1.6rem;
+}
+
+.nw-keypad [aria-pressed='true'] {
+    background: var(--teal);
+    color: var(--page);
+}

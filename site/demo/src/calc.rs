@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use nspire_math::edit::{Caret, Editor, palette};
+use nspire_math::edit::{Caret, Editor, Elem, Kind, palette};
 use nspire_math::eval::{Environment, EvalError, UserFunction, Value, evaluate as compute};
 use nspire_math::format::{DisplayDigits, DisplaySettings, format_float, format_result};
 use nspire_math::layout::{
@@ -139,7 +139,7 @@ pub fn templates(size: f64) -> Vec<String> {
 #[wasm_bindgen]
 #[derive(Default)]
 pub struct Entry {
-	editor: Editor,
+	pub(crate) editor: Editor,
 	carets: Vec<CaretStop>,
 	start: Option<Caret>,
 	past: Vec<Editor>,
@@ -172,6 +172,24 @@ impl Entry {
 		text.matches(')').count() > text.matches('(').count()
 	}
 
+	/// `=` or `,` typed at the end of an exponent or a denominator comes after it: `solve(x^2=2,x)`.
+	fn leave(&mut self) {
+		loop {
+			let mut row = self.editor.row();
+			let mut kind = None;
+			for &(i, field) in &self.editor.caret().path {
+				let Some(Elem::Tpl(t)) = row.get(i) else { return };
+				kind = Some((&t.kind, field));
+				row = &t.slots[field];
+			}
+			let ended = self.editor.caret().pos == row.len() && !row.is_empty();
+			let last = matches!(kind, Some((Kind::Power, _) | (Kind::Fraction, 1)));
+			if !(ended && last && self.editor.right(false)) {
+				return;
+			}
+		}
+	}
+
 	/// A `)` typed in a fraction or an exponent, where no bracket is open, closes the one around it: `sin(π/3)`.
 	fn close(&mut self, before: Editor) {
 		let plain = std::mem::replace(&mut self.editor, before);
@@ -186,7 +204,7 @@ impl Entry {
 		self.editor = plain;
 	}
 
-	fn keep(&mut self) {
+	pub(crate) fn keep(&mut self) {
 		if self.past.last() != Some(&self.editor) {
 			self.past.push(self.editor.clone());
 		}
@@ -219,6 +237,9 @@ impl Entry {
 					self.editor.right(false);
 				}
 				let before = self.editor.clone();
+				if ",=<>≤≥≠|".contains(c) {
+					self.leave();
+				}
 				self.editor.type_char(c);
 				if c == ')' && self.excess() {
 					self.close(before);
@@ -235,6 +256,12 @@ impl Entry {
 		(0..back).for_each(|_| {
 			self.editor.left(false);
 		});
+	}
+
+	/// Characters as they are: `/` stays a slash.
+	pub fn literal(&mut self, text: &str) {
+		self.keep();
+		self.editor.insert(text.chars().map(Elem::Char).collect());
 	}
 
 	pub fn template(&mut self, number: usize) {
@@ -519,5 +546,24 @@ pub fn evaluate(text: &str, modes: &[u8]) -> Result<String, String> {
 		}
 		Err(EvalError::NeedsCas) => Err("CAS".to_owned()),
 		Err(e) => Err(e.to_string()),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_relation_ends_the_exponent_and_the_denominator() {
+		for (typed, text) in [
+			("solve(x^2=2,x)", "solve(x^2=2,x)"),
+			("{1/2,3}", "{1/2,3}"),
+			("2^(x+1)", "2^(x+1)"),
+			("x^", "x^()"),
+		] {
+			let mut e = Entry::new();
+			typed.chars().for_each(|c| e.write(&c.to_string()));
+			assert_eq!(e.text(), text);
+		}
 	}
 }

@@ -19,6 +19,7 @@ import {
 } from './engine.js';
 import icons from './icons.js';
 import prepared from './prepared.js';
+import { calculatorMenu, keypad } from './tables.js';
 
 /**
  * The algebra engine, or null: then the page answers with the program's numbers alone. Its large files are not in git
@@ -124,6 +125,7 @@ export class Doc {
             }
             const answer = await this.ask(engine, text, all, own);
             if (answer.ok) this.learn(text, answer.linear, undefined, own);
+            await this.follow(engine);
             return answer;
         } catch {
             // Its files are gone: the program's own numbers go on
@@ -140,6 +142,20 @@ export class Doc {
         else this.kept ||= (await engine.define(KEPT, 'Ans', this.id)).ok;
         const answer = await engine.evaluate(text, all, this.id);
         return { ...answer, error: answer.error?.replace(/ \(at byte \d+\)$/, '') };
+    }
+
+    /** Commands and programs store names of their own, such as `stat.m`: the pages learn what has changed. */
+    async follow(engine) {
+        const all = (await engine.variables(this.id)).filter(({ name }) => name !== KEPT);
+        const now = new Map(all.map(({ name, linear }) => [name, linear]));
+        for (const [name, linear] of now) {
+            if (this.known?.get(name) === linear || this.pending.has(name)) continue;
+            if (name.includes('(')) this.learn(`Define ${name}=${linear}`, 'Done');
+            else this.learn(`${name}:=${linear}`, linear);
+        }
+        for (const name of this.known?.keys() ?? [])
+            if (!now.has(name)) this.learn(`DelVar ${name.replace(/\(.*/, '')}`, 'Done');
+        this.known = now;
     }
 
     /** The Calculator opens with entries: the last answer is `Ans`. */
@@ -348,6 +364,18 @@ class Field {
         else if (/^(Arrow|Home|End|Backspace|Delete)/.test(key)) e.preventDefault();
     }
 
+    /** Something that is not a key changes the line: `put` gets the program's editor. */
+    change(put) {
+        this.area.focus({ preventScroll: true });
+        put(this.entry);
+        this.draw();
+    }
+
+    /** A command that waits for Enter. */
+    paste(text) {
+        this.change((entry) => entry.write(text));
+    }
+
     /** Text as if typed; `back` steps before its end the caret stands. */
     insert(text, back = 0) {
         this.area.focus({ preventScroll: true });
@@ -510,115 +538,20 @@ class Calculator {
     }
 
     get menus() {
-        const put = (label, text) => ({ label, run: () => this.field.insert(text) });
-        const call = (label, name) => put(label, `${name}(`);
-        const group = (label, ...items) => ({ label, items });
-        const plate = (label, number) => ({
-            label,
-            run: () => {
-                this.focus();
-                this.field.entry.template(number);
-                this.field.draw();
+        const { win, doc, field } = this;
+        return (this.menu ??= calculatorMenu({
+            home: win.el,
+            doc,
+            field,
+            enter: (command) => {
+                field.text = command;
+                this.enter();
+            },
+            actions: {
+                variables: () => win.under(field.el, win.variables()),
+                'calc-clear-history': () => this.clear()
             }
-        });
-        const after = (label, text) => ({
-            label,
-            run: () => this.field.insert(this.field.entry.empty() ? `Ans${text}` : text)
-        });
-        return [
-            group(
-                'Actions',
-                put('Define', 'Define '),
-                put('Delete Variable', 'DelVar '),
-                { label: 'Clear History', run: () => this.clear() },
-                no('Library'),
-                no('Lock')
-            ),
-            group(
-                'Number',
-                after('Convert to Decimal', '▶Decimal'),
-                call('Factor', 'factor'),
-                call('Least Common Multiple', 'lcm'),
-                call('Greatest Common Divisor', 'gcd'),
-                call('Remainder', 'remain'),
-                call('Round', 'round'),
-                call('Mod', 'mod'),
-                call('Floor', 'floor'),
-                call('Ceiling', 'ceiling'),
-                call('Complex Conjugate', 'conj'),
-                call('Real Part', 'real'),
-                call('Imaginary Part', 'imag'),
-                call('Polar Angle', 'angle')
-            ),
-            group(
-                'Algebra',
-                call('Solve', 'solve'),
-                call('Factor', 'factor'),
-                call('Expand', 'expand'),
-                call('Zeros', 'zeros'),
-                call('Complete the Square', 'completeSquare'),
-                call('Numerical Solve', 'nSolve'),
-                call('Real Roots of Polynomial', 'polyRoots'),
-                call('Complex Roots of Polynomial', 'cPolyRoots'),
-                call('Proper Fraction', 'propFrac'),
-                call('Common Denominator', 'comDenom'),
-                group('Trigonometry', call('Expand', 'tExpand'), call('Collect', 'tCollect')),
-                group('Complex', call('Solve', 'cSolve'), call('Factor', 'cFactor'), call('Zeros', 'cZeros'))
-            ),
-            group(
-                'Calculus',
-                plate('Derivative', 18),
-                plate('Integral', 21),
-                plate('Limit', 23),
-                plate('Sum', 16),
-                plate('Product', 17),
-                call('Function Minimum', 'fMin'),
-                call('Function Maximum', 'fMax'),
-                call('Tangent Line', 'tangentLine'),
-                call('Normal Line', 'normalLine'),
-                call('Arc Length', 'arcLen'),
-                group(
-                    'Series',
-                    call('Taylor Polynomial', 'taylor'),
-                    call('Generalized Series', 'series'),
-                    call('Dominant Term', 'dominantTerm')
-                ),
-                call('Differential Equation Solver', 'deSolve'),
-                call('Implicit Differentiation', 'impDif')
-            ),
-            group(
-                'Probability',
-                after('Factorial (!)', '!'),
-                call('Permutations', 'nPr'),
-                call('Combinations', 'nCr'),
-                call('Random Integer', 'randInt'),
-                call('Normal Cdf', 'normCdf'),
-                call('Binomial Pdf', 'binomPdf'),
-                call('Binomial Cdf', 'binomCdf')
-            ),
-            group(
-                'Statistics',
-                call('Mean', 'mean'),
-                call('Median', 'median'),
-                call('Sample Standard Deviation', 'stDevSamp'),
-                call('Sample Variance', 'varSamp'),
-                call('Sum of List Elements', 'sum')
-            ),
-            group(
-                'Matrix & Vector',
-                plate('2-by-2 Matrix', 12),
-                after('Transpose', 'ᵀ'),
-                call('Determinant', 'det'),
-                call('Reduced Row-Echelon Form', 'rref'),
-                call('Identity', 'identity'),
-                call('Eigenvalues', 'eigVl'),
-                call('Eigenvectors', 'eigVc'),
-                call('Dot Product', 'dotP'),
-                call('Cross Product', 'crossP')
-            ),
-            no('Finance'),
-            no('Functions & Programs')
-        ];
+        }));
     }
 
     undo(again) {
@@ -1723,7 +1656,7 @@ class Program {
         this.sides = [
             ['Document Tools', 'tools', () => this.toolPane()],
             ['Page Sorter', 'page-sorter', () => this.sorter()],
-            ['Keypad', 'keypad'],
+            ['Keypad', 'keypad', () => keypad(this)],
             ['Utilities', 'utilities', () => this.utilities()],
             ['Content Explorer', 'explorer']
         ].map(([name, mark, fill]) => {
