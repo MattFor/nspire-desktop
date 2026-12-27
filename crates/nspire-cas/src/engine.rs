@@ -657,9 +657,9 @@ impl GiacCas {
 		Err(CasError::ti(190))
 	}
 
-	/// Whether `n` has a definite integral or a limit over a stored variable or one of `params`.
+	/// Whether `n` has a definite integral, a limit or a solution over a stored variable or one of `params`.
 	fn runs_over_stored(&self, n: &MathNode, params: &[String]) -> bool {
-		calculus::holds(n, &|c| over(c).is_some_and(|v| self.is_taken(v, params)))
+		calculus::holds(n, &|c| over(c).iter().any(|v| self.is_taken(v, params)))
 	}
 
 	/// `n` with [`own_places`], in its stored values too: q|b=1 after ∫(sin(x)^x,x,0,b)→q.
@@ -6206,31 +6206,70 @@ fn own_names(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 	}
 }
 
-/// The variable of a definite integral or a limit.
-fn over(n: &MathNode) -> Option<&str> {
+/// The variables of a definite integral, a limit, a command that solves or a slope between two places.
+fn over(n: &MathNode) -> Vec<&str> {
+	fn named(n: &MathNode) -> Vec<&str> {
+		match n {
+			// A name that ends in _ is complex.
+			MathNode::Symbol(v) if !v.ends_with('_') => vec![v],
+			MathNode::List(all) => all.iter().flat_map(named).collect(),
+			MathNode::Binary {
+				op: BinaryOp::Eq, lhs, ..
+			} => named(lhs),
+			_ => Vec::new(),
+		}
+	}
 	match n {
 		MathNode::Call { name, args } => match args.as_slice() {
-			[_, MathNode::Symbol(v), _, _] if calculus::is_integral(name) => Some(v),
-			[_, MathNode::Symbol(v), _, ..] if ["limit", "lim"].contains(&name.to_lowercase().as_str()) => Some(v),
-			_ => None,
+			[_, v @ MathNode::Symbol(_), _, _] if calculus::is_integral(name) => named(v),
+			[_, v @ MathNode::Symbol(_), _, ..] if ["limit", "lim"].contains(&name.to_lowercase().as_str()) => named(v),
+			[_, v @ MathNode::Symbol(_), ..] if between_places(name) => named(v),
+			[_, v, ..] if solves(n) => named(v),
+			_ => Vec::new(),
 		},
-		_ => None,
+		_ => Vec::new(),
 	}
 }
 
-/// `n` with names of their own for the `stored` variables of its definite integrals and limits: after x:=7 the engine
-/// puts 7 into ∫(x^2,x,0,a). An x in the bounds is another one.
+fn solves(n: &MathNode) -> bool {
+	const COMMANDS: [&str; 11] = [
+		"solve", "csolve", "zeros", "czeros", "linsolve", "nsolve", "fmin", "fmax", "nfmin", "nfmax", "desolve",
+	];
+	matches!(n, MathNode::Call { name, .. } if COMMANDS.contains(&name.to_lowercase().as_str()))
+}
+
+fn between_places(name: &str) -> bool {
+	["centraldiff", "avgrc"].contains(&name.to_lowercase().as_str())
+}
+
+/// `n` with names of their own for the `stored` variables of [`over`]: after x:=7 the engine puts 7 into
+/// ∫(x^2,x,0,a). An x in the bounds is another one, one in a condition on solutions is not.
 fn own_places(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
-	let n = map_children(n, |c| Ok(own_places(c, stored))).unwrap_or_else(|_| n.clone());
-	match (over(&n), &n) {
-		(Some(v), MathNode::Call { name, args }) if stored(v) => {
-			let own = MathNode::Symbol(format!("{v}\u{1}"));
-			let mut args = args.clone();
-			args[0] = substitute(&args[0], v, &own);
-			args[1] = own;
-			MathNode::call(name, args)
+	let free = |n: &MathNode, by: &MathNode| {
+		let taken = over(by).into_iter().filter(|v| stored(v));
+		taken.fold(n.clone(), |n, v| {
+			substitute(&n, v, &MathNode::Symbol(format!("{v}\u{1}")))
+		})
+	};
+	let own = map_children(n, |c| Ok(own_places(c, stored))).unwrap_or_else(|_| n.clone());
+	match (n, own) {
+		(MathNode::Call { args: plain, .. }, MathNode::Call { name, mut args }) => {
+			args.iter_mut().take(2).for_each(|a| *a = free(a, n));
+			// centralDiff(x^2,x) is the slope at the stored x.
+			if between_places(&name) && args.get(1) != plain.get(1) {
+				args[1] = MathNode::binary(BinaryOp::Eq, args[1].clone(), plain[1].clone());
+			}
+			MathNode::Call { name, args }
 		}
-		_ => n,
+		(
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs: by,
+				..
+			},
+			MathNode::Binary { op, lhs, rhs },
+		) if solves(by) => MathNode::binary(op, *lhs, free(&rhs, by)),
+		(_, own) => own,
 	}
 }
 

@@ -3107,6 +3107,32 @@ fn irrational_ends_beside_each_other_at_large_places() {
 	]);
 }
 
+/// The unknowns are free: a value stored in x does not go into the equations.
+#[test]
+fn solutions_for_a_stored_variable() {
+	auto(&[
+		("x:=7", "7"),
+		(
+			"solve({y=1/2,y=sin(x)},{x,y})",
+			"x=2*@n1*π+π/6 and y=1/2 or x=2*@n1*π+5*π/6 and y=1/2",
+		),
+		("solve({y=x^2+4*x+5,x+y=−5},{x,y})", "false"),
+		("solve({√(x+y)=4,√(x-y)=0},{y,x})", "y=8 and x=8"),
+		("solve(√(−2*x+2)=x,x)", "x=√(3)-1"),
+		(
+			"solve((x^2+3*x+2)/(2*x+6)>x+5,x)",
+			"−3<x<(√(57)-13)/2 or x<−(√(57)+13)/2",
+		),
+		("solve(x^2=4,x)|x>0", "x=2"),
+		("solve(x^2=a and x>0,x)|a>0", "x=√(a)"),
+		("zeros(x^2-4,x)|x>0", "{2}"),
+		("fMax(√(4-x^2),x,−5,5)", "x=0"),
+		("deSolve(y'=3*y and y(0)=8,x,y)", "y=8*@e^(3*x)"),
+		("avgRC(x^2,x,h)", "h+14"),
+		("x", "7"),
+	]);
+}
+
 /// The variable of a definite integral or a limit is its own: a value stored in x is for the x outside.
 #[test]
 fn integrals_and_limits_over_a_stored_variable() {
