@@ -137,6 +137,8 @@
   entries do not get the same name. The list of variables of an axis opens at the variable in use, and typed letters
   find a name.
 - A copy of a question page keeps its own answer.
+- A long choice of a question goes on in the next line. The answer box of an open question keeps its height when its
+  page shows again.
 - A Calculator entry typed while another one runs waits for it.
 - On a full Calculator page the newest answer always shows above the entry line. On a full Notes page the math box with
   the caret stays in sight.

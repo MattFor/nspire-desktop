@@ -1,5 +1,7 @@
 //! The question's text in its grey band, with the teacher's pictures between the lines.
 
+use std::cell::{Cell, RefCell};
+
 use gtk::prelude::*;
 use gtk::{graphene, pango};
 use nspire_doc::apps::{BLACK, Looks, NO_FILL, Question, TextFormat};
@@ -85,18 +87,48 @@ fn attributes(looks: &Looks, dark: bool) -> pango::AttrList {
 	all
 }
 
-/// Draws the looks of a label's text.
-pub(super) fn dress(label: &gtk::Label, looks: Looks) {
-	if looks.is_empty() {
-		return;
+/// The labels whose text has looks of its own, with colours for a light or a dark page.
+#[derive(Default)]
+pub(super) struct Dressed {
+	labels: RefCell<Vec<(gtk::Label, Looks)>>,
+	dark: Cell<bool>,
+}
+
+impl Dressed {
+	/// Draws the looks of a label's text.
+	pub(super) fn add(&self, label: &gtk::Label, looks: Looks) {
+		if !looks.is_empty() {
+			label.set_attributes(Some(&attributes(&looks, self.dark.get())));
+			self.labels.borrow_mut().push((label.clone(), looks));
+		}
 	}
-	label.set_attributes(Some(&attributes(&looks, false)));
-	// The theme's colour is known only on the page.
-	label.connect_map(move |l| l.set_attributes(Some(&attributes(&looks, is_dark(&l.color())))));
+
+	pub(super) fn is_empty(&self) -> bool {
+		self.labels.borrow().is_empty()
+	}
+
+	/// The colours are those for the page as it is: light, dark or paper.
+	pub(super) fn is_coloured(&self) -> bool {
+		self.labels
+			.borrow()
+			.first()
+			.is_none_or(|(l, _)| self.dark.get() == is_dark(&l.color()))
+	}
+
+	/// Gives the texts these colours.
+	pub(super) fn recolour(&self) {
+		if self.is_coloured() {
+			return;
+		}
+		self.dark.set(!self.dark.get());
+		for (l, looks) in self.labels.borrow().iter() {
+			l.set_attributes(Some(&attributes(looks, self.dark.get())));
+		}
+	}
 }
 
 /// The band, and the label of the text's first part.
-pub(super) fn build(tab: &DocTab, q: &Question) -> (gtk::Box, gtk::Label) {
+pub(super) fn build(tab: &DocTab, q: &Question, dressed: &Dressed) -> (gtk::Box, gtk::Label) {
 	let band = gtk::Box::new(gtk::Orientation::Vertical, 8);
 	band.add_css_class("question-prompt");
 	let lines: Vec<&str> = q.prompt.split('\n').collect();
@@ -109,7 +141,7 @@ pub(super) fn build(tab: &DocTab, q: &Question) -> (gtk::Box, gtk::Label) {
 		let start = before + part.len() - part.trim_start_matches('\n').len();
 		let end = start + shown.len();
 		let looks = q.looks.iter().filter(|(at, _)| at.start < end && at.end > start);
-		dress(
+		dressed.add(
 			&l,
 			looks
 				.map(|(at, f)| (at.start.max(start) - start..at.end.min(end) - start, *f))

@@ -11,7 +11,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, CasError, GiacCas};
 use nspire_doc::apps::{
-	Answer, AnswerRun, App, FieldRole, Question, QuestionEdit, QuestionKind, SpotKind, answer_runs, answer_text, number,
+	Answer, AnswerRun, App, AppKind, Field, FieldRole, Question, QuestionEdit, QuestionKind, SpotKind, answer_runs,
+	answer_text, number,
 };
 use nspire_doc::{Edit, PaneId};
 use nspire_math::BinaryOp;
@@ -75,6 +76,7 @@ pub struct Inner {
 	/// The expression and chem boxes in the open response.
 	insets: RefCell<Vec<(gtk::TextChildAnchor, Inset)>>,
 	question: Question,
+	dressed: prompt::Dressed,
 	tab: WeakTab,
 	pane: PaneId,
 	/// The view is being filled or rebuilt: toggles are not answers.
@@ -128,6 +130,14 @@ fn chem_entry(text: &str) -> gtk::Entry {
 	e
 }
 
+/// What stands before the box `i` of a list question.
+fn list_label(f: &Field, i: usize) -> String {
+	match f.name.trim() {
+		"" => format!("list{}", i + 1),
+		_ => f.name.clone(),
+	}
+}
+
 /// One box per part of the answer, with TI's labels; the two boxes of a point share a row.
 fn field_boxes(q: &Question, answer: &gtk::Box) -> Vec<MathEdit> {
 	let equation = q.kind == QuestionKind::Equation;
@@ -176,8 +186,7 @@ fn field_boxes(q: &Question, answer: &gtk::Box) -> Vec<MathEdit> {
 				format!("{steps}.")
 			}
 			(FieldRole::Answer, QuestionKind::Coordinates) => if second { "," } else { "(" }.to_owned(),
-			(FieldRole::Answer, QuestionKind::Lists) if !f.name.trim().is_empty() => f.name.clone(),
-			(FieldRole::Answer, QuestionKind::Lists) => format!("list{}", i + 1),
+			(FieldRole::Answer, QuestionKind::Lists) => list_label(f, i),
 			(FieldRole::Answer, _) if q.show_work => format!("Final answer: {left}"),
 			(FieldRole::Answer, QuestionKind::Number) => "Enter number:".to_owned(),
 			(FieldRole::Answer, _) if equation => left.to_owned(),
@@ -245,7 +254,8 @@ impl QuestionView {
 	pub fn new(tab: &DocTab, pane: PaneId, q: &Question) -> QuestionView {
 		add_css();
 		let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-		let (band, prompt) = prompt::build(tab, q);
+		let dressed = prompt::Dressed::default();
+		let (band, prompt) = prompt::build(tab, q, &dressed);
 		body.append(&band);
 		let answer = gtk::Box::new(gtk::Orientation::Vertical, 8);
 		answer.add_css_class("question-answer");
@@ -263,7 +273,9 @@ impl QuestionView {
 				for c in &q.choices {
 					let b = gtk::CheckButton::with_label(&c.text);
 					if let Some(l) = b.last_child().and_downcast::<gtk::Label>() {
-						prompt::dress(&l, c.looks.clone());
+						l.set_wrap(true);
+						l.set_xalign(0.0);
+						dressed.add(&l, c.looks.clone());
 					}
 					if single && let Some(first) = choices.first() {
 						b.set_group(Some(first));
@@ -273,11 +285,23 @@ impl QuestionView {
 				}
 			}
 			QuestionKind::Open => {
+				let lines = gtk::Adjustment::default();
 				let t = gtk::TextView::builder()
 					.wrap_mode(gtk::WrapMode::WordChar)
+					.vadjustment(&lines)
 					.css_classes(["question-text"])
 					.build();
 				t.update_property(&[gtk::accessible::Property::Label("Answer")]);
+				// GTK measures a text before it has its width, and drops the resize it asks for as it gets it.
+				let weak = t.downgrade();
+				lines.connect_changed(move |_| {
+					let weak = weak.clone();
+					glib::idle_add_local_once(move || {
+						if let Some(t) = weak.upgrade() {
+							t.queue_resize();
+						}
+					});
+				});
 				super::notes::keep_xml_chars(&t.buffer());
 				let hint = gtk::Label::builder().label(HINT).can_target(false).build();
 				hint.add_css_class("dim-label");
@@ -325,6 +349,24 @@ impl QuestionView {
 			}
 			_ => fields = field_boxes(q, &answer),
 		}
+		// TI's page has a spreadsheet here.
+		if q.kind == QuestionKind::Lists {
+			let l = gtk::Label::new(Some("Commas separate the values of a list, as in 1,2,3."));
+			l.set_xalign(0.0);
+			l.set_wrap(true);
+			l.add_css_class("dim-label");
+			answer.append(&l);
+		}
+		for (i, (f, e)) in q.fields.iter().zip(&fields).enumerate().filter(|(_, (f, _))| f.fixed) {
+			let name = list_label(f, i);
+			let l = gtk::Label::new(Some(&format!(
+				"{name}: TI's software shows the teacher's column in place of this answer."
+			)));
+			l.set_xalign(0.0);
+			l.set_wrap(true);
+			answer.append(&l);
+			e.update_property(&[gtk::accessible::Property::Description(&l.text())]);
+		}
 		if let Some(image) = &q.image {
 			let picture = image::build(tab, image);
 			body.insert_child_after(&picture.root, Some(&band));
@@ -332,8 +374,14 @@ impl QuestionView {
 		}
 		let shown = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
 		answer.append(&shown);
+		// Lies over a text with colours, and draws nothing: it is drawn again when the theme or Print changes them.
+		let over = gtk::DrawingArea::builder().can_target(false).build();
+		let page = gtk::Overlay::builder().child(&body).build();
+		if !dressed.is_empty() {
+			page.add_overlay(&over);
+		}
 		let root = gtk::ScrolledWindow::builder()
-			.child(&body)
+			.child(&page)
 			.hscrollbar_policy(gtk::PolicyType::Never)
 			.build();
 		root.update_property(&[gtk::accessible::Property::Label("Question")]);
@@ -353,6 +401,7 @@ impl QuestionView {
 			shown,
 			insets: RefCell::default(),
 			question: q.clone(),
+			dressed,
 			tab: tab.downgrade(),
 			pane,
 			quiet: Cell::new(true),
@@ -396,8 +445,31 @@ impl QuestionView {
 			});
 		}
 		v.connect_graph();
+		let weak = Rc::downgrade(&v.0);
+		over.connect_map(move |_| {
+			if let Some(v) = weak.upgrade() {
+				v.dressed.recolour();
+			}
+		});
+		let weak = Rc::downgrade(&v.0);
+		over.set_draw_func(move |_, _, _, _| {
+			if weak.upgrade().is_some_and(|v| !v.dressed.is_coloured()) {
+				// A text cannot change while it is drawn.
+				let weak = weak.clone();
+				glib::idle_add_local_once(move || {
+					if let Some(v) = weak.upgrade() {
+						v.dressed.recolour();
+					}
+				});
+			}
+		});
 		v.quiet.set(false);
 		v
+	}
+
+	/// All that shows of the page has its colours.
+	pub(super) fn settled(&self) -> bool {
+		self.dressed.is_coloured()
 	}
 
 	/// Draws the points that the boxes hold. A click puts the first point without coordinates, or else the nearest
@@ -665,6 +737,13 @@ impl QuestionView {
 		}
 	}
 
+	/// Whether Clear Answers works here: the document has an answer, or a box can hold one that it does not have yet.
+	/// A click right after typing comes before the document has it, so boxes do not wait for that.
+	pub fn can_clear(&self) -> bool {
+		let boxes = self.text.is_some() || self.chem.is_some() || !(self.fields.is_empty() && self.labels.is_empty());
+		boxes || self.tab.upgrade().is_some_and(|t| answered(&t).contains(&self.pane))
+	}
+
 	/// Whether Check Answer works: a self-check document with an answer selected.
 	pub fn can_check(&self) -> bool {
 		self.question.self_check && self.answer().is_some()
@@ -789,12 +868,24 @@ fn is_zero(value: &MathNode, settings: &DisplaySettings) -> bool {
 }
 
 /// The Document Tools menu of the active Question page: Check Answer works in a self-check document once there is an
-/// answer, Insert in an open response **[TI]**.
+/// answer, Insert in an open response, Clear Answers once there is an answer **[TI]**.
 pub fn tools_menu(view: Option<&QuestionView>) -> gio::Menu {
 	let check = view.is_some_and(QuestionView::can_check);
 	let open = view.is_some_and(|v| v.text.is_some());
+	let typed = view.is_some_and(QuestionView::can_clear);
+	let any = || {
+		view.and_then(|v| v.tab.upgrade())
+			.is_some_and(|t| !answered(&t).is_empty())
+	};
 	let items = [
-		CLEAR,
+		match typed {
+			true => CLEAR,
+			false if any() => Sub(
+				"Clear Answers",
+				&[Off("Current Question"), Insert("Document", "clear-document")],
+			),
+			false => Sub("Clear Answers", &[Off("Current Question"), Off("Document")]),
+		},
 		if check {
 			Sub("Check Answer", &[Insert("Check Answer", "check")])
 		} else {
@@ -824,10 +915,12 @@ pub fn menu(tab: &DocTab, view: &QuestionView, command: &str) {
 		"chem-box" => view.add_box(&AnswerRun::Chem(String::new())),
 		"clear" => {
 			view.flush();
-			tab.apply(Edit::Question {
-				pane: view.pane,
-				edit: QuestionEdit::Clear,
-			});
+			if answered(tab).contains(&view.pane) {
+				tab.apply(Edit::Question {
+					pane: view.pane,
+					edit: QuestionEdit::Clear,
+				});
+			}
 			view.drop_typed();
 		}
 		"clear-document" => {
@@ -839,20 +932,25 @@ pub fn menu(tab: &DocTab, view: &QuestionView, command: &str) {
 	}
 }
 
+/// The questions of the document that have an answer to clear.
+fn answered(tab: &DocTab) -> Vec<PaneId> {
+	let doc = tab.doc.borrow();
+	doc.problems()
+		.flat_map(|p| p.pages().collect::<Vec<_>>())
+		.flat_map(|pg| pg.panes().collect::<Vec<_>>())
+		.filter(|p| p.kind() == AppKind::Question)
+		// An unanswered question has a response too, an empty one.
+		.filter(|p| matches!(p.app(), Ok(App::Question(q)) if q.is_answered()))
+		.map(|p| p.id())
+		.collect()
+}
+
 /// Clear Answers ▸ Document: every answered question of the document, one undo step.
 pub fn clear_document(tab: &DocTab) -> bool {
-	let edits: Vec<Edit> = {
-		let doc = tab.doc.borrow();
-		doc.problems()
-			.flat_map(|p| p.pages().collect::<Vec<_>>())
-			.flat_map(|pg| pg.panes().collect::<Vec<_>>())
-			// An unanswered question has a response too, an empty one.
-			.filter(|p| matches!(p.app(), Ok(App::Question(q)) if q.answer().is_some()))
-			.map(|p| Edit::Question {
-				pane: p.id(),
-				edit: QuestionEdit::Clear,
-			})
-			.collect()
+	let clear = |pane| Edit::Question {
+		pane,
+		edit: QuestionEdit::Clear,
 	};
+	let edits = answered(tab).into_iter().map(clear).collect();
 	tab.transaction("Clear Answers", edits, None, false)
 }

@@ -1668,6 +1668,7 @@ impl DocTab {
 				View::Graphs(g) => !g.is_sampling(),
 				View::Geometry(g) => g.graphs().is_none_or(|g| !g.is_sampling()),
 				View::Notes(n) => n.settled(),
+				View::Question(q) => q.settled(),
 				_ => true,
 			})
 	}

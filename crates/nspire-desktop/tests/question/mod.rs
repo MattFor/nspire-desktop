@@ -15,6 +15,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("question_drop_points", question_drop_points),
 	("question_image", question_image),
 	("question_text_picture", question_text_picture),
+	("question_colours", question_colours),
 ];
 
 /// The picture of the image questions.
@@ -473,11 +474,112 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 		c.wait("undo", || response(5) == "list({},\"Organ\");list({4},\"Mass\")")?;
 		w.activate("undo");
 		c.wait("the start", || response(5) == "list({},\"Organ\");list({},\"Mass\")")?;
+		// The teacher's start is no answer: Clear Answers makes no step of it, which would end Redo.
 		w.activate_with("question-menu", "clear");
 		c.wait("the start stays", || {
 			texts() == Some(vec!["\"skin\"".into(), "".into()])
-		})
+		})?;
+		check(t.can_undo_redo().1, || "Clear Answers made a step".into())?;
+		w.activate("redo");
+		c.wait("the list again", || response(5).ends_with("list({4},\"Mass\")"))
 	})
+}
+
+/// The teacher's colours are lighter in a dark theme, also when the theme changes while the page shows, and as stored
+/// on paper. A long choice goes on in the next line, and an answer box keeps its height when its page comes back.
+fn question_colours(c: &Ctx) -> Result<(), String> {
+	let tree = |text: &str| {
+		let xml = format!(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\" np=\"1\" \
+			 pp0=\"1\" id0=\"1\">{text}</leaf></node></node></node><formatManager><formatEntry entryIndex=\"1\" \
+			 entryID=\"1\" fc=\"268435199\" fs=\"11\" fn0=\"TI-Nspire Sans\" tc=\"128\"></formatEntry></formatManager>\
+			 </r2dtotree>"
+		);
+		xml.replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+	};
+	let long = "A choice with so many words that they cannot stand in one line of the page ".repeat(3);
+	let choice = |i: usize, text: &str| format!("<qn:rlbl idnt=\"{i}\">{}</qn:rlbl>", tree(text));
+	let bodies = [
+		format!(
+			"<qn:mltc type=\"1\"><qn:mtxt>{}</qn:mtxt>{}{}</qn:mltc>",
+			tree("Question 0"),
+			choice(1, &long),
+			choice(2, "short")
+		),
+		format!(
+			"<qn:open case=\"0\"><qn:mtxt>{}</qn:mtxt><qn:rstr>text(\"\")</qn:rstr><qn:rsft>text(\"\")</qn:rsft></qn:open>",
+			tree("Question 1")
+		),
+	];
+	let settings = gtk::Settings::default().ok_or("no settings")?;
+	let dark = |on| settings.set_gtk_application_prefer_dark_theme(on);
+	let before = settings.is_gtk_application_prefer_dark_theme();
+	let done = on_questions(c, "zzquestion-colours.tns", &bodies, |t, show| {
+		dark(false);
+		let v = show(0)?;
+		let blue = || -> Option<u16> {
+			let all = t.question_view()?.prompt.attributes()?.attributes();
+			let text = all.iter().find(|a| a.type_() == gtk::pango::AttrType::Foreground)?;
+			Some(text.downcast_ref::<gtk::pango::AttrColor>()?.color().blue())
+		};
+		let stored = 128 * 0x101;
+		c.wait("the stored colour", || blue() == Some(stored))?;
+		let (page, wide) = (v.root.width(), v.choices[0].width());
+		check(
+			wide <= page && v.choices[0].height() > 2 * v.choices[1].height(),
+			|| format!("{wide} of {page}, {} high", v.choices[0].height()),
+		)?;
+		c.h.shot("question-colours-light.png")?;
+		// Clear Answers is grey until a choice is taken.
+		let works = || {
+			let items = t
+				.tools_menu()
+				.map(|m| crate::datastats::menu_items(&m))
+				.unwrap_or_default();
+			items.contains(&("Current Question".into(), true))
+		};
+		check(!works(), || "Clear Answers works without an answer".into())?;
+		v.choices[1].set_active(true);
+		c.wait("Clear Answers", works)?;
+		c.w.activate("undo");
+		c.wait("grey again", || !works())?;
+		dark(true);
+		c.wait("a lighter colour", || blue() > Some(stored))?;
+		c.h.pump(200);
+		c.h.shot("question-colours-dark.png")?;
+		t.content.add_css_class("paper");
+		c.wait("the stored colour on paper", || blue() == Some(stored) && t.settled())?;
+		c.h.shot("question-colours-paper.png")?;
+		t.content.remove_css_class("paper");
+		c.wait("the lighter colour again", || blue() > Some(stored))?;
+		dark(false);
+		let height = || {
+			let v = show(1)?;
+			c.h.pump(300);
+			Ok::<_, String>(v.text.as_ref().map(|b| b.height()))
+		};
+		let first = height()?;
+		c.h.shot("question-open-first.png")?;
+		show(0)?;
+		let again = height()?;
+		c.h.shot("question-open-again.png")?;
+		check(first == again, || format!("{first:?}, then {again:?}"))?;
+		// The same with an answer that needs several lines.
+		let v = show(1)?;
+		let text = v.text.clone().ok_or("no text box")?;
+		text.buffer().set_text(&format!("{long}\nand\nanother\nline"));
+		v.flush();
+		let first = height()?;
+		c.h.shot("question-open-full.png")?;
+		show(0)?;
+		let again = height()?;
+		c.h.shot("question-open-full-again.png")?;
+		check(first == again && first > Some(100), || {
+			format!("{first:?}, then {again:?}")
+		})
+	});
+	dark(before);
+	done
 }
 
 /// Insert ▸ Expression Box and Chem Box in an open response, and a chemistry answer with its subscripts.
@@ -519,7 +621,9 @@ fn question_open_boxes(c: &Ctx) -> Result<(), String> {
 		typed(" of ", "so \\0el {x^2} of ")?;
 		w.activate_with("question-menu", "chem-box");
 		typed("H2O", "so \\0el {x^2} of \\chem {H\u{2082}O}")?;
+		c.h.pump(300);
 		c.h.shot("question-open-boxes.png")?;
+		let height = v.text.as_ref().map(|b| b.height());
 		v.flush();
 		let want = "text(\"so \\0el {x^2} of \\chem {H\u{2082}O}\")";
 		check(response(0) == want, || response(0))?;
@@ -539,6 +643,11 @@ fn question_open_boxes(c: &Ctx) -> Result<(), String> {
 		v.flush();
 		check(response(0) == want && t.doc.borrow().can_undo() == undo, || response(0))?;
 		let view = v.text.clone().ok_or("no text box")?;
-		check(view.first_child().is_some(), || "the boxes are gone".into())
+		check(view.first_child().is_some(), || "the boxes are gone".into())?;
+		c.h.pump(300);
+		c.h.shot("question-open-boxes-again.png")?;
+		check(Some(view.height()) == height, || {
+			format!("{height:?}, then {}", view.height())
+		})
 	})
 }

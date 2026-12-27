@@ -110,6 +110,8 @@ pub struct Field {
 	pub text: String,
 	/// The teacher's name of a list, which may be empty; empty for every other box.
 	pub name: String,
+	/// The teacher's column for this list takes no answer: it has a formula, a name or linked cells.
+	pub fixed: bool,
 }
 
 /// A multiple-choice answer.
@@ -258,6 +260,15 @@ impl Question {
 			.find_map(|p| r.strip_prefix(p))
 			.and_then(|r| r.strip_suffix("\")"))?;
 		(!s.is_empty()).then(|| Answer::Text(s.replace("\"\"", "\"")))
+	}
+
+	/// Whether there is an answer to clear: a list that holds the teacher's start still has none.
+	pub fn is_answered(&self) -> bool {
+		let lists = || calls(self.response.as_deref().unwrap_or_default(), "list");
+		match self.kind {
+			QuestionKind::Lists => lists().iter().any(|l| !list_values(l).is_empty()),
+			_ => self.answer().is_some(),
+		}
 	}
 
 	/// The answers in `texts` to compare, one text each: the last box of an expression, `x,y` of a point.
@@ -504,6 +515,7 @@ fn fields(kind: &QuestionKind, body: &Element, names: usize, response: &str, for
 		suffix,
 		text: filled(text.unwrap_or_default()),
 		name: String::new(),
+		fixed: false,
 	};
 	let mut out = Vec::new();
 	// `promptexpression(…);steps({…});expression(…)` when the work is shown.
@@ -661,8 +673,9 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 		&& let Some((_, _, sheet)) = ques.and_then(|q| sheet(q, ns))
 	{
 		for (f, c) in fields.iter_mut().zip(&sheet.columns) {
-			if let Some(values) = shown_list(c) {
-				f.text = filled(&values);
+			match shown_list(c) {
+				Some(values) => f.text = filled(&values),
+				None => f.fixed = !(c.cells.is_empty() && is_plain(c)),
 			}
 		}
 	}
@@ -1670,6 +1683,7 @@ mod tests {
 		let mut root = crate::xml::parse(&start).unwrap().root;
 		let q = read(root.element(&PATH).unwrap(), &ns());
 		assert_eq!(q.answer(), Some(boxes(&["1,2", ""])));
+		assert!(!q.is_answered());
 		// It is no answer until the student changes it, and Clear Answers leaves it.
 		for (second, clear) in [("6", false), ("", true)] {
 			let edit = if clear {
@@ -1709,6 +1723,9 @@ mod tests {
 		set(&mut root, boxes(&["9", "8"]));
 		let xml = root.to_xml();
 		assert!(xml.contains(&broken) && xml.contains(&cells(&["8"])), "{xml}");
+		let fields = read(root.element(&PATH).unwrap(), &ns()).fields;
+		assert_eq!([0, 1].map(|i| fields[i].fixed), [true, false]);
+		assert_eq!(fields[0].text, "9");
 	}
 
 	/// Two pages of a problem with the same variables, as Copy and Paste make them: an answer changes one of them.
