@@ -119,8 +119,6 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .preview-page-title { font-weight: bold; font-size: larger; }
 textview.in-box { caret-color: transparent; }
 textview.in-box > * { caret-color: currentColor; }
-.notes-title { font-weight: bold; font-size: x-large; }
-.notes-subhead { font-weight: bold; font-size: larger; }
 .page-header { padding: 2px 4px; background-color: alpha(currentColor, 0.10);
 	border-bottom: 1px solid alpha(currentColor, 0.15); }
 .page-number { font-weight: bold; padding: 0 6px; }
@@ -156,6 +154,7 @@ const CONTENT_CSS: &str = r"
 .calc-history { background: none; }
 .calc-history > row { padding: 0; margin: 0; border: none; background: none; box-shadow: none; }
 .calc-row { padding: 4px 8px; border-bottom: 1px solid alpha(currentColor, 0.12); background: none; }
+.calc-output { line-height: 1.3; }
 .calc-item { border: none; background: none; box-shadow: none; outline: none; padding: 0; margin: 0;
 	min-height: 0; min-width: 0; }
 .calc-selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
@@ -368,7 +367,10 @@ pub fn setup_display() {
 	let content = gtk::CssProvider::new();
 	content.load_from_string(CONTENT_CSS);
 	// A page that opens gives the keyboard to its first text: the text is not marked for that.
-	gtk::Settings::for_display(&display).set_gtk_label_select_on_focus(false);
+	let settings = gtk::Settings::for_display(&display);
+	settings.set_gtk_label_select_on_focus(false);
+	// GTK's caret is a pixel wide for each 25 of its height: a black bar beside a picture.
+	settings.set_gtk_cursor_aspect_ratio(0.005);
 	gtk::style_context_add_provider_for_display(&display, &content, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
 	gtk::Window::set_default_icon_name(APP_ID);
 }
