@@ -14,12 +14,21 @@ pub(super) fn own_power(n: &MathNode, x: &str) -> bool {
 }
 
 /// `n` with its open integrals hidden from the engine.
-fn held(n: &MathNode) -> MathNode {
+pub(super) fn held(n: &MathNode) -> MathNode {
 	match n {
 		MathNode::Call { name, args } if is_integral(name) => {
 			MathNode::call(&format!("{}{HELD}", nspire_math::INTEGRAL), args.clone())
 		}
 		n => map_children(n, |c| Ok(held(c))).unwrap_or_else(|_| n.clone()),
+	}
+}
+
+pub(super) fn released(n: &MathNode) -> MathNode {
+	match map_children(n, |c| Ok(released(c))).unwrap_or_else(|_| n.clone()) {
+		MathNode::Call { name, args } if is_integral(name.trim_end_matches(HELD)) => {
+			MathNode::call(nspire_math::INTEGRAL, args)
+		}
+		n => n,
 	}
 }
 
@@ -197,7 +206,7 @@ impl GiacCas {
 
 	/// Whether the function of a definite integral is not real on a stretch: 2*x*√(x^2-1) between −1 and 1. The engine
 	/// has a value for it all the same.
-	fn is_partly_not_real(&self, n: &MathNode, s: &DisplaySettings) -> bool {
+	pub(super) fn is_partly_not_real(&self, n: &MathNode, s: &DisplaySettings) -> bool {
 		let MathNode::Call { name, args } = n else { return false };
 		let [f, MathNode::Symbol(x), a, b] = args.as_slice() else {
 			return false;
@@ -232,7 +241,29 @@ impl GiacCas {
 				self.number(&exact, s).is_none()
 			}
 		};
-		(high - low).is_finite() && (0..31).any(|k| nothing(k) && nothing(k + 1))
+		(high - low).is_finite() && high != low && (0..31).any(|k| nothing(k) && nothing(k + 1))
+	}
+
+	/// Whether a definite integral with letters has a real function for some of their numbers.
+	pub(super) fn is_real_somewhere(
+		&self,
+		f: &MathNode,
+		x: &MathNode,
+		a: &MathNode,
+		b: &MathNode,
+		s: &DisplaySettings,
+	) -> bool {
+		let whole = MathNode::List(vec![f.clone(), a.clone(), b.clone()]);
+		let MathNode::Symbol(t) = x else { return false };
+		let mut names = free_names(&whole);
+		names.retain(|v| *v != name_key(t) && self.find(v).is_none());
+		!names.is_empty()
+			&& [0.73, -1.31, 2.17].into_iter().any(|at| {
+				let row: Vec<f64> = (0..names.len()).map(|k| at + 0.1 * k as f64).collect();
+				let [f, a, b] = [f, a, b].map(|n| put(n, &names, &row));
+				let there = |part| self.number(&substitute(&f, t, &part_way(&a, &b, part)), s).is_some();
+				[0.137, 0.381, 0.619].into_iter().all(there)
+			})
 	}
 
 	/// `f` at x=`at`, its polynomials and fractions worked out without rounding.
@@ -675,7 +706,7 @@ impl GiacCas {
 	}
 
 	/// As `divergence`, with numbers for the names without a value: ∫(1/x,x,−a,a) has none for every a.
-	fn divergence_for_all(
+	pub(super) fn divergence_for_all(
 		&mut self,
 		f: &MathNode,
 		x: &str,

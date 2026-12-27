@@ -140,6 +140,13 @@ impl GiacCas {
 		}
 		let error = match self.engine_answer_unchecked(&n, s) {
 			Ok(slope) if derivative => return Ok(slope),
+			Ok(value) if contains_float(&value) && s.calculation != CalculationMode::Exact => return Ok(value),
+			Ok(typed) if typed == n || contains_float(&typed) => {
+				return Ok(MathNode::call(
+					&format!("{}{HELD}", nspire_math::INTEGRAL),
+					args.clone(),
+				));
+			}
 			Ok(_) => return Ok(n),
 			Err(e) if e.code() == 180 => return Err(e),
 			Err(e) => e,

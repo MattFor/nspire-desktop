@@ -88,6 +88,8 @@
 - With Giac 1.9 (Ubuntu 24.04), an infinite sum no longer spoils the answers after it.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
+- The derivative of an integral by its bounds is right for `g(x):=∫(sin(t^2),t,0,x)` too: `d(g(x^2),x)` was
+  `16*x^15*sin(x^32)`, and `d(∫(floor(t),t,0,x),x)|x=5/2` was 0. It is undefined where the integral has no value.
 - Integrals of `abs`, `sign`, `min`, `max` and roots of squares with letters no longer give a value that is wrong for
   some of them: `∫(min(x,a),x,−a,a)|a<5` was 0. They stay as typed.
 - A value stored in `x` no longer goes into a definite integral over `x`: after `x:=7`, `∫(x^2,x,0,b)` was `49*b`. Nor

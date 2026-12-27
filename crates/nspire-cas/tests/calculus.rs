@@ -1316,3 +1316,62 @@ fn a_domain_in_a_definition_stays_with_the_function() {
 		assert_eq!(session.text(entry), answer, "{entry}");
 	}
 }
+
+/// The bounds go into the function: no closed form is needed, and an integral without a value has no slope.
+#[test]
+fn slopes_of_integrals_follow_from_their_bounds() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for (entry, value) in [
+		("d(∫(sin(t^2),t,0,x),x)", "sin(x^2)"),
+		("d(∫(sin(t^2),t,x,0),x)", "−sin(x^2)"),
+		("d(∫(sin(t^2),t,x,x^2),x)", "2*x*sin(x^4)-sin(x^2)"),
+		("d(∫(@e^(−t^2),t,x,∞),x)", "−@e^(−x^2)"),
+		("d(∫(√(1+t^4),t,0,x),x)", "√(x^4+1)"),
+		("d(∫(sin(t^2),t,0,x),x,2)", "2*x*cos(x^2)"),
+		("d(∫(sin(t^2),t,0,x),x)|x=2", "sin(4)"),
+		("d(x*∫(sin(t^2),t,0,x),x)", "∫(sin(t^2),t,0,x)+x*sin(x^2)"),
+		("d(∫(sin(x*t^2),t,0,1),x)", "∫(t^2*cos(t^2*x),t,0,1)"),
+		("d(∫(1/t,t,−1,x),x)|x=−2", "−1/2"),
+		("d(∫(1/t,t,−1,x),x)|x=2", "undef"),
+		("d(∫(1/ln(t),t,2,x),x)|x=1/2", "undef"),
+		("d(∫(1/t,t,0,x),x)", "undef"),
+		("d(∫(@e^(t^2),t,−∞,x),x)", "undef"),
+		("d(∫(sin(t),t,x,∞),x)", "undef"),
+		("d(∫(sign(t),t,−1,x),x)|x=0", "undef"),
+		("d(∫(sign(t),t,−1,x),x)|x=3", "1"),
+		("d(∫(abs(t),t,−1,x),x)|x=0", "0"),
+		("d(∫(floor(t),t,0,x),x)|x=5/2", "2"),
+		("d(∫(floor(t),t,0,x),x)|x=2", "undef"),
+		("d(∫(piecewise(t,t<0,t^2+1,t<2,3),t,1,x^2),x)|x=2", "12"),
+		("tangentLine(∫(@e^(−t^2),t,0,x),x,0)", "x"),
+		("g(x):=∫(sin(t^2),t,0,x)", "Done"),
+		("d(g(x),x)", "sin(x^2)"),
+		("d(g(x^2),x)", "2*x*sin(x^4)"),
+		("d(g(x),x)|x=1", "sin(1)"),
+		("solve(d(g(x),x)=0,x)|0≤x≤2", "x=0 or x=√(π)"),
+	] {
+		let value = parse(value).expect("a slope");
+		assert_eq!(session.text(entry), to_linear(&value), "{entry}");
+	}
+	let mut session = Session::new(AngleMode::Degree).expect("Giac");
+	assert_eq!(session.text("d(∫(sin(t),t,0,x),x)"), "sin(x)");
+	assert_eq!(session.text("d(∫(sin(t^2),t,0,x),x)|x=30"), "0");
+}
+
+#[test]
+fn integrals_without_a_closed_form_stay_as_typed() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for entry in ["∫(sin(x*t^2),t,0,1)", "∫(@e^(−t^2),t,0,x)+x"] {
+		let value = parse(entry).expect("an integral");
+		assert_eq!(session.text(entry), to_linear(&value), "{entry}");
+	}
+	assert_eq!(session.text("∫(sin(t)/t,t,0,0)"), "0");
+	assert_eq!(
+		session.text("piecewise(1,x^2<0,x,x^2<4,3)"),
+		"piecewise(x,x^2<4,3,x^2≥4)"
+	);
+}

@@ -12,7 +12,9 @@ use num_traits::{One, Signed, Zero};
 
 /// `piecewise(value,condition,…,last)`. A value that is itself a `piecewise` opens up.
 pub(crate) fn piecewise(pairs: Vec<(MathNode, MathNode)>, last: Option<MathNode>) -> MathNode {
-	let pairs: Vec<_> = pairs.into_iter().map(|(v, c)| (v, isolated(&c))).collect();
+	let mut pairs: Vec<_> = pairs.into_iter().map(|(v, c)| (v, isolated(&c))).collect();
+	// x^2<0
+	pairs.retain(|(_, c)| *c != MathNode::Constant(Constant::False));
 	let mut parts = Vec::new();
 	let all = opened(&pairs, last.as_ref());
 	if let Some(line) = Line::of(all.iter().map(|(_, c)| c)) {

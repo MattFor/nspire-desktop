@@ -45,6 +45,7 @@ mod families;
 mod inequalities;
 mod integrals;
 mod inverse;
+mod leibniz;
 mod letters;
 mod limits;
 mod lost;
@@ -2334,6 +2335,13 @@ impl GiacCas {
 					_ => Ok(MathNode::List(Vec::new())),
 				},
 				Ok(r) if self.inverts_a_singular_matrix(&n, &r) => Err(CasError::ti(890)),
+				// TI has no erf: ∫(ℯ^(−t^2),t,0,x)+x stays.
+				Ok(r) if leibniz::has_erf(&r) && !leibniz::has_erf(&n) => {
+					match self.without_closed_form(&n, CasError::ti(40), s) {
+						Err(e) if e.code() == 180 => Err(e),
+						open => Ok(open.unwrap_or(r)),
+					}
+				}
 				Ok(r) => {
 					let r = self.with_plain_numbers(&n, r, s);
 					// The body of f(x)=(1/x)^3 has the same powers.
@@ -2511,16 +2519,23 @@ impl GiacCas {
 		// A definite ∫ through erf, Si or Ei: TI gives the number, or keeps the ∫ when a name is left.
 		if let MathNode::Call { name, args } = n
 			&& name == nspire_math::INTEGRAL
-			&& let [f, x @ MathNode::Symbol(_), a, b] = args.as_slice()
+			&& let [f, x @ MathNode::Symbol(t), a, b] = args.as_slice()
 		{
 			let exact = self.engine_answer_unchecked(&MathNode::call("integral", args.clone()), s);
 			match &exact {
 				Ok(r) if !mentions_call(r, "erf") && !mentions_call(r, "erfc") => return exact,
 				Err(CasError::Unsupported(what)) if what.starts_with("engine result") => {}
 				Ok(_) => {}
+				// ∫(sin(x*t^2),t,0,1) through erf of complex numbers.
+				Err(e) if e.code() == 800 && self.is_real_somewhere(f, x, a, b, s) => {}
 				Err(_) => return exact,
 			}
-			if free_names(&MathNode::List(vec![a.clone(), b.clone()])).is_empty() {
+			let ends = free_names(&MathNode::List(vec![a.clone(), b.clone()])).is_empty();
+			if ends
+				&& !free_names(f)
+					.iter()
+					.any(|v| *v != name_key(t) && self.find(v).is_none())
+			{
 				let sum = MathNode::call("nInt", vec![f.clone(), x.clone(), a.clone(), b.clone()]);
 				if let Ok(v @ Value::Number(_)) = evaluate(&sum, &self.env(), s) {
 					return Ok(v.to_node());

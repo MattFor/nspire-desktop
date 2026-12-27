@@ -473,6 +473,23 @@ impl GiacCas {
 		Ok(open.then_some(f))
 	}
 
+	/// `f` without the places where its pieces do not meet.
+	pub(super) fn without_jumps(&mut self, f: &MathNode, x: &str, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let Some((f, node, pieces)) = self.pieces(f, x, s)? else {
+			return Ok(f.clone());
+		};
+		let mut left = node.clone();
+		for (i, (_, point)) in pieces.points.iter().enumerate() {
+			let part = |k: usize| pieces.values[k].as_ref().map(|v| replaced(&f, &node, v));
+			let meets = match (part(2 * i), part(2 * i + 1), part(2 * i + 2)) {
+				(Some(a), Some(at), Some(b)) => self.meet(&a, &at, x, point, s) && self.meet(&at, &b, x, point, s),
+				_ => false,
+			};
+			left = without_point(&left, &MathNode::sym(x), point, !meets);
+		}
+		Ok(replaced(&f, &node, &left))
+	}
+
 	/// No derivative where two pieces do not meet, or meet at an angle.
 	fn derivative_pieces(&mut self, f: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
 		let derivative = |v: &MathNode| MathNode::call(nspire_math::DERIVATIVE, vec![v.clone(), MathNode::sym(x)]);
