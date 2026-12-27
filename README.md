@@ -53,9 +53,10 @@ Linux with Flatpak, or with GTK 4.12 or newer for the native packages. A handhel
 On any distribution, as a Flatpak:
 
 ```sh
-curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak
-flatpak install --user nspire-desktop-x86_64.flatpak
+flatpak install --user https://nspire.mattfor.com/flatpak/nspire-desktop.flatpakref
 ```
+
+New versions come through the software centre or `flatpak update`.
 
 Packages for Debian, Ubuntu, Fedora, openSUSE, Arch, Void, Alpine and Nix, and the calculator setup:
 [docs/install.md](docs/install.md).

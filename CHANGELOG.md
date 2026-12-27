@@ -30,6 +30,8 @@
 - Document Settings ▸ Make Default keeps the settings for new documents.
 - Preferences ▸ Advanced has a TI compatibility mode, off by default. It repeats known errors of TI's software.
 - Every package and the Flatpak hold the licences of the Rust crates in the programs.
+- The Flatpak from <https://nspire.mattfor.com> gets new versions through the software centre or `flatpak update`. A
+  Flatpak of 1.0 does not: remove it once and install it from there. The settings stay.
 
 ### Changed
 

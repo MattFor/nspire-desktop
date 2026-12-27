@@ -1,8 +1,8 @@
 # Installing
 
-Every release carries a Flatpak bundle, packages for the common distributions, a tarball for the rest, and
-`SHA256SUMS`. Take the files from the [releases page](https://github.com/MattFor/nspire-desktop/releases). The
-commands below use the x86_64 names; aarch64 files are next to them.
+The [Flatpak](#flatpak) installs with one command and gets updates. The other files are on the
+[releases page](https://github.com/MattFor/nspire-desktop/releases): packages for the common distributions, a tarball
+for the rest, and `SHA256SUMS`. The commands below use the x86_64 names; aarch64 files are next to them.
 
 | Distribution                                                | Use                                 |
 |-------------------------------------------------------------|-------------------------------------|
@@ -19,15 +19,23 @@ Then set up the calculator once: [Calculator access](#calculator-access).
 
 ## Flatpak
 
+Open [nspire-desktop.flatpakref](https://nspire.mattfor.com/flatpak/nspire-desktop.flatpakref) with the software
+centre, or:
+
 ```sh
-curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak
-flatpak install --user nspire-desktop-x86_64.flatpak
-flatpak run com.mattfor.NspireDesktop
+flatpak install --user https://nspire.mattfor.com/flatpak/nspire-desktop.flatpakref
 ```
 
-The bundle brings Giac, MicroPython and the Lua runner. Flatpak takes the GNOME runtime from Flathub; when Flathub
-is not set up yet, it asks to add it. Giac in the bundle is built without PARI, NTL and GSL, so a few
-number-theory and numeric commands can answer differently from a distribution's Giac.
+New versions come through the software centre or `flatpak update`. A copy from a `.flatpak` file of the releases page
+gets none. Remove such a copy first; the settings stay:
+
+```sh
+flatpak uninstall --user com.mattfor.NspireDesktop
+```
+
+The app brings Giac, MicroPython and the Lua runner; the source of Giac is on the releases page. Flatpak takes the
+GNOME runtime from Flathub; when Flathub is not set up yet, it asks to add it. Giac is built without PARI, NTL and
+GSL, so a few number-theory and numeric commands can answer differently from a distribution's Giac.
 
 The app reaches the calculator over USB and the `nspired` socket of the host. The sandbox cannot install the udev
 rule: see [Calculator access](#calculator-access).
@@ -212,7 +220,8 @@ out.
 
 `packaging/` holds the recipe of each format. `packaging/distro/run IMAGE package` builds the package of a
 distribution in a container of it (podman or docker), as the release does; `packaging/flatpak/build` builds the
-Flatpak bundle.
+Flatpak bundle. `update-repo` and `copy-repo` next to it put a release into the Flatpak repository of the website, and
+`test-repo` tests both.
 
 ## Tests
 
