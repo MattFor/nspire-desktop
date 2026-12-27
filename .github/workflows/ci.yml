@@ -61,8 +61,8 @@ jobs:
 
       - name: Shell
         run: |
-          shellcheck .github/bump-version scripts/ci-container packaging/licenses
-          shfmt -d -i 4 -ci -bn .github/bump-version scripts/ci-container packaging/licenses
+          shellcheck .github/bump-version scripts/ci-container packaging/licenses packaging/flatpak/*-repo
+          shfmt -d -i 4 -ci -bn .github/bump-version scripts/ci-container packaging/licenses packaging/flatpak/*-repo
 
       - name: Licences of the crates in the programs
         # Fails here, not in a release, when a new crate comes without a licence text.

@@ -1,0 +1,73 @@
+#!/bin/sh
+# Puts a release into the Flatpak repository that the website serves, so installed copies update themselves.
+#
+#   packaging/flatpak/update-repo KEY REPO X86_64.flatpak AARCH64.flatpak
+#
+# KEY is the id of the GPG key that signs (gpg reads GNUPGHOME). REPO is the folder of the repository; the first
+# call makes it. It keeps the last three versions. To take a bad version back, add the bundles of the version before
+# it again. copy-repo puts the folder online. Needs flatpak, ostree and gpg.
+set -eu
+fail() {
+    echo "update-repo: $*" >&2
+    exit 1
+}
+[ $# -eq 4 ] || fail "usage: update-repo KEY REPO X86_64.flatpak AARCH64.flatpak"
+key=$1
+repo=$2
+shift 2
+id=com.mattfor.NspireDesktop
+site=https://nspire.mattfor.com
+
+# Installed copies accept only the key they were installed with.
+pub=$(gpg --batch --export "$key" | base64 | tr -d '\n')
+[ -n "$pub" ] || fail "no GPG key $key"
+ref=$repo/nspire-desktop.flatpakref
+[ ! -f "$ref" ] || grep -qxF "GPGKey=$pub" "$ref" || fail "$repo is signed with another key"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+ostree init --repo="$tmp/in" --mode=bare-user-only
+for bundle; do
+    flatpak build-import-bundle --no-update-summary "$tmp/in" "$bundle"
+done
+want="app/$id/aarch64/master app/$id/x86_64/master"
+[ "$(ostree refs --repo="$tmp/in" | sort | xargs)" = "$want" ] || fail "the bundles are not $want"
+version() {
+    ostree cat --repo="$tmp/in" "app/$id/$1/master" "/files/share/metainfo/$id.metainfo.xml" \
+        | sed -n 's/.*<release version="\([^"]*\)".*/\1/p' | head -n 1
+}
+v=$(version x86_64)
+[ -n "$v" ] || fail "the x86_64 bundle has no version"
+[ "$v" = "$(version aarch64)" ] || fail "x86_64 is version $v, aarch64 is version $(version aarch64)"
+
+# A new commit on top of the last one: the parent gives the small delta from version to version. A client refuses a
+# commit older than its own, so it carries the time of now, also for a version that comes back.
+[ -d "$repo/objects" ] || ostree init --repo="$repo" --mode=archive
+flatpak build-commit-from --no-update-summary --src-repo="$tmp/in" --subject="Nspire Desktop $v" --timestamp=NOW \
+    --gpg-sign="$key" "$repo"
+flatpak build-update-repo --title="Nspire Desktop" --comment="Updates of Nspire Desktop" --homepage="$site/" \
+    --icon="$site/icon.svg" --default-branch=master --gpg-sign="$key" --generate-static-deltas --prune --prune-depth=2 "$repo"
+
+cat >"$ref" <<EOF
+[Flatpak Ref]
+Name=$id
+Branch=master
+Title=Nspire Desktop
+Comment=Software for TI-Nspire calculators
+Homepage=$site/
+Icon=$site/icon.svg
+IsRuntime=false
+Url=$site/flatpak/
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+GPGKey=$pub
+EOF
+cat >"$repo/nspire.flatpakrepo" <<EOF
+[Flatpak Repo]
+Title=Nspire Desktop
+Comment=Updates of Nspire Desktop
+Homepage=$site/
+Icon=$site/icon.svg
+Url=$site/flatpak/
+GPGKey=$pub
+EOF
+echo "$repo has Nspire Desktop $v"

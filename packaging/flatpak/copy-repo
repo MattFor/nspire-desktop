@@ -1,0 +1,15 @@
+#!/bin/sh
+# Copies the Flatpak repository into flatpak/ of the website, so that no client meets half a version: first the new
+# files, then the summary that names them. It deletes nothing there: files of old versions stay.
+#
+#   packaging/flatpak/copy-repo REPO SITE   SITE is the folder of the website as rsync takes it, such as host:sites/nspire
+#
+# RSYNC_RSH sets the remote shell, as for rsync.
+set -eu
+if [ $# -ne 2 ] || [ ! -f "$1/summary.idx" ]; then
+    echo "usage: copy-repo REPO SITE, with a REPO that update-repo made" >&2
+    exit 2
+fi
+copy() { rsync -rtp --chmod=D755,F644 --delay-updates "$@"; }
+copy --exclude='/summary*' --exclude=/tmp --exclude=/state --exclude=/.lock "$1/" "$2/flatpak/"
+copy --include='/summary*' --exclude='*' "$1/" "$2/flatpak/"

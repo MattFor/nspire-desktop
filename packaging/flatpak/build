@@ -38,6 +38,7 @@ fi
 # rofiles-fuse needs FUSE, which containers and some sandboxes lack; without it the build only copies more.
 "$@" --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse --state-dir="$out/state" --repo="$out/repo" \
     ${FLATPAK_BUILDER_JOBS:+--jobs="$FLATPAK_BUILDER_JOBS"} "$out/build" "$here/$id.yml"
-# The runtime comes from Flathub when the bundle is installed.
+# The runtime comes from Flathub when the bundle is installed. No --repo-url: this bundle is not signed, so with the key
+# in it Flatpak refuses to install it, and without the key it takes updates that nobody signed.
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$out/repo" "$out/nspire-desktop.flatpak" "$id"
 echo "built $out/nspire-desktop.flatpak"

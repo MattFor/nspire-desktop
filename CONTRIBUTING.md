@@ -33,8 +33,8 @@ The tests run against `nspire-sim`, the simulator in nspire-driver, so they need
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-shellcheck .github/bump-version scripts/ci-container packaging/licenses
-shfmt -d -i 4 -ci -bn .github/bump-version scripts/ci-container packaging/licenses
+shellcheck .github/bump-version scripts/ci-container packaging/licenses packaging/flatpak/*-repo
+shfmt -d -i 4 -ci -bn .github/bump-version scripts/ci-container packaging/licenses packaging/flatpak/*-repo
 npx prettier@3.9.6 --check .
 cargo deny check
 ```

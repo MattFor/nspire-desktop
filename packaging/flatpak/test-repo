@@ -1,0 +1,95 @@
+#!/bin/sh
+# Tests update-repo and copy-repo with tiny versions of the app, a throwaway key and a throwaway Flatpak installation:
+# install by the .flatpakref, update, refuse a wrong signature, survive half a copy.
+# Needs flatpak, ostree, gpg, rsync and python3. No network, no root.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+id=com.mattfor.NspireDesktop
+t=$(mktemp -d)
+server=
+trap '[ -z "$server" ] || kill "$server"; gpgconf --kill all; rm -rf "$t"' EXIT
+export LC_ALL=C HOME="$t/home" GNUPGHOME="$t/gpg" FLATPAK_USER_DIR="$t/user" XDG_DATA_HOME="$t/data" XDG_CACHE_HOME="$t/cache"
+mkdir -p "$HOME" "$t/web"
+mkdir -m 700 "$GNUPGHOME"
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+newkey() { gpg --batch --quiet --passphrase '' --quick-gen-key "$1" ed25519 sign never 2>/dev/null; }
+newkey good@example.invalid
+newkey bad@example.invalid
+
+release() { # VERSION: makes its two bundles and puts them into the repository
+    for arch in x86_64 aarch64; do
+        app=$t/app
+        rm -rf "$app" "$t/one"
+        mkdir -p "$app/files/bin" "$app/files/share/metainfo" "$app/export"
+        printf '#!/bin/sh\necho %s\n' "$1" >"$app/files/bin/nspire-desktop"
+        chmod +x "$app/files/bin/nspire-desktop"
+        echo "<component><id>$id</id><releases><release version=\"$1\"/></releases></component>" \
+            >"$app/files/share/metainfo/$id.metainfo.xml"
+        printf '[Application]\nname=%s\nruntime=org.gnome.Platform/%s/51\ncommand=nspire-desktop\n' "$id" "$arch" >"$app/metadata"
+        flatpak build-export --disable-sandbox --no-update-summary --arch=$arch "$t/one" "$app" master >/dev/null
+        flatpak build-bundle --arch=$arch "$t/one" "$t/$arch-$1.flatpak" "$id" master >/dev/null
+    done
+    "$here/update-repo" good@example.invalid "$t/repo" "$t/x86_64-$1.flatpak" "$t/aarch64-$1.flatpak" >/dev/null
+}
+installed() { sed -n 's/^echo //p' "$FLATPAK_USER_DIR/app/$id/current/active/files/bin/nspire-desktop"; }
+expect() { # VERSION WHAT: an update leads to it; flatpak update can end with a warning and exit 0
+    flatpak update --user --noninteractive --no-deps "$id" >"$t/log" 2>&1 || true
+    [ "$(installed)" = "$1" ] || {
+        cat "$t/log"
+        fail "$2 gave $(installed), not $1"
+    }
+}
+
+release 1.0.0
+"$here/copy-repo" "$t/repo" "$t/web"
+python3 -c 'import functools, http.server as h, sys
+s = h.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(h.SimpleHTTPRequestHandler, directory=sys.argv[1]))
+print(s.server_port, flush=True)
+s.serve_forever()' "$t/web" >"$t/port" 2>/dev/null &
+server=$!
+while [ ! -s "$t/port" ]; do sleep 0.1; done
+url=http://127.0.0.1:$(cat "$t/port")/flatpak/
+# The runtime is not part of this test, and Flathub is on the network.
+sed "s#^Url=.*#Url=$url#; /^RuntimeRepo=/d" "$t/web/flatpak/nspire-desktop.flatpakref" >"$t/app.flatpakref"
+flatpak install --user --noninteractive --no-deps --from "$t/app.flatpakref" >"$t/log" 2>&1 || cat "$t/log"
+[ "$(installed)" = 1.0.0 ] || fail "installed $(installed), not 1.0.0"
+
+# Half a copy: the new files are online, the summary is not.
+release 1.1.0
+rsync -rt --exclude='/summary*' "$t/repo/" "$t/web/flatpak/"
+expect 1.0.0 "half a copy"
+"$here/copy-repo" "$t/repo" "$t/web"
+expect 1.1.0 "the update"
+
+# Somebody else's version, signed with another key, in place of the real one.
+release 1.2.0
+cp -R "$t/repo" "$t/evil"
+flatpak build-commit-from --force --no-update-summary --src-repo="$t/repo" --gpg-sign=bad@example.invalid "$t/evil" >/dev/null
+flatpak build-update-repo --gpg-sign=bad@example.invalid "$t/evil" >/dev/null
+"$here/copy-repo" "$t/evil" "$t/web"
+expect 1.1.0 "a wrong signature"
+flatpak remote-info --user nspiredesktop-origin "$id" >"$t/log" 2>&1 && fail "a wrong signature passed"
+grep -q 'public key not found' "$t/log" || fail "refused for another reason: $(cat "$t/log")"
+"$here/update-repo" bad@example.invalid "$t/repo" "$t/x86_64-1.2.0.flatpak" "$t/aarch64-1.2.0.flatpak" 2>/dev/null \
+    && fail "update-repo took another key"
+"$here/update-repo" good@example.invalid "$t/repo" "$t/x86_64-1.2.0.flatpak" "$t/aarch64-1.1.0.flatpak" 2>/dev/null \
+    && fail "update-repo took two versions"
+"$here/copy-repo" "$t/repo" "$t/web"
+expect 1.2.0 "the update after the wrong signature"
+
+# Three versions stay.
+release 1.3.0
+release 1.4.0
+n=$(ostree log --repo="$t/repo" "app/$id/x86_64/master" | grep -c '^commit')
+[ "$n" = 3 ] || fail "$n versions in the repository, not 3"
+
+# A bad version goes back: its forerunner comes as an update.
+"$here/copy-repo" "$t/repo" "$t/web"
+expect 1.4.0 "the update after two versions"
+"$here/update-repo" good@example.invalid "$t/repo" "$t/x86_64-1.3.0.flatpak" "$t/aarch64-1.3.0.flatpak" >/dev/null
+"$here/copy-repo" "$t/repo" "$t/web"
+expect 1.3.0 "the way back"
+echo "update-repo and copy-repo: ok"
