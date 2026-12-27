@@ -111,10 +111,10 @@ export class Doc {
             return answer;
         }
         try {
-            // A slider may store a newer value during a wait: always the first of what is there now
-            while (this.pending.size) {
-                const [[name, what]] = this.pending;
-                this.pending.delete(name);
+            // A slider may store newer values during a wait: the newest one counts, and one of each name is enough
+            for (const name of [...this.pending.keys()]) {
+                const what = this.pending.get(name);
+                if (!this.pending.delete(name)) continue;
                 if (typeof what === 'string') await engine.define(name, what);
                 else await this.ask(engine, ...what);
             }
@@ -1567,6 +1567,7 @@ const GRAPH_MENUS = [
 const SURFACE_MENUS = ['Actions', 'View', '3D Graph Entry/Edit', 'Range / Zoom', 'Trace', 'Settings...'];
 
 /** The document that stands open. A page has a name, its picture for the page sorter and its applications. */
+// No name here may be one that people type first, such as a, b, c, k, n or t: it would have a value then
 const PAGES = [
     {
         name: 'Roots and waves',
@@ -1587,10 +1588,10 @@ const PAGES = [
             [
                 'graphs',
                 {
-                    lines: [{ texts: ['a*sin(x)+sin(a*x)'] }],
+                    lines: [{ texts: ['ω*sin(x)+sin(ω*x)'] }],
                     half: 10.5,
                     centre: [3.5, 0],
-                    letters: { a: [0, 4, 0.1, 1.6, 20] }
+                    letters: { ω: [0, 4, 0.1, 1.6, 20] }
                 }
             ]
         ]
@@ -1602,9 +1603,9 @@ const PAGES = [
             [
                 'graphs',
                 {
-                    lines: [{ kind: 'relation', texts: ['x*sin(x)-y*sin(y)=c'] }],
+                    lines: [{ kind: 'relation', texts: ['x*sin(x)-y*sin(y)=λ'] }],
                     half: 16,
-                    letters: { c: [-12, 12, 0.1, 0, 60, [-9, -3, 3, 9]] }
+                    letters: { λ: [-12, 12, 0.1, 0, 60, [-9, -3, 3, 9]] }
                 }
             ]
         ]
@@ -1618,7 +1619,7 @@ const PAGES = [
         apps: [
             [
                 'graphs',
-                { lines: [{ kind: 'polar', texts: ['6*cos(k*θ)'] }], half: 10, letters: { k: [1, 5, 0.1, 2.4, 60] } }
+                { lines: [{ kind: 'polar', texts: ['6*cos(κ*θ)'] }], half: 10, letters: { κ: [1, 5, 0.1, 2.4, 60] } }
             ]
         ]
     },

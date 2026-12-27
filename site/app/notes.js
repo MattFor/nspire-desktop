@@ -43,12 +43,12 @@ const box = (text, more = {}) => {
 const answered = (text, linear, more) => box(text, { for: text, linear, ...more });
 
 const FIRST = `<p><b class="nd-title">A ball goes up</b></p>
-<p>It leaves the hand with the speed v, in m/s:</p>
-<p><span class="nd-slide" contenteditable="false" data-name="v" data-min="0" data-max="30" data-step="0.5" data-value="12"></span>${GAP}</p>
-<p>Its height after t seconds is ${answered('h(t):=v*t-9.81*t^2/2', 'Done', { shows: 2 })}</p>
-<p>It turns after ${answered('v/9.81', '1.22324')} seconds, <i>where the slope is 0</i>.</p>
-<p>There it is ${answered('h(v/9.81)', '7.33945')} metres high.</p>
-<p>The hand has it again after ${answered('2*v/9.81', '2.44648')} seconds.</p>
+<p>It leaves the hand with this speed, in m/s:</p>
+<p><span class="nd-slide" contenteditable="false" data-name="speed" data-min="0" data-max="30" data-step="0.5" data-value="12"></span>${GAP}</p>
+<p>Its height after t seconds is ${answered('height(t):=speed*t-9.81*t^2/2', 'Done', { shows: 2 })}</p>
+<p>It turns after ${answered('speed/9.81', '1.22324')} seconds, <i>where the slope is 0</i>.</p>
+<p>There it is ${answered('height(speed/9.81)', '7.33945')} metres high.</p>
+<p>The hand has it again after ${answered('2*speed/9.81', '2.44648')} seconds.</p>
 <p>Exact answers stay exact: ${answered('solve(x^2-x=1,x)', 'x=(1-√(5))/2 or x=(√(5)+1)/2')}</p>
 <p><br></p>`;
 
