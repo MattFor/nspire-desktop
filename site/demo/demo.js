@@ -479,7 +479,7 @@ class Typed extends Demo {
         }
         ctx.save();
         ctx.resetTransform();
-        ctx.globalAlpha = (dark.matches ? 0.5 : 0.38) * part;
+        ctx.globalAlpha = (dark.matches ? 0.4 : 0.28) * part;
         ctx.drawImage(this.sheet, 0, 0);
         ctx.restore();
     }
@@ -744,10 +744,6 @@ const typed =
     (place) =>
         new Typed(place, { name, kind, choices, draw, ...rest });
 
-const graph = typed('f1(x) =', 'function', (entries, board, part) =>
-    board.curves(entries.graph(...board.window, Math.round(board.width)), shown(BLUE), part, 2.5)
-);
-
 const polar = typed(
     'r1(θ) =',
     'polar',
@@ -764,7 +760,7 @@ const implicit = typed('', 'relation', (entries, board, part, moving) =>
 const LEVEL = {
     text: 'x*sin(x)-y*sin(y)=a',
     half: 16,
-    letters: { a: [-12, 12, 0.1, 0, 60, [-12, -9, -6, -3, 0, 3, 6, 9, 12]] }
+    letters: { a: [-12, 12, 0.1, 0, 60, [-9, -3, 3, 9]] }
 };
 const WAVES = {
     text: 'cos(x)+cos(y)=a',
@@ -778,15 +774,13 @@ const DEMOS = {
     strip: (place) => new Strip(place),
     field: (place) => new Field(place),
     rose: polar({ text: ROSE, half: 10, letters: { k: [1, 5, 0.1, 2.4, 60] } }),
-    function: graph({ text: 'a*sin(x)+sin(a*x)', half: 10, letters: { a: [0, 6, 0.1, 3, 24] } }),
     level: implicit(LEVEL),
-    waves: implicit(WAVES),
-    cubic: implicit(CUBIC),
     relation: implicit(
         { text: 'x*sin(x)=y*sin(y)', half: 21 },
         CUBIC,
         { text: '(x^2+y^2)^2=a^2*(x^2-y^2)', half: 6, letters: { a: [0, 5, 0.1, 4.5] } },
-        WAVES
+        WAVES,
+        { text: 'y=a*sin(x)+sin(a*x)', half: 10, letters: { a: [0, 6, 0.1, 3] } }
     ),
     exact: (place) => new Exact(place)
 };
