@@ -2590,6 +2590,19 @@ fn stored_functions_with_small_decimals_are_solved() {
 }
 
 #[test]
+fn equations_joined_inside_a_list_are_a_system() {
+	auto(&[
+		("solve({x+y=3 and x*y=2},{x,y})", "x=1 and y=2 or x=2 and y=1"),
+		("solve({x+y=3 and x*y=2,x>1},{x,y})", "x=2 and y=1"),
+		("solve({x+y=3 and y=0.5*x},{x,y})", "x=2. and y=1."),
+		(
+			"solve({x+y=3 or x-y=1,x*y=2},{x,y})",
+			"x=−1 and y=−2 or x=1 and y=2 or x=2 and y=1",
+		),
+	]);
+}
+
+#[test]
 fn poles_without_end_leave_no_limit() {
 	auto(&[
 		("limit(tan(3*x)/(5*x),x,∞)", "undef"),

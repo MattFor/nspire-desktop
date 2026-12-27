@@ -1965,6 +1965,44 @@ impl GiacCas {
 			{
 				return self.symbolic(&MathNode::call(name, vec![one.clone(), x.clone()]), s);
 			}
+			// solve({x+y=3 and x*y=2},{x,y}) has two equations in one place of the list.
+			let joined = |e: &MathNode| {
+				matches!(
+					e,
+					MathNode::Binary {
+						op: BinaryOp::And | BinaryOp::Or,
+						..
+					}
+				)
+			};
+			if let ("solve" | "csolve", [what, x @ MathNode::List(_)]) = (lower.as_str(), args.as_slice())
+				&& let MathNode::List(all) = self.recall(what)
+				&& all.iter().any(joined)
+				&& let Some(all) = (all.into_iter()).reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+			{
+				return self.symbolic(&MathNode::call(name, vec![all, x.clone()]), s);
+			}
+			// (x+y=3 or x-y=1) and x*y=2 is two systems.
+			if let ("solve" | "csolve", [all @ MathNode::Binary { op: BinaryOp::And, .. }, x @ MathNode::List(_)]) =
+				(lower.as_str(), args.as_slice())
+			{
+				let mut parts = Vec::new();
+				flatten_op(all, BinaryOp::And, &mut parts);
+				let either = |p: &MathNode| matches!(p, MathNode::Binary { op: BinaryOp::Or, .. });
+				if let Some(k) = parts.iter().position(either)
+					&& let MathNode::Binary { lhs, rhs, .. } = parts.remove(k)
+				{
+					let with = |one: MathNode| {
+						let mut all = parts.clone();
+						all.insert(k, one);
+						all.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+					};
+					if let (Some(a), Some(b)) = (with(*lhs), with(*rhs)) {
+						let either = MathNode::binary(BinaryOp::Or, a, b);
+						return self.symbolic(&MathNode::call(name, vec![either, x.clone()]), s);
+					}
+				}
+			}
 			// ∫(x=2,x,0,1) is 1/2=2: the integral of each side. The engine takes x<2 for a number.
 			if calculus::is_integral(name)
 				&& let [MathNode::Binary { op, lhs, rhs }, x @ MathNode::Symbol(_), a, b] = args.as_slice()
