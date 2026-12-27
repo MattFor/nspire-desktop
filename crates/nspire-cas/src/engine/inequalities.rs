@@ -126,6 +126,11 @@ impl GiacCas {
 		} else {
 			None
 		};
+		// Between 10^16+√(2) and 10^16+√(5) a machine has no number to try.
+		let hidden = |w: &[(MathNode, f64)]| w[1].1 - w[0].1 <= 16.0 * f64::EPSILON * w[1].1.abs();
+		if roots.as_ref().is_some_and(|r| r.windows(2).any(hidden)) {
+			return Ok(Some(unsolved(n)));
+		}
 		// (x-1)^2<2 is 1-√(2)<x<√(2)+1; x^2-2*x<1 has the ends −(√(2)-1) and √(2)+1, as its equation has.
 		if let Some(roots) = &roots
 			&& !isolated(what, v)
@@ -595,7 +600,7 @@ impl GiacCas {
 								None => {}
 							}
 							let found = (at, value);
-							if !all.iter().any(|o| self.is_same_root(o, &found, s)) {
+							if self.place_of_root(&all, &found, s).is_none() {
 								all.push(found);
 							}
 						}
@@ -640,7 +645,7 @@ impl GiacCas {
 					};
 					if pole { &mut r.poles } else { &mut r.zeros }.push(value);
 					let found = (self.decimal_ends(&at, s)?, value);
-					match all.iter_mut().find(|o| self.is_same_root(o, &found, s)) {
+					match self.place_of_root(&all, &found, s).map(|k| &mut all[k]) {
 						// An exact form is better than decimals.
 						Some(known) if contains_float(&known.0) && !contains_float(&found.0) => known.0 = found.0,
 						Some(_) => {}
@@ -759,9 +764,37 @@ impl GiacCas {
 		}
 	}
 
-	/// Whether two roots with their values are one; 10^12 and 10^12+1 are two.
-	fn is_same_root(&self, a: &(MathNode, f64), b: &(MathNode, f64), s: &DisplaySettings) -> bool {
-		same(a.1, b.1) && (self.exact_number(&a.0, s).zip(self.exact_number(&b.0, s))).is_none_or(|(a, b)| a == b)
+	/// Which of the roots `all` with their values is `b`; 10^12+√(2) and 10^12+√(5) are two.
+	fn place_of_root(&mut self, all: &[(MathNode, f64)], b: &(MathNode, f64), s: &DisplaySettings) -> Option<usize> {
+		(0..all.len()).find(|k| {
+			let a = &all[*k];
+			if a.0 == b.0 || !same(a.1, b.1) {
+				return a.0 == b.0;
+			}
+			match self.exact_number(&a.0, s).zip(self.exact_number(&b.0, s)) {
+				Some((a, b)) => a == b,
+				None if contains_float(&a.0) || contains_float(&b.0) => true,
+				None => !self.differ(&a.0, &b.0, s),
+			}
+		})
+	}
+
+	/// Whether two numbers differ, worked out with 80 digits.
+	fn differ(&mut self, a: &MathNode, b: &MathNode, s: &DisplaySettings) -> bool {
+		let mut exact = *s;
+		exact.calculation = CalculationMode::Exact;
+		let Ok(code) = Translator::new(&exact).expr(&MathNode::binary(BinaryOp::Sub, a.clone(), b.clone())) else {
+			return false;
+		};
+		let back = Back {
+			settings: &exact,
+			flat_is_vector: false,
+			keep_ln: false,
+			keep_order: false,
+		};
+		let gap = self.giac(&format!("ts__(abs(evalf({code},80)))"), &exact);
+		let gap = gap.and_then(|tree| back.node(&tree));
+		gap.is_ok_and(|v| self.number(&v, &exact).is_some_and(|v| v > 1e-50))
 	}
 
 	/// `r` with one number for each end that has a decimal in it: `0.158594-2` is `−1.84141`.
