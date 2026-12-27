@@ -16,11 +16,16 @@ pub struct Random(Cell<(i64, i64)>);
 impl Default for Random {
 	/// A sequence of its own at each start.
 	fn default() -> Self {
-		let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
 		let r = Random(Cell::new((0, 0)));
-		r.seed(now.map_or(1, |d| {
-			1 + i64::from(d.subsec_nanos()) + d.as_secs().cast_signed() % 1_000_000_000
-		}));
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+			r.seed(now.map_or(1, |d| {
+				1 + i64::from(d.subsec_nanos()) + d.as_secs().cast_signed() % 1_000_000_000
+			}));
+		}
+		#[cfg(target_arch = "wasm32")]
+		r.seed(1 + crate::clock::Instant::now().seed());
 		r
 	}
 }

@@ -4,6 +4,7 @@ use crate::draw::{self, Draw, Window};
 use crate::error::{self, Error};
 use crate::parse::{Code, Ins, Op, compile, compile_new};
 use nspire_cas::{Cas, CasError, Definition, Outcome};
+use nspire_math::clock::Instant;
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{CalculationMode, DisplaySettings, format_full, format_result};
 use nspire_math::{
@@ -12,7 +13,7 @@ use nspire_math::{
 };
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What a running program asks of the application.
 pub trait Io {
@@ -704,7 +705,10 @@ impl<'a> Interpreter<'a> {
 				let end = Instant::now() + Duration::from_millis((s * 10.0 - 1e-9).ceil().max(0.0) as u64 * 100);
 				while let Some(left) = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
 					self.broken()?;
-					std::thread::sleep(left.min(Duration::from_millis(20)));
+					// The worker of a web page cannot sleep.
+					if !cfg!(target_arch = "wasm32") {
+						std::thread::sleep(left.min(Duration::from_millis(20)));
+					}
 				}
 			}
 			Op::DispAt(args) => {

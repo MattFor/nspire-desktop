@@ -24,11 +24,14 @@
 //! ```
 
 pub mod chars;
+pub mod clock;
 pub mod edit;
 pub mod eval;
 pub mod format;
 pub mod layout;
 mod lexer;
+#[cfg(any(test, target_arch = "wasm32"))]
+pub mod mathml;
 mod node;
 mod parser;
 mod printer;

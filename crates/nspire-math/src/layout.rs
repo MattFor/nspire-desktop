@@ -1048,7 +1048,7 @@ enum Look {
 }
 
 /// Names TI draws upright though nothing in brackets follows them.
-fn upright(name: &str) -> bool {
+pub(crate) fn upright(name: &str) -> bool {
 	matches!(
 		name,
 		"Ans" | "Done" | "undef" | "true" | "false" | "and" | "or" | "xor" | "not"

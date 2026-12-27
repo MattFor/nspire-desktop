@@ -219,7 +219,7 @@ impl GiacCas {
 		let numbered = if poor { first } else { self.constants };
 		let limit = self.set_timeout(self.timeout.min(std::time::Duration::from_secs(2)));
 		let mut cases = self.cases(name, sides, (unknowns, letters), (all, !poor), s);
-		let (since, mut late) = (std::time::Instant::now(), None);
+		let (since, mut late) = (nspire_math::clock::Instant::now(), None);
 		if let Ok(Some(found)) = &mut cases
 			&& !letters.is_empty()
 		{

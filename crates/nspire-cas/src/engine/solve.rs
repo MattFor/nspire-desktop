@@ -22,7 +22,7 @@ impl GiacCas {
 			Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| v.is_finite()),
 			_ => None,
 		};
-		let start = std::time::Instant::now();
+		let start = nspire_math::clock::Instant::now();
 		let middle = at(0.0)?;
 		if middle == 0.0 {
 			return Some(0.0);

@@ -23,6 +23,7 @@ use crate::giac::radicals::{logarithms, signs_out, simplified, split_roots};
 use crate::giac::translate::{Translator, as_list, is_oblong, mangle};
 use crate::giac::tree::{Tree, parse_tree};
 use crate::{Cas, Definition, Outcome};
+use nspire_math::clock::Instant;
 use nspire_math::eval::{Environment, EvalError, NoEnvironment, Num, UserFunction, Value, evaluate};
 use nspire_math::format::{
 	AngleMode, CalculationMode, CasMode, ComplexFormat, DisplaySettings, format_full, format_result,
@@ -33,7 +34,7 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod calculus;
 mod calls;
@@ -379,7 +380,8 @@ impl GiacCas {
 	/// Drop an engine that failed.
 	fn lose(&mut self, f: Failure) -> CasError {
 		self.process = None;
-		self.lost |= !matches!(f, Failure::Timeout | Failure::Break);
+		// On a web page the same work ends in the same way again.
+		self.lost |= !cfg!(target_arch = "wasm32") && !matches!(f, Failure::Timeout | Failure::Break);
 		self.cut = true;
 		failure(f)
 	}
@@ -7551,6 +7553,8 @@ fn failure(f: Failure) -> CasError {
 		Failure::Spawn(e) | Failure::Protocol(e) => CasError::Engine(e),
 		Failure::Timeout => CasError::Timeout,
 		Failure::Break => CasError::ti(180),
+		// A web page: the stack of the browser or the memory ran out.
+		Failure::Died if cfg!(target_arch = "wasm32") => CasError::ti(672),
 		Failure::Died => CasError::Engine("the engine stopped".into()),
 	}
 }

@@ -1081,7 +1081,7 @@ impl Evaluator<'_> {
 			pieces: 2_000,
 			doubt: Some(doubt.clone()),
 		};
-		let start = std::time::Instant::now();
+		let start = crate::clock::Instant::now();
 		let v = c.integral(args)?(&[0.0]);
 		let spent = u32::try_from(start.elapsed().as_millis()).unwrap_or(MAX_SAMPLING);
 		self.sampling.set(self.sampling.get().saturating_add(spent));

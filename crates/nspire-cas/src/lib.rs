@@ -33,6 +33,8 @@ pub mod realfn;
 pub use engine::GiacCas;
 pub use error::{CasError, TiError, refused_name};
 pub use giac::process::{BreakHandle, locate_giac};
+#[cfg(target_arch = "wasm32")]
+pub use giac::web::set_giac;
 
 use nspire_math::format::DisplaySettings;
 use nspire_math::{BlockKind, LibraryAccess, MathNode};

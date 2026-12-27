@@ -12,26 +12,37 @@
 //! length, which can come after the end line. Writes go through a thread of their own: a child that stops reading (a
 //! full pipe) must not hold the wait past its time limit or Break.
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use super::web::GiacProcess;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
 /// The serializer prelude, written in Giac's own language (Xcas syntax, read before `maple_mode(3)`).
 pub(crate) const PRELUDE: &str = include_str!("prelude.giac");
 
 /// [`PRELUDE`] with neighbouring definitions on one line, as the CLI takes a millisecond or more for each line.
+#[cfg(not(target_arch = "wasm32"))]
 fn prelude() -> String {
 	let end = |l: &str| if l.contains(":=") { ' ' } else { '\n' };
 	PRELUDE.lines().flat_map(|l| l.chars().chain([end(l)])).collect()
 }
 
 /// The first request: 1 for a Giac before 2.0.
+#[cfg(not(target_arch = "wasm32"))]
 const BEFORE_2: &str = r#"ifte(inString(version(),"giac 1.")>0,1,0)"#;
 /// How long the child may take to start and read the prelude.
+#[cfg(not(target_arch = "wasm32"))]
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Memory the child may write to after its start: a short expression can ask for hundreds of megabytes a second. Not
 /// its address space, of which every thread reserves 72 MB: an inverse of a matrix takes 2.3 GB of that on 32 cores.
@@ -42,6 +53,7 @@ const MAX_DATA: u64 = 2 << 30;
 #[cfg(target_os = "linux")]
 const CPU_LEASE: u64 = if cfg!(test) { 3 } else { 60 };
 /// Poll interval for Break while waiting for a reply.
+#[cfg(not(target_arch = "wasm32"))]
 const POLL: Duration = Duration::from_millis(10);
 
 /// One reply of the engine.
@@ -69,6 +81,7 @@ pub(crate) enum Failure {
 }
 
 /// A running `giac` CLI in TI mode with the prelude loaded.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct GiacProcess {
 	child: Child,
 	input: Sender<Vec<u8>>,
@@ -80,6 +93,7 @@ pub(crate) struct GiacProcess {
 	looked: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl GiacProcess {
 	/// Start `program`, load the prelude and wait until it answers, for at most `timeout` (and never past the
 	/// start limit). `brk` ends the wait as it ends a request.
@@ -319,13 +333,14 @@ impl GiacProcess {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for GiacProcess {
 	fn drop(&mut self) {
 		self.kill();
 	}
 }
 
-fn parse_reply(rest: &str) -> Result<Reply, Failure> {
+pub(crate) fn parse_reply(rest: &str) -> Result<Reply, Failure> {
 	if let Some(tree) = rest.strip_prefix("O ") {
 		return Ok(Reply::Ok(tree.to_owned()));
 	}
@@ -340,7 +355,7 @@ fn parse_reply(rest: &str) -> Result<Reply, Failure> {
 /// The message of an error that escaped `ev__`. Giac prints `diff(x^2,"a")`'s as `"… in ev__(…) …` and then
 /// ` Error: Bad Argument Value"`; a parse error inside a command (`normal("a">0)`) as the bare string
 /// `"Uninitialized local variable r__"`. Echoed input (`12>> …`) and earlier sentinels are skipped.
-fn escaped_error(printed: &[String]) -> String {
+pub(crate) fn escaped_error(printed: &[String]) -> String {
 	if let Some(m) = printed.iter().find_map(|l| l.strip_prefix(" Error: ")) {
 		return m.trim_end_matches('"').to_owned();
 	}
