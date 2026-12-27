@@ -1298,7 +1298,8 @@ impl<'a> Translator<'a> {
 					let parts: Vec<_> = (first..=last).step_by(50).map(part).collect();
 					format!("sum([{}])", parts.join(","))
 				} else if args.get(3).is_some_and(|b| !matches!(b, MathNode::Number(_))) {
-					format!("factor(sum({all}))")
+					// Over the rationals: Σ(k^4,k,1,n) has no √(21).
+					format!("sq__(sum({all}))")
 				} else {
 					format!("sum({all})")
 				}
@@ -1306,6 +1307,13 @@ impl<'a> Translator<'a> {
 			_ if lower == PRODUCT || lower == "π" || lower == "prodseq" => {
 				if short_range(args).is_some() && (self.open_conditions || has_root(&args[0])) {
 					format!("product(seq({all}))")
+				} else if let [c, MathNode::Symbol(k), from, to] = args
+					&& !matches!(c, MathNode::List(_) | MathNode::Matrix(_))
+					&& !crate::engine::free_names(c).contains(&nspire_math::name_key(k))
+					&& (has_symbol(from) || has_symbol(to))
+				{
+					// The engine has 2^(n+1)/2 for the 2^n of ∏(2,k,1,n).
+					format!("({})^(({})-({})+1)", a[0], a[3], a[2])
 				} else {
 					format!("product({all})")
 				}

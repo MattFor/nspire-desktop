@@ -1071,6 +1071,19 @@ fn operations_over_a_parameter() {
 	]);
 }
 
+/// Σ of a power has factors over the rationals, and Π of a constant is one power.
+#[test]
+fn sums_and_products_up_to_a_letter() {
+	auto(&[
+		("Σ(k^4,k,1,n)", "n*(n+1)*(2*n+1)*(3*n^2+3*n-1)/30"),
+		("Σ((2*k-1)^4,k,1,n)", "n*(2*n-1)*(2*n+1)*(12*n^2-7)/15"),
+		("Π(2,k,1,n)", "2^n"),
+		("Π(2,k,3,n)", "2^(n-2)"),
+		("Π(a,k,1,n)", "a^n"),
+		("Π(2*k,k,1,n)", "2^n*n!"),
+	]);
+}
+
 /// zeros( ) has the order of its answer inside an expression too, and a list of a command after `|` is one list.
 #[test]
 fn zeros_in_an_expression() {

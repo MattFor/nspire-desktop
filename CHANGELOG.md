@@ -113,6 +113,7 @@
   `seq(taylor(ℯ^(x),x,2)-1,x,2,4)` was `{ℯ^2-1,ℯ^3-1,ℯ^4-1}`, and it is `{4,15/2,12}`.
 - A function with `tangentLine`, `normalLine`, `completeSquare`, `impDif`, `polyQuotient` or `polyRemainder` takes a
   number: with `t(x):=tangentLine(x^2,x,1)`, `t(3)` is 5.
+- `Σ(k^4,k,1,n)` has factors without roots, and `Π(2,k,1,n)` is `2^n`: they had `√(21)`, and `2^(n+1)/2`.
 - `√(x)*√(1/x)` stays as typed; it was 1, which is right for `x>0` only. `approx(−∞)` is `−∞`; it was undefined.
 - Decimal powers with a fraction as exponent are right to the last digit: `floor(64.^(1/3))` was 3.
 - Powers and roots of complex fractions are right: `approx((−3-𝒊/4)^(3-3/5*𝒊))` was a wrong number, and
