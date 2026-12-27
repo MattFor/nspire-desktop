@@ -338,10 +338,54 @@ figcaption {
     font-size: 0.95rem;
 }
 
-img {
+img,
+video {
     display: block;
     width: 100%;
     height: auto;
+}
+
+/* The film lies over the still, which stays when it is not loaded */
+.film {
+    display: grid;
+}
+
+.film > * {
+    grid-area: 1 / 1;
+}
+
+.film[hidden] {
+    display: none;
+}
+
+/* Without a script nothing starts a film, and its controls would cover the still */
+@media (prefers-reduced-motion: reduce), (scripting: none) {
+    .film video {
+        display: none;
+    }
+}
+
+main > .programs + figure {
+    margin-top: 2.5rem;
+}
+
+.programs + figure .film > * {
+    border: 1px solid var(--line);
+}
+
+.switch {
+    margin: 0.75rem 0 0;
+}
+
+.switch button:first-child {
+    border-color: var(--teal);
+    color: var(--teal);
+    font-weight: 700;
+}
+
+/* Pause belongs to the film */
+.live .switch button + button {
+    display: none;
 }
 
 /* A drawing that the visitor changes, with its controls beside it or below */
@@ -576,6 +620,7 @@ main > .plates {
 }
 
 .plates img,
+.plates video,
 .plates .history {
     border: 1px solid var(--line);
 }
@@ -907,7 +952,8 @@ footer {
     }
 
     /* The whole window would be too small to read: one side of it at a time */
-    .window img {
+    .window img,
+    .window video {
         aspect-ratio: 816 / 920;
         object-fit: cover;
         object-position: left;

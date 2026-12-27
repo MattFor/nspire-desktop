@@ -29,6 +29,7 @@
         <meta property="og:image:alt" content="Nspire Desktop with exact answers on a Calculator page next to a graph with a slider" />
         <meta name="twitter:card" content="summary_large_image" />
         <script src="/page.js" defer></script>
+        <script src="/film.js" defer></script>
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -72,7 +73,7 @@
                 <li><a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a></li>
             </ul>
             <figure>
-                <div class="root window">
+                <div class="root film window">
                     <picture>
                         <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
                         <img
@@ -83,8 +84,21 @@
                             fetchpriority="high"
                         />
                     </picture>
+                    <video width="1640" height="920" preload="none" muted loop playsinline controls aria-label="Entries are typed and get exact answers, then the slider changes the graph">
+                        <source src="/images/phone-dark.mp4" type="video/mp4" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
+                        <source src="/images/phone-light.mp4" type="video/mp4" media="(max-width: 40rem)" />
+                        <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                        <source src="/images/hero-light.mp4" type="video/mp4" />
+                        <source src="/images/phone-dark.webm" type="video/webm" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
+                        <source src="/images/phone-light.webm" type="video/webm" media="(max-width: 40rem)" />
+                        <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)" />
+                        <source src="/images/hero-light.webm" type="video/webm" />
+                    </video>
                 </div>
-                <figcaption>Exact answers, and a graph with a slider. <a href="/#try">Try the mathematics</a> without an installation.</figcaption>
+                <figcaption>
+                    Typed entries with exact answers, then a slider that changes the graph. The screens are real, the speed is not.
+                    <a href="/#try">Try the mathematics</a> without an installation.
+                </figcaption>
             </figure>
 
             <section class="row" id="download" aria-labelledby="download-title">

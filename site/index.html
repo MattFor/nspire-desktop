@@ -26,6 +26,7 @@
         <meta property="og:image:alt" content="Blue lines that wrap an ellipse inside a circle" />
         <meta name="twitter:card" content="summary_large_image" />
         <script src="/page.js" defer></script>
+        <script src="/film.js" defer></script>
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -82,6 +83,31 @@
                     <p class="get"><a href="#download-compute" aria-label="Install Nspire Compute">Install</a></p>
                 </li>
             </ul>
+
+            <figure>
+                <div class="film window">
+                    <picture>
+                        <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
+                        <img
+                            src="/images/calculator-light.webp"
+                            width="1640"
+                            height="920"
+                            alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
+                        />
+                    </picture>
+                    <video width="1640" height="920" preload="none" muted loop playsinline controls aria-label="Entries are typed and get exact answers, then the slider changes the graph">
+                        <source src="/images/phone-dark.mp4" type="video/mp4" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
+                        <source src="/images/phone-light.mp4" type="video/mp4" media="(max-width: 40rem)" />
+                        <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                        <source src="/images/hero-light.mp4" type="video/mp4" />
+                        <source src="/images/phone-dark.webm" type="video/webm" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
+                        <source src="/images/phone-light.webm" type="video/webm" media="(max-width: 40rem)" />
+                        <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)" />
+                        <source src="/images/hero-light.webm" type="video/webm" />
+                    </video>
+                </div>
+                <figcaption>Nspire Desktop: typed entries with exact answers, then a slider that changes the graph. The screens are real, the speed is not.</figcaption>
+            </figure>
 
             <section class="part" id="download" aria-labelledby="download-title">
                 <h2 id="download-title">Download</h2>
@@ -282,14 +308,14 @@ nspire-compute eval 'solve(x^2=2,x)'</code></pre>
                     These drawings run in the page, with the code that Nspire Desktop uses for graphs and geometry. <a href="/mathematics/">Nine pieces of mathematics</a> have the entries for the
                     program.
                 </p>
-                <div class="root window demos" data-demo="function folds rose strip field relation exact">
+                <div class="root demos" data-demo="function folds rose strip field relation exact">
                     <picture
-                        ><source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
+                        ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
                         <img
-                            src="/images/calculator-light.webp"
-                            width="1640"
-                            height="920"
-                            alt="Nspire Desktop with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
+                            src="/images/folds-light.webp"
+                            width="848"
+                            height="576"
+                            alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
                             loading="lazy"
                     /></picture>
                 </div>
