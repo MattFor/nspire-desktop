@@ -3724,3 +3724,48 @@ fn a_piece_does_not_reach_its_open_end() {
 		("solve(6*x-x^2=9,x)|x≠3", "false"),
 	]);
 }
+
+/// Giac keeps (1+9*𝒊)/9 as one fraction, and gave the wrong branch, coth in place of tanh, or an error.
+#[test]
+fn functions_of_complex_fractions() {
+	let rectangular = DisplaySettings {
+		complex: ComplexFormat::Rectangular,
+		..DisplaySettings::default()
+	};
+	session(
+		&rectangular,
+		&[
+			("approx(tanh(3-3/4*𝒊))", "0.999637-0.004943*𝒊"),
+			("approx((−3-𝒊/4)^(3-3/5*𝒊))", "−3.99019+1.7429*𝒊"),
+			("approx(((1/9)+𝒊)^(1/2))", "0.747417+0.66897*𝒊"),
+			("approx((1/2-𝒊/3)^(2/3))", "0.658094-0.272054*𝒊"),
+			("(3+4*𝒊)^(3/2)", "2+11*𝒊"),
+			("{(3/4)+𝒊,4}^(1/2)", "{1+1/2*𝒊,2}"),
+			("sin(1/2+𝒊/3)", "sin(1/2)*cosh(1/3)+cos(1/2)*sinh(1/3)*𝒊"),
+			("2^𝒊", "cos(ln(2))+sin(ln(2))*𝒊"),
+		],
+	);
+}
+
+/// √ and powers of ℯ^(𝒊*x), and inverse functions of sin and cos, are the principal value.
+#[test]
+fn complex_roots_and_inverse_functions_have_the_main_value() {
+	let rectangular = DisplaySettings {
+		complex: ComplexFormat::Rectangular,
+		..DisplaySettings::default()
+	};
+	session(
+		&rectangular,
+		&[
+			("(ℯ^(𝒊*π/3))^(1/2)", "√(3)/2+1/2*𝒊"),
+			("√(4*ℯ^(𝒊*π/3))", "√(3)+𝒊"),
+			("√(ℯ^(4*𝒊))", "−cos(2)-sin(2)*𝒊"),
+			("√(ℯ^(𝒊))", "cos(1/2)+sin(1/2)*𝒊"),
+			("tan⁻¹(2*𝒊)", "π/2+ln(3)/2*𝒊"),
+			("tan⁻¹(−2*𝒊)", "−π/2-ln(3)/2*𝒊"),
+			("tan⁻¹(𝒊/2)", "ln(3)/2*𝒊"),
+			("approx(sin⁻¹(sin(2+𝒊)))", "1.14159-𝒊"),
+			("approx(cos⁻¹(sin(−1-2*𝒊)))", "2.5708+2.*𝒊"),
+		],
+	);
+}

@@ -500,6 +500,22 @@ impl<'a> Translator<'a> {
 					None
 				};
 				match (root, size) {
+					// Giac makes ((−3-𝒊/4)^(15-3*𝒊))^(1/5) of (−3-𝒊/4)^(3-3*𝒊/5), another value.
+					_ if super::back::has_imaginary(rhs)
+						&& !has_symbol(lhs)
+						&& !has_symbol(rhs)
+						&& *lhs != MathNode::Constant(Constant::E) =>
+					{
+						format!("exp(({r})*ln({l}))")
+					}
+					// Nor does it simplify ((1+9*𝒊)/9)^(1/2).
+					_ if super::back::has_imaginary(lhs)
+						&& !has_symbol(lhs)
+						&& !matches!(rhs, MathNode::Number(Number::Integer(_)))
+						&& !matches!(rhs, MathNode::Prefix { arg, .. } if matches!(**arg, MathNode::Number(Number::Integer(_)))) =>
+					{
+						format!("zp__({l},{r})")
+					}
 					(Some((p, q)), _) => format!("(surd({l},{q})^({}))", self.expr(p)?),
 					(None, Some(size)) => {
 						let size = self.expr(&size.to_node())?;
@@ -952,9 +968,10 @@ impl<'a> Translator<'a> {
 			}
 			// TI's tCollect answers over one denominator: (cos(2*x)+1)/2.
 			"tcollect" => format!("comDenom(tCollect({all}))"),
+			"√" | "sqrt" if n == 1 && super::back::has_imaginary(&args[0]) => format!("zp__({all},1/2)"),
 			"√" | "sqrt" => one("sqrt")?,
 			"root" => match n {
-				1 => format!("sqrt({})", arg(0)?),
+				1 => return self.call(nspire_math::SQRT, args),
 				2 => self.root(&args[0], &args[1])?,
 				_ => return Err(CasError::ti(930)),
 			},
@@ -1318,6 +1335,7 @@ impl<'a> Translator<'a> {
 				.collect::<Result<Vec<_>, _>>()?;
 			return Ok(format!("{{{}}}", parts.join(",")));
 		}
+		let complex = super::back::has_imaginary(x);
 		let x = if is_square(x) {
 			format!("evalf({})", self.expr(x)?)
 		} else {
@@ -1333,8 +1351,11 @@ impl<'a> Translator<'a> {
 			"coth" => format!("atanh(1/({x}))"),
 			// TI's branch: tanh⁻¹(x) for real |x|>1 has imaginary part −π/2 (x>1), undef at ±1.
 			"tanh" => format!("ath__({x})"),
+			// Giac's sin⁻¹(sin(2+𝒊)) and tan⁻¹(2*𝒊) are not the principal values.
+			"tan" if complex => format!("tc__({x})"),
 			"csc" => format!("asin(1/({x}))"),
 			"sec" => format!("acos(1/({x}))"),
+			_ if complex => format!("{g}(sc__({x}))"),
 			_ => format!("{g}({x})"),
 		};
 		Ok(if base.ends_with('h') {

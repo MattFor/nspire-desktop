@@ -97,6 +97,8 @@
 - `zeros` leaves out a place where the function has no value: `zeros((x^2-4)/(x-2),x)` was `{−2,2}`.
 - `√(x)*√(1/x)` stays as typed; it was 1, which is right for `x>0` only. `approx(−∞)` is `−∞`; it was undefined.
 - Decimal powers with a fraction as exponent are right to the last digit: `floor(64.^(1/3))` was 3.
+- Powers and roots of complex fractions are right: `approx((−3-𝒊/4)^(3-3/5*𝒊))` was a wrong number, and
+  `((1/9)+𝒊)^(1/2)` an error. `√(ℯ^(4*𝒊))` and `tan⁻¹(2*𝒊)` give the principal value.
 - One-Variable Statistics takes several lists, and fills a spreadsheet column for each. `MedMed` keeps points with the
   same x value in one group.
 
