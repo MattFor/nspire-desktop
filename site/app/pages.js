@@ -110,11 +110,16 @@ export function popup(home, x, y, items) {
         all.at(to % all.length)?.focus();
     });
     menu.showPopover();
-    const { offsetWidth, offsetHeight } = menu;
-    // Without the scroll bar of the page
-    const { clientWidth } = document.documentElement;
-    menu.style.left = `${Math.max(4, Math.min(x, clientWidth - offsetWidth - 4))}px`;
-    menu.style.top = `${Math.max(4, Math.min(y, innerHeight - offsetHeight - 4))}px`;
+    const place = () => {
+        const { offsetWidth, offsetHeight } = menu;
+        // Without the scroll bar of the page
+        const { clientWidth } = document.documentElement;
+        menu.style.left = `${Math.max(4, Math.min(x, clientWidth - offsetWidth - 4))}px`;
+        menu.style.top = `${Math.max(4, Math.min(y, innerHeight - offsetHeight - 4))}px`;
+    };
+    place();
+    // An opened submenu makes it wider and longer
+    new ResizeObserver(place).observe(menu);
     menu.querySelector('button:enabled')?.focus({ preventScroll: true });
     return menu;
 }

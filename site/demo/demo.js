@@ -583,7 +583,8 @@ export const written = (text) =>
     text
         .replace(/(?<![\p{L}\p{N}_])e(?=\s*\^)/gu, 'ℯ')
         .replaceAll('**', '^')
-        .replaceAll('²', '^2')
+        // Not in names such as `χ²Cdf` and `stat.r²`
+        .replace(/(?<!χ|stat\.[\p{L}\d]*)²/gu, '^2')
         .replaceAll('³', '^3');
 
 /** The petals of the rose cos(k·θ), where k is a whole number of tenths. */

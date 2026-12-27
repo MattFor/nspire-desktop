@@ -48,7 +48,7 @@ pub fn calculator_menu(notes: bool) -> String {
 fn choices<T: AsRef<str>>(all: impl IntoIterator<Item = (T, i32)>) -> String {
 	list(
 		all.into_iter()
-			.map(|(l, v)| list([text(l.as_ref()), text(&wizards::choice_value(v))])),
+			.map(|(l, v)| list([text(&to_unicode(l.as_ref())), text(&wizards::choice_value(v))])),
 	)
 }
 
@@ -61,7 +61,7 @@ pub fn dialog(id: &str, stages: &[i32]) -> String {
 	let asked = d
 		.stages
 		.iter()
-		.map(|s| list([text(s.label), choices(s.role.choices())]));
+		.map(|s| list([text(&to_unicode(s.label)), choices(s.role.choices())]));
 	let fields = d.shown(stages).into_iter().map(|f| {
 		let (kind, all) = match f.kind {
 			Kind::Value => ("value", list([])),
@@ -71,7 +71,13 @@ pub fn dialog(id: &str, stages: &[i32]) -> String {
 			Kind::Note => ("note", list([])),
 			Kind::Choice(c) => ("choice", choices(c.iter().copied())),
 		};
-		list([text(&f.label), text(kind), text(f.default), f.hint.to_string(), all])
+		list([
+			text(&to_unicode(&f.label)),
+			text(kind),
+			text(f.default),
+			f.hint.to_string(),
+			all,
+		])
 	});
 	list([text(&to_unicode(d.title)), list(asked), list(fields)])
 }
