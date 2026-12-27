@@ -2573,6 +2573,17 @@ fn waves_keep_their_solutions_without_a_form() {
 }
 
 #[test]
+fn poles_without_end_leave_no_limit() {
+	auto(&[
+		("limit(tan(3*x)/(5*x),x,∞)", "undef"),
+		("limit(cot(x)/x^2,x,−∞)", "undef"),
+		("limit(tan(x)/x+1,x,∞)", "undef"),
+		("limit(tan(x)*cos(x)/x,x,∞)", "0"),
+		("limit(tan(1/x),x,∞)", "0"),
+	]);
+}
+
+#[test]
 fn waves_of_every_speed_keep_their_solutions() {
 	let four = "x=0. or x=3.14159ᴇ−10 or x=6.28319ᴇ−10 or x=9.42478ᴇ−10";
 	auto(&[

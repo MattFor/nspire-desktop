@@ -64,9 +64,9 @@ impl GiacCas {
 		if oscillates(&error) {
 			return Ok(undef);
 		}
-		// limit(tan(x),x,∞)
-		if let (Some(_), MathNode::Symbol(x)) = (sums::infinite(&args[2]), &args[1])
-			&& self.period(&args[0], x, s).is_some()
+		// limit(tan(x),x,∞) and limit(tan(x)/x,x,∞)
+		if let (Some(up), MathNode::Symbol(x)) = (sums::infinite(&args[2]), &args[1])
+			&& (self.period(&args[0], x, s).is_some() || self.has_poles_without_end(&args[0], x, up, s))
 		{
 			return Ok(undef);
 		}
@@ -89,6 +89,42 @@ impl GiacCas {
 				_ => n,
 			},
 		)
+	}
+
+	/// Whether tan, sec, cot or csc in `f` takes it from −∞ to ∞ at places as far out as one likes.
+	fn has_poles_without_end(&self, f: &MathNode, x: &str, up: bool, s: &DisplaySettings) -> bool {
+		let env = self.env();
+		let compile = |n: &MathNode| nspire_math::eval::compile(n, x, &env, s.angle).ok();
+		let Some(g) = compile(f) else { return false };
+		let half = match s.angle {
+			AngleMode::Radian => std::f64::consts::PI,
+			AngleMode::Degree => 180.0,
+			AngleMode::Gradian => 200.0,
+		};
+		holds(f, &|c| {
+			let MathNode::Call { name, args } = c else { return false };
+			let first = match name.to_lowercase().as_str() {
+				"tan" | "sec" => 0.5,
+				"cot" | "csc" => 0.0,
+				_ => return false,
+			};
+			let Some(angle) = args.first().and_then(compile) else {
+				return false;
+			};
+			let [a, b, c] = [1.0, 2.0, 3.0].map(|t| angle.eval(t));
+			let rate = b - a;
+			let bend = (c - b - rate).abs();
+			if rate == 0.0 || bend.is_nan() || bend > 1e-9 * (a.abs() + rate.abs()) {
+				return false;
+			}
+			[41.0, 400.0, 4001.0].iter().all(|k| {
+				let turns = if up == (rate > 0.0) { k + first } else { first - k };
+				let pole = 1.0 + (turns * half - a) / rate;
+				let beside = |d: f64| g.eval(pole + d * half / rate.abs());
+				let (left, right) = (beside(-1e-7), beside(1e-7));
+				left * right < 0.0 && left.abs().min(right.abs()) > 5.0 * beside(1e-5).abs()
+			})
+		})
 	}
 
 	/// Whether a limit from one side runs where its function has no real value: limit(ln(x),x,0,−1).
