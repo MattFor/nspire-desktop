@@ -110,5 +110,29 @@ fn print_cancel(c: &Ctx) -> Result<(), String> {
 	check(t.page().problem == 0, || format!("left on {:?}", t.page()))?;
 	check(!t.content.has_css_class("paper"), || "the page stays white".into())?;
 	drop(t);
-	close(c)
+	close(c)?;
+	// Many quick pages take long too: the dialog says so, and Escape ends it.
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Notes);
+	for _ in 0..40 {
+		t.insert_page();
+		t.insert_app(NewApp::Notes);
+	}
+	t.go_to(PageId { problem: 0, page: 3 });
+	let got = printing(&t);
+	let (dialog, text) = c.h.dialog("Print", 20)?;
+	check(text.contains("Page "), || text.clone())?;
+	c.h.pump(300);
+	c.h.shot("print-long.png")?;
+	c.h.focus(&dialog)?;
+	drop(dialog);
+	c.h.xdotool(&["key", "Escape"])?;
+	c.h.wait("the end after Escape", 5, || got.borrow().is_some())?;
+	let n = got.take().map_or(0, |s| s.len());
+	check(n == 0 && t.page().page == 3, || {
+		format!("{n} sheets, on {:?}", t.page())
+	})?;
+	drop(t);
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No").map(drop)
 }

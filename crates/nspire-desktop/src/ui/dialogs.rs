@@ -236,6 +236,20 @@ impl Progress {
 		self.bar.set_fraction(f.clamp(0.0, 1.0));
 	}
 
+	/// Escape is Cancel, too: for work that loses nothing.
+	pub fn escape_cancels(&self) {
+		let keys = super::keypad::controller();
+		let cancelled = self.cancelled.clone();
+		keys.connect_key_pressed(move |_, key, _, _| {
+			if key != gtk::gdk::Key::Escape {
+				return glib::Propagation::Proceed;
+			}
+			cancelled.store(true, Ordering::Relaxed);
+			glib::Propagation::Stop
+		});
+		self.window.add_controller(keys);
+	}
+
 	/// Whether Cancel was pressed.
 	pub fn cancelled(&self) -> bool {
 		self.cancelled.load(Ordering::Relaxed)

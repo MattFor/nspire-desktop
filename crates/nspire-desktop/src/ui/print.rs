@@ -34,19 +34,20 @@ pub fn after_paint(w: &gtk::Widget, f: impl FnMut() -> bool + 'static) {
 	w.queue_draw();
 }
 
-/// How long a page may take before a dialog with Cancel shows.
-const DIALOG_AFTER: Duration = Duration::from_millis(300);
+/// How long a page, and all of them, may take before a dialog with Cancel shows.
+const DIALOG_AFTER: [Duration; 2] = [Duration::from_millis(300), Duration::from_secs(1)];
 
-/// Wait until the page `t` shows has its results, with `dialog` when that takes long. False after Cancel, or when
-/// the page is gone.
-async fn results(t: &DocTab, dialog: &mut Option<Progress>, page: usize, of: usize) -> bool {
+/// Wait until the page `t` shows has its results, with `dialog` when that or the work since `start` takes long. False
+/// after Cancel, or when the page is gone.
+async fn results(t: &DocTab, dialog: &mut Option<Progress>, start: Instant, page: usize, of: usize) -> bool {
 	let since = Instant::now();
 	let mut frames = 0;
 	// Views place some children after their first layout, in an idle (Graphs' axis marks), and a result can start the
 	// next evaluation: all has to rest for three frames.
 	while frames < 3 {
-		if dialog.is_none() && since.elapsed() > DIALOG_AFTER {
+		if dialog.is_none() && (since.elapsed() > DIALOG_AFTER[0] || start.elapsed() > DIALOG_AFTER[1]) {
 			*dialog = t.window().map(|w| Progress::new(&w.win, "Print", true));
+			dialog.iter().for_each(Progress::escape_cancels);
 		}
 		if let Some(d) = dialog {
 			if d.cancelled() {
@@ -95,7 +96,7 @@ pub async fn sheets(t: &DocTab) -> Vec<(PageId, nspire_link::Screenshot)> {
 	let win = t.root.root();
 	let focus = win.as_ref().and_then(RootExt::focus);
 	let mut sheets = Vec::new();
-	let mut dialog = None;
+	let (mut dialog, start) = (None, Instant::now());
 	// A page has widgets to draw only while it is shown, so each one is shown in turn.
 	for (&p, page) in pages.iter().zip(1..) {
 		t.go_to(p);
@@ -103,14 +104,14 @@ pub async fn sheets(t: &DocTab) -> Vec<(PageId, nspire_link::Screenshot)> {
 		if let Some(w) = &win {
 			w.set_focus(None::<&gtk::Widget>);
 		}
-		let mut ready = results(t, &mut dialog, page, pages.len()).await;
+		let mut ready = results(t, &mut dialog, start, page, pages.len()).await;
 		let data = t.dataquest_view();
 		let views = data.as_ref().map(|v| v.printed_views()).unwrap_or_default();
 		if let Some(v) = data.filter(|_| ready && !views.is_empty()) {
 			let shown = v.view();
 			for view in views {
 				v.show(view);
-				ready = results(t, &mut dialog, page, pages.len()).await;
+				ready = results(t, &mut dialog, start, page, pages.len()).await;
 				if !ready {
 					break;
 				}
