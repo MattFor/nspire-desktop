@@ -690,16 +690,17 @@ export function names() {
 }
 
 /**
- * The document learns what an entry and its answer store.
+ * The document learns what an entry and its answer store. `Ans` is the last answer of the Calculator itself: `own`.
  * @param {string} entry
  * @param {string} answer
+ * @param {boolean} own
  */
-export function note(entry, answer) {
+export function note(entry, answer, own) {
     const ptr0 = passStringToWasm0(entry, wasm.__wbindgen_export, wasm.__wbindgen_export3);
     const len0 = WASM_VECTOR_LEN;
     const ptr1 = passStringToWasm0(answer, wasm.__wbindgen_export, wasm.__wbindgen_export3);
     const len1 = WASM_VECTOR_LEN;
-    wasm.note(ptr0, len0, ptr1, len1);
+    wasm.note(ptr0, len0, ptr1, len1, own);
 }
 
 /**

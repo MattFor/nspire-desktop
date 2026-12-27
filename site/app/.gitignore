@@ -1,0 +1,5 @@
+# Compiled and large: compiled.sha256 has their sums, calc/build and giac/build make them
+/calc_bg.wasm
+/giac/giac.js
+/giac/giac.wasm
+/test*

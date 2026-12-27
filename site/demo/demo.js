@@ -918,6 +918,7 @@ let engine;
 /** `motion` has what the page moves with: slide() and resize(). */
 export async function start(place, motion) {
     const name = place.dataset.demo;
+    if (name === 'entry') return (await import('../app/entry.js')).open(place);
     if (name !== 'exact') await (engine ??= init());
     if (name === 'window') return (await import('./window.js')).open(place, motion);
     if (name === 'page') return (await import('../app/live.js')).open(place);

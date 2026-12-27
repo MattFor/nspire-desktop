@@ -19,8 +19,14 @@ import {
 import icons from './icons.js';
 import prepared from './prepared.js';
 
-/** The algebra engine: '../app/engine.js', or null while the page answers with the program's numbers alone. */
-const ENGINE = null;
+/**
+ * The algebra engine, or null: then the page answers with the program's numbers alone. Its large files are not in git
+ * (app/giac/README.md), so a page on the own computer loads it only with `?engine` in the address.
+ */
+const HERE = /^(localhost|127\.|\[::1\])/.test(location.host);
+const ENGINE = HERE && !location.search.includes('engine') ? null : '../app/engine.js';
+const NEEDS = 'Needs the algebra engine of Nspire Desktop';
+const KEPT = 'calculator_ans';
 
 const COLOURS = [0x0000ff, 0xff0000, 0x000000, 0xff00ff, 0x008000, 0xff8000, 0x993300];
 
@@ -48,7 +54,10 @@ export class Doc {
         this.mode = 'Auto';
         this.listeners = new Set();
         this.lists = new Map();
+        // What the engine does not know yet, in its order: values by name, and entries that were answered without it
         this.pending = new Map();
+        this.turn = Promise.resolve();
+        this.waits = 0;
     }
 
     on(_, listener) {
@@ -69,6 +78,8 @@ export class Doc {
                 engine.load();
                 await engine.ready;
                 this.onprogress?.(1);
+                this.ready = engine;
+                this.onbusy?.(this.waits);
                 return engine;
             })
             .catch(() => {
@@ -78,21 +89,64 @@ export class Doc {
         return this.engine;
     }
 
-    async evaluate(typed, settings = {}) {
+    /** The answer to an entry, one after the other. `own`: an entry of the Calculator, whose answer is the next `Ans`. */
+    evaluate(typed, settings = {}, own = false) {
         const text = written(typed);
         const all = { angle: this.angle, display: this.display, mode: this.mode, ...settings };
-        const engine = await this.load();
-        let answer;
-        if (engine) {
-            const stored = [...this.pending];
-            this.pending.clear();
-            for (const [name, value] of stored) await engine.define(name, value);
-            answer = await engine.evaluate(text, all);
-        } else {
-            answer = this.numbers(text, all);
+        this.onbusy?.(++this.waits);
+        const turn = this.turn.then(() => this.answer(text, all, own)).finally(() => this.onbusy?.(--this.waits));
+        this.turn = turn.catch(() => {});
+        return turn;
+    }
+
+    async answer(text, all, own) {
+        const engine = this.ready;
+        if (!engine) {
+            const answer = this.numbers(text, all);
+            const loads = this.load();
+            if (answer.error === NEEDS && loads && (await loads)) return this.answer(text, all, own);
+            if (!answer.ok) return answer;
+            this.pending.set(Symbol('entry'), [text, all, own]);
+            this.learn(text, answer.linear, undefined, own);
+            return answer;
         }
-        if (answer.ok) this.learn(text, answer.linear);
-        return answer;
+        try {
+            // A slider may store a newer value during a wait: always the first of what is there now
+            while (this.pending.size) {
+                const [[name, what]] = this.pending;
+                this.pending.delete(name);
+                if (typeof what === 'string') await engine.define(name, what);
+                else await this.ask(engine, ...what);
+            }
+            const answer = await this.ask(engine, text, all, own);
+            if (answer.ok) this.learn(text, answer.linear, undefined, own);
+            return answer;
+        } catch {
+            // Its files are gone: the program's own numbers go on
+            this.ready = null;
+            this.engine = Promise.resolve(null);
+            return this.answer(text, all, own);
+        }
+    }
+
+    /** The engine has one `Ans` for all pages: that of the Calculator waits in a variable while others ask. */
+    async ask(engine, text, all, own = false) {
+        if (own && this.kept) await engine.evaluate(KEPT, {});
+        if (own) this.kept = false;
+        else this.kept ||= (await engine.define(KEPT, 'Ans')).ok;
+        const answer = await engine.evaluate(text, all);
+        return { ...answer, error: answer.error?.replace(/ \(at byte \d+\)$/, '') };
+    }
+
+    /** The Calculator opens with entries: the last answer is `Ans`. */
+    last(answer) {
+        this.pending.set(Symbol('entry'), [answer, {}, true]);
+        note(answer, answer, true);
+    }
+
+    /** Ends the entry that the engine works on. */
+    break() {
+        this.ready?.break();
     }
 
     /** The answer of the program's own numbers, or a prepared one. An entry for the algebra engine says so. */
@@ -114,14 +168,14 @@ export class Doc {
             const usual =
                 angle === 'Radian' && mode === 'Auto' && display === 'Float 6' && !used.some((name) => held.has(name));
             const linear = usual && this.prepared.get(spelled(text));
-            return linear ? { ok: true, linear } : { ok: false, error: 'Needs the algebra engine of Nspire Desktop' };
+            return linear ? { ok: true, linear } : { ok: false, error: NEEDS };
         }
     }
 
     /** What an entry stored goes to the graphs and the other pages. */
-    learn(text, linear, from) {
+    learn(text, linear, from, own = false) {
         const before = this.held();
-        note(text, linear);
+        note(text, linear, own);
         const now = this.held();
         for (const name of new Set([...before.keys(), ...now.keys()]))
             if (before.get(name) !== now.get(name)) {
@@ -142,11 +196,13 @@ export class Doc {
 
     /** A value that does not come from the Calculator: the engine learns it before the next entry. */
     store(name, value, from) {
+        this.pending.delete(name);
         this.pending.set(name, value);
         this.learn(`${name}:=${value}`, value, from);
     }
 
     define(head, body, from) {
+        this.pending.delete(head);
         this.pending.set(head, body);
         this.learn(`Define ${head}=${body}`, 'Done', from);
     }
@@ -164,9 +220,9 @@ export class Doc {
     set(name, value) {
         if (value === undefined) {
             this.pending.delete(name);
+            this.pending.set(Symbol('entry'), [`DelVar ${name}`, {}]);
             this.lists.delete(name.toLowerCase());
             this.learn(`DelVar ${name}`, 'Done');
-            if (this.engine) this.evaluate(`DelVar ${name}`);
             return;
         }
         const one = (v) => (v == null ? '_' : typeof v === 'number' ? digits(v, 12) : `"${v}"`);
@@ -313,6 +369,7 @@ class Calculator {
         place.append(this.list, this.field.el);
         this.list.addEventListener('click', (e) => e.target.closest('button') || this.focus());
         for (const [entry, answer] of ready) this.add(entry).answer(answer);
+        if (ready.length) this.doc.last(ready.at(-1)[1]);
         this.sized = new ResizeObserver(() => this.fit());
         this.sized.observe(this.list);
     }
@@ -322,8 +379,11 @@ class Calculator {
     }
 
     fit() {
-        const { clientWidth } = this.list;
-        if (!clientWidth || (clientWidth === this.width && this.win.size === this.size)) return;
+        const { clientWidth, clientHeight, scrollTop, scrollHeight } = this.list;
+        const ended = scrollTop + this.height > scrollHeight - 2;
+        this.height = clientHeight;
+        if (!clientWidth) return;
+        if (clientWidth === this.width && this.win.size === this.size) return ended && this.last();
         Object.assign(this, { width: clientWidth, size: this.win.size });
         for (const row of this.rows) row.fit();
         this.field.draw();
@@ -382,7 +442,7 @@ class Calculator {
         const row = this.add(text);
         row.told.textContent = '…';
         const answer = await this.doc
-            .evaluate(text, approximate ? { mode: 'Approximate' } : {})
+            .evaluate(text, approximate ? { mode: 'Approximate' } : {}, true)
             .catch(() => ({ ok: false, error: 'The exact algebra did not load.' }));
         if (answer.ok) row.answer(answer.linear);
         else row.fault(answer.error);
@@ -1475,6 +1535,9 @@ const FRESH = {
     notes: { file: 'notes', empty: true }
 };
 
+/** The applications that ask the algebra engine: it loads when somebody uses one of them. */
+const ALGEBRA = ['calculator', 'graphs', 'sheet', 'notes'];
+
 /** The layouts of a page in the program's order, and how many panes each has. */
 const LAYOUTS = [
     ['Full Page', 1],
@@ -1659,13 +1722,22 @@ class Program {
         );
         this.bar = make('progress', { max: 1, value: 0, hidden: true });
         this.bar.setAttribute('aria-label', 'The exact algebra loads');
+        this.stop = button('Break (Escape)', 'Break', () => this.doc.break(), { hidden: true });
+        let long;
+        this.doc.onbusy = (waits) => {
+            clearTimeout(long);
+            this.stop.hidden = true;
+            // Only for an entry that takes a while
+            if (waits) long = setTimeout(() => (this.stop.hidden = !this.doc.ready), 400);
+        };
         this.where = make('span');
         this.unit = button('Angle', '', (b) => under(b, this.angleMenu()));
         this.scale = make('output');
         const status = make(
             'div',
             { className: 'nw-status' },
-            make('span', { className: 'nw-first' }, 'Handheld: Nothing Connected', this.bar),
+            make('span', { className: 'nw-first' }, 'Handheld: Nothing Connected'),
+            make('span', { className: 'nw-busy' }, this.bar, this.stop),
             make('span', { className: 'nw-wide', textContent: 'Page Size: Computer' }),
             this.where,
             button('Settings', 'Settings', (b) => under(b, this.settingsMenu())),
@@ -1694,13 +1766,13 @@ class Program {
         const use = () => {
             if (this.doc.sheet) return;
             this.el.classList.add('awake');
-            this.doc.load();
             // The columns of the sheet are variables on all pages, also before its page was open
             this.doc.sheet = import('../app/spreadsheet.js').then(({ sheetOf }) => sheetOf(this.doc));
             import('../app/python.js').then((programs) => (this.programs = programs));
         };
         for (const event of ['pointerdown', 'keydown'])
             this.el.addEventListener(event, use, { once: true, capture: true });
+        this.el.addEventListener('keydown', (e) => e.key === 'Escape' && !this.stop.hidden && this.doc.break());
         this.el.addEventListener('focusout', (e) => {
             if (!e.relatedTarget?.closest('.nw-field')) this.el.classList.remove('typing');
         });
@@ -1793,6 +1865,7 @@ class Program {
         // The menus of Python change with the pane that has the focus
         el.addEventListener('focusin', () => {
             this.choose(made);
+            if (ALGEBRA.includes(kind)) this.doc.load();
             const now = made.app.menus.map(({ label }) => label).join();
             if (this.shown === 'Document Tools' && now !== this.listed) this.toolbox(this.shown);
         });

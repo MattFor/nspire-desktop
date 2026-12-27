@@ -2255,6 +2255,10 @@ footer {
     border-left: 0;
 }
 
+.nw-busy:not(:has(> :not([hidden]))) {
+    display: none;
+}
+
 .nw-status progress {
     width: 7rem;
     height: 0.4rem;
@@ -2292,7 +2296,8 @@ footer {
         display: flex;
     }
 
-    .typing .nw-status {
+    .typing .nw-status > :not(.nw-busy),
+    .typing .nw-status:not(:has(.nw-busy > :not([hidden]))) {
         display: none;
     }
 }
@@ -2345,11 +2350,21 @@ footer {
         display: none;
     }
 
-    .nw-status > :nth-child(3) {
+    .nw-status > :nth-child(4) {
         border-left: 0;
     }
 
     .nw-zoom {
         margin-left: auto;
     }
+}
+
+/* Without a slider nothing moves */
+.nw-graphs:not(:has(.slider)) .motion {
+    display: none;
+}
+
+.licences {
+    color: var(--soft);
+    font-size: 0.875rem;
 }

@@ -26,6 +26,8 @@ type Extents = HashMap<(String, bool, bool), TextExtent>;
 thread_local! {
 	static EXTENTS: RefCell<Extents> = RefCell::default();
 	static BOOK: RefCell<Book> = RefCell::default();
+	/// The last answer of `evaluate` with all its digits, for `note`.
+	static LAST: RefCell<Option<MathNode>> = const { RefCell::new(None) };
 }
 
 struct Font;
@@ -154,6 +156,26 @@ impl Entry {
 		self.editor = Editor::from_text(text);
 	}
 
+	/// More closing brackets than opening ones.
+	fn excess(&self) -> bool {
+		let text = self.text();
+		text.matches(')').count() > text.matches('(').count()
+	}
+
+	/// A `)` typed in a fraction or an exponent, where no bracket is open, closes the one around it: `sin(π/3)`.
+	fn close(&mut self, before: Editor) {
+		let plain = std::mem::replace(&mut self.editor, before);
+		while self.editor.right(false) {
+			let outside = self.editor.clone();
+			self.editor.type_char(')');
+			if !self.excess() {
+				return;
+			}
+			self.editor = outside;
+		}
+		self.editor = plain;
+	}
+
 	fn keep(&mut self) {
 		if self.past.last() != Some(&self.editor) {
 			self.past.push(self.editor.clone());
@@ -181,7 +203,17 @@ impl Entry {
 		self.keep();
 		let mut all = text.chars();
 		match (all.next(), all.next()) {
-			(Some(c), None) => self.editor.type_char(c),
+			(Some(c), None) => {
+				// shortcut: the editor takes no π as the numerator of a typed fraction; goes when nspire-math does
+				if c == '/' && self.copy().is_none() && self.editor.left(true) && self.copy().as_deref() != Some("π") {
+					self.editor.right(false);
+				}
+				let before = self.editor.clone();
+				self.editor.type_char(c);
+				if c == ')' && self.excess() {
+					self.close(before);
+				}
+			}
 			_ => self.editor.paste(text),
 		}
 	}
@@ -350,9 +382,10 @@ fn parameters(target: &MathNode) -> Option<(&str, Vec<String>)> {
 	Some((name, names.collect::<Option<_>>()?))
 }
 
-/// The document learns what an entry and its answer store.
+/// The document learns what an entry and its answer store. `Ans` is the last answer of the Calculator itself: `own`.
 #[wasm_bindgen]
-pub fn note(entry: &str, answer: &str) {
+pub fn note(entry: &str, answer: &str, own: bool) {
+	let full = LAST.take();
 	let Ok(node) = parse(entry) else { return };
 	BOOK.with_borrow_mut(|book| {
 		if let MathNode::Command { name, args } = &node
@@ -366,7 +399,7 @@ pub fn note(entry: &str, answer: &str) {
 			}
 			return;
 		}
-		let value = parse(answer).ok();
+		let value = full.or_else(|| parse(answer).ok());
 		match stored(&node) {
 			Some((MathNode::Symbol(name), body)) => {
 				let value = value
@@ -386,7 +419,7 @@ pub fn note(entry: &str, answer: &str) {
 				}
 			}
 			None => {
-				if let Some(v) = value {
+				if let Some(v) = value.filter(|_| own) {
 					book.values.insert("ans".to_owned(), ("ans".to_owned(), v));
 				}
 			}
@@ -458,7 +491,12 @@ pub fn evaluate(text: &str, modes: &[u8]) -> Result<String, String> {
 	};
 	match BOOK.with_borrow(|b| compute(what, b, &settings)) {
 		Ok(_) if matches!(node, MathNode::Define { .. }) => Ok("Done".to_owned()),
-		Ok(v) => Ok(to_linear(&format_result(&v.to_node(), &settings))),
+		Ok(v) => {
+			let v = v.to_node();
+			let shown = to_linear(&format_result(&v, &settings));
+			LAST.set(Some(v));
+			Ok(shown)
+		}
 		Err(EvalError::NeedsCas) => Err("CAS".to_owned()),
 		Err(e) => Err(e.to_string()),
 	}
