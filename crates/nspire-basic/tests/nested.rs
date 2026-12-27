@@ -179,9 +179,18 @@ fn what_has_no_closed_form_stays_over_its_variable() {
 			"Func\nLocal l\nl:=zeros(p,x)\nReturn {l[1],zeros(p,x)[1]}\nEndFunc",
 		),
 		"first(x^2-4)".into(),
+		block("line(x)", "Func\nReturn tangentLine(x^2,x,1)\nEndFunc"),
+		"line(3)".into(),
+		block(
+			"terms(n)",
+			"Func\nLocal x\nReturn seq(taylor(ℯ^(x),x,2)-1,x,2,n)\nEndFunc",
+		),
+		"terms(4)".into(),
+		block("terms2(x,n)", "Func\nReturn seq(d(x^3,x,2),x,2,n)\nEndFunc"),
+		"terms2(7,4)".into(),
 	]);
 	if !out.is_empty() {
-		let got: Vec<_> = [1, 3, 5, 7, 9, 11, 13, 15].iter().map(|i| out[*i].as_str()).collect();
+		let got: Vec<_> = (1..out.len()).step_by(2).map(|i| out[i].as_str()).collect();
 		assert_eq!(
 			got,
 			[
@@ -193,6 +202,9 @@ fn what_has_no_closed_form_stays_over_its_variable() {
 				"p(3)+3",
 				"zeros(z^5+z+a,z)",
 				"{−2,−2}",
+				"5",
+				"{4,15/2,12}",
+				"{12,18,24}",
 			]
 		);
 	}

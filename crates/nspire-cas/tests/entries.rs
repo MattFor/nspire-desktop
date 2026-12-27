@@ -985,6 +985,92 @@ fn rows_of_the_zeros_of_a_system() {
 	]);
 }
 
+/// In seq, Σ and Π an operation over the counter comes first, then the values go into its answer (TI's software).
+#[test]
+fn operations_over_the_counter() {
+	auto(&[
+		("seq(taylor(ℯ^(x),x,2)-1,x,2,4)", "{4,15/2,12}"),
+		("Σ(taylor(ℯ^(x),x,2)-1,x,2,4)", "47/2"),
+		("Π(taylor(ℯ^(x),x,2)-1,x,2,3)", "30"),
+		("seq(d(x^3,x,2),x,1,3)", "{6,12,18}"),
+		("Σ(d(x^3,x,2),x,1,3)", "36"),
+		("seq(d(sin(x),x,2),x,0,2)", "{0,−sin(1),−sin(2)}"),
+		("seq(d(d(x^4,x),x),x,1,3)", "{12,48,108}"),
+		("seq(d(x^3,x)|x=5,x,1,3)", "{75,75,75}"),
+		("seq(∫(2*x+1,x),x,2,4)", "{6,12,20}"),
+		("Σ(∫(2*x+1,x),x,2,4)", "38"),
+		("seq(tangentLine(x^2,x,1),x,2,4)", "{3,5,7}"),
+		("seq(normalLine(x^2,x,1),x,2,4)", "{1/2,0,−1/2}"),
+		("seq(completeSquare(x^2-6*x+5,x),x,2,4)", "{−3,−4,−3}"),
+		("seq(series(ℯ^(x),x,2),x,1,3)", "{5/2,5,17/2}"),
+		("seq(dominantTerm(x+x^2,x),x,1,3)", "{1,2,3}"),
+		("seq(impDif(x^2+y^2=1,x,y),x,1,3)", "{−1/y,−2/y,−3/y}"),
+		("seq(polyRemainder(x^3,x-1,x),x,1,3)", "{1,1,1}"),
+		("seq(polyQuotient(x^3,x-1,x),x,1,3)", "{3,7,13}"),
+		("seq(centralDiff(x^2,x),x,1,3)", "{2.,4.,6.}"),
+		("constructMat(d(x^2*y,x,2),x,y,2,2)", "[[2,4][2,4]]"),
+		// The counter in the other arguments: its value goes in there first.
+		("seq(d(x^3,x,x),x,1,3)", "{3,12,6}"),
+		("seq(tangentLine(x^2,x,x),x,2,4)", "{4,9,16}"),
+		("seq(limit(x^2,x,x),x,2,4)", "{4,9,16}"),
+		("seq(nDerivative(x^2,x=x),x,1,3)", "{2,4,6}"),
+		("seq(∫(2*x+1,x,0,x),x,2,4)", "{6,12,20}"),
+		("seq(Σ(x,x,1,x),x,1,4)", "{1,3,6,10}"),
+		// A variable of its own.
+		("seq(nDerivative(x^2,x=3),x,1,3)", "{6,6,6}"),
+		("seq(Σ(x,x,1,3),x,1,4)", "{6,6,6,6}"),
+		("seq(zeros(x^2-4,x)[1],x,2,4)", "{−2,−2,−2}"),
+		("seq(zeros(x^2-4,x),x,2,4)", "[[−2,2][−2,2][−2,2]]"),
+		("seq(solve(x^2=4,x),x,2,3)", "{x=−2 or x=2,x=−2 or x=2}"),
+		("seq(fMin(x^2,x),x,1,3)", "{x=0,x=0,x=0}"),
+		("seq(domain(√(x),x),x,1,2)", "{0≤x<∞,0≤x<∞}"),
+		("seq(cos(x)|x=2,x,1,3)", "{cos(2),cos(2),cos(2)}"),
+		("Σ(x^2|x=5,x,1,3)", "75"),
+		("seq(x^2|x=2*x,x,1,3)", "{4,16,36}"),
+		// Functions, and a stored counter.
+		("f(x):=x^3", "Done"),
+		("seq(d(f(x),x,2),x,1,3)", "{6,12,18}"),
+		("seq(∫(f(x),x),x,2,4)", "{4,81/4,64}"),
+		("seq(taylor(f(x),x,2),x,2,4)", "{0,0,0}"),
+		("x:=5", "5"),
+		("seq(d(x^3,x,2),x,1,3)", "{6,12,18}"),
+		("seq(taylor(ℯ^(x),x,2),x,1,3)", "{5/2,5,17/2}"),
+		("seq(∫(2*x+1,x),x,2,4)", "{6,12,20}"),
+		("DelVar x", "Done"),
+	]);
+}
+
+/// A function with an operation over its parameter: the argument goes into the answer, not into x^2 and x.
+#[test]
+fn operations_over_a_parameter() {
+	auto(&[
+		("t(x):=tangentLine(x^2,x,1)", "Done"),
+		("t(3)", "5"),
+		("t(x)", "2*x-1"),
+		("t(1.5)", "2."),
+		("t({1,2,3})", "{1,3,5}"),
+		("seq(t(k),k,1,3)", "{1,3,5}"),
+		("solve(t(x)=5,x)", "x=3"),
+		("u(a,x):=tangentLine(x^2,x,a)", "Done"),
+		("u(1,3)", "5"),
+		("u(2,x)", "4*x-4"),
+		("n(x):=normalLine(x^2,x,1)", "Done"),
+		("n(3)", "0"),
+		("c(x):=completeSquare(x^2-4*x+1,x)", "Done"),
+		("c(5)", "6"),
+		("c(x)", "(x-2)^2-3"),
+		("q(x):=polyQuotient(x^3,x-1,x)", "Done"),
+		("q(2)", "7"),
+		("r(x):=polyRemainder(x^3,x^2-1,x)", "Done"),
+		("r(2)", "2"),
+		("i(x,y):=impDif(x^2+y^2=1,x,y)", "Done"),
+		("i(1,2)", "−1/2"),
+		("x:=7", "7"),
+		("t(3)", "5"),
+		("t(x)", "13"),
+	]);
+}
+
 /// zeros( ) has the order of its answer inside an expression too, and a list of a command after `|` is one list.
 #[test]
 fn zeros_in_an_expression() {
