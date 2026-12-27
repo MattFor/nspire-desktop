@@ -19,6 +19,7 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_two_entries", calculator_two_entries),
 	("calculator_newest_in_sight", calculator_newest_in_sight),
 	("calculator_two_undo", calculator_two_undo),
+	("calculator_history_keys", calculator_history_keys),
 	("calculator_saved_queue", calculator_saved_queue),
 	("calculator_page_before", calculator_page_before),
 	("calculator_undo_typed", calculator_undo_typed),
@@ -1355,4 +1356,61 @@ fn calculator_saved_queue(c: &Ctx) -> Result<(), String> {
 		close(c)?;
 	}
 	check(wrong.is_empty(), || wrong.join("; "))
+}
+
+/// Ctrl+C on a chosen answer copies it and keeps it chosen; Page Up, Page Down, Ctrl+Home and Ctrl+End move through a
+/// long history. A name can be a text.
+fn calculator_history_keys(c: &Ctx) -> Result<(), String> {
+	focus_main(c)?;
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	for i in 1..=30_usize {
+		let text = match i {
+			1 => "#(\"a1\"):=5".into(),
+			2 => "a1+1".into(),
+			_ => format!("{i}+100"),
+		};
+		v.entry.set_text(&text);
+		v.entry.emit_activate();
+		c.wait("the answer", || v.rows().len() == i && t.settled())?;
+	}
+	check(v.rows()[1].1 == "6", || format!("{:?}", v.rows()[1]))?;
+	let list = super::common::find_class(v.root.upcast_ref(), "calc-history").and_downcast::<gtk::ListView>();
+	let a = list.and_then(|l| l.vadjustment()).ok_or("no history")?;
+	let end = |a: &gtk::Adjustment| a.value() + a.page_size() >= a.upper() - 1.0;
+	c.wait("the newest answer", || end(&a))?;
+	v.entry.grab_focus();
+	c.h.pump(300);
+	c.h.xdotool(&["key", "Page_Up"])?;
+	c.wait("a page up", || !end(&a) && a.value() > 0.0)
+		.map_err(|e| format!("{e}: {} of {}, {}", a.value(), a.upper(), a.page_increment()))?;
+	c.h.xdotool(&["key", "ctrl+Home"])?;
+	c.wait("the oldest entry", || a.value() < 1.0)?;
+	c.h.xdotool(&["key", "Page_Down"])?;
+	c.wait("a page down", || a.value() > 1.0 && !end(&a))?;
+	c.h.xdotool(&["key", "ctrl+End"])?;
+	c.wait("the end", || end(&a))?;
+	c.h.xdotool(&["key", "Up"])?;
+	c.wait("the answer chosen", || {
+		super::common::find_class(v.root.upcast_ref(), "calc-selected").is_some()
+	})?;
+	c.h.xdotool(&["key", "ctrl+c"])?;
+	let text = std::rc::Rc::new(std::cell::RefCell::new(None));
+	c.wait("the copied answer", || {
+		let got = text.clone();
+		let read = move |r: Result<Option<gtk::glib::GString>, _>| *got.borrow_mut() = r.ok().flatten();
+		v.entry
+			.clipboard()
+			.read_text_async(None::<&gtk::gio::Cancellable>, read);
+		text.borrow().as_deref() == Some("130")
+	})
+	.map_err(|e| format!("{e}: {text:?}"))?;
+	check(
+		super::common::find_class(v.root.upcast_ref(), "calc-selected").is_some(),
+		|| "nothing is chosen any more".into(),
+	)?;
+	drop((v, t));
+	close(c)
 }

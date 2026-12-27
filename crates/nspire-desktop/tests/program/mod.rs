@@ -225,6 +225,109 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	close_unsaved(c)
 }
 
+/// The lines of a program show while it runs, also after its page was left; a key goes to it, Undo takes them away,
+/// and an endless output leaves the window free and the history where it was scrolled.
+pub fn editor_program_live(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	t.insert_page();
+	t.insert_app(NewApp::Notes);
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("the first page", || t.calc_view().is_some())?;
+	calc_type(
+		c,
+		"Define mm()=Prgm:Local k:Disp \"Menu\":DispAt 2,\"1: Play\":k:=getKey(1):DispAt 2,\"Key\",k:Disp 1/3:\
+		 k:=getKey(1):Disp \"End\":EndPrgm",
+		false,
+	)?;
+	let rows = calc_rows(c).len();
+	let enter = |text: &str| -> Result<nspire_desktop::ui::CalcView, String> {
+		let v = t.calc_view().ok_or("no Calculator")?;
+		v.entry.set_text(text);
+		v.entry.emit_activate();
+		Ok(v)
+	};
+	// Each label is one text, so the lines are looked for in all of them.
+	let shows = |line: &str| {
+		let all = t.calc_view().map(|v| texts(v.root.upcast_ref()).join("\n"));
+		all.is_some_and(|a| a.lines().filter(|l| *l == line).count() == 1)
+	};
+	enter("mm()")?;
+	c.wait("the menu", || shows("Menu") && shows("1: Play"))?;
+	focus_main(c)?;
+	c.h.pump(500);
+	c.h.shot("program-live.png")?;
+	c.h.xdotool(&["key", "a"])?;
+	c.wait("the second line changes", || {
+		shows("Key\u{2009}a") && shows("1/3") && !shows("1: Play")
+	})?;
+	check(calc_rows(c).len() == rows && !shows("End"), || {
+		"the program has ended".into()
+	})?;
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("the second page", || t.calc_view().is_none())?;
+	c.h.pump(200);
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("the lines are back", || shows("Key\u{2009}a"))?;
+	focus_main(c)?;
+	t.calc_view().ok_or("no Calculator")?.entry.grab_focus();
+	c.h.xdotool(&["key", "b"])?;
+	c.h.wait("the program ends", 20, || calc_rows(c).len() == rows + 1)?;
+	let shown = calc_output(&t);
+	check(shown == ["Menu", "Key\u{2009}a", "1/3", "End"], || format!("{shown:?}"))?;
+	c.h.pump(200);
+	check(shows("Menu") && shows("End"), || "the lines show twice".into())?;
+	c.h.shot("program-live-end.png")?;
+	c.w.activate("calc-clear-history");
+	c.wait("no history", || calc_rows(c).is_empty())?;
+	enter("mm()")?;
+	c.wait("the menu again", || shows("Menu"))?;
+	c.w.activate("undo");
+	c.wait("no lines after Undo", || !shows("Menu"))?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	check(v.entry.text() == "mm()" && v.rows().is_empty(), || {
+		v.entry.text().to_string()
+	})?;
+
+	v.entry.set_text("");
+	calc_type(
+		c,
+		"Define ee()=Prgm:Local i:i:=0:Loop:i:=i+1:Disp \"Line \",i:EndLoop:EndPrgm",
+		false,
+	)?;
+	enter("ee()")?;
+	c.wait("very many lines", || {
+		let all = texts(v.root.upcast_ref()).join("\n");
+		all.lines().count() > nspire_basic::MAX_LINES
+	})?;
+	let list = common::find_class(v.root.upcast_ref(), "calc-history").and_downcast::<gtk::ListView>();
+	let adj = list.and_then(|l| l.vadjustment()).ok_or("no history")?;
+	c.wait("the end in sight", || {
+		adj.value() + adj.page_size() >= adj.upper() - 1.0
+	})?;
+	c.h.shot("program-live-many.png")?;
+	let busy = CpuInstant::now();
+	c.h.pump(3000);
+	let worked = busy.elapsed();
+	adj.set_value(1000.0);
+	c.h.pump(1000);
+	check((adj.value() - 1000.0).abs() < 20.0, || {
+		format!("the page went back to {}", adj.value())
+	})?;
+	let rows = calc_rows(c).len();
+	v.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "F12"])?;
+	c.h.wait("Break", 20, || calc_rows(c).len() == rows + 1)?;
+	c.h.answer("Error", "Cancel")?;
+	eprintln!("editor_program_live: the window worked {worked:?} of 3 s");
+	check(worked < Duration::from_secs(2), || {
+		format!("the window worked {worked:?} of 3 s")
+	})?;
+	close_unsaved(c)
+}
+
 /// `getKey(1)` gets the keys typed in the Calculator by TI's names; once the program asked for a key, Esc is its
 /// `"esc"` and F12 breaks.
 pub fn editor_program_keys(c: &Ctx) -> Result<(), String> {

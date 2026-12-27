@@ -6,10 +6,10 @@ use crate::run::{MAX_VALUE, size};
 use nspire_math::{BinaryOp, MathNode, to_linear};
 use std::collections::VecDeque;
 
-/// The lines one history entry keeps, the newest; TI's own cap is not known.
-pub const MAX_LINES: usize = 1000;
+/// The lines one history entry keeps, the newest. TI keeps 2500; its cap, if any, is above that.
+pub const MAX_LINES: usize = 2500;
 /// About the bytes those lines may take.
-const MAX_SHOWN: usize = 1 << 20;
+const MAX_SHOWN: usize = 2 << 20;
 /// Characters of one line the history shows; the saved tree keeps the whole line.
 pub const LINE_CHARS: usize = 1000;
 
@@ -21,7 +21,7 @@ pub fn cut(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
 	}
 }
 
-/// The lines a running program shows: the newest [`MAX_LINES`], within about 1 MiB (the newest line always stays),
+/// The lines a running program shows: the newest [`MAX_LINES`], within about 2 MiB (the newest line always stays),
 /// so an endless `Disp` loop keeps its memory until Break.
 #[derive(Debug, Default)]
 pub struct Shown {
@@ -31,6 +31,7 @@ pub struct Shown {
 	dropped: usize,
 	/// A `Disp` or `DispAt` line was shown: the lines stay right-aligned.
 	plain: bool,
+	changes: u64,
 }
 
 fn bytes(values: &[MathNode]) -> usize {
@@ -73,7 +74,28 @@ impl Shown {
 		!self.plain && !self.lines.is_empty()
 	}
 
+	/// Counts up with each line that came or changed.
+	pub fn changes(&self) -> u64 {
+		self.changes
+	}
+
+	/// How many of the oldest lines are not kept.
+	pub fn dropped(&self) -> usize {
+		self.dropped
+	}
+
+	/// The kept lines as [`output_lines`] reads them back from the saved entry.
+	pub fn texts(&self) -> Vec<String> {
+		let gap = if self.left() { "" } else { "\u{2009}" };
+		let text = |(line, _): &(Vec<MathNode>, usize)| line.iter().map(to_text).collect::<Vec<_>>().join(gap);
+		self.lines
+			.iter()
+			.map(|l| cut(&text(l), LINE_CHARS).into_owned())
+			.collect()
+	}
+
 	fn add(&mut self, values: &[MathNode]) {
+		self.changes += 1;
 		let n = bytes(values);
 		self.lines.push_back((values.to_vec(), n));
 		self.bytes += n;
@@ -94,6 +116,7 @@ impl Shown {
 		let n = bytes(values);
 		match self.lines.get_mut(i) {
 			Some(slot) => {
+				self.changes += 1;
 				self.bytes = self.bytes - slot.1 + n;
 				*slot = (values.to_vec(), n);
 				self.trim();
@@ -393,7 +416,7 @@ mod tests {
 
 	#[test]
 	fn keeps_the_newest_lines() {
-		// `For i,1,100000:Disp i` keeps the last 1000 lines, a long string the last few.
+		// `For i,1,100000:Disp i` keeps the last 2500 lines, a long string the last few.
 		let mut s = Shown::default();
 		(1..=100_000).for_each(|i| s.push(&[MathNode::int(i)]));
 		let lines = s.into_lines();
@@ -404,10 +427,10 @@ mod tests {
 		let mut s = Shown::default();
 		(0..100).for_each(|i| s.push(&[MathNode::Str(format!("{i}{}", "x".repeat(100_000)))]));
 		let lines = s.into_lines();
-		assert!((1..=10).contains(&lines.len()), "{}", lines.len());
+		assert!((1..=20).contains(&lines.len()), "{}", lines.len());
 		assert!(matches!(&lines.last().unwrap()[0], MathNode::Str(t) if t.starts_with("99x")));
 		// A saved tree shows its newest lines only.
-		let many: Vec<Vec<MathNode>> = (0..1500).map(|i| vec![MathNode::int(i)]).collect();
+		let many: Vec<Vec<MathNode>> = (0..3000).map(|i| vec![MathNode::int(i)]).collect();
 		let shown = output_lines(&output_tree(&many, false).unwrap());
 		assert_eq!((shown.len(), shown[0].as_str()), (MAX_LINES, "500"));
 		// Row 58: a long line is shown cut, and saved whole.
@@ -418,6 +441,20 @@ mod tests {
 		assert_eq!(shown[0].chars().count(), LINE_CHARS + 1);
 		assert!(shown[0].ends_with("é…"));
 		assert_eq!(cut("abc", 3), "abc");
+	}
+
+	#[test]
+	fn a_running_program_shows_what_it_saves() {
+		let mut s = Shown::default();
+		s.push_echo(&["Width ".into(), "7".into()]);
+		let was = s.changes();
+		assert_eq!(s.texts(), ["Width 7"]);
+		s.push(&[MathNode::Str("a<b".into()), nspire_math::parse("{1/2,x}").unwrap()]);
+		s.set(1, &[MathNode::int(5), MathNode::Str("é".repeat(5000))]);
+		assert!(s.changes() == was + 2 && !s.left());
+		let texts = s.texts();
+		assert_eq!(texts[1], "a<b\u{2009}{1/2,x}");
+		assert_eq!(output_lines(&output_tree(&s.into_lines(), false).unwrap()), texts);
 	}
 
 	#[test]

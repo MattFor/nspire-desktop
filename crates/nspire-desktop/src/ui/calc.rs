@@ -7,8 +7,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gtk::prelude::*;
@@ -28,6 +28,8 @@ use crate::model::{calcmenu, catalog, wizards};
 
 /// The longest time of one entry: as good as none, since Break ends it.
 const ENTRY_LIMIT: Duration = Duration::from_secs(24 * 3600);
+/// Between two looks at what a program that runs has displayed.
+const OUTPUT_STEP: Duration = Duration::from_millis(50);
 /// How long an entry runs before the page says so.
 const BUSY_DELAY: Duration = Duration::from_millis(400);
 
@@ -198,6 +200,8 @@ pub struct Inner {
 	list: gtk::ListView,
 	/// The history, a [`HistoryEntry`] a row. Rows have widgets only while they are near the visible part.
 	history: gio::ListStore,
+	/// The row under the history with the lines of the program that runs, once it has some.
+	live: gio::ListStore,
 	/// The list's cells: which row each shows changes as the list scrolls.
 	cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
 	tab: WeakTab,
@@ -604,6 +608,52 @@ fn history_item(text: &str) -> gtk::Widget {
 	}
 }
 
+/// Lines of a program's output in one label: a new line lays out no more than these again.
+const OUTPUT_PART: usize = 100;
+
+/// Puts what a program showed in `parts`, a line for each `Disp`, after `dropped` lines that are not kept:
+/// right-aligned like TI's, or `left` for echoes.
+fn fill_output(parts: &gtk::Box, lines: &[String], dropped: usize, left: bool) {
+	let (align, justify) = if left {
+		(0.0, gtk::Justification::Left)
+	} else {
+		(1.0, gtk::Justification::Right)
+	};
+	// The box is named after its first part.
+	let first = dropped / OUTPUT_PART;
+	for _ in parts.widget_name().parse().unwrap_or(first)..first {
+		if let Some(gone) = parts.first_child() {
+			parts.remove(&gone);
+		}
+	}
+	parts.set_widget_name(&first.to_string());
+	let (head, rest) = lines.split_at(lines.len().min(OUTPUT_PART - dropped % OUTPUT_PART));
+	let mut label = parts.first_child();
+	for part in [head].into_iter().chain(rest.chunks(OUTPUT_PART)) {
+		let text = part.join("\n");
+		match label.and_downcast::<gtk::Label>() {
+			Some(l) => {
+				if l.label() != text {
+					l.set_label(&text);
+				}
+				label = l.next_sibling();
+			}
+			None => {
+				let l = gtk::Label::builder()
+					.label(text)
+					.xalign(align)
+					.justify(justify)
+					// A long line ends at the page's edge; it must not widen the page.
+					.ellipsize(gtk::pango::EllipsizeMode::End)
+					.css_classes(["calc-output"])
+					.build();
+				parts.append(&l);
+				label = None;
+			}
+		}
+	}
+}
+
 mod imp {
 	use std::cell::Cell;
 
@@ -709,8 +759,11 @@ impl CalcView {
 		let history = gio::ListStore::new::<glib::BoxedAnyObject>();
 		let rows: Vec<_> = calc.entries.iter().cloned().map(glib::BoxedAnyObject::new).collect();
 		history.splice(0, 0, &rows);
+		let live = gio::ListStore::new::<gtk::Box>();
+		let parts = gio::ListStore::new::<gio::ListStore>();
+		parts.extend_from_slice(&[history.clone(), live.clone()]);
 		let list = gtk::ListView::builder()
-			.model(&gtk::NoSelection::new(Some(history.clone())))
+			.model(&gtk::NoSelection::new(Some(gtk::FlattenListModel::new(Some(parts)))))
 			.focusable(false)
 			.css_classes(["calc-history"])
 			.build();
@@ -756,6 +809,7 @@ impl CalcView {
 			vars,
 			list,
 			history,
+			live,
 			cells: RefCell::default(),
 			tab: tab.downgrade(),
 			pane,
@@ -802,6 +856,7 @@ impl CalcView {
 			return glib::Propagation::Proceed;
 		}
 		let selected = self.selected.get();
+		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		// A running entry gets Break, and a program that reads keys its getKey().
 		if let Some(run) = self.run()
 			&& super::program::key(&run, key, state) == glib::Propagation::Stop
@@ -809,9 +864,18 @@ impl CalcView {
 			return glib::Propagation::Stop;
 		}
 		match key {
-			Key::Return | Key::KP_Enter if state.contains(gdk::ModifierType::CONTROL_MASK) => {
+			Key::Return | Key::KP_Enter if ctrl => {
 				self.evaluate(&self.entry.text(), true);
 			}
+			Key::c | Key::C if ctrl && selected.is_some() => {
+				if let Some(t) = self.selected_text() {
+					self.entry.clipboard().set_text(&t);
+				}
+			}
+			Key::Page_Up | Key::KP_Page_Up if !ctrl => self.turn_page(-1.0),
+			Key::Page_Down | Key::KP_Page_Down if !ctrl => self.turn_page(1.0),
+			Key::Home | Key::KP_Home if ctrl => self.show_first(),
+			Key::End | Key::KP_End if ctrl => self.scroll_to_end(),
 			// Inside a template Up and Down move between its fields first.
 			Key::Up | Key::KP_Up if selected.is_none() && self.entry.move_vertically(true) => {}
 			Key::Down | Key::KP_Down if selected.is_none() && self.entry.move_vertically(false) => {}
@@ -875,7 +939,79 @@ impl CalcView {
 
 	/// Show or hide `Calculating…` and Break. A drawing screen over the page hides them too.
 	fn show_run(&self) {
-		self.running.set_visible(self.busy() && self.entry.is_visible());
+		let busy = self.busy();
+		self.running.set_visible(busy && self.entry.is_visible());
+		if !busy {
+			self.live.remove_all();
+		}
+	}
+
+	/// Shows what the entry `text` has displayed so far, under the history.
+	fn show_output(&self, text: &str, lines: &[String], dropped: usize, left: bool) {
+		let adj = self.list.vadjustment();
+		let at_end = adj.is_none_or(|a| a.value() + a.page_size() >= a.upper() - 1.0);
+		let row = self.live.item(0).and_downcast::<gtk::Box>();
+		let layout = row
+			.as_ref()
+			.and_then(|r| r.layout_manager())
+			.and_downcast::<RowLayout>();
+		let parts = row.as_ref().and_then(gtk::Box::last_child).and_downcast::<gtk::Box>();
+		match parts.filter(|_| layout.is_some_and(|l| l.imp().stacked.get() == left)) {
+			Some(p) => fill_output(&p, lines, dropped, left),
+			None => {
+				let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+				row.add_css_class("calc-row");
+				row.set_layout_manager(Some(RowLayout::new(left)));
+				row.append(&history_item(text));
+				let parts = gtk::Box::new(gtk::Orientation::Vertical, 0);
+				fill_output(&parts, lines, dropped, left);
+				row.append(&parts);
+				// The entry line keeps the keyboard: a program can ask for keys.
+				row.set_can_target(false);
+				row.set_can_focus(false);
+				self.live.splice(0, self.live.n_items(), &[row]);
+			}
+		}
+		if at_end {
+			self.scroll_to_end();
+		}
+	}
+
+	/// Shows the `lines` of the entry `text` as they come, in the view that its Calculator has by then, until the
+	/// entry that `run` stops is over.
+	fn follow_output(&self, text: String, lines: Arc<Mutex<nspire_basic::Shown>>, run: Arc<AtomicBool>) {
+		let tab = self.tab.clone();
+		glib::spawn_future_local(async move {
+			let (mut wait, mut last) = (OUTPUT_STEP, 0);
+			loop {
+				glib::timeout_future(wait).await;
+				let Some(tab) = tab.upgrade() else { return };
+				let pane = tab
+					.runs
+					.borrow()
+					.iter()
+					.find(|r| Arc::ptr_eq(&r.stopped, &run))
+					.map(|r| r.pane);
+				let Some(pane) = pane.flatten() else { return };
+				let (texts, dropped, left) = {
+					let shown = super::program::shown(&lines);
+					let new = |v: &CalcView| shown.changes() != last || v.live.n_items() == 0;
+					if shown.changes() == 0 || !tab.calc_at(pane).as_ref().is_some_and(new) {
+						continue;
+					}
+					last = shown.changes();
+					(shown.texts(), shown.dropped(), shown.left())
+				};
+				let start = std::time::Instant::now();
+				if let Some(v) = tab.calc_at(pane) {
+					v.show_output(&text, &texts, dropped, left);
+				}
+				drop(tab);
+				// Very much text takes time to draw: it comes less often, so that the window has time for the user.
+				glib::timeout_future_with_priority(glib::Priority::LOW, OUTPUT_STEP).await;
+				wait = OUTPUT_STEP.max(start.elapsed() * 3);
+			}
+		});
 	}
 
 	/// The selected history item: 2n is the n-th entry, 2n + 1 its result.
@@ -903,6 +1039,10 @@ impl CalcView {
 				return;
 			};
 			let i = cell.position() as usize;
+			if cell.position() >= v.history.n_items() {
+				cell.set_child(cell.item().and_downcast_ref::<gtk::Box>());
+				return;
+			}
 			cell.set_child(v.row(i, |e| v.build_row(cell, e)).as_ref());
 			if let Some(w) = v.selected.get().filter(|s| s / 2 == i).and_then(|s| v.slot_widget(s)) {
 				w.add_css_class("calc-selected");
@@ -943,15 +1083,10 @@ impl CalcView {
 			};
 			// A program's lines stand above its result, right-aligned like TI's.
 			if slot == 1 && !shown.is_empty() {
-				let lines = gtk::Box::new(gtk::Orientation::Vertical, 4);
-				for line in &shown {
-					let l = gtk::Label::new(Some(line));
-					l.set_halign(if left { gtk::Align::Start } else { gtk::Align::End });
-					// A long line ends at the page's edge; it must not widen the page.
-					l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-					lines.append(&l);
-				}
+				let lines = gtk::Box::new(gtk::Orientation::Vertical, 0);
+				fill_output(&lines, &shown, 0, left);
 				w.set_halign(gtk::Align::End);
+				w.set_margin_top(4);
 				lines.append(&w);
 				row.append(&lines);
 			} else {
@@ -1090,6 +1225,13 @@ impl CalcView {
 		self.show_row(0);
 	}
 
+	/// Page Up (`-1`) and Page Down (`1`): the history moves, the entry line keeps the keyboard.
+	fn turn_page(&self, pages: f64) {
+		if let Some(a) = self.list.vadjustment() {
+			a.set_value(a.value() + pages * a.page_increment());
+		}
+	}
+
 	fn show_row(&self, i: usize) {
 		if let Ok(i) = u32::try_from(i) {
 			self.list.scroll_to(i, gtk::ListScrollFlags::NONE, None);
@@ -1123,9 +1265,13 @@ impl CalcView {
 		self.select(next);
 	}
 
+	fn selected_text(&self) -> Option<String> {
+		let s = self.selected.get()?;
+		self.row(s / 2, |e| if s % 2 == 0 { e.input.clone() } else { e.display.clone() })
+	}
+
 	fn copy_selected(&self) {
-		let Some(s) = self.selected.get() else { return };
-		let text = self.row(s / 2, |e| if s % 2 == 0 { e.input.clone() } else { e.display.clone() });
+		let text = self.selected_text();
 		self.select(None);
 		if let Some(t) = text {
 			self.insert_text(&t);
@@ -1208,12 +1354,17 @@ impl CalcView {
 	}
 
 	/// Shows the end of the newest entry, which can be higher than the page. A new row has its height only after a
-	/// frame or two, and the entry line can change its own: the first frames each scroll again.
+	/// frame or two, and the entry line can change its own: the first frames each scroll again. Who scrolls away from
+	/// lines that still come stays there.
 	fn scroll_to_end(&self) {
-		let frames = Cell::new(0);
+		let (frames, last) = (Cell::new(0), Cell::new(f64::NAN));
+		let live = self.live.clone();
 		self.list.add_tick_callback(move |list, _| {
 			if let Some(adj) = list.vadjustment() {
-				adj.set_value(adj.upper() - adj.page_size());
+				let end = adj.upper() - adj.page_size();
+				if last.replace(end) != end || live.n_items() == 0 {
+					adj.set_value(end);
+				}
 			}
 			frames.set(frames.get() + 1);
 			if frames.get() < 5 {
@@ -1306,6 +1457,8 @@ impl CalcView {
 		// TI draws on the handheld and in the handheld view only.
 		let screen = (tab.preview() == PageSize::Handheld).then(Arc::<DrawScreen>::default);
 		let mut io = super::program::ProgramIo::new(dialogs, &cas, stopped.clone(), screen.clone());
+		let lines = io.lines.clone();
+		self.follow_output(text.clone(), lines.clone(), stopped.clone());
 		glib::spawn_future_local(async move {
 			let n = node.clone();
 			let result = cas
@@ -1315,7 +1468,7 @@ impl CalcView {
 					// Break while it waited.
 					if stopped.load(Ordering::Relaxed) {
 						let r = Err(model::error_text(&nspire_cas::CasError::ti(180)));
-						return (r, None, before.clone(), before, io.lines);
+						return (r, None, before.clone(), before);
 					}
 					let limit = c.set_timeout(ENTRY_LIMIT);
 					c.show_warnings(true);
@@ -1324,7 +1477,7 @@ impl CalcView {
 					c.set_timeout(limit);
 					let at = r.as_ref().err().and_then(|e| e.program.clone().zip(e.line));
 					let r = r.map_err(|e| model::error_text(&e.error));
-					(r, at, before, c.variables(), io.lines)
+					(r, at, before, c.variables())
 				})
 				.await;
 			if let Some(s) = screen {
@@ -1338,16 +1491,12 @@ impl CalcView {
 				return;
 			};
 			let v = tab.calc_at(pane).unwrap_or(v);
-			let (r, at, before, after, lines) = result.unwrap_or_else(|| {
-				(
-					Err("Error: Internal error".to_owned()),
-					None,
-					Vec::new(),
-					Vec::new(),
-					nspire_basic::Shown::default(),
-				)
+			let (r, at, before, after) = result.unwrap_or_else(|| {
+				let r = Err("Error: Internal error".to_owned());
+				(r, None, Vec::new(), Vec::new())
 			});
 			let mut entry = model::history_entry(&text, Some(&node), &r);
+			let lines = std::mem::take(&mut *super::program::shown(&lines));
 			// What a program showed (Disp, Text), saved with the entry as TI does.
 			entry.left = lines.left();
 			entry.output = nspire_basic::output_tree(&lines.into_lines(), entry.left);

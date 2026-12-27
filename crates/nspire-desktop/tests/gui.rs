@@ -4410,6 +4410,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("editor_program", program::editor_program),
 		("editor_program_library", program::editor_program_library),
 		("editor_program_keys", program::editor_program_keys),
+		("editor_program_live", program::editor_program_live),
 		("editor_program_in_sight", program::editor_program_in_sight),
 		("editor_program_actions", program::editor_program_actions),
 		("editor_program_draw", program::editor_program_draw),

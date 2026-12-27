@@ -3081,7 +3081,8 @@ the program under the new name and deletes the old variable. Its refusals: `"Ren
 **Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of its
 own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or `Text`
 (`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1; an entry that mixes
-echoes with `Disp` lines keeps them right-aligned in the app (TI's rule not observed). The lines are saved with the
+echoes with `Disp` lines keeps them right-aligned in the app (TI's rule not observed). In the app the lines show while
+the program runs, also when its page was left and shown again. The lines are saved with the
 entry, so the history shows them again when the document opens; the app writes them in TI's form, fractions and lists
 as TI's `0fraction` and `0list` templates. An error in a program or function opens a dialog `Error` over
 the page with the message and `View`, `Edit`, `Cancel`; the entry has its row already, and a drawing screen is closed.
@@ -3097,7 +3098,7 @@ an unstored program. `getKey()` on an entry line gives `""`. With no TI-Innovato
 screen (header `Finished`). `Define` takes 256 nested `If…Then` blocks; the app has no limit. `Recursion too deep` comes
 at the 256th active call of one function, by TI's code, which counts them for each function; the app counts the same
 way. A stack budget of its own gives the same error for calls inside very tall expressions.
-A run keeps all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 1000.
+A run keeps all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 2500.
 
 **Long entries (app).** An entry that runs longer than 0.4 s shows `Calculating…` and a `Break` button above the
 entry line. Its time limit is a day. An entry typed meanwhile waits for the result and then runs, also when its page is

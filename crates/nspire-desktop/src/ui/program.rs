@@ -3,9 +3,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use gtk::prelude::*;
@@ -43,11 +42,11 @@ pub enum Dialog {
 	},
 }
 
-/// The [`nspire_basic::Io`] of one run, on the CAS thread: `Disp` lines are collected for the history, dialogs go
-/// to the main loop.
+/// The [`nspire_basic::Io`] of one run, on the CAS thread: `Disp` lines are collected for the history, which shows
+/// them meanwhile, and dialogs go to the main loop.
 pub struct ProgramIo {
 	/// `Disp` lines in order, the newest kept.
-	pub lines: nspire_basic::Shown,
+	pub lines: Arc<Mutex<nspire_basic::Shown>>,
 	dialogs: async_channel::Sender<Dialog>,
 	stop: Arc<AtomicBool>,
 	keys: Arc<Keys>,
@@ -70,7 +69,7 @@ impl ProgramIo {
 			q.clear();
 		}
 		ProgramIo {
-			lines: nspire_basic::Shown::default(),
+			lines: Arc::default(),
 			dialogs,
 			stop,
 			keys,
@@ -78,6 +77,11 @@ impl ProgramIo {
 			drawing: false,
 		}
 	}
+}
+
+/// The lines of a run, also after its engine ended in a panic.
+pub fn shown(lines: &Mutex<nspire_basic::Shown>) -> std::sync::MutexGuard<'_, nspire_basic::Shown> {
+	lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Keys a program may hold unread; more are dropped.
@@ -121,15 +125,15 @@ pub fn key(run: &super::calc::Run, key: gdk::Key, state: gdk::ModifierType) -> g
 
 impl nspire_basic::Io for ProgramIo {
 	fn disp(&mut self, values: &[MathNode]) {
-		self.lines.push(values);
+		shown(&self.lines).push(values);
 	}
 
 	fn disp_at(&mut self, line: usize, values: &[MathNode]) {
-		self.lines.set(line, values);
+		shown(&self.lines).set(line, values);
 	}
 
 	fn echo(&mut self, words: &[String]) {
-		self.lines.push_echo(words);
+		shown(&self.lines).push_echo(words);
 	}
 
 	fn request(&mut self, prompt: &str, _string: bool) -> Option<String> {
