@@ -29,8 +29,10 @@ crates/nspire-python/micropython/build.sh --install /app/libexec/nspire-desktop
    tarball goes to `micropython/dl/`, or comes from `$NSPIRE_MICROPYTHON_TARBALL`.
 2. Checks its SHA-256 and stops on a mismatch.
 3. Extracts it to `micropython/src/` and applies `patches/*.patch`: `nspire-config.patch` (config switches),
-   `no-function-globals.patch` (a switch that `_nshost.take()` sets to hide function `__globals__`) and
-   `lists-changed-by-comparisons.patch` (`heapq` stops with an error when a comparison changes its list).
+   `no-function-globals.patch` (a switch that `_nshost.take()` sets to hide function `__globals__`),
+   `lists-changed-by-comparisons.patch` (`heapq` stops with an error when a comparison changes its list) and
+   `collections-changed-by-comparisons.patch` (the same for the lists, dicts and sets that a search or a comparison
+   reads).
 4. Builds the unix port with `make -j${JOBS:-6}`:
    - variant `micropython/nspire/`;
    - our C module `micropython/cmodules/nshost/` (`_nshost`, the interpreter's only I/O).
