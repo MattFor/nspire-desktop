@@ -78,7 +78,7 @@ impl DataQuestView {
 				pick("Measurement Units:", &choices, now as i32),
 				check("Reverse", sensor.reversed),
 				(
-					"The sensor gets these settings when you connect it.".to_owned(),
+					"The sensor gets these settings when it is connected.".to_owned(),
 					Input::Note,
 				),
 			];

@@ -62,11 +62,11 @@ pub fn question(verdict: Verdict, info: &DeviceInfo) -> Option<String> {
 	match verdict {
 		Verdict::Install(_) => None,
 		Verdict::Downgrade(v) => Some(format!(
-			"This OS file ({}) is older than the OS on the handheld ({current}).\nHandhelds normally refuse to install an older OS.\nDo you want to try anyway?",
+			"This OS file ({}) is older than the OS on the handheld ({current}).\nHandhelds normally refuse to install an older OS.\nTry anyway?",
 			format::version(v)
 		)),
 		Verdict::Same(_) => Some(format!(
-			"OS {current} is already installed on the handheld.\nDo you want to install it again?"
+			"OS {current} is already installed on the handheld.\nInstall it again?"
 		)),
 	}
 }

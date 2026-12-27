@@ -27,7 +27,7 @@ pub const NEEDS_SENSOR: &str = "Connect a Go!Temp, Go!Link or Go!Motion to a USB
 
 /// What a user of sensors has to know.
 pub const EXPERIMENTAL: &str = "Sensors are experimental: tested with a simulated sensor only, not yet with a real \
-	one.\nIf you own a Go!Temp, Go!Link or Go!Motion, please report how it works.";
+	one.\nReports of how a Go!Temp, Go!Link or Go!Motion works are welcome.";
 
 /// What a box about the sensors says when a collection started meanwhile.
 pub(super) const BUSY: &str = "The sensors stay as they are while a collection goes on.";

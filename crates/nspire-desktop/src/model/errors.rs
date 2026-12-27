@@ -201,7 +201,7 @@ pub fn computer(op: Op, e: &io::Error) -> String {
 
 /// A cancelled send of which the handheld said nothing for 2 s.
 pub const UNCONFIRMED: &str = "Operation was canceled, but the handheld did not confirm the file.\nCheck the file on \
-	the handheld before you delete other copies of it.";
+	the handheld before deleting other copies of it.";
 
 /// The message for a handheld that could not be opened.
 pub fn connect(e: &ConnectError) -> String {
