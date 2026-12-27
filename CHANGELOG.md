@@ -67,6 +67,7 @@
   `solve(abs(sin(x))=1,x)` was `false`.
 - `solve` and `zeros` keep solutions that are very near 0: `solve(−log(x,10)=13.2,x)` was `false`.
 - Small constants with a variable are not 0: `8.99ᴇ9*(1.6ᴇ−19)^2/r^2` is `2.30144ᴇ−28/r^2`.
+- Fast waves keep all their solutions between bounds: `solve(sin(10^10*x)=1/2,x)|x>0` lost four.
 - Systems of equations with `sin`, `cos` and `tan` give more solutions between bounds, and conditions with `or` count.
   More lists of decimal solutions that can be incomplete come with a warning.
 - Equations and systems keep solutions that they lost: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`, and

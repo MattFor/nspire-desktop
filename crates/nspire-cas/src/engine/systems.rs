@@ -134,6 +134,8 @@ impl GiacCas {
 			return Ok(None);
 		};
 		let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs());
+		// 2*10^(−16) and 8*10^(−16) are two places.
+		let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
 		// Each x with its y, where it is, and after how much it comes again.
 		let mut rows: Vec<(MathNode, MathNode, f64, f64)> = Vec::new();
 		for a in alts {
@@ -174,7 +176,7 @@ impl GiacCas {
 				};
 				let known = |o: &(MathNode, MathNode, f64, f64)| {
 					let apart = (o.2 - place(k)) / turn;
-					near(o.3, turn) && (turn == 0.0 && near(o.2, place(k)) || near(apart, apart.round()))
+					same(o.3, turn) && (turn == 0.0 && same(o.2, place(k)) || near(apart, apart.round()))
 				};
 				if rows.iter().any(known) {
 					continue;

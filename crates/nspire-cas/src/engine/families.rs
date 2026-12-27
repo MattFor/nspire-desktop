@@ -178,9 +178,16 @@ struct Members {
 	counts: Counts,
 }
 
-/// How far apart two numbers of this size can be that are one: 10^9 is not 10^9+1.
-fn rounding(size: f64) -> f64 {
-	1e-9 + 2e-15 * size
+/// How far apart two numbers of this size can be that are one: 10^9 is not 10^9+1, and 10^(−10) is not 0. `least`: a
+/// smaller size counts as this one, as 0 can come out as 10^(−17).
+fn rounding(size: f64, least: f64) -> f64 {
+	1e-9 * size.clamp(least, 1.0) + 2e-15 * size
+}
+
+/// The `least` of [`rounding`] between these bounds.
+fn least_size(bounds: impl Iterator<Item = f64>) -> f64 {
+	let most = bounds.map(f64::abs).fold(0.0, f64::max);
+	if most > 0.0 { most.min(1e-6) } else { 1e-6 }
 }
 
 fn whole(n: &MathNode) -> Option<i64> {
@@ -644,7 +651,20 @@ impl GiacCas {
 			}
 		}
 		let env = self.env();
-		let near = |a: f64, b: f64| (a - b).abs() < rounding(a.abs().max(b.abs()));
+		// The numbers on the sides of a condition.
+		let numbers = |c: &MathNode| {
+			let mut all = Vec::new();
+			visit(c, &mut |c| {
+				if let MathNode::Binary { op, lhs, rhs } = c
+					&& (is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
+				{
+					all.extend([lhs, rhs].into_iter().filter_map(|n| self.number(n, s)));
+				}
+			});
+			all
+		};
+		let least = least_size(conds.iter().flat_map(|c| numbers(c)));
+		let near = move |a: f64, b: f64| (a - b).abs() < rounding(a.abs().max(b.abs()), least);
 		let mut kept: Vec<(Vec<MathNode>, Vec<MathNode>)> = Vec::new();
 		for (row, own) in rows {
 			let mut asked: Vec<(String, Vec<Truth>)> = Vec::new();
@@ -674,6 +694,10 @@ impl GiacCas {
 						}
 					}
 					[k] => {
+						// The members of x=@n1*π/10^9 stand close to each other.
+						let members = [0, 1].map(|j| numbers(&substitute(&put, k, &MathNode::int(j))));
+						let size = members.concat().into_iter().map(f64::abs).fold(0.0, f64::max).min(1.0);
+						let near = move |a: f64, b: f64| (a - b).abs() <= 1e-9 * size + 2e-15 * a.abs().max(b.abs());
 						let Some(holds) = compared(&put, k, &env, s.angle, near) else {
 							return typed;
 						};
@@ -804,7 +828,8 @@ impl GiacCas {
 				MathNode::binary(BinaryOp::And, a, c)
 			})
 		};
-		let near = |t: f64, bound: f64| (t - bound).abs() < rounding(bound.abs());
+		let least = least_size(bounds.iter().map(|b| b.0).chain(without.iter().copied()));
+		let near = |t: f64, bound: f64| (t - bound).abs() < rounding(bound.abs().max(t.abs()), least);
 		let meets = |t: f64| {
 			let on_its_side = |(bound, above, strict): &(f64, bool, bool)| {
 				if near(t, *bound) {
@@ -842,7 +867,7 @@ impl GiacCas {
 			let line = match (place(0), place(1), place(2)) {
 				(Some(p0), Some(p1), Some(p2)) => {
 					let step = p1 - p0;
-					((p2 - p1 - step).abs() < 1e-9 * step.abs() && step.abs() > 1e-9).then_some((p0, step))
+					((p2 - p1 - step).abs() < 1e-9 * step.abs() && step.abs() > 1e-9 * p0.abs()).then_some((p0, step))
 				}
 				_ => None,
 			};

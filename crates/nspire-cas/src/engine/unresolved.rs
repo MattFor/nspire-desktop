@@ -89,9 +89,16 @@ impl GiacCas {
 			other => other.clone(),
 		};
 		let env = self.env();
-		let zero = nspire_math::eval::compile(&side, v, &env, s.angle).is_ok_and(|f| f.eval(0.0) == 0.0);
+		let curve = nspire_math::eval::compile(&side, v, &env, s.angle).ok();
+		// 3.5ᴇ−12 is a root beside 0 when the values between them are not as small.
+		let is_zero = |t: f64| {
+			curve.as_ref().is_some_and(|f| {
+				let [start, half, end] = [0.0, 0.5 * t, t].map(|t| f.eval(t).abs());
+				t.abs() < 1e-9 && start == 0.0 && end >= 1e-3 * half
+			})
+		};
 		let plain = |at: &MathNode| match self.number(at, s) {
-			Some(value) if contains_float(at) && zero && value.abs() < 1e-9 => commands::float(0.0),
+			Some(value) if contains_float(at) && is_zero(value) => commands::float(0.0),
 			Some(value) if contains_float(at) && !matches!(at, MathNode::Number(_) | MathNode::Prefix { .. }) => {
 				commands::float(value)
 			}

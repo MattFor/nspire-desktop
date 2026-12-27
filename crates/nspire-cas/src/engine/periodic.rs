@@ -1528,7 +1528,7 @@ pub(super) fn compared(
 	x: &str,
 	env: &Env<'_>,
 	angle: AngleMode,
-	same: fn(f64, f64) -> bool,
+	same: impl Fn(f64, f64) -> bool + Copy + 'static,
 ) -> Option<Truth> {
 	match n {
 		MathNode::Constant(Constant::True) => Some(Box::new(|_| true)),

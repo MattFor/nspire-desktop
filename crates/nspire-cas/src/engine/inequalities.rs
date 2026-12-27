@@ -846,10 +846,12 @@ impl GiacCas {
 				// Rounding puts the end −2/3 of √(3*x+2) in its domain or out of it. ln has no value there.
 				let beside = |d: f64| [t - d, t + d].map(|t| f.eval(t));
 				let edge = step.min(4e-3);
-				let (far, near) = (beside(edge), beside(edge * 1e-5));
+				let (far, middle, near) = (beside(edge), beside(edge * 3e-3), beside(edge * 1e-5));
 				if far[0].is_nan() != far[1].is_nan() {
 					let inside = usize::from(far[0].is_nan());
-					if (far[inside] - near[inside]).abs() > 0.1 {
+					// √(10^8*x) grows fast too, but less and less towards 0.
+					let grows = (middle[inside] - near[inside]).abs() > 0.75 * (far[inside] - middle[inside]).abs();
+					if grows && (far[inside] - near[inside]).abs() > 0.1 {
 						value = f64::NAN;
 					// x*ln(x) comes to 0 at 0 and has no value there.
 					} else if value.is_nan() && !["ln", "log"].iter().any(|c| mentions_call(&sides[k].1, c)) {

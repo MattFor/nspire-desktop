@@ -2021,7 +2021,8 @@ fn numeric_extremum(host: &mut dyn Host, args: &[MathNode], max: bool) -> Result
 		}
 	}
 	let x = 0.5 * (a + b);
-	let x = if (x - x.round()).abs() < 1e-7 { x.round() } else { x };
+	let near = 1e-7 * (hi - lo).min(1.0);
+	let x = if (x - x.round()).abs() < near { x.round() } else { x };
 	Ok(Some(float(x)))
 }
 

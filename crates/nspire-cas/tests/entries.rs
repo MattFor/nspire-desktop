@@ -3171,6 +3171,32 @@ fn small_constants_with_letters() {
 	]);
 }
 
+/// The places of fast waves stand close to each other and to 0.
+#[test]
+fn waves_and_roots_at_very_small_places() {
+	auto(&[
+		(
+			"solve({y=sin(10^9*x),y=1/2},{x,y})|0<x<3*10^(−9)",
+			"x=π/6000000000 and y=1/2 or x=π/1200000000 and y=1/2",
+		),
+		(
+			"solve({y=sin(3.2ᴇ15*x),y=0.5},{x,y})|0<x<1ᴇ−15",
+			"x=1.63625ᴇ−16 and y=0.5 or x=8.18123ᴇ−16 and y=0.5",
+		),
+		("solve(2^(10^12*x)=3*(10^12*x)+1,x)", "x=0. or x=3.53767ᴇ−12"),
+		("solve(tan(x)-sin(x)=0,x)|−1≤x≤1", "x=0"),
+		("solve(√(10^9*x)<2,x)", "0≤x<1/250000000"),
+		("solve(√(10^9*x-1)<2,x)", "1/1000000000≤x<1/200000000"),
+		("nfMin((10^9*x-1)^2,x,0,3ᴇ−9)", "1.ᴇ−9"),
+		("nfMin((x-2)^2,x,0,5)", "2."),
+	]);
+	auto(&[("solve({y=sin(2*x),y=0},{x,y})|x≠0", "x=(@n1*π)/2 and y=0 and @n1≠0")]);
+	auto(&[(
+		"solve(sin(10^10*x)=1/2,x)|x>0",
+		"x=((12*@n1+1)*π)/60000000000 and @n1≥0 or x=((12*@n1+5)*π)/60000000000 and @n1≥0",
+	)]);
+}
+
 /// 6*10^(−14) is not 0, where the logarithm has no value.
 #[test]
 fn roots_next_to_a_place_without_a_value() {
