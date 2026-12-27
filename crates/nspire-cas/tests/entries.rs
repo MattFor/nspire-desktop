@@ -3209,6 +3209,30 @@ fn small_complex_numbers() {
 	);
 }
 
+/// The search ends at 10^(−14) in place of 0, and finds the double root of x*cos(x)=x twice.
+#[test]
+fn rows_of_a_system_at_zero() {
+	auto(&[
+		(
+			"solve({y=ln(x+1),y=0.5*x},{x,y})",
+			"x=0. and y=0. or x=2.51286 and y=1.25643",
+		),
+		("solve({y=ln(x+1),y=0.5*x},{x,y})|0<x<7", "x=2.51286 and y=1.25643"),
+		("solve({y=ℯ^(x)-1,y=0.1*x},{x,y})|−1≤x≤1", "x=0. and y=0."),
+		("zeros({y-ln(x+1),y-0.5*x},{x,y})", "[[2.51286,1.25643][0.,0.]]"),
+		("solve({y=x*cos(x),y=x},{x,y})|−4<x<4", "x=0 and y=0"),
+		// Small, but no rest.
+		(
+			"solve({y=x^2,y=2ᴇ−15*x},{x,y})",
+			"x=0. and y=0. or x=2.ᴇ−15 and y=4.ᴇ−30",
+		),
+		(
+			"solve({x*y=0.,x+y=2ᴇ−10},{x,y})",
+			"x=0. and y=2.ᴇ−10 or x=2.ᴇ−10 and y=0.",
+		),
+	]);
+}
+
 /// The places of fast waves stand close to each other and to 0.
 #[test]
 fn waves_and_roots_at_very_small_places() {

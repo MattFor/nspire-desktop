@@ -76,7 +76,8 @@ impl GiacCas {
 	pub(super) fn unless_solutions_lost(&mut self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
 		let Some(mut entry) = self.entry_of(n, &r, s) else {
 			return if s.complex == ComplexFormat::Real {
-				self.real_rows(n, r, s)
+				let r = self.real_rows(n, r, s);
+				self.with_plain_rows(n, r, s)
 			} else {
 				r
 			};
@@ -286,6 +287,86 @@ impl GiacCas {
 		(alts.into_iter())
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 			.unwrap_or(MathNode::Constant(Constant::False))
+	}
+
+	/// The answer `r` of a system with each row once, and with 0 for a rest such as 10^(−14) where 0 solves it.
+	fn with_plain_rows(&self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
+		let (body, bounds) = match n {
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				rhs,
+			} => (lhs.as_ref(), Some(rhs)),
+			n => (n, None),
+		};
+		let MathNode::Call { name, args } = body else { return r };
+		let [what, MathNode::List(unknowns)] = args.as_slice() else {
+			return r;
+		};
+		let zeros = name.eq_ignore_ascii_case("zeros");
+		let given =
+			systems::rows_of(&r, unknowns).filter(|rows| zeros || systems::alternatives(rows.clone(), unknowns) == r);
+		let whole = self.with_definitions(what, calculus::DEPTH);
+		let (Some(given), Some(equations)) = (given, systems::equations_of(zeros, &whole)) else {
+			return r;
+		};
+		// The value of `n` with the small values of a row times `k`.
+		let value = |n: &MathNode, row: &[MathNode], k: f64| {
+			let there = unknowns.iter().zip(row).fold(n.clone(), |n, (u, at)| match u {
+				MathNode::Symbol(u) => substitute(&n, u, &self.times_where_small(at, k, s)),
+				_ => n,
+			});
+			self.number(&there, s)
+		};
+		// How far the sides are apart there.
+		let apart = |row: &[MathNode], k: f64| {
+			let at = |n: &MathNode| value(n, row, k);
+			let sides = equations.iter().map(|e| match e {
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} => Some((at(lhs)? - at(rhs)?).abs()),
+				_ => None,
+			});
+			sides
+				.collect::<Option<Vec<_>>>()
+				.map(|all| all.into_iter().fold(0.0, f64::max))
+		};
+		let mut rows: Vec<Vec<MathNode>> = Vec::new();
+		for row in &given {
+			// As in `with_plain_numbers`.
+			let rest = row.iter().any(|at| self.times_where_small(at, 0.0, s) != *at)
+				&& matches!([0.0, 0.5, 1.0].map(|k| apart(row, k)), [Some(start), Some(half), Some(end)]
+					if start == 0.0 && end >= 1e-3 * half);
+			let row = match rest {
+				true => row.iter().map(|at| self.times_where_small(at, 0.0, s)).collect(),
+				false => row.clone(),
+			};
+			// x>0 leaves 0 out, but not the 10^(−14) that stood for it.
+			let outside = rest
+				&& bounds.is_some_and(|b| {
+					let met = MathNode::call("when", vec![b.as_ref().clone(), MathNode::int(1), MathNode::int(0)]);
+					value(&met, &row, 1.0) == Some(0.0)
+				});
+			if !outside && !rows.contains(&row) {
+				rows.push(row);
+			}
+		}
+		match r {
+			_ if rows == given => r,
+			MathNode::Matrix(_) if rows.is_empty() => MathNode::List(Vec::new()),
+			MathNode::Matrix(_) => MathNode::Matrix(rows),
+			_ => systems::alternatives(rows, unknowns),
+		}
+	}
+
+	/// A decimal below 10^(−9) times `k`; another value as it is.
+	fn times_where_small(&self, at: &MathNode, k: f64, s: &DisplaySettings) -> MathNode {
+		match self.number(at, s) {
+			Some(v) if contains_float(at) && v != 0.0 && v.abs() < 1e-9 => commands::float(k * v),
+			_ => at.clone(),
+		}
 	}
 
 	/// The solutions of an entry for which the engine has the error `e`: √(x)=x^2-x has the roots of a cubic, which it

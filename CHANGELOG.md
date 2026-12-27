@@ -70,6 +70,7 @@
 - Double integrals in Approximate mode are quick, and one number: `∫(∫(abs(x-y),x,0,1),y,0,1)` was a list of two.
 - Small constants with a variable are not 0: `8.99ᴇ9*(1.6ᴇ−19)^2/r^2` is `2.30144ᴇ−28/r^2`.
 - Fast waves keep all their solutions between bounds: `solve(sin(10^10*x)=1/2,x)|x>0` lost four.
+- Systems show a solution at 0 as `0.`, not as a value such as `1.06581ᴇ−14`, and each solution once.
 - Systems of equations with `sin`, `cos` and `tan` give more solutions between bounds, and conditions with `or` count.
   More lists of decimal solutions that can be incomplete come with a warning.
 - Equations and systems keep solutions that they lost: `solve({y=√(x),y=x^2-x},{x,y})` gave only `x=0 and y=0`, and
