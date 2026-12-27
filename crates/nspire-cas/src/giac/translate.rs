@@ -1045,6 +1045,8 @@ impl<'a> Translator<'a> {
 			}
 			"npr" => format!("perm({all})"),
 			// Of a number or a name Giac ends with a crash.
+			// With a function in the norm, Giac's sum(…,x,2,4) ends the engine.
+			"norm" if n == 1 && matches!(args[0], MathNode::Matrix(_)) => format!("frobenius_norm({all})"),
 			"norm" if n == 1 => format!("frobenius_norm(ml__({all}))"),
 			"trace" if n == 1 => format!("trace(ml__({all}))"),
 			"identity" => format!("idn({all})"),
@@ -1703,7 +1705,9 @@ fn has_root(n: &MathNode) -> bool {
 	let mut found = false;
 	crate::engine::visit(n, &mut |c| {
 		found |= match c {
-			MathNode::Call { name, args } if name == SQRT => args.iter().any(has_symbol),
+			MathNode::Call { name, args } if name == SQRT || name.eq_ignore_ascii_case("norm") => {
+				args.iter().any(has_symbol)
+			}
 			MathNode::Binary {
 				op: BinaryOp::Pow,
 				lhs,

@@ -6982,6 +6982,7 @@ fn whole_denominator(n: &MathNode) -> bool {
 /// Commands whose flat vector results are TI lists even when the entry has a matrix.
 const LIST_RESULTS: &[&str] = &[
 	"mat\u{25B6}list",
+	"seq",
 	"polyroots",
 	"eigvl",
 	"cpolyroots",
