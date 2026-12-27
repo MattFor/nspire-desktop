@@ -3106,3 +3106,39 @@ fn irrational_ends_beside_each_other_at_large_places() {
 		),
 	]);
 }
+
+/// The variable of a definite integral or a limit is its own: a value stored in x is for the x outside.
+#[test]
+fn integrals_and_limits_over_a_stored_variable() {
+	auto(&[
+		("x:=7", "7"),
+		("∫(x^2,x,0,b)", "b^3/3"),
+		("∫(sin(x)^x,x,0,b)", "∫((sin(x))^x,x,0,b)"),
+		("∫(abs(x^2-4),x,0,b)", "∫(abs(x^2-4),x,0,b)"),
+		("∫(abs(x^2-4),x,0,b)|b>0", "∫(abs(x^2-4),x,0,b)"),
+		("∫(abs(x^2-c^2),x,1,3)|c>0", "∫(abs(x^2-c^2),x,1,3)"),
+		("∫(x^2,x,0,x)", "343/3"),
+		("∫(sin(x)^x,x,c,x)", "∫((sin(x))^x,x,c,7)"),
+		("x*∫(sin(x)^x,x,0,c)", "7*∫((sin(x))^x,x,0,c)"),
+		("{∫(sin(x)^x,x,0,b),x}", "{∫((sin(x))^x,x,0,b),7}"),
+		("[∫(x^2,x,0,b),x]", "[[b^3/3,7]]"),
+		("∫(∫(x*y,x,0,1),y,0,x)", "49/4"),
+		("∫(∫(x*y,x,0,y),y,0,b)", "b^4/8"),
+		("solve(∫(2*x,x,0,t)=4,t)", "t=−2 or t=2"),
+		("seq(∫(x^k,x,0,b),k,1,3)", "{b^2/2,b^3/3,b^4/4}"),
+		("limit(f(x),x,2)", "limit(f(x),x,2)"),
+		("limit(x*c,x,x)", "7*c"),
+		("g(t):=∫(sin(x)^x,x,0,t)", "Done"),
+		("1+g(2*b)", "∫((sin(x))^x,x,0,2*b)+1"),
+		("w:=g(b)", "∫((sin(x))^x,x,0,b)"),
+		("w+1", "∫((sin(x))^x,x,0,b)+1"),
+		("d(w,b)", "(sin(b))^b"),
+		("f(x):=∫(abs(x^2-4),x,0,b)", "Done"),
+		("f(2)", "∫(abs(x^2-4),x,0,b)"),
+		("h(x):=∫(x^2,x,0,x)", "Done"),
+		("h(2)", "8/3"),
+		("a:=3", "3"),
+		("∫(a*x,x,0,b)", "3*b^2/2"),
+		("x", "7"),
+	]);
+}

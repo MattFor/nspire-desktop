@@ -1486,7 +1486,8 @@ fn is_arbitrary(s: &str) -> bool {
 /// Where a variable stands in TI's sums (session EB): the letters r to z, then a to q, then longer names, then Greek
 /// letters (x+a, b*x+2*b, a1+b1, x+α).
 fn sum_rank((_, name): &(u8, String)) -> (u8, String) {
-	let mut chars = name.chars();
+	// The x of an integral after x:=7 has a name of its own.
+	let mut chars = name.trim_end_matches('\u{1}').chars();
 	let group = match (chars.next(), chars.next()) {
 		(Some('r'..='z'), None) => 0,
 		(Some('a'..='q'), None) => 1,

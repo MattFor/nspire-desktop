@@ -132,3 +132,26 @@ fn a_statement_text_that_names_itself_ends() {
 		"stores()".into(),
 	]);
 }
+
+/// The x of an integral is its own, beside a local x with a value and the x of a loop.
+#[test]
+fn an_integral_over_a_variable_of_its_function() {
+	let out = answers(vec![
+		block("own(b)", "Func\nLocal x\nx:=7\nReturn ∫(x^2,x,0,b)\nEndFunc"),
+		"own(c)".into(),
+		block("ends(b)", "Func\nLocal x\nx:=7\nReturn ∫(b*x,x,0,x)\nEndFunc"),
+		"ends(c)".into(),
+		block(
+			"sums(b)",
+			"Func\nLocal x,s\ns:=0\nFor x,1,3\ns:=s+∫(x^2,x,0,x)+∫(x,x,0,b)\nEndFor\nReturn s\nEndFunc",
+		),
+		"sums(c)".into(),
+		block("param(x)", "Func\nReturn ∫(x^2,x,0,x)\nEndFunc"),
+		"param(3)".into(),
+		"param(c)".into(),
+	]);
+	if !out.is_empty() {
+		let got: Vec<_> = [1, 3, 5, 7, 8].iter().map(|i| out[*i].as_str()).collect();
+		assert_eq!(got, ["c^3/3", "49*c/2", "3*c^2/2+12", "9", "c^3/3"]);
+	}
+}

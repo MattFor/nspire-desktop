@@ -48,10 +48,14 @@ impl GiacCas {
 			MathNode::Symbol(a) => matches!(self.find(a), Some(Definition::Value(MathNode::Matrix(_)))),
 			_ => false,
 		});
-		if params.len() != args.len() || !(matrix || self.calls_own(body)) {
+		let runs = self.runs_over_stored(body, params);
+		if params.len() != args.len() || !(matrix || self.calls_own(body) || runs) {
 			return Ok(None);
 		}
-		let (params, body) = (params.clone(), working_body(&read_texts(body)));
+		let (params, mut body) = (params.clone(), working_body(&read_texts(body)));
+		if runs {
+			body = own_places(&body, &|v| self.is_taken(v, &params));
+		}
 		if !needs_engine(n) {
 			let place = self.random.place();
 			let fast = evaluate(n, &self.env(), s).is_ok();

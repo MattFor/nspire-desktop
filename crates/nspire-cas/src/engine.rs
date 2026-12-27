@@ -657,6 +657,15 @@ impl GiacCas {
 		Err(CasError::ti(190))
 	}
 
+	/// Whether `n` has a definite integral or a limit over a stored variable or one of `params`.
+	fn runs_over_stored(&self, n: &MathNode, params: &[String]) -> bool {
+		calculus::holds(n, &|c| over(c).is_some_and(|v| self.is_taken(v, params)))
+	}
+
+	fn is_taken(&self, v: &str, params: &[String]) -> bool {
+		self.find(v).is_some() || params.iter().any(|p| nspire_math::same_name(p, v))
+	}
+
 	/// `n` with the numbers, lists and matrices in that its names hold: `log(u,2)` with 8 in u is 3, as `log(8,2)`,
 	/// where the translation looks at how an argument is written.
 	fn valued(&self, n: &MathNode) -> MathNode {
@@ -1235,6 +1244,10 @@ impl GiacCas {
 			return Err(CasError::ti(670));
 		}
 		let mut n = not_too_tall(rewrite_constraint(self.resolve(n)?))?;
+		if self.runs_over_stored(&n, &[]) {
+			let own = own_places(&n, &|v| self.is_taken(v, &[]));
+			return Ok(shared_names(self.expression(&own, s)?));
+		}
 		if self.has_steps(&n)
 			&& !matches!(&n, MathNode::Call { args, .. } if matches!(args.get(1), Some(MathNode::Symbol(x)) if self.find(x).is_some()))
 		{
@@ -4864,7 +4877,7 @@ impl Cas for GiacCas {
 		let value = match self.entry(entry, &wide) {
 			// The entry stays as typed when the engine's answer has no form in TI's syntax.
 			Err(CasError::Unsupported(what)) if what.starts_with("engine result") && !stores => entry.clone(),
-			value => value?,
+			value => shared_names(value?),
 		};
 		// After Break each part ends without an answer.
 		if self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) {
@@ -4908,6 +4921,10 @@ impl Cas for GiacCas {
 
 	fn define(&mut self, name: &str, definition: Definition, settings: &DisplaySettings) -> Result<(), CasError> {
 		check_name(name)?;
+		let definition = match definition {
+			Definition::Value(v) => Definition::Value(shared_names(v)),
+			other => other,
+		};
 		if matches!(&definition, Definition::Value(v) if nested_list(v)) {
 			return Err(CasError::ti(INVALID_LIST));
 		}
@@ -6161,6 +6178,46 @@ fn own_names(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 		Some(c) => MathNode::binary(BinaryOp::With, expr, c),
 		None => expr,
 	}
+}
+
+/// The variable of a definite integral or a limit.
+fn over(n: &MathNode) -> Option<&str> {
+	match n {
+		MathNode::Call { name, args } => match args.as_slice() {
+			[_, MathNode::Symbol(v), _, _] if calculus::is_integral(name) => Some(v),
+			[_, MathNode::Symbol(v), _, ..] if ["limit", "lim"].contains(&name.to_lowercase().as_str()) => Some(v),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+/// `n` with names of their own for the `stored` variables of its definite integrals and limits: after x:=7 the engine
+/// puts 7 into ∫(x^2,x,0,a). An x in the bounds is another one.
+fn own_places(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
+	let n = map_children(n, |c| Ok(own_places(c, stored))).unwrap_or_else(|_| n.clone());
+	match (over(&n), &n) {
+		(Some(v), MathNode::Call { name, args }) if stored(v) => {
+			let own = MathNode::Symbol(format!("{v}\u{1}"));
+			let mut args = args.clone();
+			args[0] = substitute(&args[0], v, &own);
+			args[1] = own;
+			MathNode::call(name, args)
+		}
+		_ => n,
+	}
+}
+
+/// `n` with the names back that [`own_places`] took.
+fn shared_names(n: MathNode) -> MathNode {
+	fn shared(n: &MathNode) -> MathNode {
+		match n {
+			MathNode::Symbol(v) => MathNode::sym(v.trim_end_matches('\u{1}')),
+			n => map_children(n, |c| Ok(shared(c))).unwrap_or_else(|_| n.clone()),
+		}
+	}
+	let own = |c: &MathNode| matches!(c, MathNode::Symbol(v) if v.ends_with('\u{1}'));
+	if calculus::holds(&n, &own) { shared(&n) } else { n }
 }
 
 /// The body of a function as it is worked out: what its conditions name can get a value in each call.
