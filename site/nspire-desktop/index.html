@@ -35,24 +35,18 @@
         <a class="skip" href="#main">Skip to the content</a>
         <header>
             <nav aria-label="Pages">
-                <ul>
-                    <li><a href="/">Overview</a></li>
+                <a class="name" href="/"><img src="/icon.svg" width="28" height="28" alt="" /><span>nspire.mattfor.com</span></a>
+                <button type="button" popovertarget="pages">Pages</button>
+                <ul id="pages" popover>
                     <li><a href="/mathematics/">Mathematics</a></li>
-                    <li>
-                        <a href="/nspire-desktop/" aria-current="page"><span>Nspire </span>Desktop</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-driver/"><span>Nspire </span>Driver</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-mcp/"><span>Nspire </span>MCP</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-compute/"><span>Nspire </span>Compute</a>
-                    </li>
+                    <li><a href="/nspire-desktop/" aria-current="page">Desktop</a></li>
+                    <li><a href="/nspire-driver/">Driver</a></li>
+                    <li><a href="/nspire-mcp/">MCP</a></li>
+                    <li><a href="/nspire-compute/">Compute</a></li>
                 </ul>
             </nav>
-            <a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a>
+            <a class="main" href="/#download">Download</a>
+            <a class="kofi" href="https://ko-fi.com/mattfor"><span>Support on </span>Ko-fi</a>
         </header>
         <main id="main" itemscope itemtype="https://schema.org/SoftwareApplication">
             <meta itemprop="applicationCategory" content="EducationalApplication" />
@@ -96,7 +90,7 @@
                     </video>
                 </div>
                 <figcaption>
-                    <button type="button" class="pause" aria-label="Pause: Entries are typed and get exact answers, then the slider changes the graph">Pause</button>
+                    <button type="button" class="pause" aria-label="Play: Entries are typed and get exact answers, then the slider changes the graph">Play</button>
                     Typed entries with exact answers, then a slider that changes the graph. The screens are real, the speed is not.
                     <a href="/#try">Try the mathematics</a> without an installation.
                 </figcaption>
@@ -455,6 +449,43 @@ cd nspire-desktop-x86_64-unknown-linux-gnu-v*/
                     </dl>
                 </div>
             </section>
+            <section class="row" id="questions" aria-labelledby="questions-title">
+                <h2 id="questions-title">Questions</h2>
+                <div>
+                    <details>
+                        <summary>Does it need a calculator?</summary>
+                        <div><p>No. The program calculates and draws on the computer. A handheld is needed only to exchange files with one.</p></div>
+                    </details>
+                    <details>
+                        <summary>Does it open existing .tns files?</summary>
+                        <div>
+                            <p>
+                                Yes, documents from TI's software and from handhelds, so a class can use both programs. A document with a password does not open. Saving writes the parts without edits
+                                back byte for byte.
+                            </p>
+                        </div>
+                    </details>
+                    <details>
+                        <summary>What does it cost?</summary>
+                        <div>
+                            <p>
+                                Nothing, and there is no paid version. All four programs are open source under the MIT licence. The exact answers come from
+                                <a href="https://www-fourier.univ-grenoble-alpes.fr/~parisse/giac.html">Giac</a>, a free CAS under the GPL. Support on Ko-fi pays for the work.
+                            </p>
+                        </div>
+                    </details>
+                    <details>
+                        <summary>Is it allowed in an exam?</summary>
+                        <div><p>It is software for a computer, and it has no exam mode. The rules of the school or the exam board decide.</p></div>
+                    </details>
+                    <details>
+                        <summary>Which data leaves the computer?</summary>
+                        <div>
+                            <p>None on its own: it has no account and no telemetry. <i>Check for OS Updates</i>, when chosen, asks TI's web site for the newest calculator OS.</p>
+                        </div>
+                    </details>
+                </div>
+            </section>
             <section class="row" id="programs" aria-labelledby="programs-title">
                 <h2 id="programs-title">The other programs</h2>
                 <div>
@@ -481,9 +512,10 @@ cd nspire-desktop-x86_64-unknown-linux-gnu-v*/
                 prose.
             </p>
             <p>
-                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
-                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>. <a href="https://ko-fi.com/mattfor">Support on Ko-fi</a>.
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>.
             </p>
+            <p><a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a></p>
         </footer>
     </body>
 </html>

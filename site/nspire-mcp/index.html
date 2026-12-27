@@ -29,24 +29,18 @@
         <a class="skip" href="#main">Skip to the content</a>
         <header>
             <nav aria-label="Pages">
-                <ul>
-                    <li><a href="/">Overview</a></li>
+                <a class="name" href="/"><img src="/icon.svg" width="28" height="28" alt="" /><span>nspire.mattfor.com</span></a>
+                <button type="button" popovertarget="pages">Pages</button>
+                <ul id="pages" popover>
                     <li><a href="/mathematics/">Mathematics</a></li>
-                    <li>
-                        <a href="/nspire-desktop/"><span>Nspire </span>Desktop</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-driver/"><span>Nspire </span>Driver</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-mcp/" aria-current="page"><span>Nspire </span>MCP</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-compute/"><span>Nspire </span>Compute</a>
-                    </li>
+                    <li><a href="/nspire-desktop/">Desktop</a></li>
+                    <li><a href="/nspire-driver/">Driver</a></li>
+                    <li><a href="/nspire-mcp/" aria-current="page">MCP</a></li>
+                    <li><a href="/nspire-compute/">Compute</a></li>
                 </ul>
             </nav>
-            <a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a>
+            <a class="main" href="/#download">Download</a>
+            <a class="kofi" href="https://ko-fi.com/mattfor"><span>Support on </span>Ko-fi</a>
         </header>
         <main id="main">
             <h1>Nspire MCP</h1>
@@ -124,8 +118,13 @@
                     </div>
                     <p>
                         The <a href="https://github.com/MattFor/nspire-mcp/releases/latest">newest release</a> also has a static program for x86_64 and aarch64:
-                        <a href="https://github.com/MattFor/nspire-mcp/blob/master/docs/install.md">how to install it</a>.
+                        <a href="https://github.com/MattFor/nspire-mcp/blob/master/docs/install.md">how to install it</a>. In the folder of the file:
                     </p>
+                    <div class="copy">
+                        <pre><code>tar -xzf nspire-mcp-x86_64-unknown-linux-musl-v*.tgz
+install -Dm755 nspire-mcp-x86_64-unknown-linux-musl-v*/nspire-mcp <span>~/.local/bin/nspire-mcp</span></code></pre>
+                        <button type="button" aria-label="Copy: tar -xzf nspire-mcp-x86_64-unknown-linux-musl-v*.tgz">Copy</button>
+                    </div>
                     <p>It needs Linux, the udev rule of <a href="/nspire-driver/">Nspire Driver</a>, and a TI-Nspire with a USB link. Python needs a CX II. A build needs Rust 1.88 or newer.</p>
                     <h3>Claude Code</h3>
                     <div class="copy">
@@ -229,9 +228,10 @@
                 prose.
             </p>
             <p>
-                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-mcp">GitHub</a>,
-                <a href="https://codeberg.org/MattFor/nspire-mcp">Codeberg</a>. <a href="https://ko-fi.com/mattfor">Support on Ko-fi</a>.
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>.
             </p>
+            <p><a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a></p>
         </footer>
     </body>
 </html>

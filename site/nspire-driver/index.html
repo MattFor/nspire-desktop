@@ -35,24 +35,18 @@
         <a class="skip" href="#main">Skip to the content</a>
         <header>
             <nav aria-label="Pages">
-                <ul>
-                    <li><a href="/">Overview</a></li>
+                <a class="name" href="/"><img src="/icon.svg" width="28" height="28" alt="" /><span>nspire.mattfor.com</span></a>
+                <button type="button" popovertarget="pages">Pages</button>
+                <ul id="pages" popover>
                     <li><a href="/mathematics/">Mathematics</a></li>
-                    <li>
-                        <a href="/nspire-desktop/"><span>Nspire </span>Desktop</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-driver/" aria-current="page"><span>Nspire </span>Driver</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-mcp/"><span>Nspire </span>MCP</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-compute/"><span>Nspire </span>Compute</a>
-                    </li>
+                    <li><a href="/nspire-desktop/">Desktop</a></li>
+                    <li><a href="/nspire-driver/" aria-current="page">Driver</a></li>
+                    <li><a href="/nspire-mcp/">MCP</a></li>
+                    <li><a href="/nspire-compute/">Compute</a></li>
                 </ul>
             </nav>
-            <a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a>
+            <a class="main" href="/#download">Download</a>
+            <a class="kofi" href="https://ko-fi.com/mattfor"><span>Support on </span>Ko-fi</a>
         </header>
         <main id="main">
             <h1>Nspire Driver</h1>
@@ -136,6 +130,18 @@ sent swing.txt -&gt; /Physics/swing.tns (as a Notes document)
                         <a href="https://github.com/MattFor/nspire-driver/releases/latest">newest release</a>, for x86_64 and aarch64.
                     </p>
                     <dl>
+                        <div>
+                            <dt>Any distribution, from the archive</dt>
+                            <dd>
+                                <div class="copy">
+                                    <pre><code>tar -xzf nspire-driver-x86_64-unknown-linux-musl-v*.tar.gz
+cd nspire-driver-x86_64-unknown-linux-musl-v*/
+./install --bin-dir .</code></pre>
+                                    <button type="button" aria-label="Copy: tar -xzf nspire-driver-x86_64-unknown-linux-musl-v*.tar.gz">Copy</button>
+                                </div>
+                                <p>Log out and in again, then plug the calculator in.</p>
+                            </dd>
+                        </div>
                         <div>
                             <dt>Any distribution, from source</dt>
                             <dd>
@@ -294,9 +300,10 @@ cd nspire-driver
                 prose.
             </p>
             <p>
-                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-driver">GitHub</a>,
-                <a href="https://codeberg.org/MattFor/nspire-driver">Codeberg</a>. <a href="https://ko-fi.com/mattfor">Support on Ko-fi</a>.
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>.
             </p>
+            <p><a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a></p>
         </footer>
     </body>
 </html>

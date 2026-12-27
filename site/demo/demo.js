@@ -16,7 +16,7 @@ function make(name, props = {}, ...children) {
     return node;
 }
 
-/** A drawing area in graph units. `half` is half its width. */
+/** A drawing area in graph units. It shows at least `half` to each side and 36/53 of it up and down. */
 class Board {
     constructor(place, half) {
         this.half = half;
@@ -37,13 +37,13 @@ class Board {
     }
 
     get scale() {
-        return this.width / 2 / this.half;
+        return Math.min(this.width, (this.height * 53) / 36) / 2 / this.half;
     }
 
     get window() {
-        const [x, y] = this.centre;
-        const tall = this.height / 2 / this.scale;
-        return [x - this.half, x + this.half, y - tall, y + tall];
+        const [xmin, ymax] = this.at(0, 0);
+        const [xmax, ymin] = this.at(this.width, this.height);
+        return [xmin, xmax, ymin, ymax];
     }
 
     px(x, y) {
@@ -89,7 +89,8 @@ class Board {
         this.ctx.fill();
     }
 
-    axes() {
+    /** Axes with arrows, their names at the ends, and numbers. */
+    axes([across, up] = ['𝑥', '𝑦']) {
         const { ctx, width, height } = this;
         const [xmin, xmax, ymin, ymax] = this.window;
         const style = getComputedStyle(this.canvas);
@@ -102,6 +103,12 @@ class Board {
         ctx.lineTo(width, oy);
         ctx.moveTo(ox, 0);
         ctx.lineTo(ox, height);
+        ctx.moveTo(width - 9, oy - 4);
+        ctx.lineTo(width - 1, oy);
+        ctx.lineTo(width - 9, oy + 4);
+        ctx.moveTo(ox - 4, 9);
+        ctx.lineTo(ox, 1);
+        ctx.lineTo(ox + 4, 9);
         // The numbers stand beside the axis, or at the edge when the axis is out of the window
         const row = Math.min(Math.max(oy + 17, 14), height - 6);
         const column = Math.min(Math.max(ox - 7, 30), width - 4);
@@ -122,13 +129,13 @@ class Board {
             const x = Math.round(this.px(v, 0)[0]) + 0.5;
             ctx.moveTo(x, oy - 3);
             ctx.lineTo(x, oy + 3);
-            if (named && x > 12 && x < width - 12) names.push(['center', number(v), x, row]);
+            if (named && x > 12 && x < width - 24) names.push(['center', number(v), x, row]);
         });
         each(ymin, ymax, (v, named) => {
             const y = Math.round(this.px(0, v)[1]) + 0.5;
             ctx.moveTo(ox - 3, y);
             ctx.lineTo(ox + 3, y);
-            if (named && y > 10 && y < height - 10) names.push(['right', number(v), column, y + 4.5]);
+            if (named && y > 24 && y < height - 10) names.push(['right', number(v), column, y + 4.5]);
         });
         ctx.stroke();
         ctx.strokeStyle = style.backgroundColor;
@@ -137,6 +144,11 @@ class Board {
             ctx.textAlign = side;
             write(...name);
         }
+        ctx.font = "17px 'DejaVu Math'";
+        ctx.textAlign = 'right';
+        write(across, width - 5, oy - 10);
+        ctx.textAlign = 'left';
+        write(up, ox + 9, 15);
     }
 
     /**
@@ -167,13 +179,20 @@ class Board {
                 canvas.style.cursor = holds(now) ? 'grab' : '';
                 return;
             }
-            far ||= Math.hypot(now[0] - last[0], now[1] - last[1]) > 4;
+            const [dx, dy] = [now[0] - last[0], now[1] - last[1]];
+            // A finger that goes up or down scrolls the page
+            const scrolls = e.pointerType === 'touch' && !this.held && Math.abs(dy) > Math.abs(dx);
+            far ||= Math.hypot(dx, dy) > 4 && !scrolls;
             if (!far) return;
-            move?.(now, [now[0] - last[0], now[1] - last[1]], this.held);
+            this.used?.();
+            move?.(now, [dx, dy], this.held);
             last = now;
         });
         canvas.addEventListener('pointerup', () => {
-            if (last && !far) tap?.(last);
+            if (last && !far) {
+                this.used?.();
+                tap?.(last);
+            }
             last = null;
         });
         canvas.addEventListener('pointercancel', () => (last = null));
@@ -187,6 +206,8 @@ class Demo {
         this.controls = place.appendChild(make('div', { className: 'controls' }));
         this.board = new Board(this.stage, half);
         this.part = calm.matches ? 1 : 0;
+        this.says = make('p', { className: 'fault' });
+        this.says.setAttribute('role', 'status');
         this.sized = new ResizeObserver(() => {
             this.board.fit();
             this.paint();
@@ -212,6 +233,69 @@ class Demo {
         requestAnimationFrame(step);
     }
 
+    /** On the stage a drawing moves by itself, in the middle of the view only, until somebody touches it. */
+    play() {
+        const button = make('button', { type: 'button', className: 'motion' });
+        let seen = false;
+        let busy = false;
+        let last = 0;
+        const step = (now) => {
+            busy = this.moving && seen && !this.over;
+            if (!busy) return;
+            if (last && this.part === 1) {
+                this.move(Math.min(now - last, 50) / 1000);
+                this.paint();
+            }
+            last = now;
+            requestAnimationFrame(step);
+        };
+        const go = () => {
+            if (busy || !this.moving || !seen) return;
+            busy = true;
+            last = 0;
+            requestAnimationFrame(step);
+        };
+        const turn = (on) => {
+            this.moving = on;
+            button.textContent = on ? 'Pause' : 'Play';
+            // A text that changes all the time is not read out
+            this.says.setAttribute('aria-live', on ? 'off' : 'polite');
+            if (on) this.says.textContent = '';
+            else this.rest();
+            go();
+        };
+        this.middle = new IntersectionObserver(
+            ([entry]) => {
+                seen = entry.isIntersecting;
+                go();
+            },
+            { rootMargin: '-49% 0px' }
+        );
+        this.middle.observe(this.board.canvas);
+        this.board.used = () => this.moving && turn(false);
+        button.addEventListener('click', () => turn(!this.moving));
+        for (const event of ['pointerdown', 'input'])
+            this.controls.addEventListener(event, ({ target }) => target !== button && this.board.used(), true);
+        this.controls.append(button);
+        turn(!calm.matches);
+    }
+
+    /** To and fro between two values, slower near them. */
+    sweep(value, [min, max], seconds, passed) {
+        const half = (max - min) / 2;
+        const side = (value - min - half) / half;
+        this.way ??= 1;
+        const next = value + this.way * passed * (TURN / seconds) * half * Math.sqrt(Math.max(1 - side * side, 0.02));
+        if (next >= max) this.way = -1;
+        if (next <= min) this.way = 1;
+        return Math.min(Math.max(next, min), max);
+    }
+
+    /** After the motion: the drawing goes to what the sliders say. */
+    rest() {
+        this.redraw();
+    }
+
     redraw() {
         this.asked ||= requestAnimationFrame(() => {
             this.asked = 0;
@@ -233,6 +317,7 @@ class Demo {
         this.over = true;
         this.sized.disconnect();
         this.seen.disconnect();
+        this.middle?.disconnect();
         dark.removeEventListener('change', this.look);
         this.entries?.free();
     }
@@ -250,6 +335,7 @@ class Demo {
             input.value = v;
             out.value = number(input.valueAsNumber);
         };
+        row.get = () => input.valueAsNumber;
         return row;
     }
 
@@ -257,18 +343,20 @@ class Demo {
     letters(ranges) {
         this.values ??= {};
         this.sliders ??= this.controls.appendChild(make('div', { className: 'sliders' }));
-        this.sliders.replaceChildren(
-            ...this.entries.letters().map((name, i) => {
-                const range = ranges[name] ?? [-5, 5, 0.1, 1];
-                this.values[name] ??= range[3];
-                this.entries.set(i, this.values[name]);
-                return this.slider(name, [...range.slice(0, 3), this.values[name]], (v) => {
-                    this.values[name] = v;
-                    this.entries.set(i, v);
-                    this.changed?.();
-                });
-            })
-        );
+        this.knobs = this.entries.letters().map((name, i) => {
+            const range = ranges[name] ?? [-5, 5, 0.1, 1];
+            const put = (v) => {
+                this.values[name] = v;
+                this.entries.set(i, v);
+            };
+            put(this.values[name] ?? range[3]);
+            const knob = this.slider(name, [...range.slice(0, 3), this.values[name]], (v) => {
+                put(v);
+                this.changed?.();
+            });
+            return Object.assign(knob, { name, put, range, value: () => this.values[name] });
+        });
+        this.sliders.replaceChildren(...this.knobs);
     }
 }
 
@@ -279,23 +367,22 @@ class Typed extends Demo {
         Object.assign(this, { kind, draw: (board, part) => this.graph(board, part, draw, axes), note, ranges: {} });
         this.input = make('input', { type: 'text', spellcheck: false, autocomplete: 'off', maxLength: 120 });
         this.input.setAttribute('autocapitalize', 'off');
-        this.fault = make('p', { className: 'fault' });
-        this.fault.setAttribute('role', 'status');
         this.input.addEventListener('input', () => this.read());
-        this.controls.append(
-            make('label', { className: 'entry' }, make('span', { textContent: name }), this.input),
-            this.fault
-        );
+        const entry = make('label', { className: 'entry' }, this.input);
+        if (name) entry.prepend(make('span', { textContent: name }));
+        else this.input.setAttribute('aria-label', 'Equation');
+        this.controls.append(entry, this.says);
         this.choose(choices[0]);
-        const zoom = (text, by) => {
+        const zoom = (text, name, by) => {
             const button = make('button', { type: 'button', textContent: text });
+            button.setAttribute('aria-label', name);
             button.addEventListener('click', () => {
                 this.board.half = Math.min(Math.max(this.board.half * by, 0.01), 1e4);
                 this.redraw();
             });
             return button;
         };
-        this.controls.append(make('p', { className: 'zoom' }, zoom('Zoom In', 0.5), zoom('Zoom Out', 2)));
+        this.controls.append(make('p', { className: 'zoom' }, zoom('−', 'Zoom Out', 2), zoom('+', 'Zoom In', 0.5)));
         if (choices.length > 1) {
             const others = make('p', { className: 'others' }, 'Examples: ');
             for (const choice of choices) {
@@ -337,8 +424,22 @@ class Typed extends Demo {
             this.input.removeAttribute('aria-invalid');
         } catch (fault) {
             this.input.setAttribute('aria-invalid', 'true');
-            this.fault.textContent = typeof fault === 'string' ? fault : 'This entry has no graph.';
+            this.says.textContent = typeof fault === 'string' ? fault : 'This entry has no graph.';
         }
+        this.redraw();
+    }
+
+    move(passed) {
+        const [knob] = this.knobs;
+        if (!knob) return;
+        const v = this.sweep(knob.value(), knob.range, knob.range[4] ?? 16, passed);
+        knob.put(v);
+        knob.set(v);
+    }
+
+    rest() {
+        this.knobs.forEach((knob) => knob.put(knob.get()));
+        this.changed();
         this.redraw();
     }
 
@@ -346,12 +447,41 @@ class Typed extends Demo {
         const values = Object.entries(this.values).filter(([name]) => this.entries.letters().includes(name));
         const list = values.map(([name, v]) => `${name} = ${number(v)}`).join(', ');
         this.describe(`Graph of ${this.input.value}${list && ` for ${list}`}`);
-        this.fault.textContent = this.note?.(this.input.value, this.values) ?? '';
+        this.says.textContent = this.note?.(this.input.value, this.values) ?? '';
     }
 
     graph(board, part, draw, axes) {
         if (axes) board.axes();
-        if (this.entries) draw(this.entries, board, part);
+        if (!this.entries) return;
+        this.map(board, part);
+        draw(this.entries, board, part, this.moving);
+    }
+
+    /** The curves for other values of the letter `a`, faint, as on a map. They are kept until the window or the entry changes. */
+    map(board, part) {
+        const [knob] = this.knobs;
+        const others = this.ranges[knob?.name]?.[5];
+        if (!others) return;
+        const { canvas, ctx } = board;
+        const key = [this.input.value, ...board.window, canvas.width, canvas.height, dark.matches].join();
+        if (this.mapped !== key) {
+            this.mapped = key;
+            this.sheet = make('canvas', { width: canvas.width, height: canvas.height });
+            board.ctx = this.sheet.getContext('2d');
+            board.ctx.setTransform(ctx.getTransform());
+            const now = knob.value();
+            for (const v of others) {
+                knob.put(v);
+                board.curves(this.entries.curves(...board.window, board.width, board.height, 6), shown(BLUE), 1, 1);
+            }
+            knob.put(now);
+            board.ctx = ctx;
+        }
+        ctx.save();
+        ctx.resetTransform();
+        ctx.globalAlpha = (dark.matches ? 0.5 : 0.38) * part;
+        ctx.drawImage(this.sheet, 0, 0);
+        ctx.restore();
     }
 }
 
@@ -384,8 +514,6 @@ class Folds extends Demo {
             this.point = now > 0.01 ? [(x / now) * d, (y / now) * d] : [d, 0];
             this.tell();
         });
-        this.says = make('p', { className: 'fault' });
-        this.says.setAttribute('role', 'status');
         this.controls.append(make('div', { className: 'sliders' }, this.away), this.says);
         const put = (p) => {
             this.point = this.board.at(...p);
@@ -401,6 +529,15 @@ class Folds extends Demo {
             move: (p, _, held) => held && put(p),
             tap: put
         });
+        this.tell();
+    }
+
+    move(passed) {
+        const [x, y] = this.point;
+        const d = this.sweep(Math.hypot(x, y), [0.4, 5.2], 22, passed);
+        const angle = Math.atan2(y, x) + passed * 0.22;
+        this.point = [d * Math.cos(angle), d * Math.sin(angle)];
+        this.away.set(d);
         this.tell();
     }
 
@@ -439,8 +576,6 @@ class Strip extends Demo {
         super(place, 1);
         this.view = [35, 160];
         this.entries = Entries.surface('(3.4+u*cos(n*t/2))*cos(t)', '(3.4+u*cos(n*t/2))*sin(t)', 'u*sin(n*t/2)');
-        this.says = make('p', { className: 'fault' });
-        this.says.setAttribute('role', 'status');
         this.letters({ n: [0, 5, 1, 1] });
         this.sliders.querySelector('span').textContent = 'Half turns n';
         this.eyes = [
@@ -460,6 +595,12 @@ class Strip extends Demo {
             }
         });
         this.changed();
+    }
+
+    move(passed) {
+        this.view[0] = ((this.view[0] + 24 * passed + 180) % 360) - 180;
+        this.eyes[0].set(this.view[0]);
+        if (!this.says.textContent) this.changed();
     }
 
     changed() {
@@ -508,6 +649,7 @@ class Field extends Demo {
             this.slider(`Start ${name}`, [-4, 4, 0.1, this.start[i]], (v) => (this.start[i] = v))
         );
         this.sliders.append(...this.from);
+        this.controls.prepend(make('p', { className: 'rule', textContent: 'y1′ = y2,  y2′ = a·(1 − y1²)·y2 − y1' }));
         const put = (p) => {
             this.start = this.board.at(...p);
             this.from.forEach((slider, i) => slider.set(this.start[i]));
@@ -528,9 +670,17 @@ class Field extends Demo {
         this.describe('A field of arrows and the solution through the start point');
     }
 
+    move(passed) {
+        const [x, y] = this.start;
+        const d = this.sweep(Math.hypot(x, y), [0.1, 3.2], 26, passed);
+        const angle = Math.atan2(y, x) - passed * 0.5;
+        this.start = [d * Math.cos(angle), d * Math.sin(angle)];
+        this.from.forEach((slider, i) => slider.set(this.start[i]));
+    }
+
     draw(board, part) {
         const { ctx, width, height } = board;
-        const cell = Math.max(width / 26, 18);
+        const cell = Math.min(Math.max(width / 26, 18), 30);
         const places = [];
         for (let y = cell / 2; y < height; y += cell) for (let x = cell / 2; x < width; x += cell) places.push([x, y]);
         const slopes = this.entries.field(Float64Array.from(places.flatMap(([x, y]) => board.at(x, y))));
@@ -552,7 +702,7 @@ class Field extends Demo {
         });
         ctx.stroke();
         ctx.globalAlpha = 1;
-        board.axes();
+        board.axes(['𝑦₁', '𝑦₂']);
         board.curves(this.entries.solution(...this.start, 40), shown(BLUE), part);
         board.dot(...this.start, 7, shown(BLUE));
     }
@@ -560,15 +710,12 @@ class Field extends Demo {
 
 /** Entries that type themselves, each with its answer after it. */
 class Exact {
-    constructor(place) {
-        this.list = place.matches('.exact')
-            ? place
-            : place.appendChild(document.getElementById('exact').content.firstElementChild.cloneNode(true));
+    constructor(list) {
         if (calm.matches) return;
-        this.rows = [...this.list.querySelectorAll('.history > div')];
+        this.rows = [...list.querySelectorAll('[data-entry]')];
         this.rows.forEach((row) => row.classList.add('waits'));
         this.seen = new IntersectionObserver(([entry]) => entry.isIntersecting && this.type(), { threshold: 0.3 });
-        this.seen.observe(this.list);
+        this.seen.observe(list);
     }
 
     async type() {
@@ -579,7 +726,6 @@ class Exact {
             text.setAttribute('aria-hidden', 'true');
             row.querySelector('dt').append(text);
             for (const letter of row.dataset.entry) {
-                if (this.over) return;
                 text.textContent += letter;
                 await wait(28);
             }
@@ -590,132 +736,89 @@ class Exact {
             row.classList.remove('answers');
         }
     }
-
-    end() {
-        this.over = true;
-        this.seen?.disconnect();
-    }
 }
 
+const typed =
+    (name, kind, draw, rest) =>
+    (...choices) =>
+    (place) =>
+        new Typed(place, { name, kind, choices, draw, ...rest });
+
+const graph = typed('f1(x) =', 'function', (entries, board, part) =>
+    board.curves(entries.graph(...board.window, Math.round(board.width)), shown(BLUE), part, 2.5)
+);
+
+const polar = typed(
+    'r1(θ) =',
+    'polar',
+    (entries, board, part) => board.curves(entries.turn(10 * TURN * Math.max(part, 0.001), 4000), shown(BLUE), 1, 1.75),
+    { axes: false, note: (text, { k }) => (text === ROSE ? `Petals: ${petals(k)}` : '') }
+);
+
+const implicit = typed('', 'relation', (entries, board, part, moving) =>
+    board.curves(entries.curves(...board.window, board.width, board.height, moving ? 5 : 3), shown(BLUE), part)
+);
+
+// A letter has its smallest and largest value, its step, its first value, and the seconds that the stage takes for a tour
+// , and the values of its map
+const LEVEL = {
+    text: 'x*sin(x)-y*sin(y)=a',
+    half: 16,
+    letters: { a: [-12, 12, 0.1, 0, 60, [-12, -9, -6, -3, 0, 3, 6, 9, 12]] }
+};
+const WAVES = {
+    text: 'cos(x)+cos(y)=a',
+    half: 12,
+    letters: { a: [-1.9, 1.9, 0.05, 0.3, 24, [-1.6, -1.2, -0.8, -0.4, 0, 0.4, 0.8, 1.2, 1.6]] }
+};
+const CUBIC = { text: 'y^2=x^3-a*x+b', half: 6, letters: { a: [-2, 5, 0.1, 3, 18], b: [-5, 5, 0.1, 1] } };
+
 const DEMOS = {
-    function: {
-        name: 'Function',
-        say: 'The graph follows the entry. Each letter gets a slider. A drag moves the window.',
-        start: (place) =>
-            new Typed(place, {
-                name: 'f1(x) =',
-                kind: 'function',
-                choices: [
-                    { text: 'a*sin(x)+sin(a*x)', half: 10, letters: { a: [0, 6, 0.1, 3] } },
-                    { text: 'x^3-a*x+b', half: 5, letters: { a: [-5, 5, 0.1, 3] } },
-                    { text: 'a/(x^2-b)', half: 8, letters: { a: [-5, 5, 0.1, 2], b: [-5, 5, 0.1, 4] } },
-                    {
-                        text: 'ℯ^(-x/a)*cos(b*x)',
-                        half: 10,
-                        centre: [6, 0],
-                        letters: { a: [1, 10, 0.1, 5], b: [0, 10, 0.1, 3] }
-                    }
-                ],
-                draw: (entries, board, part) =>
-                    board.curves(entries.graph(...board.window, Math.round(board.width)), shown(BLUE), part, 2.5)
-            })
-    },
-    folds: {
-        name: 'Folds',
-        say: 'Each line folds a paper circle so that its edge meets the large point. The point can be dragged, also out of the circle. The slider sets its distance from the centre.',
-        start: (place) => new Folds(place)
-    },
-    rose: {
-        name: 'Rose',
-        say: 'A polar graph for θ from 0 to 20·π. The slider k sets the number of petals.',
-        start: (place) =>
-            new Typed(place, {
-                name: 'r1(θ) =',
-                kind: 'polar',
-                choices: [{ text: ROSE, half: 10, letters: { k: [1, 5, 0.1, 2.4] } }],
-                note: (text, { k }) => (text === ROSE ? `Petals: ${petals(k)}` : ''),
-                draw: (entries, board, part) =>
-                    board.curves(entries.turn(10 * TURN * Math.max(part, 0.001), 4000), shown(BLUE), 1, 1.75),
-                axes: false
-            })
-    },
-    strip: {
-        name: 'Möbius strip',
-        say: 'A closed strip of paper. The drawing turns with a drag, and n sets the half turns before the ends meet.',
-        start: (place) => new Strip(place)
-    },
-    field: {
-        name: 'Field',
-        say: 'The Van der Pol equation, y1′ = y2 and y2′ = a·(1 − y1²)·y2 − y1. A click sets the start of the solution. For a above 0, every start but the origin leads to the same closed curve.',
-        start: (place) => new Field(place)
-    },
-    relation: {
-        name: 'Relation',
-        say: 'Every point where both sides of the equation are equal. A drag moves the window.',
-        start: (place) =>
-            new Typed(place, {
-                name: 'Equation',
-                kind: 'relation',
-                choices: [
-                    { text: 'x*sin(x)=y*sin(y)', half: 21 },
-                    { text: 'y^2=x^3-a*x+b', half: 6, letters: { a: [-5, 5, 0.1, 3], b: [-5, 5, 0.1, 1] } },
-                    { text: '(x^2+y^2)^2=a^2*(x^2-y^2)', half: 6, letters: { a: [0, 5, 0.1, 4.5] } },
-                    { text: 'cos(x)+cos(y)=a', half: 15, letters: { a: [-2, 2, 0.05, 0.3] } }
-                ],
-                draw: (entries, board, part) =>
-                    board.curves(entries.curves(...board.window, board.width, board.height, 3), shown(BLUE), part)
-            })
-    },
-    exact: { name: 'Algebra', say: '', start: (place) => new Exact(place) }
+    folds: (place) => new Folds(place),
+    strip: (place) => new Strip(place),
+    field: (place) => new Field(place),
+    rose: polar({ text: ROSE, half: 10, letters: { k: [1, 5, 0.1, 2.4, 60] } }),
+    function: graph({ text: 'a*sin(x)+sin(a*x)', half: 10, letters: { a: [0, 6, 0.1, 3, 24] } }),
+    level: implicit(LEVEL),
+    waves: implicit(WAVES),
+    cubic: implicit(CUBIC),
+    relation: implicit(
+        { text: 'x*sin(x)=y*sin(y)', half: 21 },
+        CUBIC,
+        { text: '(x^2+y^2)^2=a^2*(x^2-y^2)', half: 6, letters: { a: [0, 5, 0.1, 4.5] } },
+        WAVES
+    ),
+    exact: (place) => new Exact(place)
 };
 
-/** Tabs for the demos named in `names`, one open at a time. */
-function picker(place, names) {
-    const panel = make('div', { className: 'live', id: 'demo' });
-    panel.setAttribute('role', 'tabpanel');
-    const tabs = names.map((name) => {
-        const tab = make('button', { type: 'button', textContent: DEMOS[name].name, id: `demo-${name}` });
-        tab.setAttribute('role', 'tab');
-        tab.setAttribute('aria-controls', 'demo');
-        tab.addEventListener('click', () => open(tab, name));
-        return tab;
-    });
+/** The stage: one large drawing that the small pictures under it choose. */
+function stage(place) {
+    const pictures = [...place.parentElement.querySelectorAll('[data-open]')];
+    const panel = make('div', { className: 'live' });
     let now;
-    const open = (tab, name) => {
+    const open = (picture) => {
         now?.end();
-        for (const other of tabs) {
-            other.setAttribute('aria-selected', other === tab);
-            other.tabIndex = other === tab ? 0 : -1;
-        }
-        panel.setAttribute('aria-labelledby', tab.id);
+        for (const other of pictures) other.setAttribute('aria-pressed', other === picture);
         panel.replaceChildren();
-        now = DEMOS[name].start(panel);
-        if (DEMOS[name].say) now.controls.prepend(make('p', { textContent: DEMOS[name].say }));
+        now = DEMOS[picture.dataset.open](panel);
+        now.play();
         if (!calm.matches) panel.animate({ opacity: [0, 1] }, 200);
     };
-    const list = make('div', { className: 'tabs' }, ...tabs);
-    list.setAttribute('role', 'tablist');
-    list.setAttribute('aria-label', 'Demos');
-    list.addEventListener('keydown', (e) => {
-        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-        if (!step) return;
-        const next = tabs[(tabs.indexOf(e.target) + step + tabs.length) % tabs.length];
-        next.focus();
-        next.click();
-    });
-    place.replaceChildren(list, panel);
-    tabs[0].click();
+    for (const picture of pictures) picture.addEventListener('click', () => open(picture));
+    place.replaceChildren(panel);
+    open(pictures[0]);
 }
 
 // One engine for all demos of a page: a second init() would swap the memory under the first
 let engine;
 
 export async function start(place) {
-    const names = place.dataset.demo.split(' ');
-    if (names[0] === 'exact') return new Exact(place);
-    await (engine ??= init());
-    if (names.length > 1) return picker(place, names);
-    place.classList.add('live');
-    place.replaceChildren();
-    DEMOS[names[0]].start(place);
+    const name = place.dataset.demo;
+    if (name !== 'exact') await (engine ??= init());
+    if (name === 'stage') return stage(place);
+    if (name !== 'exact') {
+        place.classList.add('live');
+        place.replaceChildren();
+    }
+    DEMOS[name](place);
 }

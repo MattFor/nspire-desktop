@@ -18,8 +18,10 @@ async function copy(button) {
     }
 }
 
-// A film runs while it is in view, unless Pause stopped it
+// One film runs at a time: the one in the middle of the view or under the mouse, unless Pause stopped it
 const stopped = new WeakSet();
+const middle = new Set();
+let running;
 const pause = (film) => film.closest('figure').querySelector('.pause');
 
 function run(film) {
@@ -32,11 +34,19 @@ function run(film) {
     });
 }
 
+function next(film = [...middle].find((one) => !stopped.has(one))) {
+    if (film === running) return;
+    running?.pause();
+    running = film;
+    if (film) run(film);
+}
+
 function hold(button) {
     const film = button.closest('figure').querySelector('video');
     if (film.paused) {
         stopped.delete(film);
-        run(film);
+        running = null;
+        next(film);
     } else {
         stopped.add(film);
         film.pause();
@@ -45,13 +55,16 @@ function hold(button) {
 
 const films = new IntersectionObserver(
     (entries) => {
-        for (const { target: film, isIntersecting } of entries) {
-            if (!isIntersecting) film.pause();
-            else if (!stopped.has(film)) run(film);
-        }
+        for (const { target, isIntersecting } of entries) middle[isIntersecting ? 'add' : 'delete'](target);
+        next();
     },
-    { threshold: 0.25 }
+    { rootMargin: '-49% 0px' }
 );
+
+document.addEventListener('pointerover', ({ target, pointerType }) => {
+    const film = target.closest('.film')?.querySelector('video');
+    if (film && pointerType === 'mouse' && !still && !stopped.has(film)) next(film);
+});
 
 const start = (place) => import('/demo/demo.js').then((demo) => demo.start(place));
 
@@ -61,8 +74,15 @@ const demos = new IntersectionObserver(
         for (const { target, isIntersecting } of entries) {
             if (!isIntersecting) continue;
             demos.unobserve(target);
-            target.classList.remove('far');
-            start(target).catch(console.warn);
+            // The still picture comes when the drawing does not, or takes long
+            const late = () => target.classList.add('late');
+            const clock = setTimeout(late, 2000);
+            start(target)
+                .catch((fault) => {
+                    console.warn(fault);
+                    late();
+                })
+                .finally(() => clearTimeout(clock));
         }
     },
     { rootMargin: '600px' }
@@ -114,16 +134,14 @@ function parts(page) {
     const nodes = [...page.querySelectorAll('main, body > footer')];
     for (const node of nodes) {
         if (node.ownerDocument !== document) document.adoptNode(node);
-        for (const place of node.querySelectorAll('[data-demo]')) {
-            place.classList.add('far');
-            demos.observe(place);
-        }
+        node.querySelectorAll('[data-demo]').forEach((place) => demos.observe(place));
         if (!still) node.querySelectorAll('.film video').forEach((film) => films.observe(film));
     }
     return { nodes, title: page.title, address: page.querySelector('link[rel="canonical"]').href };
 }
 
 const pages = new Map([[location.pathname, parts(document)]]);
+const places = new Map();
 
 async function get(path) {
     if (!pages.has(path)) {
@@ -159,7 +177,11 @@ async function show(event, { pathname, hash }) {
             if (link.pathname === pathname) link.setAttribute('aria-current', 'page');
             else link.removeAttribute('aria-current');
         }
-        event.scroll();
+        document.querySelector('#pages').hidePopover?.();
+        // Firefox restores a place in the layout of the page before, so the places are kept here
+        const place = places.get(event.destination.key);
+        if (place === undefined) event.scroll();
+        else scrollTo({ top: place, behavior: 'instant' });
         const heading = (hash && document.getElementById(hash.slice(1))) || document.querySelector('h1');
         heading.tabIndex = -1;
         heading.focus({ preventScroll: true });
@@ -176,6 +198,7 @@ async function show(event, { pathname, hash }) {
 if (window.navigation) {
     const paths = [...document.querySelectorAll('nav a')].map((link) => link.pathname);
     navigation.addEventListener('navigate', (event) => {
+        places.set(navigation.currentEntry.key, scrollY);
         const url = new URL(event.destination.url);
         if (
             !event.canIntercept ||

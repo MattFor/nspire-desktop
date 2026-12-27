@@ -11,6 +11,9 @@
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="stylesheet" href="/style.css" />
+        <link rel="modulepreload" href="/demo/demo.js" />
+        <link rel="modulepreload" href="/demo/engine.js" />
+        <link rel="preload" href="/demo/engine_bg.wasm" as="fetch" type="application/wasm" crossorigin />
         <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
         <meta property="og:type" content="website" />
@@ -32,583 +35,627 @@
         <a class="skip" href="#main">Skip to the content</a>
         <header>
             <nav aria-label="Pages">
-                <ul>
-                    <li><a href="/" aria-current="page">Overview</a></li>
+                <a class="name" href="/" aria-current="page"><img src="/icon.svg" width="28" height="28" alt="" /><span>nspire.mattfor.com</span></a>
+                <button type="button" popovertarget="pages">Pages</button>
+                <ul id="pages" popover>
                     <li><a href="/mathematics/">Mathematics</a></li>
-                    <li>
-                        <a href="/nspire-desktop/"><span>Nspire </span>Desktop</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-driver/"><span>Nspire </span>Driver</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-mcp/"><span>Nspire </span>MCP</a>
-                    </li>
-                    <li>
-                        <a href="/nspire-compute/"><span>Nspire </span>Compute</a>
-                    </li>
+                    <li><a href="/nspire-desktop/">Desktop</a></li>
+                    <li><a href="/nspire-driver/">Driver</a></li>
+                    <li><a href="/nspire-mcp/">MCP</a></li>
+                    <li><a href="/nspire-compute/">Compute</a></li>
                 </ul>
             </nav>
-            <a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a>
+            <a class="main" href="/#download">Download</a>
+            <a class="kofi" href="https://ko-fi.com/mattfor"><span>Support on </span>Ko-fi</a>
         </header>
         <main id="main">
             <h1>Free mathematics software for <span class="whole">TI-Nspire</span></h1>
-            <p class="lead">Four open-source programs for Linux. Nspire Desktop is the one for nearly everybody. The other three connect calculators, AI agents and scripts.</p>
-            <ul class="programs">
-                <li class="root">
-                    <h2><a href="/nspire-desktop/">Nspire Desktop</a></h2>
-                    <p class="who">For nearly everybody</p>
-                    <p class="what">
-                        Exact algebra and calculus, graphs, geometry, statistics and Python in one window. It opens, edits and saves TI-Nspire documents. No calculator is needed.
-                        <a href="#try">Try the mathematics</a> in this page.
-                    </p>
-                    <p class="get"><a class="main" href="#download-desktop" aria-label="Download Nspire Desktop">Download</a></p>
-                </li>
-                <li>
-                    <h2><a href="/nspire-driver/">Nspire Driver</a></h2>
-                    <p class="who">For a calculator in the file manager</p>
-                    <p class="what">Shows a calculator on the USB cable as a drive. The command <code>nspire</code> copies files, takes screenshots and makes backups.</p>
-                    <p class="get"><a href="#download-driver" aria-label="Install Nspire Driver">Install</a></p>
-                </li>
-                <li>
-                    <h2><a href="/nspire-mcp/">Nspire MCP</a></h2>
-                    <p class="who">For AI agents</p>
-                    <p class="what">Lets an AI agent work with a calculator on the USB cable: read and write files, press keys, see the screen.</p>
-                    <p class="get"><a href="#download-mcp" aria-label="Install Nspire MCP">Install</a></p>
-                </li>
-                <li>
-                    <h2><a href="/nspire-compute/">Nspire Compute</a></h2>
-                    <p class="who">For scripts</p>
-                    <p class="what">Gives the exact answers of Nspire Desktop on the command line, without a window.</p>
-                    <p class="get"><a href="#download-compute" aria-label="Install Nspire Compute">Install</a></p>
-                </li>
-            </ul>
-
-            <figure>
-                <div class="film window">
-                    <picture>
-                        <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
-                        <img
-                            src="/images/calculator-light.webp"
-                            width="1640"
-                            height="920"
-                            alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
-                        />
-                    </picture>
-                    <video width="1640" height="920" preload="none" muted loop playsinline aria-label="Entries are typed and get exact answers, then the slider changes the graph">
-                        <source src="/images/phone-dark.mp4" type="video/mp4" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
-                        <source src="/images/phone-light.mp4" type="video/mp4" media="(max-width: 40rem)" />
-                        <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                        <source src="/images/hero-light.mp4" type="video/mp4" />
-                        <source src="/images/phone-dark.webm" type="video/webm" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
-                        <source src="/images/phone-light.webm" type="video/webm" media="(max-width: 40rem)" />
-                        <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)" />
-                        <source src="/images/hero-light.webm" type="video/webm" />
-                    </video>
-                </div>
-                <figcaption>
-                    <button type="button" class="pause" aria-label="Pause: Entries are typed and get exact answers, then the slider changes the graph">Pause</button>
-                    Nspire Desktop: typed entries with exact answers, then a slider that changes the graph. The screens are real, the speed is not.
-                </figcaption>
-            </figure>
-
-            <section class="part" id="download" aria-labelledby="download-title">
-                <h2 id="download-title">Download</h2>
-                <p>All four are for Linux. The commands are for x86_64 computers. For aarch64 there are files next to them, with <code>aarch64</code> or <code>arm64</code> in the name.</p>
-
-                <section class="way" id="download-desktop" aria-labelledby="desktop-title">
-                    <h3 id="desktop-title">Nspire Desktop</h3>
-                    <p>The Flatpak runs on any distribution and contains everything the program needs. These two lines download and install it:</p>
-                    <div class="copy">
-                        <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak</span>
-flatpak install --user nspire-desktop-x86_64.flatpak</code></pre>
-                        <button type="button" aria-label="Copy: curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak">Copy</button>
-                    </div>
-                    <p>Nspire Desktop is then in the applications menu. The packages below do the same for one distribution each.</p>
-                    <div class="ways">
-                        <details>
-                            <summary>aarch64 computers <small>Flatpak</small></summary>
-                            <div>
-                                <div class="copy">
-                                    <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak</span>
-flatpak install --user nspire-desktop-aarch64.flatpak</code></pre>
-                                    <button type="button" aria-label="Copy: curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak">Copy</button>
-                                </div>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Debian 13, Ubuntu 24.04 or newer, Linux Mint 22 <small>.deb</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-desktop…_amd64.deb</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release of Nspire Desktop</a> and
-                                    <code>nspire-driver…_amd64.deb</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of the
-                                    files:
-                                </p>
-                                <div class="copy">
-                                    <pre><code>sudo apt install ./nspire-desktop_*_amd64.deb ./nspire-driver_*_amd64.deb</code></pre>
-                                    <button type="button" aria-label="Copy: sudo apt install ./nspire-desktop_*_amd64.deb ./nspire-driver_*_amd64.deb">Copy</button>
-                                </div>
-                                <p>The files for aarch64 end in <code>_arm64.deb</code>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Fedora <small>.rpm</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-desktop….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release of Nspire Desktop</a> and
-                                    <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of
-                                    the files:
-                                </p>
-                                <div class="copy">
-                                    <pre><code>sudo dnf install ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
-                                    <button type="button" aria-label="Copy: sudo dnf install ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm">Copy</button>
-                                </div>
-                                <p>The files for aarch64 end in <code>.aarch64.rpm</code>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>openSUSE Tumbleweed <small>.rpm</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-desktop….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release of Nspire Desktop</a> and
-                                    <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of
-                                    the files:
-                                </p>
-                                <div class="copy">
-                                    <pre><code>sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
-                                    <button type="button" aria-label="Copy: sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm">Copy</button>
-                                </div>
-                                <p>The files for aarch64 end in <code>.aarch64.rpm</code>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Arch Linux, Manjaro, EndeavourOS <small>.pkg.tar.zst</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-desktop…x86_64.pkg.tar.zst</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. The package
-                                    <code>giac</code> gives the exact answers. In the folder of the file:
-                                </p>
-                                <div class="copy">
-                                    <pre><code>sudo pacman -S giac
-sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst</code></pre>
-                                    <button type="button" aria-label="Copy: sudo pacman -S giac">Copy</button>
-                                </div>
-                                <p>This package is for x86_64 only.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Alpine Linux edge <small>.apk</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-desktop…x86_64.apk</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. In the folder of the file:
-                                </p>
-                                <div class="copy">
-                                    <pre><code>doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk</code></pre>
-                                    <button type="button" aria-label="Copy: doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk">Copy</button>
-                                </div>
-                                <p>Alpine has no Giac package, so the answers are decimal numbers only. The file for aarch64 ends in <code>.aarch64.apk</code>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Nix and NixOS</summary>
-                            <div>
-                                <div class="copy">
-                                    <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
-                                    <button type="button" aria-label="Copy: nix run github:MattFor/nspire-desktop">Copy</button>
-                                </div>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Void Linux</summary>
-                            <div>
-                                <p>The package is built from <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#void-linux">the template</a>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Any other with GTK 4.12 and glibc 2.39 or newer <small>.tar.gz</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-desktop-x86_64…tar.gz</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. In the folder of the
-                                    file:
-                                </p>
-                                <div class="copy">
-                                    <pre><code>tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz
-cd nspire-desktop-x86_64-unknown-linux-gnu-v*/
-./install</code></pre>
-                                    <button type="button" aria-label="Copy: tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz">Copy</button>
-                                </div>
-                                <p>It installs into <code>~/.local</code>.</p>
-                            </div>
-                        </details>
-                    </div>
-                    <p>
-                        To use a connected calculator, the computer also needs one file of Nspire Driver. The .deb and .rpm commands above install it. For the others:
-                        <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#calculator-access">calculator access</a>.
-                    </p>
-                </section>
-
-                <section class="way" id="download-driver" aria-labelledby="driver-title">
-                    <h3 id="driver-title">Nspire Driver</h3>
-                    <p>
-                        For any distribution, download <code>nspire-driver-x86_64…tar.gz</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder
-                        of the file:
-                    </p>
-                    <pre><code>tar -xzf nspire-driver-x86_64-unknown-linux-musl-v*.tar.gz
-cd nspire-driver-x86_64-unknown-linux-musl-v*/
-./install --bin-dir .</code></pre>
-                    <p>Log out and in again, then plug the calculator in. It appears in the file manager. The packages below do the same for one distribution each.</p>
-                    <div class="ways">
-                        <details>
-                            <summary>Debian, Ubuntu, Linux Mint <small>.deb</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-driver…_amd64.deb</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder of the file:
-                                </p>
-                                <pre><code>sudo apt install ./nspire-driver_*_amd64.deb</code></pre>
-                                <p>The file for aarch64 ends in <code>_arm64.deb</code>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Fedora <small>.rpm</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder of the file:
-                                </p>
-                                <pre><code>sudo dnf install ./nspire-driver-*.x86_64.rpm</code></pre>
-                                <p>The file for aarch64 ends in <code>.aarch64.rpm</code>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>openSUSE <small>.rpm</small></summary>
-                            <div>
-                                <p>
-                                    Download <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder of the file:
-                                </p>
-                                <pre><code>sudo zypper install --allow-unsigned-rpm ./nspire-driver-*.x86_64.rpm</code></pre>
-                                <p>The file for aarch64 ends in <code>.aarch64.rpm</code>.</p>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Nix and NixOS</summary>
-                            <div>
-                                <pre><code>nix profile install github:MattFor/nspire-driver</code></pre>
-                            </div>
-                        </details>
-                        <details>
-                            <summary>Arch Linux, Alpine Linux, Void Linux</summary>
-                            <div>
-                                <p>The package is built from <a href="https://github.com/MattFor/nspire-driver/blob/master/docs/install.md#packages">the files in the repository</a>.</p>
-                            </div>
-                        </details>
-                    </div>
-                </section>
-
-                <section class="way" id="download-mcp" aria-labelledby="mcp-title">
-                    <h3 id="mcp-title">Nspire MCP</h3>
-                    <p>Download <code>nspire-mcp-x86_64…tgz</code> from the <a href="https://github.com/MattFor/nspire-mcp/releases/latest">release</a>. In the folder of the file:</p>
-                    <pre><code>tar -xzf nspire-mcp-x86_64-unknown-linux-musl-v*.tgz
-install -Dm755 nspire-mcp-x86_64-unknown-linux-musl-v*/nspire-mcp <span>~/.local/bin/nspire-mcp</span></code></pre>
-                    <p>Then add it to the agent, here Claude Code:</p>
-                    <pre><code>claude mcp add nspire -- nspire-mcp</code></pre>
-                    <p>It needs Nspire Driver for the access to the calculator. <a href="/nspire-mcp/#install">Other agents</a> take a few lines of JSON.</p>
-                </section>
-
-                <section class="way" id="download-compute" aria-labelledby="compute-title">
-                    <h3 id="compute-title">Nspire Compute</h3>
-                    <p>Download <code>nspire-compute-x86_64…tgz</code> from the <a href="https://github.com/MattFor/nspire-compute/releases/latest">release</a>. In the folder of the file:</p>
-                    <pre><code>tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz
-install -Dm755 nspire-compute-x86_64-unknown-linux-musl-v*/nspire-compute <span>~/.local/bin/nspire-compute</span></code></pre>
-                    <p>The exact answers need Giac. On Debian and Ubuntu it is in the package <code>xcas</code>:</p>
-                    <pre><code>sudo apt install xcas
-nspire-compute eval 'solve(x^2=2,x)'</code></pre>
-                </section>
-            </section>
-
-            <section class="row" id="support" aria-labelledby="support-title">
-                <h2 id="support-title">Support</h2>
-                <div>
-                    <p>The four programs are free, and there is no paid version. Support on Ko-fi pays for the work on them.</p>
-                    <p><a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a></p>
-                </div>
-            </section>
-
-            <section class="part" id="try" aria-labelledby="try-title">
-                <h2 id="try-title">Try the mathematics</h2>
-                <p>
-                    These drawings run in the page, with the code that Nspire Desktop uses for graphs and geometry. <a href="/mathematics/">Nine pieces of mathematics</a> have the entries for the
-                    program.
-                </p>
-                <div class="root demos" data-demo="function folds rose strip field relation exact">
+            <section class="stage-box" id="try" aria-label="Live drawing">
+                <div class="show" data-demo="stage">
                     <picture
-                        ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
-                        <img
-                            src="/images/folds-light.webp"
-                            width="848"
-                            height="576"
-                            alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
-                            loading="lazy"
+                        ><source srcset="/images/stage/still-dark.webp" media="(prefers-color-scheme: dark)" />
+                        <img src="/images/stage/still-light.webp" width="2592" height="1080" alt="Level curves of x·sin(x) − y·sin(y): rings, waves and two diagonal lines" loading="lazy"
                     /></picture>
                 </div>
-                <template id="exact">
-                    <div>
-                        <div class="exact">
-                            <dl class="history">
-                                <div data-entry="Σ(1/k^2,k,1,∞)">
-                                    <dt>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><munderover
-                                                    ><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow
-                                                    ><mrow><mi>∞</mi></mrow></munderover
-                                                ><mfrac
-                                                    ><mrow><mn>1</mn></mrow
-                                                    ><mrow
-                                                        ><msup
-                                                            ><mi>k</mi><mrow><mn>2</mn></mrow></msup
-                                                        ></mrow
-                                                    ></mfrac
-                                                ></mrow
-                                            ></math
-                                        >
-                                    </dt>
-                                    <dd>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mfrac
-                                                    ><mrow
-                                                        ><msup
-                                                            ><mi>π</mi><mrow><mn>2</mn></mrow></msup
-                                                        ></mrow
-                                                    ><mrow><mn>6</mn></mrow></mfrac
-                                                ></mrow
-                                            ></math
-                                        >
-                                    </dd>
-                                </div>
-                                <div data-entry="∫(ℯ^(−x^2),x,−∞,∞)">
-                                    <dt>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><msubsup
-                                                    ><mo>∫</mo><mrow><mo form="prefix">−</mo><mi>∞</mi></mrow
-                                                    ><mrow><mi>∞</mi></mrow></msubsup
-                                                ><msup
-                                                    ><mi>ℯ</mi
-                                                    ><mrow
-                                                        ><mo form="prefix">−</mo
-                                                        ><msup
-                                                            ><mi>x</mi><mrow><mn>2</mn></mrow></msup
-                                                        ></mrow
-                                                    ></msup
-                                                ><mspace width="0.2em" /><mi mathvariant="normal">d</mi><mi>x</mi></mrow
-                                            ></math
-                                        >
-                                    </dt>
-                                    <dd>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><msqrt><mi>π</mi></msqrt></mrow
-                                            ></math
-                                        >
-                                    </dd>
-                                </div>
-                                <div data-entry="∫(√(tan(x)),x,0,π/2)">
-                                    <dt>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><msubsup
-                                                    ><mo>∫</mo><mrow><mn>0</mn></mrow
-                                                    ><mrow><mi>π</mi><mo>/</mo><mn>2</mn></mrow></msubsup
-                                                ><msqrt
-                                                    ><mi>tan</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></msqrt
-                                                ><mspace width="0.2em" /><mi mathvariant="normal">d</mi><mi>x</mi></mrow
-                                            ></math
-                                        >
-                                    </dt>
-                                    <dd>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mfrac
-                                                    ><mrow
-                                                        ><mi>π</mi><mo>·</mo><msqrt><mn>2</mn></msqrt></mrow
-                                                    ><mrow><mn>2</mn></mrow></mfrac
-                                                ></mrow
-                                            ></math
-                                        >
-                                    </dd>
-                                </div>
-                                <div data-entry="solve(x^4-10*x^2+1=0,x)">
-                                    <dt>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mi>solve</mi><mo>&#x2061;</mo
-                                                ><mrow
-                                                    ><mo>(</mo
-                                                    ><msup
-                                                        ><mi>x</mi><mrow><mn>4</mn></mrow></msup
-                                                    ><mo>−</mo><mn>10</mn><mo>·</mo
-                                                    ><msup
-                                                        ><mi>x</mi><mrow><mn>2</mn></mrow></msup
-                                                    ><mo>+</mo><mn>1</mn><mo>=</mo><mn>0</mn><mo>,</mo><mi>x</mi><mo>)</mo></mrow
-                                                ></mrow
-                                            ></math
-                                        >
-                                    </dt>
-                                    <dd>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mi>x</mi><mo>=</mo><mo form="prefix">−</mo
-                                                ><mrow
-                                                    ><mo>(</mo><msqrt><mn>3</mn></msqrt
-                                                    ><mo>+</mo><msqrt><mn>2</mn></msqrt
-                                                    ><mo>)</mo></mrow
-                                                ><mtext>&nbsp;or&nbsp;</mtext></mrow
-                                            ></math
-                                        >
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mi>x</mi><mo>=</mo><mo form="prefix">−</mo
-                                                ><mrow
-                                                    ><mo>(</mo><msqrt><mn>3</mn></msqrt
-                                                    ><mo>−</mo><msqrt><mn>2</mn></msqrt
-                                                    ><mo>)</mo></mrow
-                                                ><mtext>&nbsp;or&nbsp;</mtext></mrow
-                                            ></math
-                                        >
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mi>x</mi><mo>=</mo><msqrt><mn>3</mn></msqrt
-                                                ><mo>−</mo><msqrt><mn>2</mn></msqrt
-                                                ><mtext>&nbsp;or&nbsp;</mtext></mrow
-                                            ></math
-                                        >
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mi>x</mi><mo>=</mo><msqrt><mn>3</mn></msqrt
-                                                ><mo>+</mo><msqrt><mn>2</mn></msqrt></mrow
-                                            ></math
-                                        >
-                                    </dd>
-                                </div>
-                                <div data-entry="factor(2^67-1)">
-                                    <dt>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mi>factor</mi><mo>&#x2061;</mo
-                                                ><mrow
-                                                    ><mo>(</mo
-                                                    ><msup
-                                                        ><mn>2</mn><mrow><mn>67</mn></mrow></msup
-                                                    ><mo>−</mo><mn>1</mn><mo>)</mo></mrow
-                                                ></mrow
-                                            ></math
-                                        >
-                                    </dt>
-                                    <dd>
-                                        <math displaystyle="true"
-                                            ><mrow><mn>193707721</mn><mo>·</mo><mn>761838257287</mn></mrow></math
-                                        >
-                                    </dd>
-                                </div>
-                                <div data-entry="[[1,1][1,0]]^10">
-                                    <dt>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><msup
-                                                    ><mrow
-                                                        ><mo>[</mo
-                                                        ><mtable
-                                                            ><mtr
-                                                                ><mtd><mn>1</mn></mtd
-                                                                ><mtd><mn>1</mn></mtd></mtr
-                                                            ><mtr
-                                                                ><mtd><mn>1</mn></mtd
-                                                                ><mtd><mn>0</mn></mtd></mtr
-                                                            ></mtable
-                                                        ><mo>]</mo></mrow
-                                                    ><mrow><mn>10</mn></mrow></msup
-                                                ></mrow
-                                            ></math
-                                        >
-                                    </dt>
-                                    <dd>
-                                        <math displaystyle="true"
-                                            ><mrow
-                                                ><mrow
-                                                    ><mo>[</mo
-                                                    ><mtable
-                                                        ><mtr
-                                                            ><mtd><mn>89</mn></mtd
-                                                            ><mtd><mn>55</mn></mtd></mtr
-                                                        ><mtr
-                                                            ><mtd><mn>55</mn></mtd
-                                                            ><mtd><mn>34</mn></mtd></mtr
-                                                        ></mtable
-                                                    ><mo>]</mo></mrow
-                                                ></mrow
-                                            ></math
-                                        >
-                                    </dd>
-                                </div>
-                            </dl>
-                        </div>
-                        <p>These entries and answers come from Nspire Desktop. Its exact algebra does not run in the page.</p>
+                <div class="reel" role="group" aria-label="Drawings">
+                    <button type="button" data-open="level" aria-label="Level curves of x·sin(x) − y·sin(y)" title="Level curves of x·sin(x) − y·sin(y)" aria-pressed="true">
+                        <picture
+                            ><source srcset="/images/stage/level-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/level-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                    <button type="button" data-open="folds" aria-label="Conics from folds" title="Conics from folds" aria-pressed="false">
+                        <picture
+                            ><source srcset="/images/stage/folds-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/folds-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                    <button type="button" data-open="strip" aria-label="Möbius strip" title="Möbius strip" aria-pressed="false">
+                        <picture
+                            ><source srcset="/images/stage/strip-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/strip-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                    <button type="button" data-open="field" aria-label="Van der Pol equation" title="Van der Pol equation" aria-pressed="false">
+                        <picture
+                            ><source srcset="/images/stage/field-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/field-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                    <button type="button" data-open="rose" aria-label="Rose" title="Rose" aria-pressed="false">
+                        <picture
+                            ><source srcset="/images/stage/rose-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/rose-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                    <button type="button" data-open="waves" aria-label="Level curves of cos(x) + cos(y)" title="Level curves of cos(x) + cos(y)" aria-pressed="false">
+                        <picture
+                            ><source srcset="/images/stage/waves-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/waves-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                    <button type="button" data-open="cubic" aria-label="Elliptic curve" title="Elliptic curve" aria-pressed="false">
+                        <picture
+                            ><source srcset="/images/stage/cubic-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/cubic-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                    <button type="button" data-open="function" aria-label="Function" title="Function" aria-pressed="false">
+                        <picture
+                            ><source srcset="/images/stage/function-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/stage/function-light.webp" width="240" height="150" alt=""
+                        /></picture>
+                    </button>
+                </div>
+            </section>
+
+            <section class="gallery" aria-label="Mathematics">
+                <figure>
+                    <a href="/mathematics/#folds" aria-label="Conics from folds, live and with its entry"
+                        ><div class="film">
+                            <picture
+                                ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
+                                <img
+                                    src="/images/folds-light.webp"
+                                    width="848"
+                                    height="576"
+                                    alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
+                                    loading="lazy"
+                            /></picture>
+                            <video
+                                width="848"
+                                height="576"
+                                preload="none"
+                                muted
+                                loop
+                                playsinline
+                                aria-label="A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola"
+                            >
+                                <source src="/images/folds-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                                <source src="/images/folds-light.mp4" type="video/mp4" />
+                            </video></div
+                    ></a>
+                    <figcaption>
+                        <h2>Conics from folds</h2>
+                        <p>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mo form="prefix" stretchy="true">|</mo><mrow><mo form="prefix" stretchy="false">|</mo><mi>P</mi><mi>O</mi><mo form="postfix" stretchy="false">|</mo></mrow
+                                    ><mo>±</mo><mrow><mo form="prefix" stretchy="false">|</mo><mi>P</mi><mi>F</mi><mo form="postfix" stretchy="false">|</mo></mrow
+                                    ><mo form="postfix" stretchy="true">|</mo><mo>=</mo><mi>r</mi></mrow
+                                ></math
+                            >
+                        </p>
+                        <button type="button" class="pause" aria-label="Play: A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola">Play</button>
+                    </figcaption>
+                </figure>
+                <figure>
+                    <a href="/mathematics/#rose" aria-label="Rose, live and with its entry"
+                        ><div class="film">
+                            <picture
+                                ><source srcset="/images/rose-dark.webp" media="(prefers-color-scheme: dark)" />
+                                <img src="/images/rose-light.webp" width="848" height="576" alt="A blue rose curve with 24 petals, and a slider with k = 2.4" loading="lazy"
+                            /></picture>
+                            <video width="848" height="576" preload="none" muted loop playsinline aria-label="A slider changes k, and the rose gets more petals or fewer">
+                                <source src="/images/rose-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                                <source src="/images/rose-light.mp4" type="video/mp4" />
+                            </video></div
+                    ></a>
+                    <figcaption>
+                        <h2>Rose</h2>
+                        <p>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mi>r</mi><mo>=</mo><mn>6</mn><mspace width="0.17em" /><mi>cos</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>k</mi><mi>θ</mi><mo>)</mo></mrow></mrow
+                                ></math
+                            >
+                        </p>
+                        <button type="button" class="pause" aria-label="Play: A slider changes k, and the rose gets more petals or fewer">Play</button>
+                    </figcaption>
+                </figure>
+                <figure>
+                    <a href="/mathematics/#kepler" aria-label="Kepler's third law, live and with its entry"
+                        ><picture
+                            ><source srcset="/images/planets-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/planets-light.webp" width="1272" height="864" alt="Six points of years against distance on the curve y = 1.00029·x^1.49972" loading="lazy" /></picture
+                    ></a>
+                    <figcaption>
+                        <h2>Kepler's third law</h2>
+                        <p>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><msup
+                                        ><mi>T</mi><mrow><mn>2</mn></mrow></msup
+                                    ><mo>∝</mo
+                                    ><msup
+                                        ><mi>a</mi><mrow><mn>3</mn></mrow></msup
+                                    ></mrow
+                                ></math
+                            >
+                        </p>
+                    </figcaption>
+                </figure>
+                <figure>
+                    <a href="/mathematics/#field" aria-label="Van der Pol, live and with its entry"
+                        ><picture
+                            ><source srcset="/images/field-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img
+                                src="/images/field-light.webp"
+                                width="1272"
+                                height="864"
+                                alt="A field of grey arrows. A blue curve from the middle and a red curve from the left end on the same closed curve."
+                                loading="lazy" /></picture
+                    ></a>
+                    <figcaption>
+                        <h2>Van der Pol</h2>
+                        <p>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><msup><mi>y</mi><mo>″</mo></msup
+                                    ><mo>−</mo
+                                    ><mrow
+                                        ><mo>(</mo><mn>1</mn><mo>−</mo
+                                        ><msup
+                                            ><mi>y</mi><mrow><mn>2</mn></mrow></msup
+                                        ><mo>)</mo></mrow
+                                    ><msup><mi>y</mi><mo>′</mo></msup
+                                    ><mo>+</mo><mi>y</mi><mo>=</mo><mn>0</mn></mrow
+                                ></math
+                            >
+                        </p>
+                    </figcaption>
+                </figure>
+                <figure>
+                    <a href="/mathematics/#collatz" aria-label="Collatz, from 27, live and with its entry"
+                        ><picture
+                            ><source srcset="/images/collatz-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/collatz-light.webp" width="1272" height="864" alt="Blue dots climb in jumps to a peak near n = 78 and fall to 1" loading="lazy" /></picture
+                    ></a>
+                    <figcaption>
+                        <h2>Collatz, from 27</h2>
+                        <p>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mi>n</mi><mo>↦</mo
+                                    ><mrow
+                                        ><mo>{</mo
+                                        ><mtable columnalign="left left"
+                                            ><mtr
+                                                ><mtd><mi>n</mi><mo>/</mo><mn>2</mn></mtd
+                                                ><mtd><mi>n</mi><mtext>&nbsp;even</mtext></mtd></mtr
+                                            ><mtr
+                                                ><mtd><mn>3</mn><mi>n</mi><mo>+</mo><mn>1</mn></mtd
+                                                ><mtd><mi>n</mi><mtext>&nbsp;odd</mtext></mtd></mtr
+                                            ></mtable
+                                        ></mrow
+                                    ></mrow
+                                ></math
+                            >
+                        </p>
+                    </figcaption>
+                </figure>
+                <figure>
+                    <a href="/mathematics/#strip" aria-label="Möbius strip, live and with its entry"
+                        ><div class="film">
+                            <picture
+                                ><source srcset="/images/moebius-dark.webp" media="(prefers-color-scheme: dark)" />
+                                <img src="/images/moebius-light.webp" width="848" height="576" alt="A blue Möbius strip with a net of lines" loading="lazy"
+                            /></picture>
+                            <video width="848" height="576" preload="none" muted loop playsinline aria-label="The Möbius strip turns once around its axis">
+                                <source src="/images/moebius-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                                <source src="/images/moebius-light.mp4" type="video/mp4" />
+                            </video></div
+                    ></a>
+                    <figcaption>
+                        <h2>Möbius strip</h2>
+                        <p>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mo>(</mo><mi>ρ</mi><mspace width="0.17em" /><mi>cos</mi><mo>&#x2061;</mo><mspace width="0.17em" /><mi>t</mi><mo>,</mo><mspace width="0.4em" /><mi>ρ</mi
+                                    ><mspace width="0.17em" /><mi>sin</mi><mo>&#x2061;</mo><mspace width="0.17em" /><mi>t</mi><mo>,</mo><mspace width="0.4em" /><mi>u</mi><mspace width="0.17em" /><mi
+                                        >sin</mi
+                                    ><mo>&#x2061;</mo><mspace width="0.17em" /><mfrac
+                                        ><mrow><mi>t</mi></mrow
+                                        ><mrow><mn>2</mn></mrow></mfrac
+                                    ><mo>)</mo><mo>,</mo></mrow
+                                ></math
+                            >
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mi>ρ</mi><mo>=</mo><mn>3.4</mn><mo>+</mo><mi>u</mi><mspace width="0.17em" /><mi>cos</mi><mo>&#x2061;</mo><mspace width="0.17em" /><mfrac
+                                        ><mrow><mi>t</mi></mrow
+                                        ><mrow><mn>2</mn></mrow></mfrac
+                                    ></mrow
+                                ></math
+                            >
+                        </p>
+                        <button type="button" class="pause" aria-label="Play: The Möbius strip turns once around its axis">Play</button>
+                    </figcaption>
+                </figure>
+                <figure>
+                    <a href="/mathematics/#pascal" aria-label="Pascal's triangle, live and with its entry"
+                        ><img src="/images/pascal.webp" width="1272" height="864" alt="The Sierpinski triangle, drawn with small green bricks" loading="lazy"
+                    /></a>
+                    <figcaption>
+                        <h2>Pascal's triangle</h2>
+                        <p>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mrow
+                                        ><mo>(</mo
+                                        ><mfrac linethickness="0"
+                                            ><mrow><mi>n</mi></mrow
+                                            ><mrow><mi>k</mi></mrow></mfrac
+                                        ><mo>)</mo></mrow
+                                    ><mo>≡</mo><mn>1</mn><mspace width="0.8em" /><mo>(</mo><mi mathvariant="normal">mod</mi><mspace width="0.3em" /><mn>2</mn><mo>)</mo></mrow
+                                ></math
+                            >
+                        </p>
+                    </figcaption>
+                </figure>
+            </section>
+
+            <section class="program" aria-labelledby="program-title">
+                <h2 id="program-title">Nspire Desktop</h2>
+                <p>For students and teachers on Linux. It opens, edits and saves TI-Nspire documents, and needs no calculator.</p>
+                <figure>
+                    <div class="film window">
+                        <picture>
+                            <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img
+                                src="/images/calculator-light.webp"
+                                width="1640"
+                                height="920"
+                                alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
+                            />
+                        </picture>
+                        <video width="1640" height="920" preload="none" muted loop playsinline aria-label="Entries are typed and get exact answers, then the slider changes the graph">
+                            <source src="/images/phone-dark.mp4" type="video/mp4" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
+                            <source src="/images/phone-light.mp4" type="video/mp4" media="(max-width: 40rem)" />
+                            <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
+                            <source src="/images/hero-light.mp4" type="video/mp4" />
+                            <source src="/images/phone-dark.webm" type="video/webm" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
+                            <source src="/images/phone-light.webm" type="video/webm" media="(max-width: 40rem)" />
+                            <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)" />
+                            <source src="/images/hero-light.webm" type="video/webm" />
+                        </video>
                     </div>
-                </template>
+                    <figcaption>
+                        <button type="button" class="pause" aria-label="Play: Entries are typed and get exact answers, then the slider changes the graph">Play</button>Real screens, but not the real
+                        speed.
+                    </figcaption>
+                </figure>
             </section>
 
-            <section class="row" id="questions" aria-labelledby="questions-title">
-                <h2 id="questions-title">Questions of teachers and students</h2>
-                <div>
-                    <dl class="questions">
-                        <div>
-                            <dt>Does it need a calculator?</dt>
-                            <dd>No. The program calculates and draws on the computer. A handheld is needed only to exchange files with one.</dd>
-                        </div>
-                        <div>
-                            <dt>Does it open existing .tns files?</dt>
-                            <dd>Yes, documents from TI's software and from handhelds. A document with a password does not open.</dd>
-                        </div>
-                        <div>
-                            <dt>Does it change them?</dt>
-                            <dd>Only when they are saved. The parts without edits are then written back byte for byte.</dd>
-                        </div>
-                        <div>
-                            <dt>What does it cost?</dt>
-                            <dd>
-                                Nothing. All four programs are open source under the MIT licence. The exact answers come from
-                                <a href="https://www-fourier.univ-grenoble-alpes.fr/~parisse/giac.html">Giac</a>, a free CAS under the GPL.
-                            </dd>
-                        </div>
-                        <div>
-                            <dt>Is it allowed in an exam?</dt>
-                            <dd>It is software for a computer, and it has no exam mode. The rules of the school or the exam board decide.</dd>
-                        </div>
-                        <div>
-                            <dt>Which data leaves the computer?</dt>
-                            <dd>None on its own: it has no account and no telemetry. <i>Check for OS Updates</i>, when chosen, asks TI's web site for the newest calculator OS.</dd>
-                        </div>
-                        <div>
-                            <dt>Can a class with TI's software use the same files?</dt>
-                            <dd>Yes, both programs work on .tns documents. The <a href="/nspire-desktop/#comparison">comparison</a> counts what works the same.</dd>
-                        </div>
-                    </dl>
-                </div>
+            <section aria-labelledby="exact-title">
+                <h2 id="exact-title">Exact answers of Nspire Desktop</h2>
+                <dl class="equations" data-demo="exact">
+                    <div data-entry="Σ(1/k^2,k,1,∞)">
+                        <dt>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><munderover
+                                        ><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow
+                                        ><mrow><mi>∞</mi></mrow></munderover
+                                    ><mfrac
+                                        ><mrow><mn>1</mn></mrow
+                                        ><mrow
+                                            ><msup
+                                                ><mi>k</mi><mrow><mn>2</mn></mrow></msup
+                                            ></mrow
+                                        ></mfrac
+                                    ></mrow
+                                ></math
+                            >
+                        </dt>
+                        <dd>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mo>=</mo
+                                    ><mfrac
+                                        ><mrow
+                                            ><msup
+                                                ><mi>π</mi><mrow><mn>2</mn></mrow></msup
+                                            ></mrow
+                                        ><mrow><mn>6</mn></mrow></mfrac
+                                    ></mrow
+                                ></math
+                            >
+                        </dd>
+                    </div>
+                    <div data-entry="∫(ℯ^(−x^2),x,−∞,∞)">
+                        <dt>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><msubsup
+                                        ><mo>∫</mo><mrow><mo form="prefix">−</mo><mi>∞</mi></mrow
+                                        ><mrow><mi>∞</mi></mrow></msubsup
+                                    ><msup
+                                        ><mi mathvariant="normal">e</mi
+                                        ><mrow
+                                            ><mo form="prefix">−</mo
+                                            ><msup
+                                                ><mi>x</mi><mrow><mn>2</mn></mrow></msup
+                                            ></mrow
+                                        ></msup
+                                    ><mspace width="0.2em" /><mi mathvariant="normal">d</mi><mi>x</mi></mrow
+                                ></math
+                            >
+                        </dt>
+                        <dd>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mo>=</mo><msqrt><mi>π</mi></msqrt></mrow
+                                ></math
+                            >
+                        </dd>
+                    </div>
+                    <div data-entry="∫(√(tan(x)),x,0,π/2)">
+                        <dt>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><msubsup
+                                        ><mo>∫</mo><mrow><mn>0</mn></mrow
+                                        ><mrow><mi>π</mi><mo>/</mo><mn>2</mn></mrow></msubsup
+                                    ><msqrt
+                                        ><mi>tan</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></msqrt
+                                    ><mspace width="0.2em" /><mi mathvariant="normal">d</mi><mi>x</mi></mrow
+                                ></math
+                            >
+                        </dt>
+                        <dd>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mo>=</mo
+                                    ><mfrac
+                                        ><mrow
+                                            ><mi>π</mi><mo>·</mo><msqrt><mn>2</mn></msqrt></mrow
+                                        ><mrow><mn>2</mn></mrow></mfrac
+                                    ></mrow
+                                ></math
+                            >
+                        </dd>
+                    </div>
+                    <div data-entry="solve(x^2-x-1=0,x)">
+                        <dt>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><msup
+                                        ><mi>x</mi><mrow><mn>2</mn></mrow></msup
+                                    ><mo>−</mo><mi>x</mi><mo>−</mo><mn>1</mn><mo>=</mo><mn>0</mn></mrow
+                                ></math
+                            >
+                        </dt>
+                        <dd>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mo>⟺</mo><mi>x</mi><mo>=</mo
+                                    ><mfrac
+                                        ><mrow
+                                            ><mo form="prefix">−</mo
+                                            ><mrow
+                                                ><mo>(</mo><msqrt><mn>5</mn></msqrt
+                                                ><mo>−</mo><mn>1</mn><mo>)</mo></mrow
+                                            ></mrow
+                                        ><mrow><mn>2</mn></mrow></mfrac
+                                    ><mtext>&nbsp;or&nbsp;</mtext></mrow
+                                ></math
+                            >
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mi>x</mi><mo>=</mo
+                                    ><mfrac
+                                        ><mrow
+                                            ><msqrt><mn>5</mn></msqrt
+                                            ><mo>+</mo><mn>1</mn></mrow
+                                        ><mrow><mn>2</mn></mrow></mfrac
+                                    ></mrow
+                                ></math
+                            >
+                        </dd>
+                    </div>
+                    <div data-entry="factor(2^67-1)">
+                        <dt>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><msup
+                                        ><mn>2</mn><mrow><mn>67</mn></mrow></msup
+                                    ><mo>−</mo><mn>1</mn></mrow
+                                ></math
+                            >
+                        </dt>
+                        <dd>
+                            <math displaystyle="true"
+                                ><mrow><mo>=</mo><mn>193707721</mn></mrow></math
+                            >
+                            <math displaystyle="true"
+                                ><mrow><mo lspace="0.2em" rspace="0.2em">·</mo><mn>761838257287</mn></mrow></math
+                            >
+                        </dd>
+                    </div>
+                    <div data-entry="[[1,1][1,0]]^10">
+                        <dt>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><msup
+                                        ><mrow
+                                            ><mo>[</mo
+                                            ><mtable
+                                                ><mtr
+                                                    ><mtd><mn>1</mn></mtd
+                                                    ><mtd><mn>1</mn></mtd></mtr
+                                                ><mtr
+                                                    ><mtd><mn>1</mn></mtd
+                                                    ><mtd><mn>0</mn></mtd></mtr
+                                                ></mtable
+                                            ><mo>]</mo></mrow
+                                        ><mrow><mn>10</mn></mrow></msup
+                                    ></mrow
+                                ></math
+                            >
+                        </dt>
+                        <dd>
+                            <math displaystyle="true"
+                                ><mrow
+                                    ><mo>=</mo
+                                    ><mrow
+                                        ><mo>[</mo
+                                        ><mtable
+                                            ><mtr
+                                                ><mtd><mn>89</mn></mtd
+                                                ><mtd><mn>55</mn></mtd></mtr
+                                            ><mtr
+                                                ><mtd><mn>55</mn></mtd
+                                                ><mtd><mn>34</mn></mtd></mtr
+                                            ></mtable
+                                        ><mo>]</mo></mrow
+                                    ></mrow
+                                ></math
+                            >
+                        </dd>
+                    </div>
+                </dl>
             </section>
 
-            <section class="row" id="limits" aria-labelledby="limits-title">
-                <h2 id="limits-title">What it is not</h2>
-                <div>
-                    <ul>
-                        <li>It runs on Linux only for now.</li>
-                        <li>It is not made or endorsed by <a href="https://education.ti.com/">Texas Instruments</a>.</li>
-                        <li>
-                            It does not do everything: Nspire Desktop covers about 99&nbsp;% of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and weighted by use. A
-                            <a href="/nspire-desktop/#limits">list of what does not work yet</a> names the largest gaps.
-                        </li>
-                        <li>File transfers ran on one real calculator model, a CX II-T CAS. The other models were <a href="/nspire-desktop/#handhelds">tested with a simulator</a>.</li>
-                    </ul>
+            <section aria-labelledby="programs-title">
+                <h2 id="programs-title">Four programs</h2>
+                <ul class="programs">
+                    <li>
+                        <h3><a href="/nspire-desktop/">Nspire Desktop</a></h3>
+                        <p>CAS, graphs, geometry, statistics and Python in one window</p>
+                        <a href="#download" aria-label="Download Nspire Desktop">Download</a>
+                    </li>
+                    <li>
+                        <h3><a href="/nspire-driver/">Nspire Driver</a></h3>
+                        <p>Shows a calculator as a drive in the file manager</p>
+                        <a href="/nspire-driver/#install" aria-label="Install Nspire Driver">Install</a>
+                    </li>
+                    <li>
+                        <h3><a href="/nspire-mcp/">Nspire MCP</a></h3>
+                        <p>Lets AI agents use a calculator</p>
+                        <a href="/nspire-mcp/#install" aria-label="Install Nspire MCP">Install</a>
+                    </li>
+                    <li>
+                        <h3><a href="/nspire-compute/">Nspire Compute</a></h3>
+                        <p>Exact answers on the command line</p>
+                        <a href="/nspire-compute/#install" aria-label="Install Nspire Compute">Install</a>
+                    </li>
+                </ul>
+            </section>
+
+            <section class="download" id="download" aria-labelledby="download-title">
+                <h2 id="download-title">Download Nspire Desktop</h2>
+                <fieldset>
+                    <legend>System</legend>
+                    <label><input type="radio" name="system" value="0" checked />Any Linux (Flatpak)</label>
+                    <label><input type="radio" name="system" value="1" />Debian, Ubuntu, Mint</label>
+                    <label><input type="radio" name="system" value="2" />Fedora</label>
+                    <label><input type="radio" name="system" value="3" />openSUSE</label>
+                    <label><input type="radio" name="system" value="4" />Arch</label>
+                    <label><input type="radio" name="system" value="5" />Alpine</label>
+                    <label><input type="radio" name="system" value="6" />Nix</label>
+                    <label><input type="radio" name="system" value="7" />Void</label>
+                    <label><input type="radio" name="system" value="8" />Other</label>
+                </fieldset>
+                <div class="way">
+                    <p>
+                        As a file: <a href="https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak">x86_64</a>,
+                        <a href="https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak">aarch64</a>.
+                    </p>
+                    <div class="copy">
+                        <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-$(uname -m).flatpak</span>
+flatpak install --user nspire-desktop-$(uname -m).flatpak</code></pre>
+                        <button type="button" aria-label="Copy: curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-$(uname -m).flatpak">Copy</button>
+                    </div>
                 </div>
+                <div class="way">
+                    <p>
+                        The .deb files of <a href="https://github.com/MattFor/nspire-desktop/releases/latest">Nspire Desktop</a> and
+                        <a href="https://github.com/MattFor/nspire-driver/releases/latest">Nspire Driver</a>, then in their folder:
+                    </p>
+                    <div class="copy">
+                        <pre><code>sudo apt install ./nspire-desktop_*.deb ./nspire-driver_*.deb</code></pre>
+                        <button type="button" aria-label="Copy: sudo apt install ./nspire-desktop_*.deb ./nspire-driver_*.deb">Copy</button>
+                    </div>
+                    <p>From Debian 13, Ubuntu 24.04 and Mint 22 on.</p>
+                </div>
+                <div class="way">
+                    <p>
+                        The .rpm files of <a href="https://github.com/MattFor/nspire-desktop/releases/latest">Nspire Desktop</a> and
+                        <a href="https://github.com/MattFor/nspire-driver/releases/latest">Nspire Driver</a>, then in their folder:
+                    </p>
+                    <div class="copy">
+                        <pre><code>sudo dnf install ./nspire-desktop-*.rpm ./nspire-driver-*.rpm</code></pre>
+                        <button type="button" aria-label="Copy: sudo dnf install ./nspire-desktop-*.rpm ./nspire-driver-*.rpm">Copy</button>
+                    </div>
+                </div>
+                <div class="way">
+                    <p>
+                        The .rpm files of <a href="https://github.com/MattFor/nspire-desktop/releases/latest">Nspire Desktop</a> and
+                        <a href="https://github.com/MattFor/nspire-driver/releases/latest">Nspire Driver</a>, then in their folder:
+                    </p>
+                    <div class="copy">
+                        <pre><code>sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.rpm ./nspire-driver-*.rpm</code></pre>
+                        <button type="button" aria-label="Copy: sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.rpm ./nspire-driver-*.rpm">Copy</button>
+                    </div>
+                    <p>For Tumbleweed.</p>
+                </div>
+                <div class="way">
+                    <p>The .pkg.tar.zst file of the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">newest release</a>, then in its folder:</p>
+                    <div class="copy">
+                        <pre><code>sudo pacman -S giac
+sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst</code></pre>
+                        <button type="button" aria-label="Copy: sudo pacman -S giac">Copy</button>
+                    </div>
+                </div>
+                <div class="way">
+                    <p>The .apk file of the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">newest release</a>, then in its folder:</p>
+                    <div class="copy">
+                        <pre><code>doas apk add --allow-untrusted ./nspire-desktop-*.apk</code></pre>
+                        <button type="button" aria-label="Copy: doas apk add --allow-untrusted ./nspire-desktop-*.apk">Copy</button>
+                    </div>
+                    <p>For edge. Alpine has no Giac, so answers are decimal numbers.</p>
+                </div>
+                <div class="way">
+                    <div class="copy">
+                        <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
+                        <button type="button" aria-label="Copy: nix run github:MattFor/nspire-desktop">Copy</button>
+                    </div>
+                </div>
+                <div class="way">
+                    <p>Built from <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#void-linux">the template</a>.</p>
+                </div>
+                <div class="way">
+                    <p>The .tar.gz file of the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">newest release</a>, then in its folder:</p>
+                    <div class="copy">
+                        <pre><code>tar -xzf nspire-desktop-*.tar.gz
+cd nspire-desktop-*/
+./install</code></pre>
+                        <button type="button" aria-label="Copy: tar -xzf nspire-desktop-*.tar.gz">Copy</button>
+                    </div>
+                    <p>It needs GTK 4.12 and glibc 2.39 or newer.</p>
+                </div>
+                <p>A calculator on USB needs <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#calculator-access">one more step</a>.</p>
             </section>
         </main>
         <footer>
@@ -617,9 +664,10 @@ nspire-compute eval 'solve(x^2=2,x)'</code></pre>
                 prose.
             </p>
             <p>
-                MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
-                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>. <a href="https://ko-fi.com/mattfor">Support on Ko-fi</a>.
+                MIT licence. By <a href="https://mattfor.com">MattFor</a>. <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
+                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>.
             </p>
+            <p><a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a></p>
         </footer>
     </body>
 </html>
