@@ -29,8 +29,8 @@ case $id in
     debian | ubuntu)
         root=$work/root
         ./install --destdir "$root" --prefix /usr --bin-dir "$bin"
-        mkdir -p "$root/usr/share/doc/nspire-desktop"
-        cat LICENSE LICENSE-THIRD-PARTY >"$root/usr/share/doc/nspire-desktop/copyright"
+        cat LICENSE LICENSE-THIRD-PARTY >"$work/copyright"
+        install -Dm644 "$work/copyright" "$root/usr/share/doc/nspire-desktop/copyright"
         arch=$(dpkg --print-architecture)
         # dpkg-shlibdeps wants a debian/control in the folder it runs in.
         mkdir -p "$work/debian" "$root/DEBIAN"
