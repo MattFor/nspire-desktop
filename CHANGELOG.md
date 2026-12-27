@@ -37,7 +37,11 @@
 
 - Read-only documents, such as TI's classroom activities, take changes. Save then asks for a new name.
 - A Calculator entry can run longer than 30 seconds, with a Break button. It can use at most 2 GB of memory.
-- The Calculator shows its whole history, and a wide entry scrolls.
+- The Calculator shows its whole history, and a wide entry scrolls. Page Up, Page Down, Ctrl+Home and Ctrl+End move
+  through it, and Ctrl+C copies the chosen entry or result.
+- The lines of a program's `Disp` and `DispAt` show while it runs, not only at its end. It keeps its newest 2500 lines,
+  as TI's software does; 1.0.1 kept 1000.
+- A warning sign tells when a result has values where the entry has none, as for `ln(x)-ln(x)`.
 - `ClearAZ` also deletes functions and programs with one-letter names.
 - Math boxes show the input in blue and the result in green. When a document opens, the boxes that define variables run
   again if the stored values differ from their results.
@@ -63,6 +67,7 @@
 - Locks, `Define LibPub` and variables from Notes stay as they were after a save. For a program from an older version,
   use Check Syntax & Store once.
 - Notes pages from older versions of TI's software show and keep their colours, bold text and sizes.
+- Save As comes back with the typed name after an error.
 
 #### Results
 
@@ -123,6 +128,7 @@
   software. Their values were wrong there. Roots, powers and `angle(1+𝒊)` have their value.
 - One-Variable Statistics takes several lists, and fills a spreadsheet column for each. `MedMed` keeps points with the
   same x value in one group.
+- A text names the variable to store on the entry line too: `#("a1"):=5` was an error.
 
 #### Pages
 
@@ -151,9 +157,11 @@
 - Check Syntax & Store refuses text after a word that takes nothing, such as `EndIf r`, as TI's software does. For `->`
   the message says how to type the sign `→`, and the line counter shows the line of the error.
 - Print and PDF hold the graphs and drawings of pages that were not shown yet, and show the labels of graphs in their
-  colours.
-- The Python Shell wraps a long line. Before, the end of an error message was out of sight. The empty fields of a menu
-  command show their hint words there too.
+  colours. Print shows its progress on a long document, and Escape ends it.
+- The fractions in both limits of an integral no longer touch.
+- In Notes, a picture put at the end of a full page is in sight.
+- The Python Shell takes the keys after a click on its older lines, and wraps a long line. Before, the end of an error
+  message was out of sight. The empty fields of a menu command show their hint words there too.
 - In a spreadsheet, a number before a cell multiplies it, as in `=2a1`.
 - A graph window of very small numbers stays after a change; its ends became 0. The ends of an axis near 0 show two
   digits, as in TI's software: 0.011 was `0.01`, and 0.000002 was `0`.
