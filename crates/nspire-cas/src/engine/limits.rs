@@ -406,7 +406,36 @@ impl GiacCas {
 			holds(
 				f,
 				&|c| matches!(c, MathNode::Call { name, .. } if CORNERS.contains(&name.to_lowercase().as_str())),
-			) && self.slopes_agree(f, x, at, None, s) == Some(false)
+			) && self.can_break(f, x, at, s)
+				&& self.slopes_agree(f, x, at, None, s) == Some(false)
+		})
+	}
+
+	/// Whether something in `f` changes at the place: abs(x+50) does not at 0.
+	fn can_break(&self, f: &MathNode, x: &str, at: f64, s: &DisplaySettings) -> bool {
+		let zero = |u: &MathNode| {
+			let there = |n: &MathNode| Some(nspire_math::eval::compile(n, x, &self.env(), s.angle).ok()?.eval(at));
+			let (value, size) = (there(u), there(&families::size_of(u)));
+			// In doubt it can.
+			value
+				.zip(size)
+				.is_none_or(|(v, size)| v.is_nan() || size.is_nan() || v.abs() <= 1e-14 * size)
+		};
+		let less = |a: &MathNode, b: &MathNode| MathNode::binary(BinaryOp::Sub, a.clone(), b.clone());
+		holds(f, &|c| match c {
+			MathNode::Call { name, args } => match (name.to_lowercase().as_str(), args.as_slice()) {
+				("abs" | "sign", [u]) => zero(u),
+				("max" | "min", [a, b]) => zero(&less(a, b)),
+				(
+					"max" | "min" | "abs" | "sign" | "floor" | "int" | "ceiling" | "ipart" | "fpart" | "round" | "mod",
+					_,
+				) => true,
+				_ => false,
+			},
+			MathNode::Binary { op, lhs, rhs } if is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne) => {
+				zero(&less(lhs, rhs))
+			}
+			_ => false,
 		})
 	}
 
@@ -588,6 +617,17 @@ impl GiacCas {
 		}
 		let unit = if at == 0.0 { 1e-6 } else { at.abs().max(1.0) };
 		let slope = |h: f64| (g.eval(at + h * unit) - mid) / (h * unit);
+		// A corner has the same gap at each distance, also where it is small beside the slope: 3*10^8*t+abs(t-2).
+		let size = nspire_math::eval::compile(&families::size_of(f), x, &self.env(), s.angle).ok()?;
+		let size = size.eval(at) / unit;
+		let gap = |h: f64| (slope(h) - slope(-h)).abs();
+		let corner = |h: f64| {
+			let near = gap(h);
+			near > 1e-14 * size / h && [10.0, 100.0].iter().all(|k| (gap(k * h) - near).abs() < 0.05 * near)
+		};
+		if [1e-4, 1e-5, 1e-6, 1e-7].into_iter().any(corner) {
+			return Some(false);
+		}
 		let sides = [1.0, -1.0].map(|side| (slope(side * 1e-4), slope(side * 1e-8)));
 		let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + b.abs());
 		let comes_to = |(far, close): (f64, f64), v: f64| near(close, v) || (close - v).abs() < 0.5 * (far - v).abs();
@@ -606,7 +646,8 @@ impl GiacCas {
 					let rounding = 1e-3 * (mid.abs() / unit + right.abs() + left.abs());
 					(right - left).abs() + rounding < 0.5 * gap
 				};
-				Some(near(*right, *left) || gap < 0.5 * (a - b).abs() || closer())
+				let rounding = 1e-14 * size / 1e-8;
+				Some(near(*right, *left) || gap < 0.5 * (a - b).abs() || gap < rounding || closer())
 			}
 		}
 	}

@@ -993,7 +993,7 @@ fn divisor(n: &MathNode) -> Option<MathNode> {
 }
 
 /// What `n` would be with each of its terms positive: its rounding is a part of that.
-fn size_of(n: &MathNode) -> MathNode {
+pub(super) fn size_of(n: &MathNode) -> MathNode {
 	use BinaryOp::{Add, Div, Mul, Pow, Sub};
 	let abs = |n: &MathNode| MathNode::call("abs", vec![n.clone()]);
 	match n {

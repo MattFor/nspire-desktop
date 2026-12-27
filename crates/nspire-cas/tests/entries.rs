@@ -3171,6 +3171,28 @@ fn small_constants_with_letters() {
 	]);
 }
 
+/// The corner is small beside the slope, or small itself.
+#[test]
+fn small_corners_have_no_slope() {
+	auto(&[
+		("d(3*10^8*t+abs(t-2),t)|t=2", "undef"),
+		("d(abs(x)+10^7*x,x)|x=0", "undef"),
+		("d(abs(x)/10^7,x)|x=0", "undef"),
+		("d(abs(x-2.5)*10^(−9),x)|x=2.5", "undef"),
+		("d(max(x,1)*10^(−9),x)|x=1", "undef"),
+		("d(3*10^8*t+abs(t-2),t)|t=3", "300000001"),
+		("d(3*10^8*t+abs(t-2),t)|t=2.0001", "3.ᴇ8"),
+		("d(3*10^8*x+abs(x-5),x)|x=5+10^(−6)", "300000001"),
+		("d(ln(10^5*(x+30))+abs(x+50),x)|x=0", "31/30"),
+		("d(sin(x)+abs(x+50),x)|x=10^6", "cos(1000000)+1"),
+		("d(when(x>2,x^2,4*x-4),x)|x=2", "4"),
+		("d(when(x>2,x^2,2*x),x)|x=2", "undef"),
+		("d(abs(x-10^12),x)|x=10^12+2", "1"),
+		("d(abs(x)*x*10^7,x)|x=0", "0"),
+		("d(abs(x+40)+3*10^8*x^2,x)|x=1", "600000001"),
+	]);
+}
+
 /// The part without a closed form has the digits of a double only.
 #[test]
 fn approx_of_integrals_with_a_part_without_a_form() {
