@@ -293,8 +293,9 @@ impl Steps {
 
 /// The application to show after Undo or Redo made `changes` and took the applications from `before` to `after`: one
 /// that is back, else the one where the step was made (`maker`) or one that changed, `shown` or another on its page
-/// first. `None` leaves the page as it is.
+/// first. A page that `undo` took away was inserted after the one to show. `None` leaves the page as it is.
 pub fn place_of_step(
+	undo: bool,
 	(before, after): (&Places, &Places),
 	changes: &[Change],
 	maker: Option<u64>,
@@ -332,7 +333,15 @@ pub fn place_of_step(
 		let by = maker.filter(|m| back.is_some_and(|b| b.page_id() == m.page_id()));
 		let own = old.iter().find(|p| p.0 == page);
 		let own = own.and_then(|p| p.1.get(shown.pane).copied());
-		return by.or(back).or_else(|| find(&|n| Some(n) == own));
+		let previous = || {
+			let gone = old.len().checked_sub(new.len()).filter(|n| undo && *n > 0)?;
+			let at = (0..old.len()).find(|i| new.get(*i).map(|p| &p.1) != Some(&old[*i].1))?;
+			let i = old.iter().position(|p| p.0 == page).filter(|i| *i >= at)?;
+			let i = if i < at + gone { at.checked_sub(1)? } else { i - gone };
+			let PageId { problem, page } = new.get(i)?.0;
+			Some(PaneId { problem, page, pane: 0 })
+		};
+		return by.or(back).or_else(|| find(&|n| Some(n) == own)).or_else(previous);
 	}
 	let changed = changes.iter().filter_map(|c| match c {
 		Change::Pane(p) => Some(*p),
@@ -1119,7 +1128,7 @@ mod tests {
 		let at = |page, pane| PaneId { problem: 0, page, pane };
 		let places = |pages: &[&[u64]]| Rc::new(vec![pages.iter().map(|p| p.to_vec()).collect()]);
 		let now: Places = places(&[&[1, 2], &[3]]);
-		let show = |changes: &[Change], maker, shown| place_of_step((&now, &now), changes, maker, shown);
+		let show = |changes: &[Change], maker, shown| place_of_step(true, (&now, &now), changes, maker, shown);
 		let sheet = [Change::Pane(at(1, 0))];
 		assert_eq!(
 			show(&sheet, Some(1), at(0, 0)),
@@ -1135,11 +1144,19 @@ mod tests {
 		assert_eq!(show(&sheet, None, at(0, 1)), Some(at(1, 0)));
 		assert_eq!(show(&[Change::Settings], None, at(0, 1)), None);
 		let less = places(&[&[1, 2]]);
-		let back = |maker, shown| place_of_step((&less, &now), &[], maker, shown);
+		let gone = |undo, shown| place_of_step(undo, (&now, &less), &[], None, shown);
+		assert_eq!(gone(true, at(1, 0)), Some(at(0, 0)), "the page before the inserted one");
+		assert_eq!(gone(true, at(0, 1)), Some(at(0, 1)));
+		assert_eq!(gone(false, at(1, 0)), None, "deleted again");
+		let empty = places(&[&[1, 2], &[], &[3]]);
+		let gone = |shown| place_of_step(true, (&empty, &now), &[], None, shown);
+		assert_eq!(gone(at(1, 0)), Some(at(0, 0)));
+		assert_eq!(gone(at(2, 0)), Some(at(1, 0)), "the same page");
+		let back = |maker, shown| place_of_step(true, (&less, &now), &[], maker, shown);
 		assert_eq!(back(None, at(0, 1)), Some(at(1, 0)), "a page that is back");
 		assert_eq!(back(Some(1), at(0, 1)), Some(at(1, 0)), "made from another page");
 		let one = places(&[&[1], &[3]]);
-		let drawn = |maker| place_of_step((&one, &now), &[], maker, at(0, 0));
+		let drawn = |maker| place_of_step(true, (&one, &now), &[], maker, at(0, 0));
 		assert_eq!(drawn(Some(1)), Some(at(0, 0)), "it drew the other one");
 		assert_eq!(drawn(None), Some(at(0, 1)));
 

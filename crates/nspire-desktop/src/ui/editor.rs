@@ -1366,7 +1366,7 @@ impl DocTab {
 		if (typing && *self.steps.borrow() == steps) || calc::undo_run(self) {
 			return;
 		}
-		self.turn(Document::undo, Document::redo, Steps::undid);
+		self.turn(true, Document::undo, Document::redo, Steps::undid);
 	}
 
 	/// Redo the last undone step.
@@ -1376,13 +1376,14 @@ impl DocTab {
 		}
 		self.flush_views(false);
 		super::sheetstore::settle(self);
-		self.turn(Document::redo, Document::undo, Steps::redid);
+		self.turn(false, Document::redo, Document::undo, Steps::redid);
 	}
 
 	/// Undo or Redo of a step, and the application that it changed: `go` takes the document over the step
 	/// and `back` to where it was.
 	fn turn(
 		&self,
+		undo: bool,
 		go: fn(&mut Document) -> Option<Vec<Change>>,
 		back: fn(&mut Document) -> Option<Vec<Change>>,
 		count: fn(&mut Steps) -> Option<u64>,
@@ -1393,7 +1394,7 @@ impl DocTab {
 		let step = count(&mut self.steps.borrow_mut());
 		let after = self.steps.borrow().places();
 		let maker = self.steps.borrow().maker(step);
-		let place = model::place_of_step((&before, &after), &changes, maker, self.active_pane());
+		let place = model::place_of_step(undo, (&before, &after), &changes, maker, self.active_pane());
 		let text = || match self.doc.borrow().pane(place?).and_then(|p| p.app()) {
 			Ok(app @ (App::Notes(_) | App::Program(_) | App::PythonEditor(_))) if before == after => Some(app),
 			_ => None,
