@@ -110,21 +110,51 @@ fn nearest_root(f: &dyn Fn(f64) -> f64, guess: Option<f64>, low: f64, high: f64)
 	best
 }
 
-/// All roots of `f` between the bounds in ascending order. A function that turns round and round, one radian in
-/// `turn`, can have them without end: then those near 0, or near the bound next to it. `None` where it is 0 in whole
+/// How the waves of a function turn: one radian of angle is `turn`, the fastest wave turns about once in it.
+#[derive(Clone, Copy)]
+pub(crate) struct Waves {
+	pub turn: f64,
+	/// The steps for waves that are all slow, and how far the slowest one reaches, against `turn`.
+	pub step: f64,
+	pub long: f64,
+}
+
+/// All roots of `f` between the bounds in ascending order, and whether there can be more: a function that turns round
+/// and round can have them without end, then those near 0, or near the bound next to it. `None` where it is 0 in whole
 /// ranges.
-pub(crate) fn all_roots(f: &dyn Fn(f64) -> f64, turn: Option<f64>, (low, high): (f64, f64)) -> Option<Vec<f64>> {
+pub(crate) fn all_roots(
+	f: &dyn Fn(f64) -> f64,
+	waves: Option<Waves>,
+	(low, high): (f64, f64),
+) -> Option<(Vec<f64>, bool)> {
 	// Beyond NEAR a wave has shown whether its roots end; TI lists about the same ones of an endless row.
 	const FAR: f64 = 200.0;
 	const NEAR: f64 = 22.0;
+	const STEP: f64 = 0.025;
+	const STEPS: f64 = 400_000.0;
+	const MOST: usize = 1000;
 	if low > high {
-		return Some(Vec::new());
+		return Some((Vec::new(), false));
 	}
 	let start = 0f64.max(low).min(high);
 	// Two roots can lie side by side near 0: √(x)=10*sin(x).
 	let mut offsets: Vec<f64> = (0..18).map(|k| 1e-6 * 2f64.powi(k)).collect();
-	match turn {
-		Some(turn) => offsets.extend((1..=8000).map(|k| f64::from(k) * FAR / 8000.0 * turn)),
+	let mut far = f64::INFINITY;
+	match waves {
+		Some(w) => {
+			offsets.extend((1..=8000).map(|k| f64::from(k) * STEP * w.turn));
+			let width = (high - start).max(start - low);
+			let step = STEP * w.step * w.turn;
+			let whole = if width.is_finite() {
+				width
+			} else {
+				FAR * w.long * w.turn
+			};
+			far = whole.min(FAR * w.turn + STEPS * step).max(FAR * w.turn);
+			let more = ((far - FAR * w.turn) / step).ceil() as u32;
+			offsets.extend((1..=more).map(|k| (FAR * w.turn + f64::from(k) * step).min(far)));
+			far = if far < width { far } else { f64::INFINITY };
+		}
 		// shortcut: steps that grow with the distance; two roots closer than a step far from 0 are missed.
 		None => {
 			let mut d: f64 = 0.0;
@@ -145,14 +175,29 @@ pub(crate) fn all_roots(f: &dyn Fn(f64) -> f64, turn: Option<f64>, (low, high): 
 	}
 	let mut out = Vec::new();
 	roots_among(f, &xs, &mut |x| out.push(x + 0.0));
+	let nothing = out.is_empty();
+	if nothing && far < f64::INFINITY {
+		// sin(x)=x^2-10^6 has its roots at 1000.
+		let beyond: Vec<f64> = (0..600).map(|k| far * 1.05f64.powi(k)).collect();
+		let below: Vec<f64> = beyond.iter().rev().map(|d| (start - d).max(low)).collect();
+		let above: Vec<f64> = beyond.iter().map(|d| (start + d).min(high)).collect();
+		for xs in [below, above] {
+			roots_among(f, &xs, &mut |x| out.push(x + 0.0));
+		}
+	}
 	out.sort_by(f64::total_cmp);
 	out.dedup_by(|b, a| (*b - *a).abs() <= 1e-9 * a.abs().max(1e-3));
-	if let Some(turn) = turn
-		&& out.iter().any(|x| (x - start).abs() > 0.95 * FAR * turn)
+	let distance = |x: &f64| (x - start).abs();
+	let more = out.iter().any(|x| distance(x) > 0.95 * far) || waves.is_some() && out.len() > MOST;
+	if let Some(w) = waves
+		&& more
+		&& !nothing
 	{
-		out.retain(|x| (x - start).abs() <= NEAR * turn);
+		let near = NEAR * w.long.min(far / (FAR * w.turn)).max(1.0) * w.turn;
+		out.retain(|x| distance(x) <= near);
+		out.truncate(MOST);
 	}
-	Some(out)
+	Some((out, more))
 }
 
 /// The roots of `f` at and between the places `xs`.
@@ -257,7 +302,7 @@ fn touching(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Vec<f64> {
 	let m = p + (q - p) / 2.0;
 	// Near the top of sin(x)−1 the rounding is large beside the values between a and b.
 	let around = f(m - 1.0).abs().min(f(m + 1.0).abs());
-	let least = (1e-13 * size).max(1e-15 * if around.is_finite() { around } else { 0.0 });
+	let least = (1e-13 * size).max(1e-14 * if around.is_finite() { around } else { 0.0 });
 	if f(m).abs() > least {
 		return Vec::new();
 	}

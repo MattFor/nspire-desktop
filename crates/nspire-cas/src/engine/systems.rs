@@ -107,7 +107,16 @@ impl GiacCas {
 		let equation = substitute(other, y, &f);
 		let entry = MathNode::call("solve", vec![equation, x.clone()]);
 		let told = self.warnings.borrow().clone();
-		let r = self.engine_answer(&entry, s);
+		// The engine looks for the decimals of sin(1ᴇ10*x)=x in 100 s, and finds a form for fractions.
+		let decimal = contains_float(&entry);
+		let answer = |me: &mut Self, n: &MathNode| {
+			if decimal {
+				me.symbolic(n, s)
+			} else {
+				me.engine_answer(n, s)
+			}
+		};
+		let r = answer(self, &entry);
 		let mut r = r.map(|r| self.unless_solutions_lost(&entry, r, s));
 		// Decimals end somewhere, but for those between bounds. For sin(2*x)-cos(x)=−1 the engine has a form there only.
 		let own = |c: &&&MathNode| free_names(c) == [name_key(v)];
@@ -121,7 +130,7 @@ impl GiacCas {
 		{
 			self.warnings.replace(told);
 			let between = MathNode::binary(BinaryOp::With, entry, all);
-			r = self.engine_answer(&between, s);
+			r = answer(self, &between);
 			r = r.map(|r| self.unless_solutions_lost(&between, r, s));
 		}
 		let r = r?;
@@ -132,6 +141,23 @@ impl GiacCas {
 		let env = self.env();
 		let Ok(height) = nspire_math::eval::compile(&f, v, &env, s.angle) else {
 			return Ok(None);
+		};
+		// Rounding of x changes sin(10^10*x) in the fourth digit, and the x of y=x in the last one.
+		let second = match other {
+			MathNode::Binary { lhs, rhs, .. } if **lhs == MathNode::sym(y) => Some(rhs.as_ref()),
+			MathNode::Binary { lhs, rhs, .. } if **rhs == MathNode::sym(y) => Some(lhs.as_ref()),
+			_ => None,
+		};
+		let second = second
+			.filter(|g| !free_names(g).contains(&name_key(y)))
+			.and_then(|g| Some((g, nspire_math::eval::compile(g, v, &env, s.angle).ok()?)));
+		let steadier = |t: f64| {
+			let change =
+				|f: &nspire_math::eval::CompiledFunction| (f.eval(t * (1.0 + 1e-13)) - f.eval(t * (1.0 - 1e-13))).abs();
+			match &second {
+				Some((g, line)) if change(line) < 1e-2 * change(&height) => *g,
+				_ => &f,
+			}
 		};
 		let near = |a: f64, b: f64| (a - b).abs() < 1e-9 * (1.0 + a.abs());
 		// 2*10^(−16) and 8*10^(−16) are two places.
@@ -182,7 +208,8 @@ impl GiacCas {
 					continue;
 				}
 				let mut one = self.engine_answer(&nth(k), s)?;
-				let y = self.engine_answer(&substitute(&f, v, &one), s)?;
+				let from = if contains_float(&one) { steadier(place(k)) } else { &f };
+				let y = self.engine_answer(&substitute(from, v, &one), s)?;
 				if own.is_some() {
 					let ends = if step > 0.0 { (nth(n), nth(0)) } else { (nth(0), nth(n)) };
 					let period = self.engine_answer(&MathNode::binary(BinaryOp::Sub, ends.0, ends.1), s)?;

@@ -97,8 +97,17 @@ impl GiacCas {
 				t.abs() < 1e-9 && start == 0.0 && end >= 1e-3 * half
 			})
 		};
+		// 7.1999999999998° comes from radians, and 7.2 solves the equation. A double root has 8 digits.
+		let short = |t: f64| {
+			let solves = |t: &f64| curve.as_ref().is_some_and(|f| f.eval(*t).abs() < 1e-15);
+			let rounded = [7, 11].map(|digits| format!("{t:.digits$e}").parse().unwrap_or(t));
+			(rounded.into_iter()).find(|r| s.angle != AngleMode::Radian && *r != t && solves(r))
+		};
 		let plain = |at: &MathNode| match self.number(at, s) {
 			Some(value) if contains_float(at) && is_zero(value) => commands::float(0.0),
+			Some(value) if contains_float(at) && short(value).is_some() => {
+				commands::float(short(value).unwrap_or(value))
+			}
 			Some(value) if contains_float(at) && !matches!(at, MathNode::Number(_) | MathNode::Prefix { .. }) => {
 				commands::float(value)
 			}

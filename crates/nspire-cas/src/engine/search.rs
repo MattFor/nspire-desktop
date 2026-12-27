@@ -2,7 +2,7 @@
 //! line.
 
 use super::*;
-use crate::commands::root;
+use crate::commands::root::{self, Waves};
 
 /// Functions that turn round and round: an equation of them can have solutions without end.
 const WAVES: &[&str] = &["sin", "cos", "tan", "sec", "csc", "cot"];
@@ -23,27 +23,32 @@ impl GiacCas {
 		}
 		let env = self.env();
 		let curve = nspire_math::eval::compile(&families::in_range(&f, &x, &env), &x, &env, s.angle).ok()?;
-		let waves = calculus::holds(
-			&f,
-			&|c| matches!(c, MathNode::Call { name, args } if WAVES.contains(&name.to_lowercase().as_str()) && args.iter().any(|a| free_names(a).contains(&name_key(&x)))),
-		);
-		let turn = match s.angle {
-			AngleMode::Radian => 1.0,
-			AngleMode::Degree => 180.0 / std::f64::consts::PI,
-			AngleMode::Gradian => 200.0 / std::f64::consts::PI,
-		};
+		// sin(10^10*x) is looked at along 10^10*x.
+		let rates = self.rates_of_waves(&f, &x, s);
+		let (unit, waves) = rates.map_or((1.0, None), |(slow, fast)| {
+			let (unit, waves) = scaled(slow, fast, radian(s.angle));
+			(unit, Some(waves))
+		});
+		let turn = radian(s.angle);
 		let steps = integrals::steps_in(&f, &x);
 		// shortcut: floor(x)=x can have solutions without end; beyond 100 a solution between two places is missed.
 		if steps && self.range.1 - self.range.0 > 100.0 {
 			return None;
 		}
-		let mut roots = root::all_roots(&|v| curve.eval(v), (waves || steps).then_some(turn), self.range)?;
+		let still = Waves {
+			turn,
+			step: 1.0,
+			long: 1.0,
+		};
+		let range = (self.range.0 * unit, self.range.1 * unit);
+		let curve = |v: f64| curve.eval(v / unit);
+		let (mut roots, more) = root::all_roots(&curve, waves.or_else(|| steps.then_some(still)), range)?;
 		// Beside a power that is held in range x^50 comes to it.
 		let plain = nspire_math::eval::compile(&f, &x, &env, s.angle).ok()?;
-		roots.retain(|r| !plain.eval(*r).is_infinite());
+		roots.retain(|r| !plain.eval(*r / unit).is_infinite());
 		if steps {
 			// x*floor(x)=2 comes near 2 at −1 and does not reach it.
-			let reached = |v: f64| curve.eval(v).abs() <= 1e-9;
+			let reached = |v: f64| curve(v).abs() <= 1e-9;
 			// Nor does x-4+mod(x,4) reach 0 at 0, only just before it.
 			roots.iter_mut().filter(|r| neat(**r) == 0.0).for_each(|r| *r = 0.0);
 			roots.retain(|r| reached(neat(*r)));
@@ -52,7 +57,7 @@ impl GiacCas {
 		// x+1-sin(x)-1 is 0 up to rounding all around 0.
 		roots.sort_by(f64::total_cmp);
 		roots.dedup_by(|b, a| {
-			let one = !steps && *b - *a < 1e-2 && curve.eval(f64::midpoint(*a, *b)).abs() < 1e-14;
+			let one = !steps && *b - *a < 1e-2 && curve(f64::midpoint(*a, *b)).abs() < 1e-14;
 			if one && b.abs() < a.abs() {
 				*a = *b;
 			}
@@ -60,9 +65,9 @@ impl GiacCas {
 		});
 		// √(x+3-4*√(x-1))+√(x+8-6*√(x-1))=1 holds from 5 to 10, up to rounding.
 		let stretch = |r: f64| {
-			let size = (-8..=8).map(|k| curve.eval(r + f64::from(k)).abs());
+			let size = (-8..=8).map(|k| curve(r + f64::from(k)).abs());
 			let small = 1e-12 * size.fold(0.0, f64::max).min(1.0 + r.abs());
-			let zero = |t: f64| self.range.0 <= t && t <= self.range.1 && curve.eval(t).abs() <= small;
+			let zero = |t: f64| range.0 <= t && t <= range.1 && curve(t).abs() <= small;
 			[-0.03, 0.03]
 				.iter()
 				.any(|d| (1..=3).all(|k| zero(r + d * f64::from(k))))
@@ -71,12 +76,13 @@ impl GiacCas {
 			return None;
 		}
 		// sin(x)/x^2 comes to 0 beside its place without a value, and tan(x)-sin(x) rounded beside 0.
-		let at_zero = |r: f64| r.abs() < 1e-50 || r.abs() < 1e-9 && curve.eval(0.0) == 0.0 && curve.eval(r) != 0.0;
+		let at_zero = |r: f64| r.abs() < 1e-50 || r.abs() < 1e-9 && curve(0.0) == 0.0 && curve(r) != 0.0;
 		roots.iter_mut().filter(|r| at_zero(**r)).for_each(|r| *r = 0.0);
+		roots.iter_mut().for_each(|r| *r /= unit);
 		// Nor has cos(x)/tan(x) one at π/2, where it comes to 0 too.
 		let zero = MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0));
 		if let Some(test) = self.test_of(&zero, &x, false, s) {
-			roots.retain(|r| !test.is_hole(*r, 0.05 * turn) && !test.is_open_end(*r));
+			roots.retain(|r| !test.is_hole(*r, 0.05 * turn / unit) && !test.is_open_end(*r));
 		}
 		// A root at 3*π/4 is found beside it, and x<3*π/4 would keep it.
 		for end in [self.range.0, self.range.1] {
@@ -90,7 +96,8 @@ impl GiacCas {
 		});
 		// tan(x)=x has solutions without end.
 		let endless = self.range.0.is_infinite() || self.range.1.is_infinite();
-		if waves && endless && !roots.is_empty() && !calculus::holds(n, &contains_float) {
+		let endless = more || waves.is_some() && endless && !calculus::holds(n, &contains_float);
+		if endless && !roots.is_empty() {
 			env.warn(10007);
 		}
 		let values = roots.into_iter().map(commands::float);
@@ -100,6 +107,41 @@ impl GiacCas {
 		values
 			.map(|v| MathNode::binary(BinaryOp::Eq, MathNode::Symbol(x.clone()), v))
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+	}
+
+	/// How fast the slowest and the fastest wave in `f` turn between the bounds, against the unknown `x`; `None`
+	/// without a wave.
+	fn rates_of_waves(&self, f: &MathNode, x: &str, s: &DisplaySettings) -> Option<(f64, f64)> {
+		let (low, high) = self.range;
+		let width = high - low;
+		let mut rates: Option<(f64, f64)> = None;
+		visit(f, &mut |c| {
+			let MathNode::Call { name, args } = c else { return };
+			let [arg, ..] = args.as_slice() else { return };
+			if !WAVES.contains(&name.to_lowercase().as_str()) || !free_names(arg).contains(&name_key(x)) {
+				return;
+			}
+			// shortcut: without bounds sin(10^6*x^2) is looked at as sin(x) is.
+			let rate = nspire_math::eval::compile(arg, x, &self.env(), s.angle)
+				.ok()
+				.and_then(|arg| {
+					let [a, b, c] = [1.0, 2.0, 3.0].map(|t| arg.eval(t));
+					let rate = (c - a) / 2.0;
+					if (b - a - rate).abs() <= 1e-9 * (a.abs() + rate.abs()) && rate != 0.0 {
+						return Some(rate.abs());
+					}
+					if !width.is_finite() {
+						return None;
+					}
+					let at = |k: u32| arg.eval(low + width * f64::from(k) / 64.0);
+					let steps = (0..64).map(|k| 64.0 * (at(k + 1) - at(k)).abs() / width);
+					Some(steps.filter(|r| r.is_finite()).fold(1.0, f64::max))
+				});
+			let rate = rate.unwrap_or(1.0);
+			let (slow, fast) = rates.unwrap_or((rate, rate));
+			rates = Some((slow.min(rate), fast.max(rate)));
+		});
+		rates
 	}
 
 	/// `solve(x^2=4 and x>0,x)` as `solve(x^2=4,x)|x>0`: the engine finds nothing where a bound stands among the
@@ -216,13 +258,11 @@ impl GiacCas {
 			calculation: CalculationMode::Auto,
 			..*s
 		};
-		let turn = match s.angle {
-			AngleMode::Radian => 1.0,
-			AngleMode::Degree => 180.0 / std::f64::consts::PI,
-			AngleMode::Gradian => 200.0 / std::f64::consts::PI,
-		};
+		let (slow, fast) = self.rates_of_waves(f, v, s).unwrap_or((1.0, 1.0));
+		let (unit, Waves { turn, long, .. }) = scaled(slow, fast, radian(s.angle));
+		let turn = turn / unit;
 		// Some turns show whether a family is left out.
-		let some = (-13.0 * turn, 13.0 * turn);
+		let some = (-13.0 * turn * long, 13.0 * turn * long);
 		let wide = self.range;
 		self.range = if counted { some } else { wide };
 		let mut found = self
@@ -286,6 +326,28 @@ impl GiacCas {
 		(all.map(|at| MathNode::binary(BinaryOp::Eq, x.clone(), at)))
 			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 	}
+}
+
+/// One radian in the unit of angles.
+fn radian(angle: AngleMode) -> f64 {
+	match angle {
+		AngleMode::Radian => 1.0,
+		AngleMode::Degree => 180.0 / std::f64::consts::PI,
+		AngleMode::Gradian => 200.0 / std::f64::consts::PI,
+	}
+}
+
+/// The factor by which the unknown is stretched so that the fastest wave turns about once in a `turn`, and what the
+/// search has to know of them.
+fn scaled(slow: f64, fast: f64, turn: f64) -> (f64, Waves) {
+	let unit = if fast >= 10.0 {
+		10f64.powf(fast.log10().floor())
+	} else {
+		1.0
+	};
+	let long = |rate: f64| if rate < 0.1 { 1.0 / rate } else { 1.0 };
+	let (step, long) = (long(fast / unit), long(slow / unit));
+	(unit, Waves { turn, step, long })
 }
 
 /// The number that a root found by steps stands for: 2 for 1.9999999999999.

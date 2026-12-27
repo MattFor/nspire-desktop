@@ -342,7 +342,8 @@ impl GiacCas {
 			Err(_) => Ok(None),
 			Ok(r) => {
 				let r = self.solutions_in_units(&r, std::slice::from_ref(x), s, &radian)?;
-				Ok(r.map(|r| distinct(&r)))
+				let entry = MathNode::call(command, vec![eq.clone(), x.clone()]);
+				Ok(r.map(|r| self.with_plain_numbers(&entry, distinct(&r), s)))
 			}
 		}
 	}

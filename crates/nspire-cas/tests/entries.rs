@@ -2526,6 +2526,56 @@ fn waves_keep_their_solutions_without_a_form() {
 	);
 }
 
+#[test]
+fn waves_of_every_speed_keep_their_solutions() {
+	let four = "x=0. or x=3.14159ᴇ−10 or x=6.28319ᴇ−10 or x=9.42478ᴇ−10";
+	auto(&[
+		(
+			"solve(sin(2*π*50*t)=t,t)|0≤t≤0.05",
+			"t=0. or t=0.009968 or t=0.020064 or t=0.029905 or t=0.040128 or t=0.049841",
+		),
+		("solve(sin(10^10*x)=x,x)|0≤x<10^(−9)", four),
+		("solve(sin(1ᴇ10*x)=x,x)|0≤x<1ᴇ−9", four),
+		(
+			"solve(sin(1000*x)=x/2,x)|0≤x≤1/50",
+			"x=0. or x=0.00314 or x=0.006286 or x=0.00942 or x=0.012573 or x=0.0157 or x=0.018859",
+		),
+		(
+			"solve(sin(x)=x/2000,x)|990≤x≤1000",
+			"x=993.263 or x=995.364 or x=999.55",
+		),
+		("solve(sin(10^6*x^2)=x,x)|1/400≤x≤1/300", "x=0.002507 or x=0.003069"),
+		("solve(sin(x/1000)=x/2000,x)", "x=−1895.49 or x=0. or x=1895.49"),
+		("solve(cos(x/100)=1-sin(x/200),x)|500≤x≤700", "x=523.599 or x=628.319"),
+		("solve(sin(x)=x^2-10^6,x)", "x=−1000. or x=1000."),
+		(
+			"solve(sin(10^6*x)=1/2,x)",
+			"x=(12*@n1*π+π)/6000000 or x=(12*@n1*π+5*π)/6000000",
+		),
+		(
+			"solve({y=sin(1ᴇ10*x),y=x},{x,y})|0<x<7ᴇ−10",
+			"x=3.14159ᴇ−10 and y=3.14159ᴇ−10 or x=6.28319ᴇ−10 and y=6.28319ᴇ−10",
+		),
+		("solve(1-cos(x)=(sin(x/2))*(1-cos(x)),x)|−10<x<−7", "x=−9.42478"),
+	]);
+	let degree = DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(
+		&degree,
+		&[
+			(
+				"solve(sin(200*x)=1-cos(100*x),x)|1≤x≤8",
+				"x=3.6 or x=4.29647 or x=7.2 or x=7.89647",
+			),
+			("solve(sin(x)=0.5,x)|0≤x≤400", "x=30. or x=150. or x=390."),
+			("solve(1-2*cos(x)=cos(x/2),x)|300≤x≤400", "x=360."),
+			("solve(sin(x/100)=x/20000,x)", "x=−13683.1 or x=0. or x=13683.1"),
+		],
+	);
+}
+
 /// The engine has the solutions at 0 and 360 alone, in degrees and gradians without a word on the others.
 #[test]
 fn systems_in_degrees_keep_to_the_entry_when_a_solution_has_no_form() {

@@ -929,7 +929,7 @@ impl GiacCas {
 				let roots = if straight {
 					Vec::from_iter(Some(-low / step).filter(|a| a.abs() <= WIDE || x.abs() > 6.0))
 				} else {
-					root::all_roots(&|a| curve.eval(a), None, (-wide, wide)).unwrap_or_default()
+					root::all_roots(&|a| curve.eval(a), None, (-wide, wide)).map_or_else(Vec::new, |r| r.0)
 				};
 				for a in roots {
 					numbers[k] = a;
@@ -971,7 +971,7 @@ impl GiacCas {
 		let solutions = match at {
 			Some(t) => vec![t],
 			None => {
-				let all = root::all_roots(&|t| test.difference(t), None, (-WIDE, WIDE)).unwrap_or_default();
+				let all = root::all_roots(&|t| test.difference(t), None, (-WIDE, WIDE)).map_or_else(Vec::new, |r| r.0);
 				// floor(x)-x/2 comes near 0 before 2 and does not reach it.
 				let mut all: Vec<f64> = all.into_iter().map(search::neat).collect();
 				// The zeros of a step function are at whole numbers and between them.
