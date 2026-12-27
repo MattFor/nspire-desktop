@@ -3171,6 +3171,44 @@ fn small_constants_with_letters() {
 	]);
 }
 
+/// The part without a closed form has the digits of a double only.
+#[test]
+fn approx_of_integrals_with_a_part_without_a_form() {
+	auto(&[
+		("approx(∫(sin(x^2+x)+ℯ^(sin(x)),x,0,1))", "2.24619"),
+		("approx(∫(sin(x^2+x)+√(sin(x)+2),x,0,1))", "2.18065"),
+		("approx(∫(sin(x^2+x)+sin(sin(x)),x,0,1))", "1.04493"),
+		("approx(∫(sin(x^2+x)+tan(x^2),x,0,1))", "1.01274"),
+		("approx(∫(sin(x^2+x)+1/ln(x+2),x,0,1))", "1.73275"),
+		("approx(1+∫(sin(x^2+x)+ℯ^(sin(x)),x,0,1))", "3.24619"),
+		("approx(2*∫(sin(x^2+x)+ℯ^(sin(x)),x,0,1))", "4.49238"),
+		("f(b):=∫(sin(x^2+x)+ℯ^(sin(x)),x,0,b)", "Done"),
+		("approx(f(1))", "2.24619"),
+		("approx(∫(sin(−3*x^2-2*x-2)+√((3-2*x^2)^2+1),x,0,1))", "2.65074"),
+		("approx(∫(sin(sin(x)),x,−1,1))", "0."),
+		("approx(√(2)*√(3)-√(6))", "0."),
+	]);
+}
+
+/// 1.6*10^(−19)*𝒊 is a value; 4*10^(−14)*𝒊 beside 4 is a rest of rounding.
+#[test]
+fn small_complex_numbers() {
+	let rectangular = DisplaySettings {
+		complex: ComplexFormat::Rectangular,
+		..DisplaySettings::default()
+	};
+	session(
+		&rectangular,
+		&[
+			("1.6ᴇ−19*𝒊", "1.6ᴇ−19*𝒊"),
+			("√(−4ᴇ−30)", "2.ᴇ−15*𝒊"),
+			("1/(2*π*50*1ᴇ15*𝒊)", "−3.1831ᴇ−18*𝒊"),
+			("(−64.)^(1/3)-(2+2*√(3)*𝒊)", "0."),
+			("(0.1+0.7*𝒊)^2+0.48-0.14*𝒊", "0."),
+		],
+	);
+}
+
 /// The places of fast waves stand close to each other and to 0.
 #[test]
 fn waves_and_roots_at_very_small_places() {
