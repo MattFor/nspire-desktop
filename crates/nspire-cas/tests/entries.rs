@@ -3142,6 +3142,22 @@ fn irrational_ends_beside_each_other_at_large_places() {
 	]);
 }
 
+/// A step in x that changes y by less than 1ᴇ−11 is not a line of solutions.
+#[test]
+fn systems_with_very_small_and_very_large_numbers() {
+	auto(&[
+		("solve({f*l=3ᴇ8,l=6.5ᴇ−7},{f,l})", "f=4.61538ᴇ14 and l=0.000001"),
+		(
+			"solve({t=r*c,t=0.001,c=1ᴇ−7},{t,r,c})",
+			"t=0.001 and r=10000. and c=1.ᴇ−7",
+		),
+		("solve({x*y=5,y=22/10^7},{x,y})", "x=25000000/11 and y=11/5000000"),
+		("solve({x*y=5,y=2.2ᴇ−12},{x,y})", "x=2.27273ᴇ12 and y=2.2ᴇ−12"),
+		("solve({x*y=5ᴇ12,y=2.2},{x,y})", "x=2.27273ᴇ12 and y=2.2"),
+		("zeros({x*y-5,y-3.2*10^(−7)},{x,y})", "[[1.5625ᴇ7,3.2ᴇ−7]]"),
+	]);
+}
+
 /// Large numbers for the letter hide an end at 0 by rounding.
 #[test]
 fn ends_at_zero_beside_large_letters() {

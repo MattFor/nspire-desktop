@@ -51,6 +51,34 @@ impl<'a> System<'a> {
 		self.sides.iter().map(|n| solve::value_of(&put(n), self.s)).collect()
 	}
 
+	/// Whether `p` is a solution with no other beside it: the slopes there are independent. Each side is measured by the
+	/// size of its terms and each step by its place: x=2.3*10^6 and y=2.2*10^(−6) solve x*y=5 as well as 1 and 5 do.
+	fn alone(&self, p: &[f64], sizes: &[f64]) -> bool {
+		let at = |p: &[f64]| -> Option<Vec<f64>> { Some(self.at(p)?.iter().zip(sizes).map(|(v, t)| v / t).collect()) };
+		if !at(p).is_some_and(|f| f.iter().all(|v| v.abs() < 1e-9)) {
+			return false;
+		}
+		let mut apart: Vec<Vec<f64>> = Vec::new();
+		(0..p.len()).all(|k| {
+			let beside = |far: f64| {
+				let mut q = p.to_vec();
+				q[k] += far * if p[k] == 0.0 { 1.0 } else { p[k] };
+				at(&q)
+			};
+			let (Some(a), Some(b)) = (beside(1e-6), beside(-1e-6)) else {
+				return false;
+			};
+			let mut slope: Vec<f64> = a.iter().zip(&b).map(|(a, b)| (a - b) / 2e-6).collect();
+			for o in &apart {
+				let along: f64 = slope.iter().zip(o).map(|(a, b)| a * b).sum();
+				slope.iter_mut().zip(o).for_each(|(v, o)| *v -= along * o);
+			}
+			let length = slope.iter().map(|v| v * v).sum::<f64>().sqrt();
+			apart.push(slope.iter().map(|v| v / length).collect());
+			length > 1e-4
+		})
+	}
+
 	/// A solution near `p`, by steps of least squares.
 	fn near(&self, p: Vec<f64>) -> Option<Vec<f64>> {
 		let size = |f: &[f64]| f.iter().map(|v| v * v).sum::<f64>();
@@ -141,17 +169,16 @@ impl GiacCas {
 			return false;
 		}
 		// x^2-2*10^12*x+(10^12)^2-1 is far from 0 at its root 10^12+1 in doubles.
-		let rounding = |p: &[f64]| -> Vec<f64> {
+		let sizes = |p: &[f64]| -> Vec<f64> {
 			let there = |d: &MathNode| {
 				(unknowns.iter().zip(p)).fold(d.clone(), |d, (u, v)| match u {
 					MathNode::Symbol(u) => substitute(&d, u, &commands::float(*v)),
 					_ => d,
 				})
 			};
-			(sides.iter())
-				.map(|d| 1e-13 * systems::size_of_terms(&there(d), s))
-				.collect()
+			(sides.iter()).map(|d| systems::size_of_terms(&there(d), s)).collect()
 		};
+		let rounding = |p: &[f64]| sizes(p).into_iter().map(|t| 1e-13 * t);
 		let system = System::new(sides.clone(), unknowns, s);
 		let Some(rows) = rows_of(r, unknowns) else { return false };
 		// Not at an end of the bounds: a number does not tell on which side it is.
@@ -227,7 +254,7 @@ impl GiacCas {
 		// On a line there are solutions at each small distance. x*y is the same double at 10^8 and beside it.
 		conds.is_empty()
 			&& points.iter().any(|p| {
-				let told = rounding(p).into_iter().all(|r| r < 1.0);
+				let told = rounding(p).all(|r| r < 1.0) && !system.alone(p, &sizes(p));
 				told && (0..2 * p.len()).any(|k| {
 					[0.1, 0.037].into_iter().all(|far| {
 						let mut q = p.clone();
@@ -240,5 +267,29 @@ impl GiacCas {
 					})
 				})
 			})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_solution_is_alone_at_each_size() {
+		let s = DisplaySettings::default();
+		let unknowns = [MathNode::sym("x"), MathNode::sym("y")];
+		let sides = |all: [String; 2]| all.map(|e| nspire_math::parse(&e).unwrap()).to_vec();
+		for k in -30..=30 {
+			let y = 2.2 * 10f64.powi(k);
+			let x = 5.0 / y;
+			let system = sides(["x*y-5".into(), format!("y-2.2*10^({k})").replace("(-", "(−")]);
+			let system = System::new(system, &unknowns, &s);
+			assert!(system.alone(&[x, y], &[5.0, y]), "{k}");
+			for wrong in [[x * 1.001, y], [x, y * 1.001], [x * 1.001, y / 1.001]] {
+				assert!(!system.alone(&wrong, &[5.0, y]), "{k}: {wrong:?}");
+			}
+		}
+		let line = System::new(sides(["x*y-1".into(), "x^2*y^2-1".into()]), &unknowns, &s);
+		assert!(!line.alone(&[1e6, 1e-6], &[1.0, 1.0]));
 	}
 }
