@@ -75,6 +75,8 @@
 - With Giac 1.9 (Ubuntu 24.04), an infinite sum no longer spoils the answers after it.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
+- Integrals of `abs`, `sign`, `min` and `max` with letters no longer give a value that is wrong for some of them:
+  `∫(min(x,a),x,−a,a)|a<5` was 0. They stay as typed.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
 - A number is added to each element of a list that a function gives: `seq(y^i,i,1,3)+5` is `{y+5,y^2+5,y^3+5}`.
 - Decimals reach from 10^−999 to 10^1000: `ℯ^(1000.)` was 0.

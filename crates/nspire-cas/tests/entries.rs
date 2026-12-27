@@ -3020,3 +3020,41 @@ fn an_equation_of_a_letter_beside_an_inequality() {
 		("solve(√(x-9)<a and a=18,x)", "√(x-9)<a and a=18"),
 	]);
 }
+
+/// The numbers for the letters have both signs and each order, and put a corner between the bounds.
+#[test]
+fn integrals_with_a_corner_between_the_bounds() {
+	let open = [
+		"∫(abs(x^2-a^2),x,2,5)|a<0",
+		"∫(abs(x^2-a^2),x,2,5)|a<1",
+		// 1.0.1's value is right for a≥5 alone.
+		"∫(abs(x^2-a^2),x,2,5)|a>4",
+		"∫(abs(x^2-a^2),x,3,4)|a<0",
+		"∫(abs(x^2-a^2),x,a,−1)|0<a<3",
+		"∫(abs(x^2-a^2),x,−1,a)|a≥0",
+		"∫(max(x,a),x,−a,a)|a>−3",
+		"∫(min(x,a),x,0,a)|a>−3",
+		"∫(min(x,a),x,1,a)|0<a<2",
+		"∫(min(x,a),x,1,a)|a≥−3",
+		"∫(min(x,a),x,−1,a)|a<2",
+		"∫(min(x,a),x,−a,a)|a<5",
+		"∫(min(x,a),x,−a,a)|a>−1",
+		"∫(min(x,a),x,−a,a)|a>−3",
+		"∫(abs(x^2-4),x,0,a)|a>0",
+		"∫(sign(x^2-4),x,0,a)|a>0",
+	];
+	for entry in open {
+		auto(&[(entry, entry.split('|').next().unwrap())]);
+	}
+	auto(&[
+		("∫(when(x<a,0,1),x,2,a)|−2<a<4", "∫(piecewise(0,a>x,1,a≤x),x,2,a)"),
+		("∫(abs(x^2-a^2),x,2,5)|a>5", "(-(6*a^2-8))/3+(15*a^2-125)/3"),
+		("∫(max(x,a),x,0,a)|a<−1", "a^2/2"),
+		("∫(min(x,a),x,−a,a)|a<0", "2*a^2"),
+		("∫(sign(x),x,−a,a)|a>0", "0"),
+		(
+			"∫(abs(x-a)+x,x,a,b)|a>−1 and b>5 and a≥b",
+			"−a^2*sign(a-b)/2+a*sign(a-b)*b-sign(a-b)*b^2/2-a^2/2+b^2/2",
+		),
+	]);
+}

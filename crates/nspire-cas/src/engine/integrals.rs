@@ -32,6 +32,59 @@ fn decimal_integral(n: &MathNode, s: &DisplaySettings) -> bool {
 		&& free_names(n).is_empty()
 }
 
+/// `n` with the numbers of `row` for the letters.
+fn put(n: &MathNode, names: &[String], row: &[f64]) -> MathNode {
+	(names.iter().zip(row)).fold(n.clone(), |n, (v, at)| substitute(&n, v, &commands::float(*at)))
+}
+
+/// The place that is `part` of the way from `a` to `b`.
+fn part_way(a: &MathNode, b: &MathNode, part: f64) -> MathNode {
+	let width = MathNode::binary(BinaryOp::Sub, b.clone(), a.clone());
+	let width = MathNode::binary(BinaryOp::Mul, width, commands::float(part));
+	MathNode::binary(BinaryOp::Add, a.clone(), width)
+}
+
+/// What is 0 at the corners and jumps of `f`: x-a for abs(x-a), √((x-a)^2), max(x,a) and when(x<a,0,1).
+fn corners_in(f: &MathNode, x: &str) -> Vec<MathNode> {
+	let mut all = Vec::new();
+	let apart = |u: &MathNode, v: &MathNode| MathNode::binary(BinaryOp::Sub, u.clone(), v.clone());
+	visit(f, &mut |c| match c {
+		MathNode::Call { name, args } => match (name.to_lowercase().as_str(), args.as_slice()) {
+			("abs" | "sign", [u]) => all.push(u.clone()),
+			("max" | "min", [u, v]) => all.push(apart(u, v)),
+			(
+				nspire_math::SQRT,
+				[
+					MathNode::Binary {
+						op: BinaryOp::Pow, lhs, ..
+					},
+				],
+			) => all.push(lhs.as_ref().clone()),
+			_ => {}
+		},
+		// ((x-a)^2)^(1/2)
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} if !matches!(rhs.as_ref(), MathNode::Number(_)) => {
+			if let MathNode::Binary {
+				op: BinaryOp::Pow, lhs, ..
+			} = lhs.as_ref()
+			{
+				all.push(lhs.as_ref().clone());
+			}
+		}
+		MathNode::Binary { op, lhs, rhs } if is_relation(*op) => all.push(match lhs.as_ref() {
+			MathNode::Binary { op, rhs: middle, .. } if is_relation(*op) => apart(middle, rhs),
+			_ => apart(lhs, rhs),
+		}),
+		_ => {}
+	});
+	all.retain(|u| free_names(u).contains(&name_key(x)));
+	all
+}
+
 impl GiacCas {
 	/// `n` with ∞, −∞ or undef for each definite integral that has no value.
 	pub(super) fn checked_integrals(&mut self, n: &MathNode, s: &DisplaySettings) -> MathNode {
@@ -56,8 +109,17 @@ impl GiacCas {
 				_ => n,
 			});
 			let outer = self.bounds.clone();
-			self.bounds.extend(conds.into_iter().cloned());
-			let checked = self.checked_integrals(&given, s);
+			self.bounds.extend(conds.iter().map(|c| (*c).clone()));
+			// ∫(max(x,a),x,0,a) is a^2/2 for a<0 alone.
+			conds.retain(|c| !is_equation(c));
+			let mut assumed = Vec::new();
+			let possible = self.assume(&conds, false, &mut assumed, s).is_ok();
+			let checked = if possible {
+				self.checked_integrals(&given, s)
+			} else {
+				given.clone()
+			};
+			self.forget(&assumed);
 			self.bounds = outer;
 			let lhs = if checked == given {
 				lhs.as_ref().clone()
@@ -191,8 +253,8 @@ impl GiacCas {
 		map_children(f, |c| Ok(self.with_exact_parts(c, x, at, s))).unwrap_or_else(|_| substitute(f, x, at))
 	}
 
-	/// Whether the engine has a wrong value for a definite integral with a letter: it lets the antiderivative of
-	/// abs(x^2-a) jump at √(a).
+	/// Whether the engine has a wrong value for a definite integral with a letter, or one that no numbers for the
+	/// letters show to be right: it lets the antiderivative of abs(x^2-a) jump at √(a).
 	fn is_misvalued(&mut self, n: &MathNode, s: &DisplaySettings) -> bool {
 		let MathNode::Call { name, args } = n else { return false };
 		let [f, MathNode::Symbol(x), a, b] = args.as_slice() else {
@@ -205,56 +267,162 @@ impl GiacCas {
 		if !is_integral(name) || names.is_empty() {
 			return false;
 		}
-		let of_both = |c: &MathNode| {
-			let own = free_names(c);
-			own.contains(&name_key(x)) && names.iter().any(|v| own.contains(v))
-		};
-		if !holds(
-			f,
-			&|c| matches!(c, MathNode::Call { name, .. } if ["abs", "sign"].contains(&name.to_lowercase().as_str()) && of_both(c)),
-		) {
+		let corners = corners_in(f, x);
+		if corners.is_empty() {
 			return false;
 		}
-		let Ok(r) = self.engine_answer_unchecked(n, s) else {
-			return false;
+		let r = match self.engine_answer_unchecked(n, s) {
+			Ok(r) => r,
+			// Another try could be in time, and nothing would check it.
+			Err(e) => return e.code() == 180,
 		};
-		let bounds = self.number(a, s).zip(self.number(b, s));
-		let (low, high) = bounds.filter(|(a, b)| (b - a).is_finite()).unwrap_or((-2.0, 2.0));
 		let before = self.warnings.borrow().clone();
-		let around = [0.21, 0.47, 0.83, 1.31, -0.58].map(|part| {
-			let numbers = (0..names.len()).map(|k| low + (high - low) * part * (1.0 + 0.37 * k as f64));
-			numbers.collect::<Vec<_>>()
-		});
 		// (2*a-1)/2 is right for ∫(abs(x-a),x,0,1)|a>1 alone.
-		let of_letters = |c: &&MathNode| {
+		let equal: Vec<_> = (self.bounds.iter())
+			.filter_map(|c| match c {
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} => match lhs.as_ref() {
+					MathNode::Symbol(v) => Some((v.clone(), rhs.as_ref().clone())),
+					_ => None,
+				},
+				_ => None,
+			})
+			.collect();
+		let conds = self.bounds.iter().filter(|c| !is_equation(c));
+		let mut conds: Vec<_> = conds
+			.map(|c| equal.iter().fold(c.clone(), |c, (v, value)| substitute(&c, v, value)))
+			.collect();
+		conds.retain(|c| {
 			let own = free_names(c);
 			!own.is_empty() && own.iter().all(|v| names.contains(v))
-		};
-		let conds: Vec<_> = self.bounds.iter().filter(of_letters).collect();
-		let given = match conds.is_empty() {
-			true => Vec::new(),
-			false => self.numbers_for(&names, &conds, n, s),
-		};
-		let wrong = around.iter().chain(given.iter().take(8)).any(|numbers| {
-			let put = |n: &MathNode| {
-				(names.iter().zip(numbers)).fold(n.clone(), |n, (v, at)| substitute(&n, v, &commands::float(*at)))
-			};
-			let fails = |c: &&MathNode| {
-				let holds = super::periodic::truth(&put(c), x, &self.env(), s.angle);
-				holds.is_some_and(|holds| !holds(0.0))
-			};
-			if conds.iter().any(fails) {
-				return false;
-			}
-			let args = vec![put(f), args[1].clone(), put(a), put(b)];
-			let sum = match evaluate(&MathNode::call("nInt", args), &self.env(), s) {
+		});
+		let sum = |f: &MathNode, a: &MathNode, b: &MathNode| {
+			let args = vec![f.clone(), args[1].clone(), a.clone(), b.clone()];
+			match evaluate(&MathNode::call("nInt", args), &self.env(), s) {
 				Ok(v @ Value::Number(_)) => self.number(&v.to_node(), s),
 				_ => None,
-			};
-			(sum.zip(self.number(&put(&r), s))).is_some_and(|(v, r)| (v - r).abs() > 1e-4 * (1.0 + v.abs()))
+			}
+		};
+		let signed = holds(
+			&r,
+			&|c| matches!(c, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("sign")),
+		);
+		let mut met = false;
+		let rows = self.numbers_by_corners(&corners, args, &names, &conds, s);
+		let wrong = rows.iter().any(|row| {
+			let [f, a, b, value] = [f, a, b, &r].map(|n| put(n, &names, row));
+			// sign(x) has no value at 0, the first sample between −a and a.
+			let whole = sum(&f, &a, &b).or_else(|| {
+				let middle = part_way(&a, &b, 0.414);
+				Some(sum(&f, &a, &middle)? + sum(&f, &middle, &b)?)
+			});
+			whole.is_some_and(|v| match self.number(&value, s) {
+				Some(r) => {
+					met = true;
+					(v - r).abs() > 1e-4 * (1.0 + v.abs())
+				}
+				// sign(abs(a)-a) has no value for any a>0, sign(a-1) only at 1.
+				None => {
+					let near = row
+						.iter()
+						.zip(1..)
+						.map(|(v, k)| v + 1e-3 * f64::from(k) * (1.0 + v.abs()));
+					let near: Vec<_> = near.collect();
+					signed && self.number(&put(&r, &names, &near), s).is_none()
+				}
+			})
 		});
 		self.warnings.replace(before);
-		wrong
+		wrong || !met
+	}
+
+	/// Numbers for the letters of the integral with these `args` that meet `conds`: by the ends of these, of both signs
+	/// and in each order, and those that put a corner of its function between its bounds.
+	fn numbers_by_corners(
+		&self,
+		corners: &[MathNode],
+		args: &[MathNode],
+		names: &[String],
+		conds: &[MathNode],
+		s: &DisplaySettings,
+	) -> Vec<Vec<f64>> {
+		const STEPS: [f64; 3] = [0.618_034, 0.754_878, 0.569_840];
+		const MOST: usize = 24;
+		let [f, MathNode::Symbol(x), a, b] = args else {
+			return Vec::new();
+		};
+		let meets = |row: &Vec<f64>| {
+			conds.iter().all(|c| {
+				let holds = periodic::truth(&put(c, names, row), x, &self.env(), s.angle);
+				holds.is_none_or(|holds| holds(0.0))
+			})
+		};
+		let part = |i: u32, k: usize| (f64::from(i) * STEPS[k % 3] + 0.21 * (k / 3) as f64).fract();
+		let ends = [a, b].into_iter().filter_map(|e| self.number(e, s));
+		let ends: Vec<_> = ends.filter(|e| e.is_finite()).collect();
+		let far = 1.0 + 1.3 * ends.iter().fold(0.0, |far: f64, e| far.max(e.abs()));
+		let mut all = Vec::new();
+		if !conds.is_empty() {
+			all = self.numbers_for(names, &conds.iter().collect::<Vec<_>>(), f, s);
+			all.truncate(8);
+			// For a>−1 and b>5 and a≥b both have to be past 5.
+			let mut by = ends;
+			by.push(0.0);
+			conds.iter().for_each(|c| {
+				visit(c, &mut |c| {
+					if matches!(c, MathNode::Number(_)) {
+						by.extend(self.number(c, s));
+					}
+				})
+			});
+			let by: Vec<_> = by.iter().flat_map(|v| [*v, -v]).collect();
+			let by: Vec<_> = (by.iter())
+				.flat_map(|v| [0.37, -0.41, 1.9, -2.3, 7.0 + v.abs(), -8.0 - v.abs()].map(|d| v + d))
+				.collect();
+			let pick = |i: u32, k: usize| by[(part(i, k) * by.len() as f64) as usize];
+			let picked = (1..=400).map(|i| (0..names.len()).map(|k| pick(i, k)).collect::<Vec<_>>());
+			all.extend(picked.filter(&meets).take(12));
+		}
+		all.extend((1..=12).map(|i| {
+			(0..names.len())
+				.map(|k| far * (2.0 * part(i, k) - 1.0))
+				.collect::<Vec<_>>()
+		}));
+		all.retain(&meets);
+		if all.is_empty() {
+			return all;
+		}
+		let mut found = Vec::new();
+		// The numbers of the other letters do not matter where there is one.
+		let others = if names.len() == 1 { 1 } else { all.len() };
+		for row in &all[..others] {
+			for ((k, name), part) in names
+				.iter()
+				.enumerate()
+				.flat_map(|n| [0.29, 0.54, 0.83].map(|part| (n, part)))
+			{
+				let at = part_way(a, b, part);
+				for u in corners {
+					let own = (names.iter().zip(row)).filter(|(v, _)| *v != name);
+					let u = own.fold(substitute(u, x, &at), |u, (v, at)| {
+						substitute(&u, v, &commands::float(*at))
+					});
+					let zero = MathNode::binary(BinaryOp::Eq, u, MathNode::int(0));
+					found.extend(self.ends_in(&[&zero], name, s).into_iter().map(|v| {
+						let mut row = row.clone();
+						row[k] = v;
+						row
+					}));
+				}
+			}
+		}
+		found.retain(&meets);
+		let step = found.len().div_ceil(MOST).max(1);
+		all.extend(found.into_iter().step_by(step));
+		all
 	}
 
 	/// ∫(a*x,x,0,1) in Approximate mode: the engine would add up samples with the letter in them. The decimals of the
@@ -271,7 +439,11 @@ impl GiacCas {
 		}
 		let mut auto = *s;
 		auto.calculation = CalculationMode::Auto;
-		let exact = match self.engine_answer_unchecked(&fractions(n)?, &auto) {
+		let whole = fractions(n)?;
+		if self.is_misvalued(&whole, &auto) {
+			return Some(held(n));
+		}
+		let exact = match self.engine_answer_unchecked(&whole, &auto) {
 			Err(e) if e.code() == 180 => return None,
 			Err(_) => return Some(held(n)),
 			Ok(exact) => exact,
