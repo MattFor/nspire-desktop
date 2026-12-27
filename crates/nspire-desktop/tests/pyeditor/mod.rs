@@ -535,11 +535,14 @@ fn editor_shell_fields(c: &Ctx) -> Result<(), String> {
 		.ok_or("the line's text")?;
 	activate_with(c, "python-menu", "for \u{E008} in range(\u{E003}):\r@\u{E001}")?;
 	c.h.pump(300);
-	let width = |i: usize| (line.compute_cursor_extents(i + 1).0.x() - line.compute_cursor_extents(i).0.x()).round();
-	let (letter, index, size) = (width(0), width(4), width(15));
-	check((index, size) == (5.0 * letter, 4.0 * letter), || {
-		format!("index {index} px, size {size} px, a letter {letter} px")
-	})?;
+	let width =
+		|from: usize, to: usize| line.compute_cursor_extents(to).0.x() - line.compute_cursor_extents(from).0.x();
+	// A letter can be 8.8 pixels wide, and the places are whole ones.
+	let (letter, index, size) = (width(0, 4) / 4.0, width(4, 5), width(15, 16));
+	check(
+		(index - 5.0 * letter).abs() < 2.0 && (size - 4.0 * letter).abs() < 2.0,
+		|| format!("index {index} px, size {size} px, a letter {letter} px"),
+	)?;
 	c.h.shot("shell-fields.png")?;
 	c.h.xdotool(&["type", "i"])?;
 	c.wait("the first field typed over", || {
