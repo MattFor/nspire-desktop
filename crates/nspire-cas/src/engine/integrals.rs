@@ -55,7 +55,10 @@ impl GiacCas {
 				},
 				_ => n,
 			});
+			let outer = self.bounds.clone();
+			self.bounds.extend(conds.into_iter().cloned());
 			let checked = self.checked_integrals(&given, s);
+			self.bounds = outer;
 			let lhs = if checked == given {
 				lhs.as_ref().clone()
 			} else {
@@ -218,13 +221,31 @@ impl GiacCas {
 		let bounds = self.number(a, s).zip(self.number(b, s));
 		let (low, high) = bounds.filter(|(a, b)| (b - a).is_finite()).unwrap_or((-2.0, 2.0));
 		let before = self.warnings.borrow().clone();
-		let wrong = [0.21, 0.47, 0.83, 1.31, -0.58].into_iter().any(|part| {
+		let around = [0.21, 0.47, 0.83, 1.31, -0.58].map(|part| {
+			let numbers = (0..names.len()).map(|k| low + (high - low) * part * (1.0 + 0.37 * k as f64));
+			numbers.collect::<Vec<_>>()
+		});
+		// (2*a-1)/2 is right for ∫(abs(x-a),x,0,1)|a>1 alone.
+		let of_letters = |c: &&MathNode| {
+			let own = free_names(c);
+			!own.is_empty() && own.iter().all(|v| names.contains(v))
+		};
+		let conds: Vec<_> = self.bounds.iter().filter(of_letters).collect();
+		let given = match conds.is_empty() {
+			true => Vec::new(),
+			false => self.numbers_for(&names, &conds, n, s),
+		};
+		let wrong = around.iter().chain(given.iter().take(8)).any(|numbers| {
 			let put = |n: &MathNode| {
-				(names.iter().zip(0..)).fold(n.clone(), |n, (v, k)| {
-					let at = low + (high - low) * part * (1.0 + 0.37 * f64::from(k));
-					substitute(&n, v, &commands::float(at))
-				})
+				(names.iter().zip(numbers)).fold(n.clone(), |n, (v, at)| substitute(&n, v, &commands::float(*at)))
 			};
+			let fails = |c: &&MathNode| {
+				let holds = super::periodic::truth(&put(c), x, &self.env(), s.angle);
+				holds.is_some_and(|holds| !holds(0.0))
+			};
+			if conds.iter().any(fails) {
+				return false;
+			}
 			let args = vec![put(f), args[1].clone(), put(a), put(b)];
 			let sum = match evaluate(&MathNode::call("nInt", args), &self.env(), s) {
 				Ok(v @ Value::Number(_)) => self.number(&v.to_node(), s),

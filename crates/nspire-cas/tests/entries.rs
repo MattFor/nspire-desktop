@@ -2997,3 +2997,17 @@ fn a_fraction_under_a_condition_on_its_letter() {
 		("solve(1/x<a,x)", "1/x<a"),
 	]);
 }
+
+/// The answer with a letter is compared at numbers that meet the condition.
+#[test]
+fn integrals_of_abs_under_a_condition_on_a_letter() {
+	auto(&[
+		("∫(abs(x-a),x,0,1)|a>1", "(2*a-1)/2"),
+		("∫(abs(x-a),x,0,1)|a>1000", "(2*a-1)/2"),
+		("∫(sign(x-a),x,0,1)|a<−1000", "1"),
+		("∫(abs(x-a)+abs(x-b),x,0,1)|a>1 and b<0", "a-b"),
+		("∫(abs(x^2-a),x,0,1)|a>1", "(3*a-1)/3"),
+		("∫(abs(x^2-a),x,0,1)|a>0 and a<1", "∫(abs(x^2-a),x,0,1)"),
+		("∫(abs(x^2-a^2),x,0,2*a)|a>0", "∫(abs(x^2-a^2),x,0,2*a)"),
+	]);
+}
