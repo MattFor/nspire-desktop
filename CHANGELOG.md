@@ -95,6 +95,8 @@
 - With Giac 1.9 (Ubuntu 24.04), an infinite sum no longer spoils the answers after it.
 - Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`.
 - More inequalities with a sum, a product or a limit have an answer: `solve(Σ(k^2,k,1,n)>100,n)|n>0` was an error.
+- Inequalities with two powers are right: `solve(500*1.03^n>400*1.05^n,n)` was `true`. Their ends are exact:
+  `solve(2^(x^2-1)>8,x)` is `x<−2 or x>2`.
 - An integral over a pole, such as `∫(1/x,x,−1,1)`, is undefined; it was 0. So is a derivative where a function jumps.
   An integral over a gap has its value: `∫(sin(x-2)^2/(x-2)^2,x,1,3)` and `nInt(−sin(x)/x,x,−1.3,1.3)` were errors.
 - The derivative of an integral by its bounds is right for `g(x):=∫(sin(t^2),t,0,x)` too: `d(g(x^2),x)` was

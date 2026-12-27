@@ -1,8 +1,8 @@
 //! Places where an entry and its answer can differ: the ends that each of them has, beside these, between them and far
 //! out. The letters get their numbers in the same way, from the conditions on them.
 
+use super::ranged::Ranged;
 use super::*;
-use nspire_math::eval::CompiledFunction;
 
 /// So close to the size of its terms a difference is rounding alone.
 const ROUNDING: f64 = 1e-12;
@@ -59,18 +59,22 @@ impl Places {
 
 /// The sides of a relation as functions of `x`, and the same with each number a little off.
 pub(super) struct Sides {
-	apart: CompiledFunction,
-	shaken: Vec<CompiledFunction>,
+	apart: Ranged,
+	shaken: Vec<Ranged>,
 }
 
 impl Sides {
 	/// Whether the numbers of a machine do not tell which side is greater at `t`: the terms of x^2-2*10^8*x+10^16
 	/// cancel, those of x-x do not.
 	pub(super) fn unsure(&self, t: f64) -> bool {
-		let sign = |f: &CompiledFunction, t: f64| f.eval(t).partial_cmp(&0.0);
+		let sign = |f: &Ranged, t: f64| f.eval(t).partial_cmp(&0.0);
 		let here = sign(&self.apart, t);
-		let flat = || (-8..=8).all(|k| self.apart.eval(t + 7.0 * f64::from(k) * f64::EPSILON * (1.0 + t.abs())) == 0.0);
-		self.shaken.iter().any(|f| sign(f, t) != here) && !flat()
+		// (ℯ^(x)-1)^2 rounds to 0 up to 10^(−8) from 0, floor(x)-3 is 0 up to its jump.
+		let near = (-8..=8).map(|k| 7.0 * f64::from(k) * f64::EPSILON);
+		let flat = || (near.chain([-8e-6, 8e-6])).all(|d| self.apart.eval(t + d * (1.0 + t.abs())) == 0.0);
+		// ℯ^(2*x)-ℯ^(x) is 0 at 10^(−17) to a number.
+		let hidden = here == Some(Ordering::Equal) || self.shaken.iter().any(|f| sign(f, t) != here);
+		hidden && !flat()
 	}
 }
 
@@ -109,7 +113,8 @@ fn shaken(n: &MathNode, x: &str, k: u32, count: &mut u32) -> MathNode {
 		n => return map_children(n, |c| Ok(shaken(c, x, k, count))).unwrap_or_else(|_| n.clone()),
 	}
 	*count += 1;
-	let up = (if k < 2 { *count } else { *count / 2 } + k).is_multiple_of(2);
+	// One number up and the next down, or two by two, or four by four: 2*x and 2*ℯ*ℯ^(x) can hide one of these.
+	let up = ((*count >> (k / 2)) + k).is_multiple_of(2);
 	let off = if up { 1.0 + ROUNDING } else { 1.0 - ROUNDING };
 	MathNode::binary(BinaryOp::Mul, commands::float(off), n.clone())
 }
@@ -155,13 +160,13 @@ impl GiacCas {
 	/// The relations in `n` that have `x`, as functions.
 	pub(super) fn relations_of(&self, n: &MathNode, x: &str, s: &DisplaySettings) -> Vec<Sides> {
 		let env = self.env();
-		let compile = |n: &MathNode| nspire_math::eval::compile(&families::in_range(n, x, &env), x, &env, s.angle).ok();
+		let compile = |n: &MathNode| Ranged::of(n, x, &env, s.angle);
 		(sides_in(n).into_iter())
 			.filter(|d| free_names(d).contains(&name_key(x)))
 			.filter_map(|d| {
 				Some(Sides {
 					apart: compile(&d)?,
-					shaken: (0..4)
+					shaken: (0..6)
 						.map(|k| compile(&shaken(&d, x, k, &mut 0)))
 						.collect::<Option<_>>()?,
 				})
@@ -229,15 +234,18 @@ impl GiacCas {
 			return;
 		}
 		let env = self.env();
-		if let Ok(f) = nspire_math::eval::compile(&families::in_range(n, x, &env), x, &env, s.angle) {
+		if let Some(f) = Ranged::of(n, x, &env, s.angle) {
 			// shortcut: of two roots closer than a step none is found; root::all_roots has smaller steps and takes 1400.
 			let far: Vec<f64> = far_out().collect();
 			let steps = (far.iter().rev().map(|t| -t)).chain([0.0]).chain(far.iter().copied());
 			let steps: Vec<f64> = steps.collect();
 			for w in steps.windows(2) {
 				let (mut low, mut high) = (w[0], w[1]);
-				let above = f.eval(low) > 0.0;
-				if f.eval(low) * f.eval(high) > 0.0 || f.eval(low).is_nan() || f.eval(high).is_nan() {
+				let (first, last) = (f.eval(low), f.eval(high));
+				let above = first > 0.0;
+				// Not their product: that of 10^(−200) and 10^(−200) is 0 to a number.
+				let none = first.is_nan() || last.is_nan() || first == 0.0 && last == 0.0;
+				if none || above && last > 0.0 || first < 0.0 && last < 0.0 {
 					continue;
 				}
 				for _ in 0..60 {

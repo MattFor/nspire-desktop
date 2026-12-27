@@ -3,6 +3,7 @@
 
 use super::calculus::{AngleUse, DEPTH, angle_use, angular, half_turn, holds, is_integral, to_radians};
 use super::places::{Places, far_out};
+use super::ranged::Ranged;
 use super::*;
 
 /// An interval of solutions, or a single one.
@@ -1343,9 +1344,7 @@ impl GiacCas {
 			if let MathNode::Binary { op, lhs, rhs } = c
 				&& (is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
 			{
-				sides.extend([lhs, rhs].into_iter().filter_map(|n| {
-					nspire_math::eval::compile(&families::in_range(n, x, &env), x, &env, s.angle).ok()
-				}));
+				sides.extend([lhs, rhs].into_iter().filter_map(|n| Ranged::of(n, x, &env, s.angle)));
 			}
 		});
 		// Its places without a value are taken out later.
@@ -1359,6 +1358,19 @@ impl GiacCas {
 		let unsure = |t: f64| own.iter().chain(&others).any(|d| d.unsure(t));
 		let nodes = [entry, answer].into_iter().chain(marks);
 		let mut ends = self.ends_in(&nodes.collect::<Vec<_>>(), x, s);
+		// Around 0, where ℯ^(2*x)-2*ℯ^(x)+1 touches 0, rounding makes ends of its own.
+		let exact = self.ends_in(&[answer].into_iter().chain(marks).collect::<Vec<_>>(), x, s);
+		ends.retain(|e| {
+			exact.iter().all(|a| {
+				let (gap, size) = ((a - e).abs(), 1.0 + a.abs());
+				let touches = b(a - 1e-5 * size) == b(a + 1e-5 * size);
+				let hidden = gap <= size * if touches { 1e-6 } else { 1e-9 };
+				!hidden || !unsure(a + 0.381_966 * (e - a))
+			})
+		});
+		ends.extend(exact);
+		ends.sort_by(f64::total_cmp);
+		ends.dedup();
 		ends.retain(|e| {
 			let step = 1e-5 * (1.0 + e.abs());
 			e.abs() <= known && !unsure(e - step) && !unsure(e + step)
@@ -1560,7 +1572,7 @@ pub(super) fn compared(
 					Box::new(move |t| l(t) || r(t))
 				});
 			}
-			let side = |n: &MathNode| nspire_math::eval::compile(&families::in_range(n, x, env), x, env, angle).ok();
+			let side = |n: &MathNode| Ranged::of(n, x, env, angle);
 			let (l, r) = (side(lhs)?, side(rhs)?);
 			let holds: fn(f64, f64, bool) -> bool = match op {
 				BinaryOp::Eq => |_, _, same| same,
@@ -1572,7 +1584,7 @@ pub(super) fn compared(
 				_ => return None,
 			};
 			Some(Box::new(move |t| {
-				let (a, b) = (l.eval(t), r.eval(t));
+				let (a, b) = Ranged::pair(&l, &r, t);
 				holds(a, b, same(a, b))
 			}))
 		}

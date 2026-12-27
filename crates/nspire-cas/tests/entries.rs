@@ -1084,6 +1084,86 @@ fn sums_and_products_up_to_a_letter() {
 	]);
 }
 
+/// Both sides of 4^x>2^x leave the numbers of a machine far from 0, and the check of the answer keeps their order. The
+/// ends are those of the equation: −2 and 2 for 2^(x^2-1)>8.
+#[test]
+fn inequalities_with_two_powers() {
+	auto(&[
+		("solve(@e^(2*x)-3*@e^(x)+2<0,x)", "0<x<ln(2)"),
+		("solve(@e^(2*x)-3*@e^(x)+2≥0,x)", "x≤0 or x≥ln(2)"),
+		("solve(@e^(2*x)-3*@e^(x)+2≠0,x)", "x≠0 and x≠ln(2)"),
+		("solve(@e^(2*x)-3*@e^(x)+2<0,x)|x>1/2", "1/2<x<ln(2)"),
+		("solve(@e^(2*x)>@e^(x),x)", "x>0"),
+		("solve(@e^(−2*x)-@e^(−x)<0,x)", "x>0"),
+		("solve(@e^(x)+@e^(−x)>2,x)", "x≠0"),
+		("solve(@e^(x)+@e^(−x)≥2,x)", "true"),
+		("solve(@e^(2*x)-2*@e^(x)+1≤0,x)", "x=0"),
+		("solve(@e^(2*x)>2*@e*@e^(x)-@e^(2),x)", "x≠1"),
+		("solve(1<@e^(2*x)-@e^(x)<6,x)", "ln((√(5)+1)/2)<x<ln(3)"),
+		("solve(4^(x)-2^(x)>0,x)", "x>0"),
+		("solve(4^(x)-2^(x)>0 and x<3,x)", "0<x<3"),
+		("solve(9^(x)-4*3^(x)+3≤0,x)", "0≤x≤1"),
+		("solve(2^(2*x)-6*2^(x)+8>0,x)", "x<1 or x>2"),
+		("solve(4^(x)>2^(x+3),x)", "x>3"),
+		("solve(9^(x-1)<27^(x),x)", "x>−2"),
+		("solve(8^(x)≤4^(x+1),x)", "x≤2"),
+		("solve(3^(x+2)-3^(x)<72,x)", "x<2"),
+		("solve((2/3)^(x)>9/4,x)", "x<−2"),
+		("solve(2^(x^2)>2^(3*x-2),x)", "x<1 or x>2"),
+		("solve(2^(x^2-1)>8,x)", "x<−2 or x>2"),
+		("solve(3^(x^2)<81,x)", "−2<x<2"),
+		("solve(2^(x^2-3*x)≤1/4,x)", "1≤x≤2"),
+		("solve(3^(x)+3^(1-x)>4,x)", "x<0 or x>1"),
+		("solve(5^(x)+5^(1-x)<6,x)", "0<x<1"),
+		("solve(2^(x)+2^(−x)<5/2,x)", "−1<x<1"),
+		("solve(x^2*@e^(x)-x*@e^(x)>0,x)", "x<0 or x>1"),
+		("solve(@e^(−0.1*t)-@e^(−0.4*t)>0,t)", "t>0."),
+		("solve(1000*1.05^(t)>1500*1.02^(t),t)", "t>13.9876"),
+		("solve(500*1.03^(n)>400*1.05^(n),n)", "n<11.6031"),
+		("solve(1.0001^(x)>1.0002^(x-100),x)", "x<200.01"),
+		("solve(√(4^(x)-2^(x))<√(2),x)", "0≤x<1"),
+		("solve(ln(@e^(2*x)-3*@e^(x)+3)>0,x)", "x<0 or x>ln(2)"),
+		("solve(@e^(2*x)>a*@e^(x),x)|a>0", "x>ln(a) and a>0"),
+		("solve(@e^(k*x)>@e^(x),x)|k>1", "x>0 and k>1"),
+		("f(x):=@e^(2*x)-2*@e^(x)", "Done"),
+		("f1(x):=d(f(x),x)", "Done"),
+		("solve(f(x)>0,x)", "x>ln(2)"),
+		("solve(f1(x)>0,x)", "x>0"),
+		("solve(f1(x)<0,x)", "x<0"),
+	]);
+}
+
+#[test]
+fn inequalities_with_a_power_beside_other_functions() {
+	auto(&[
+		("solve(@e^(x)>x+2,x)", "x<−1.84141 or x>1.14619"),
+		("solve(5*@e^(x)≥2*x+5,x)|−5≤x≤1", "−5≤x≤−2.23161 or 0.≤x≤1"),
+		("solve((3*x-4)*@e^(x)≥3^(x+1),x)|x>0", "2.62934≤x≤35.9389"),
+		("solve((4*x+5)/(3*x+4)<(1/2)^(x+1),x)", "−4/3<x<−1. or x<−1.70611"),
+		("solve((3*x^2-3*x-9)/(−3*x+1)<4^(x+3),x)|x>0", "0<x<1/3 or x>0.363825"),
+		("solve((3*x-1)*(−x-3)*(−4*x+3)>3^(x+3),x)", "−2.99326<x<−0.268662"),
+		("solve(4^(2*x)-4^(x)<(1/2)^(x+3),x)", "x<0.073511"),
+		("solve(x*ln(x)<10^(x-2),x)|x>0", "0<x<1.12604 or x>2.26952"),
+		("solve((2*x+5)*ln(x)≤0,x)", "0<x≤1"),
+		("solve((−2*x-3)*ln(x)≤0,x)", "x≥1"),
+		("solve(x*√(x-2)≥0,x)", "x≥2"),
+		("solve((x-1000)*(@e^(−x)-@e^(−2*x))>0,x)", "x<0 or x>1000"),
+	]);
+}
+
+#[test]
+fn domains_with_two_powers() {
+	auto(&[
+		("domain(√(4^(x)-2^(x)),x)", "0≤x<∞"),
+		("domain(ln(@e^(2*x)-@e^(x)),x)", "0<x<∞"),
+		("domain(√(9^(x)-4*3^(x)+3),x)", "−∞<x≤0 or 1≤x<∞"),
+		("domain(ln(2^(x)-3^(x)),x)", "−∞<x<0"),
+		("domain(√(@e^(x)+@e^(−x)-2),x)", "−∞<x<∞"),
+		("domain(√(2^(x^2)-16),x)", "−∞<x≤−2 or 2≤x<∞"),
+		("domain(1/√(@e^(2*x)-3*@e^(x)+2),x)", "−∞<x<0 or ln(2)<x<∞"),
+	]);
+}
+
 /// An inequality works out the sums, limits and derivatives in it, then solves what comes out (TI's software).
 #[test]
 fn inequalities_with_sums_and_limits() {

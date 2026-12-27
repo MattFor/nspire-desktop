@@ -53,6 +53,7 @@ mod ode;
 mod periodic;
 mod pieces;
 mod places;
+mod ranged;
 mod relations;
 mod roots;
 mod search;

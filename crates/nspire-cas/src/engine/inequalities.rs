@@ -3,6 +3,7 @@
 
 use super::calculus::{DEPTH, holds};
 use super::periodic::{compared, count_in, equal_to, lone_bounds, truth, unsolved};
+use super::ranged::Ranged;
 use super::*;
 use num_traits::Signed;
 
@@ -185,6 +186,37 @@ impl GiacCas {
 		{
 			return Ok(Some(written(&parts, roots, x, unequal)));
 		}
+		let env = self.env();
+		let known = truth(&whole, v, &env, s.angle).is_some();
+		let sides = relations.iter().map(|r| (r.op, r.side.clone())).collect::<Vec<_>>();
+		let holds_there = |me: &Self, r: &MathNode, marks: &[MathNode]| {
+			!is_rough(&whole, r, v)
+				&& me.same_truth(&whole, r, v, (-60.0, 60.0), marks, s)
+				// (x-1000)*ℯ^(−x)>0, of which the engine finds none.
+				&& me.same_truth(&whole, r, v, (-4000.0, 4000.0), marks, s)
+				&& me.right_at_its_ends(r, &shape, &sides, v, s)
+		};
+		let mut by_roots = |me: &mut Self| -> Result<Option<MathNode>, CasError> {
+			let Some(roots) = me.critical_points(&mut relations, x, None, s)? else {
+				return Ok(None);
+			};
+			let parts = me.parts(&shape, &relations, &roots, v, s);
+			let found = parts.map(|parts| written(&parts, &roots, x, unequal));
+			let marks = roots
+				.iter()
+				.map(|r| MathNode::binary(BinaryOp::Eq, x.clone(), r.0.clone()));
+			let marks: Vec<_> = marks.collect();
+			Ok(found.filter(|r| holds_there(me, r, &marks)))
+		};
+		// The ends of 2^(x^2-1)>8 are −2 and 2 in its equation, and quotients of logarithms to the engine.
+		let in_exponent = |c: &MathNode| matches!(c, MathNode::Binary { op: BinaryOp::Pow, rhs, .. } if free_names(rhs).contains(&name_key(v)));
+		let powers = holds(&whole, &in_exponent);
+		if powers
+			&& known
+			&& let Some(r) = by_roots(self)?
+		{
+			return Ok(Some(r));
+		}
 		let limit = self.timeout;
 		if fractions {
 			self.timeout = limit.min(FRACTIONS);
@@ -197,19 +229,9 @@ impl GiacCas {
 			return answer.map(Some);
 		}
 		if !fractions {
-			let env = self.env();
-			let known = truth(&whole, v, &env, s.angle).is_some();
-			let sides = relations.iter().map(|r| (r.op, r.side.clone())).collect::<Vec<_>>();
-			let holds = |me: &Self, r: &MathNode| {
-				!is_rough(&whole, r, v)
-					&& me.same_truth(&whole, r, v, (-60.0, 60.0), &[], s)
-					// (x-1000)*ℯ^(−x)>0, of which the engine finds none.
-					&& me.same_truth(&whole, r, v, (-4000.0, 4000.0), &[], s)
-					&& me.right_at_its_ends(r, &shape, &sides, v, s)
-			};
 			let mut cut = None;
 			match &answer {
-				Ok(r) if known && holds(self, r) => {
+				Ok(r) if known && holds_there(self, r, &[]) => {
 					let all = self.without_holes(r.clone(), n, &whole, x, &[], s)?;
 					if all == *r {
 						return Ok(Some(all));
@@ -219,13 +241,7 @@ impl GiacCas {
 				_ if !known => return answer.map(Some),
 				_ => {}
 			}
-			let found = match self.critical_points(&mut relations, x, None, s)? {
-				Some(roots) => self
-					.parts(&shape, &relations, &roots, v, s)
-					.map(|parts| written(&parts, &roots, x, unequal)),
-				None => None,
-			};
-			let found = found.filter(|r| holds(self, r)).or(cut);
+			let found = if powers { None } else { by_roots(self)? }.or(cut);
 			let found = found.or_else(|| self.searched_between(n, s));
 			return Ok(Some(found.unwrap_or_else(|| unsolved(n))));
 		}
@@ -689,7 +705,13 @@ impl GiacCas {
 						continue;
 					}
 					let zero = MathNode::binary(BinaryOp::Eq, term, MathNode::int(0));
-					let found = match self.engine_answer(&MathNode::call("solve", vec![zero, x.clone()]), s) {
+					let equation = MathNode::call("solve", vec![zero, x.clone()]);
+					let mut found = self.engine_answer(&equation, s);
+					// With the solutions that the engine loses: (3*x-1)*(x+3)*(4*x-3)=3^(x+3) has two.
+					if period.is_none() && found == Ok(MathNode::Constant(Constant::False)) {
+						found = self.expression(&equation, s);
+					}
+					let found = match found {
 						Err(e) if e.code() == 180 => return Err(e),
 						Err(_) => return Ok(None),
 						Ok(found) => found,
@@ -706,7 +728,7 @@ impl GiacCas {
 						let Some(places) = places else { return Ok(None) };
 						for (at, value) in places {
 							// ℯ^(−1000) is 0 to a number, ℯ^(1000) infinite.
-							if !value.is_finite() || value == 0.0 && at != MathNode::int(0) {
+							if !value.is_finite() || value == 0.0 && !matches!(at, MathNode::Number(_)) {
 								return Ok(None);
 							}
 							match pole {
@@ -810,7 +832,7 @@ impl GiacCas {
 		let env = self.env();
 		let sides = relations
 			.iter()
-			.map(|r| nspire_math::eval::compile(&families::in_range(&r.side, x, &env), x, &env, s.angle).ok())
+			.map(|r| Ranged::of(&r.side, x, &env, s.angle))
 			.collect::<Option<Vec<_>>>()?;
 		let whole = (relations.iter())
 			.map(|r| r.fraction.then(|| fractions(&r.side)).flatten())
@@ -838,7 +860,10 @@ impl GiacCas {
 			};
 			shape.holds(&|k| {
 				let r = &relations[k];
-				let zero = among(&r.zeros);
+				// ln(x) has no value at the zero −5/2 of (2*x+5)*ln(x), nor beside it.
+				let step = 1e-9 * (1.0 + t.abs());
+				let real = |t: &f64| sides[k].eval(*t).is_finite();
+				let zero = among(&r.zeros) && [t, t - step, t + step].iter().any(real);
 				// All that does not solve the equation, as TI does: √(x)≠2 is x≠4, also where √(x) is not real.
 				if r.op == BinaryOp::Ne {
 					return !zero && value_at(k, t, root.is_some()) != 0.0;
@@ -936,7 +961,7 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> bool {
 		let env = self.env();
-		let compile = |f| nspire_math::eval::compile(&families::in_range(f, x, &env), x, &env, s.angle).ok();
+		let compile = |f| Ranged::of(f, x, &env, s.angle);
 		let functions = sides.iter().map(|(_, f)| compile(f)).collect::<Option<Vec<_>>>();
 		let (Some(functions), Some(answer)) = (functions, compared(r, x, &env, s.angle, same)) else {
 			return true;
@@ -972,6 +997,13 @@ impl GiacCas {
 					} else if value.is_nan() && !["ln", "log"].iter().any(|c| mentions_call(&sides[k].1, c)) {
 						value = near[inside];
 					}
+				}
+				// The pole −4/3 of 1/(3*x+4) is beside −1.3333333333333.
+				if [t - step, t + step]
+					.iter()
+					.all(|t| value.abs() > 1e2 * f.eval(*t).abs())
+				{
+					value = f64::NAN;
 				}
 				let zero = value == 0.0
 					|| [t - step, t + step]
