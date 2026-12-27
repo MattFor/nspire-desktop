@@ -636,6 +636,22 @@ fn values_and_errors_as_ti_gives_them() {
 	assert_eq!(shows(&mut c, "Local n,s,u\nn:=4\ns:=\"n\"", &cases), expected);
 }
 
+/// TI's answers of 2026-12-27.
+#[test]
+fn a_text_names_the_variable_to_store() {
+	let mut c = cas();
+	for (text, want) in [
+		("#(\"a1\"):=5", "5"),
+		("a1", "5"),
+		("6→#(\"a\"&string(2))", "6"),
+		("a2", "6"),
+		("#(\"a1\")+#(\"a\"&string(2))", "11"),
+	] {
+		assert_eq!(enter(&mut c, &mut Log::default(), text), want, "{text}");
+	}
+	assert!(enter(&mut c, &mut Log::default(), "#(\"1a\"):=5").starts_with("Error: "));
+}
+
 #[test]
 fn conditions_in_a_function_body() {
 	// TI 6.3's answers, in this order in one problem.

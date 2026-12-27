@@ -1111,6 +1111,14 @@ impl GiacCas {
 				Ok(v)
 			}
 			MathNode::Constant(_) => Err(CasError::ti(620)),
+			MathNode::Prefix {
+				op: PrefixOp::Indirection,
+				..
+			} => {
+				let named = self.with_texts(target, s);
+				let named = self.resolve(named.as_ref().unwrap_or(target))?;
+				self.assign(&named, value, s)
+			}
 			_ => Err(CasError::ti(390)),
 		}
 	}
@@ -1315,7 +1323,8 @@ impl GiacCas {
 		if self.stack.abs_diff(stack_here()) > ENTRY_STACK {
 			return Err(CasError::ti(670));
 		}
-		let mut n = not_too_tall(rewrite_constraint(self.resolve(n)?))?;
+		let texts = self.with_texts(n, s);
+		let mut n = not_too_tall(rewrite_constraint(self.resolve(texts.as_ref().unwrap_or(n))?))?;
 		if let Some(own) = self.with_own_places(&n) {
 			let own = self.slopes_first(&own, s)?;
 			return Ok(shared_names(self.expression(&own, s)?));
@@ -4446,6 +4455,30 @@ impl GiacCas {
 			}
 			other => other,
 		}
+	}
+
+	/// `n` with the texts after `#` worked out, `#("a"&string(2))` as `#"a2"`; `None` when there is nothing to do.
+	fn with_texts(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
+		let mut calls = Vec::new();
+		visit(n, &mut |c| {
+			if let MathNode::Prefix {
+				op: PrefixOp::Indirection,
+				arg,
+			} = c
+				&& !matches!(**arg, MathNode::Str(_) | MathNode::Symbol(_))
+			{
+				calls.push(arg.as_ref().clone());
+			}
+		});
+		let mut named = None;
+		for call in calls {
+			let mut host = EngineHost { cas: self, settings: s };
+			if let Ok(Some(text @ Value::Str(_))) = commands::known(&mut host, &call) {
+				let n = named.as_ref().unwrap_or(n);
+				named = Some(pieces::replaced(n, &call, &text.to_node()));
+			}
+		}
+		named
 	}
 
 	/// `Ans` → the last answer, `#"name"` → `name`.
