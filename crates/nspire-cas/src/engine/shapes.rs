@@ -67,6 +67,15 @@ impl GiacCas {
 					{
 						Err(CasError::ti(232))
 					}
+					// The engine takes [[x][y]]*[[a,b]] for a product of lists. In numbers it is worked out here.
+					(BinaryOp::Mul, Shape::Matrix(rows, 1), Shape::Matrix(1, columns))
+						if !(contains_float(&n) && free_names(&n).is_empty())
+							&& !calculus::holds(&n, &|c| top_call(c).is_some_and(|name| is_random(&name))) =>
+					{
+						let row = |i| (0..columns).map(|j| self.element(&n, i, j, DEPTH)).collect();
+						let all: Option<Vec<Vec<_>>> = (0..rows).map(row).collect();
+						Ok(all.map_or(n, MathNode::Matrix))
+					}
 					_ => Ok(n),
 				}
 			}
@@ -75,6 +84,9 @@ impl GiacCas {
 				match (args.first().map(|a| self.shape(a, DEPTH)), args.len()) {
 					(Some(Shape::Matrix(a, b)), 1) if a != b && SQUARE.contains(&lower.as_str()) => {
 						Err(CasError::ti(232))
+					}
+					(Some(Shape::Matrix(1, 1)), 1) if lower == "trace" => {
+						Ok(self.element(&args[0], 0, 0, DEPTH).unwrap_or(n))
 					}
 					(Some(Shape::Matrix(1, _)), 1) if COLUMNS.contains(&lower.as_str()) => Ok(args[0].clone()),
 					(Some(Shape::Matrix(a, b)), 4) if a != b && lower == PRODUCT => Err(CasError::ti(230)),
@@ -158,12 +170,24 @@ impl GiacCas {
 			},
 			MathNode::Call { name, args } => of(&self.body_with(name, args)?),
 			MathNode::Prefix { op: PrefixOp::Neg, arg } => of(arg).map(MathNode::negate),
+			MathNode::Postfix {
+				op: PostfixOp::Transpose,
+				arg,
+			} => self.element(arg, column, row, depth),
 			MathNode::Binary { op, lhs, rhs } => {
 				let (l, r) = match (op, self.shape(lhs, depth), self.shape(rhs, depth)) {
 					(BinaryOp::Add | BinaryOp::Sub, a @ Shape::Matrix(..), b) if a == b => (of(lhs)?, of(rhs)?),
 					(BinaryOp::Mul, Shape::Single, Shape::Matrix(..)) => (lhs.as_ref().clone(), of(rhs)?),
 					(BinaryOp::Mul | BinaryOp::Div, Shape::Matrix(..), Shape::Single) => {
 						(of(lhs)?, rhs.as_ref().clone())
+					}
+					(BinaryOp::Mul, Shape::Matrix(_, inner), Shape::Matrix(..)) => {
+						let term = |k| {
+							let (l, r) = (self.element(lhs, row, k, depth)?, self.element(rhs, k, column, depth)?);
+							Some(MathNode::binary(BinaryOp::Mul, l, r))
+						};
+						let terms: Option<Vec<_>> = (0..inner).map(term).collect();
+						return terms?.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Add, a, b));
 					}
 					_ => return None,
 				};

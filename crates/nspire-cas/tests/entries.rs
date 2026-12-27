@@ -3940,3 +3940,120 @@ fn degrees_have_no_functions_of_complex_numbers() {
 		],
 	);
 }
+
+/// A value for a letter in a stored matrix counts before the command does, as for the matrix typed there: TI 6.3.
+#[test]
+fn a_stored_matrix_is_as_typed() {
+	for (matrix, rows) in [
+		(
+			"[[1,2,k][2,4,6]]",
+			&[("rref(M)", "[[1,2,0][0,0,1]]"), ("rref(M)|k=3", "[[1,2,3][0,0,0]]")][..],
+		),
+		(
+			"[[k,1][1,k]]",
+			&[
+				("rref(M)", "[[1,0][0,1]]"),
+				("rref(M)|k=1", "[[1,1][0,0]]"),
+				("ref(M)|k=1", "[[1,1][0,0]]"),
+				("M^−1|k=1", "Error 890"),
+				("M^(−1)|k=2", "[[2/3,−1/3][−1/3,2/3]]"),
+				("simult(M,[[1][1]])|k=1", "Error 890"),
+				("simult(M,[[1][1]])|k=2", "[[1/3][1/3]]"),
+				("det(M)|k=0", "−1"),
+				("det(M)|k=0.", "−1."),
+				("det(M)|k=1", "0"),
+				("(det(M)|k=0)+1", "0"),
+				("det(2*M)|k=0", "−4"),
+				("rowNorm(M)|k=0", "1"),
+				("norm(M)+w|k=0", "w+√(2)"),
+				("charPoly(M,t)|k=0", "t^2-1"),
+				("abs(M)|k=−2", "[[2,1][1,2]]"),
+				("rref(M)|k=x and x=1", "[[1,1][0,0]]"),
+			],
+		),
+		("[[k,x][1,1]]", &[("rref(M)|k=x", "[[1,1][0,0]]")]),
+		(
+			"[[cos(t),−sin(t)][sin(t),cos(t)]]",
+			&[("det(M)|t=π/2", "1"), ("M|t=0", "[[1,0][0,1]]")],
+		),
+		("[[6*x,−3][−3,6*y]]", &[("det(M)|x=0 and y=0", "−9")]),
+		("[[x,1,0][1,y,1][0,1,z]]", &[("det(M)|x=0 and y=0 and z=0", "0")]),
+		("[[x]]", &[("det(M)|x=0", "0"), ("M^−1|x=0", "Error 890")]),
+		(
+			"[[x,1,0,0,0][1,x,1,0,0][0,1,x,1,0][0,0,1,x,1][0,0,0,1,x]]",
+			&[("det(M)|x=0", "0"), ("det(M)|x=1", "0"), ("colNorm(M)|x=0", "2")],
+		),
+		(
+			"[[y,2,sin(1)][2,3,2][sin(1),1/2,2]]",
+			&[
+				("det(M)", "5*y-3*(sin(1))^2+5*sin(1)-8"),
+				("abs(M)", "[[abs(y),2,sin(1)][2,3,2][sin(1),1/2,2]]"),
+			],
+		),
+	] {
+		let (typed, stored) = (matrix, format!("m:={matrix}"));
+		let done = (stored.as_str(), typed);
+		for name in ["m", typed] {
+			let entries: Vec<_> = rows.iter().map(|(e, want)| (e.replace('M', name), *want)).collect();
+			let mut all = vec![done];
+			all.extend(entries.iter().map(|(e, want)| (e.as_str(), *want)));
+			auto(&all);
+		}
+	}
+	auto(&[
+		("m:=[[k,1][1,k]]", "[[k,1][1,k]]"),
+		("k:=1", "1"),
+		("rref(m)", "[[1,1][0,0]]"),
+		("m^−1", "Error 890"),
+		("k:=0", "0"),
+		("det(m)", "−1"),
+		("DelVar k", "Done"),
+		("ma(k):=[[k,1][1,k]]", "Done"),
+		("rref(ma(1))", "[[1,1][0,0]]"),
+		("ma(1)^−1", "Error 890"),
+		("det(ma(0))", "−1"),
+		("abs(ma(−2))", "[[2,1][1,2]]"),
+		("abs(ma(y))", "[[abs(y),1][1,abs(y)]]"),
+		("rref(ma(a))|a=1", "[[1,1][0,0]]"),
+	]);
+}
+
+/// A formula with a name whose value is 0: abs() of one ends Giac 1.9 and 2.0.
+#[test]
+fn a_stored_formula_with_a_zero_in_it() {
+	auto(&[
+		("f:=2*x*z", "2*x*z"),
+		("abs(f)+y|x=0", "y"),
+		("abs(f)+y|x=0.", "y"),
+		("abs(f)+y|x=1/10^20 and z=1", "y+1/50000000000000000000"),
+		("x:=0", "0"),
+		("abs(f)+y", "y"),
+		("solve(abs(f)=y,y)", "y=0"),
+	]);
+}
+
+/// A row as the second factor: a matrix, not a list to the engine.
+#[test]
+fn a_column_times_a_row() {
+	auto(&[
+		("[[x][y]]*[[a,b]]", "[[a*x,b*x][a*y,b*y]]"),
+		("[[1][2]]*[[a,b]]", "[[a,b][2*a,2*b]]"),
+		("[[x][y]]*[[1,2]]", "[[x,2*x][y,2*y]]"),
+		("[[x][y]]*[[a]]", "[[a*x][a*y]]"),
+		("[[a]]*[[x,y]]", "[[a*x,a*y]]"),
+		("[[a,b]]ᵀ*[[x,y]]", "[[a*x,a*y][b*x,b*y]]"),
+		(
+			"[[x,y][1,u]]*[[a][4]]*[[b,3]]",
+			"[[(a*x+4*y)*b,3*(a*x+4*y)][(4*u+a)*b,3*(4*u+a)]]",
+		),
+		("[[√(2)][1]]*[[√(3),ln(2)]]", "[[√(6),√(2)*ln(2)][√(3),ln(2)]]"),
+		("[[1][2.]]*[[3,4]]", "[[3,4][6.,8.]]"),
+		("p:=[[x][y]]", "[[x][y]]"),
+		("q:=[[a,b]]", "[[a,b]]"),
+		("p*q", "[[a*x,b*x][a*y,b*y]]"),
+		("q*p", "[[a*x+b*y]]"),
+		("p*[[1,2,3]]", "[[x,2*x,3*x][y,2*y,3*y]]"),
+		("p*p", "Error 230"),
+		("trace([[y]])", "y"),
+	]);
+}

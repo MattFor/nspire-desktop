@@ -782,8 +782,19 @@ impl GiacCas {
 		let mut room = Some(OPENED_NODES);
 		for _ in 0..32 {
 			let own = self.own_variables(&n);
-			let counted = counted_variables(&n);
-			let formula = |value: &MathNode| self.opens(value, every) || self.reaches(value, &counted);
+			let mut counted = counted_variables(&n);
+			// abs(f) with f:=2*x and 0 in x ends Giac up to 2.0, also the abs() of a matrix norm.
+			counted.extend(self.vars.iter().filter_map(|(k, d)| match d {
+				Definition::Value(v) if solve::value_of(v, &DisplaySettings::default())?.abs() < 1e-9 => {
+					Some(k.clone())
+				}
+				_ => None,
+			}));
+			// A matrix as typed: the engine works out rref(m) before the k in it has its value, abs(m) as a norm, and
+			// [[0]]^−1 as a list. One without names is in by now, or too long.
+			let matrix = |n: &MathNode| matches!(n, MathNode::Matrix(_));
+			let named = |value: &MathNode| matrix(value) && !free_names(value).is_empty();
+			let formula = |value: &MathNode| self.opens(value, every) || named(value) || self.reaches(value, &counted);
 			let mut opens = std::collections::HashMap::new();
 			let mut found = false;
 			let next = replaced_names(&n, &mut |c, left| {
@@ -802,14 +813,15 @@ impl GiacCas {
 						if params.len() == args.len() =>
 					{
 						// Giac works on a matrix element by element where TI's 2^m and sin(m) are matrix functions.
-						let matrix = |a: &MathNode| match a {
-							MathNode::Symbol(v) => matches!(self.find(v), Some(Definition::Value(MathNode::Matrix(_)))),
-							a => matches!(a, MathNode::Matrix(_)),
+						let of_matrix = |a: &MathNode| match a {
+							MathNode::Symbol(v) => matches!(self.find(v), Some(Definition::Value(m)) if matrix(m)),
+							a => matrix(a),
 						};
-						if !*opens
-							.entry(name_key(name))
-							.or_insert_with(|| self.states(params, body, &formula))
-							&& (!args.iter().any(matrix) || calculus::holds(body, &solves_under_conditions))
+						if !matrix(body)
+							&& !*opens
+								.entry(name_key(name))
+								.or_insert_with(|| self.states(params, body, &formula))
+							&& (!args.iter().any(of_matrix) || calculus::holds(body, &solves_under_conditions))
 							|| self.calls_itself(name)
 						{
 							return None;
@@ -4723,9 +4735,15 @@ impl GiacCas {
 		let choice = mentions_call(expr, "when") || mentions_call(expr, "piecewise");
 		let own = self.own_variables(expr);
 		let plain = self.is_plain(expr);
+		// rref([[k,x][1,1]])|k=x has a row of zeros.
+		let matrix = calculus::holds(expr, &|c| match c {
+			MathNode::Symbol(v) => matches!(self.find(v), Some(Definition::Value(MathNode::Matrix(_)))),
+			c => matches!(c, MathNode::Matrix(_)),
+		});
 		let first = |v: &str, value: &MathNode| match value {
 			MathNode::List(_) | MathNode::Matrix(_) => true,
 			MathNode::Str(_) => !choice,
+			value if matrix && !own.contains(&v.to_lowercase()) => !free_names(value).contains(&name_key(v)),
 			value => free_names(value).is_empty() && !(plain && has_root(value)) && !own.contains(&v.to_lowercase()),
 		};
 		let mut conds = Vec::new();
