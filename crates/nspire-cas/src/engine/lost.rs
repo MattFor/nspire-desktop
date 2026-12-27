@@ -123,6 +123,12 @@ impl GiacCas {
 		if checked || self.loses_a_solution(&entry, s) != Some(true) {
 			return entry.answer;
 		}
+		// 4^x and 2^(2*x)+1 are the same to 14 digits, far out.
+		let none = entry.answer == MathNode::Constant(Constant::False);
+		let zero = MathNode::binary(BinaryOp::Eq, entry.f.clone(), MathNode::int(0));
+		if none && matches!(self.always(&zero, s), Ok(Some(false))) {
+			return entry.answer;
+		}
 		let alone = entry.letters.is_empty() && !integrals::steps_in(&entry.f, &name_key(entry.x));
 		let found = if alone { self.searched_between(n, s) } else { None };
 		found.unwrap_or_else(|| unsolved(n))

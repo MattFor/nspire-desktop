@@ -876,6 +876,17 @@ pub(super) fn value_of(n: &MathNode, s: &DisplaySettings) -> Option<f64> {
 	}
 }
 
+/// How many powers in `n` have the name `x` in their exponent.
+pub(super) fn powers_with(n: &MathNode, x: &str) -> usize {
+	let mut count = 0;
+	visit(n, &mut |c| {
+		let power =
+			matches!(c, MathNode::Binary { op: BinaryOp::Pow, rhs, .. } if free_names(rhs).iter().any(|k| k == x));
+		count += usize::from(power);
+	});
+	count
+}
+
 /// `n` with each decimal as a fraction; `None` when a decimal is too large or too small for that.
 pub(crate) fn fractions(n: &MathNode) -> Option<MathNode> {
 	map_children(n, |c| fractions(c).ok_or(CasError::ti(40)))

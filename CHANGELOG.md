@@ -70,6 +70,7 @@
 - `solve`, `nSolve` and `zeros` take distributions from −∞ or to ∞: `solve(normCdf(−∞,x,0,1)=0.95,x)` was an error.
 - Double integrals in Approximate mode are quick, and one number: `∫(∫(abs(x-y),x,0,1),y,0,1)` was a list of two.
 - Small constants with a variable are not 0: `8.99ᴇ9*(1.6ᴇ−19)^2/r^2` is `2.30144ᴇ−28/r^2`.
+- Equations of powers with related bases are `true` or `false`: `solve(3^(2*x)=9^(x+1),x)` was `x=undef`.
 - `limit(tan(3*x)/(5*x),x,∞)` is `undef`, not an error.
 - `solve({x+y=3 and x*y=2},{x,y})` is solved, as with a comma. It was `x=x and y=y`.
 - A stored function with small constants is solved as one that is typed in: with `g(r):=2.3ᴇ−28/r^2`,

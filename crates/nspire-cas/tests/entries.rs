@@ -2603,6 +2603,20 @@ fn equations_joined_inside_a_list_are_a_system() {
 }
 
 #[test]
+fn powers_of_related_bases() {
+	auto(&[
+		("solve(3^(2*x)=9^(x+1),x)", "false"),
+		("solve(4^x=2^(2*x+1),x)", "false"),
+		("solve(4^x=2^(2*x)+1,x)", "false"),
+		("solve(2^(2*x)=4^x,x)", "true"),
+		("solve(8^x=2^(3*x),x)", "true"),
+		("solve(4^x=2^(3*x+1),x)", "x=−1"),
+		("solve(9^x=3^(2*x+a),x)", "9^x=3^(2*x+a)"),
+		("solve(2^x=a*2^x,x)", "a-1=0"),
+	]);
+}
+
+#[test]
 fn poles_without_end_leave_no_limit() {
 	auto(&[
 		("limit(tan(3*x)/(5*x),x,∞)", "undef"),

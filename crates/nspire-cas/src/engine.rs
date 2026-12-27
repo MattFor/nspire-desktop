@@ -1965,6 +1965,14 @@ impl GiacCas {
 			{
 				return self.symbolic(&MathNode::call(name, vec![one.clone(), x.clone()]), s);
 			}
+			// 2^(2*x)=4^x holds for each x.
+			if let ("solve" | "csolve", [eq @ MathNode::Binary { op: BinaryOp::Eq, .. }, MathNode::Symbol(v)]) =
+				(lower.as_str(), args.as_slice())
+				&& solve::powers_with(eq, &name_key(v)) > 1
+				&& let Some(holds) = self.always(eq, s)?
+			{
+				return Ok(relations::truth_node(holds));
+			}
 			// solve({x+y=3 and x*y=2},{x,y}) has two equations in one place of the list.
 			let joined = |e: &MathNode| {
 				matches!(
@@ -2157,12 +2165,22 @@ impl GiacCas {
 					_ => None,
 				};
 				let found = undone.is_some();
-				let mut whole = undone.map_or_else(|| self.engine_answer(n, s), Ok);
+				// The engine has x=undef for 3^(2*x)=9^(x+1).
+				let mut whole = undone
+					.map_or_else(|| self.engine_answer(n, s), Ok)
+					.map(systems::without_undef);
 				let open = whole.as_ref().is_ok_and(|r| search::is_open(n, r));
 				if lower == "solve"
 					&& let Ok(r) = whole
 				{
 					whole = self.with_free_factors(r, eq, v, s);
+				}
+				// 9^x=3^(2*x+a) holds for a=0.
+				if matches!(whole, Ok(MathNode::Constant(Constant::False)))
+					&& solve::powers_with(eq, &name_key(v)) > 1
+					&& free_names(eq).iter().any(|k| *k != name_key(v))
+				{
+					return Ok(periodic::unsolved(n));
 				}
 				if found {
 					return whole;
