@@ -1993,6 +1993,14 @@ footer {
     visibility: visible;
 }
 
+/* On a touch screen the line that waits shows it after the first touch: nothing else has a caret there */
+@media (pointer: coarse) {
+    .awake:not(.typing) .nw-calculator.now .caret {
+        visibility: visible;
+        animation: caret 1.1s step-end infinite;
+    }
+}
+
 @media (prefers-reduced-motion: no-preference) {
     .nw-field:focus-within .caret {
         animation: caret 1.1s step-end infinite;
@@ -2064,6 +2072,59 @@ footer {
 
 .nw-graphs .slider output {
     justify-self: start;
+}
+
+.nw-asks {
+    position: absolute;
+    left: 0.6rem;
+    bottom: 0.5rem;
+    padding: 0.2rem 0.5rem;
+    background: color-mix(in srgb, var(--page) 88%, transparent);
+}
+
+.nw-graphs.tabled {
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) minmax(8rem, 34%);
+}
+
+.tabled .stage,
+.tabled .nw-table {
+    grid-row: 1;
+    min-height: 0;
+}
+
+.tabled .controls {
+    grid-column: 1 / -1;
+}
+
+.nw-table {
+    overflow: auto;
+    border-left: 1px solid var(--line);
+    scrollbar-width: thin;
+}
+
+.nw-table table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.nw-table th,
+.nw-table td {
+    padding: 0.2rem 0.6rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+    font-weight: 400;
+    text-align: right;
+}
+
+.nw-table thead th {
+    position: sticky;
+    top: 0;
+    background: var(--bar);
+}
+
+.nw-table thead .nw-maths {
+    display: inline-block;
 }
 
 .nw-graphs .sliders {

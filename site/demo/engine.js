@@ -124,6 +124,20 @@ export class Entries {
         }
     }
     /**
+     * The x of a zero (0), a minimum, a maximum, a meeting with `other` or an inflection (4) between two bounds; NaN
+     * where there is none.
+     * @param {number} kind
+     * @param {Entries} other
+     * @param {number} lower
+     * @param {number} upper
+     * @returns {number}
+     */
+    locate(kind, other, lower, upper) {
+        _assertClass(other, Entries);
+        const ret = wasm.entries_locate(this.__wbg_ptr, kind, other.__wbg_ptr, lower, upper);
+        return ret;
+    }
+    /**
      * A surface over t from 0 to `t` and u from −`u` to `u`, seen from (`theta`, `phi`) on an area `size` pixels
      * wide: for each thing to paint, in order, its corners' number, its colour and the corners. Two corners are a line.
      * @param {number} t
@@ -809,6 +823,12 @@ function addHeapObject(obj) {
 
     heap[idx] = obj;
     return idx;
+}
+
+function _assertClass(instance, klass) {
+    if (!(instance instanceof klass)) {
+        throw new Error(`expected instance of ${klass.name}`);
+    }
 }
 
 function dropObject(idx) {

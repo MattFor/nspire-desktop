@@ -55,6 +55,11 @@ class Board {
         return Math.min(this.width, (this.height * 53) / 36) / 2 / this.half;
     }
 
+    /** The scale up and down: another one than across only after Window Settings and Zoom – Fit. */
+    get rise() {
+        return this.scale * (this.tall ?? 1);
+    }
+
     get window() {
         const [xmin, ymax] = this.at(0, 0);
         const [xmax, ymin] = this.at(this.width, this.height);
@@ -62,16 +67,13 @@ class Board {
     }
 
     px(x, y) {
-        return [
-            this.width / 2 + (x - this.centre[0]) * this.scale,
-            this.height / 2 - (y - this.centre[1]) * this.scale
-        ];
+        return [this.width / 2 + (x - this.centre[0]) * this.scale, this.height / 2 - (y - this.centre[1]) * this.rise];
     }
 
     at(px, py) {
         return [
             this.centre[0] + (px - this.width / 2) / this.scale,
-            this.centre[1] - (py - this.height / 2) / this.scale
+            this.centre[1] - (py - this.height / 2) / this.rise
         ];
     }
 

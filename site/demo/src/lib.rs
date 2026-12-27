@@ -14,6 +14,7 @@ use nspire_math::{BinaryOp, MathNode, parse, same_name};
 use nspire_plot::ode::{Method, solve};
 use nspire_plot::space::{Camera, Colouring, Item, Look, Mesh, Show, Space, picture};
 use nspire_plot::{Grid, Window, chains, end_label, page_colour, sample, tick_step, ticks};
+use nspire_plot::{Interest, locate};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Collects the names that an entry reads besides its variables.
@@ -149,6 +150,20 @@ impl Entries {
 	/// The value of the first entry.
 	pub fn value(&self, x: f64) -> f64 {
 		self.at(0, x, &[])
+	}
+
+	/// The x of a zero (0), a minimum, a maximum, a meeting with `other` or an inflection (4) between two bounds; NaN
+	/// where there is none.
+	pub fn locate(&self, kind: usize, other: &Entries, lower: f64, upper: f64) -> f64 {
+		let kinds = [
+			Interest::Zero,
+			Interest::Minimum,
+			Interest::Maximum,
+			Interest::Intersection,
+			Interest::Inflection,
+		];
+		let second = |x| other.value(x);
+		locate(kinds[kind], &|x| self.value(x), Some(&second), lower, upper).unwrap_or(f64::NAN)
 	}
 
 	/// A parametric graph from 0 to `end` in `steps` steps.

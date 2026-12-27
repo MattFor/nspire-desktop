@@ -1,6 +1,6 @@
 // The window of the front page: Nspire Desktop with a document to use. engine.js holds the program's own entry line,
 // typesetting, numbers and graphs
-import { popup } from '../app/pages.js';
+import { ask, popup } from '../app/pages.js';
 import { DEMOS, Demo, SOFT, TURN, calm, make, shown, written } from './demo.js';
 import {
     Entries,
@@ -311,6 +311,7 @@ class Calculator {
             wrap: true
         });
         place.append(this.list, this.field.el);
+        this.list.addEventListener('click', (e) => e.target.closest('button') || this.focus());
         for (const [entry, answer] of ready) this.add(entry).answer(answer);
         this.sized = new ResizeObserver(() => this.fit());
         this.sized.observe(this.list);
@@ -555,6 +556,9 @@ const KINDS = {
     polar: { heads: (n) => [`r${n}(θ)`], read: (t) => Entries.polar(t) }
 };
 
+/** What Analyze Graph can find, as the engine counts them. */
+const FINDS = ['Zero', 'Minimum', 'Maximum', 'Intersection', 'Inflection'];
+
 /** Graphs. */
 class Graphs extends Demo {
     constructor(win, place, { lines = [], half = 10, centre = [0, 0], letters = {} }) {
@@ -575,7 +579,12 @@ class Graphs extends Demo {
         };
         this.names = make('div', { className: 'nw-names' });
         this.point = make('output', { className: 'nw-point' });
-        this.stage.append(this.names, this.point);
+        this.asks = make('output', { className: 'nw-asks' });
+        this.table = make('div', { className: 'nw-table', hidden: true, tabIndex: 0 });
+        this.table.setAttribute('aria-label', 'Table of the functions');
+        this.stage.append(this.names, this.point, this.asks);
+        place.append(this.table);
+        this.found = [];
         this.fields = [0, 1].map(
             (i) =>
                 new Field(this, {
@@ -608,17 +617,25 @@ class Graphs extends Demo {
         board.drag({
             move: (at, [dx, dy]) => {
                 if (this.trace) return this.aim(board.at(...at)[0]);
+                if (this.tool) return this.reach(at);
                 board.centre[0] -= dx / board.scale;
-                board.centre[1] += dy / board.scale;
+                board.centre[1] += dy / board.rise;
                 this.redraw();
             },
-            tap: (at) => this.trace && this.aim(board.at(...at)[0]),
+            tap: (at) => {
+                if (this.trace) return this.aim(board.at(...at)[0]);
+                if (!this.tool) return;
+                this.reach(at);
+                this.next();
+            },
             fling: ([vx, vy]) =>
                 !this.trace &&
-                ways(
-                    [-vx, vy].map((v, i) => board.centre[i] + (v * 180) / board.scale),
-                    180
-                )
+                !this.tool &&
+                ways([board.centre[0] - (vx * 180) / board.scale, board.centre[1] + (vy * 180) / board.rise], 180)
+        });
+        board.canvas.addEventListener('pointermove', (e) => {
+            const box = board.canvas.getBoundingClientRect();
+            if (this.tool) this.reach([e.clientX - box.left, e.clientY - box.top]);
         });
         board.canvas.addEventListener(
             'wheel',
@@ -789,7 +806,8 @@ class Graphs extends Demo {
         this.settle();
         try {
             this.put(kind, n, texts);
-            this.edit(kind, n);
+            // A new graph is ready: the line waits for the next one
+            this.edit(kind, old ? n : this.free(kind));
         } catch (fault) {
             this.says.textContent = typeof fault === 'string' ? fault : 'This entry has no graph.';
         }
@@ -798,7 +816,9 @@ class Graphs extends Demo {
     remove(line) {
         line.entries.free();
         this.lines = this.lines.filter((other) => other !== line);
-        this.trace = null;
+        this.trace = this.tool = null;
+        this.found = this.found.filter((f) => f.line !== line && f.other !== line);
+        this.asks.value = this.point.value = '';
         this.letters(this.ranges);
         this.show();
         this.redraw();
@@ -817,7 +837,220 @@ class Graphs extends Demo {
             if (kind === 'parametric') board.curves(entries.path(TURN * part, 600), paint);
             if (kind === 'polar') board.curves(entries.turn(10 * TURN * Math.max(part, 0.001), 4000), paint, 1, 1.75);
         }
+        for (const one of this.found) this.result(board, one);
+        if (this.tool) this.bounds(board);
         if (this.trace) this.cross(board);
+        if (!this.table.hidden) this.fill();
+    }
+
+    /** What Analyze Graph has found: it stays true while the graph changes. */
+    result(board, { kind, line, other, lower, upper }) {
+        const { ctx } = board;
+        const f = (x) => line.entries.value(x);
+        const write = (text, x, y) => {
+            ctx.font = `14px ${board.font}`;
+            ctx.textAlign = x > board.width * 0.7 ? 'right' : 'left';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = board.paper;
+            ctx.fillStyle = board.ink;
+            ctx.strokeText(text, x, y);
+            ctx.fillText(text, x, y);
+        };
+        if (kind === 'Integral') {
+            const steps = 200;
+            const xs = Array.from({ length: steps + 1 }, (_, i) => lower + ((upper - lower) * i) / steps);
+            ctx.beginPath();
+            ctx.moveTo(...board.px(lower, 0));
+            for (const x of xs) ctx.lineTo(...board.px(x, f(x)));
+            ctx.lineTo(...board.px(upper, 0));
+            ctx.globalAlpha = 0.2;
+            ctx.fillStyle = board.ink;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            // Simpson's rule on the steps of the area
+            const sum = xs.reduce((all, x, i) => all + f(x) * (i % steps ? (i % 2 ? 4 : 2) : 1), 0);
+            const [px, py] = board.px((lower + upper) / 2, 0);
+            write(digits((sum * (upper - lower)) / steps / 3, 4).replace(/\.$/, ''), px, py + 34);
+            return;
+        }
+        const x =
+            kind === 'dy/dx' ? lower : line.entries.locate(FINDS.indexOf(kind), (other ?? line).entries, lower, upper);
+        const y = f(x);
+        if (Number.isNaN(y)) return;
+        board.dot(x, y, 4.5, board.ink);
+        const [px, py] = board.px(x, y);
+        const near = (v) => digits(Math.abs(v) < board.half * 1e-9 ? 0 : v, 4).replace(/\.$/, '');
+        const step = board.half * 1e-5;
+        const text = kind === 'dy/dx' ? near((f(x + step) - f(x - step)) / (2 * step)) : `(${near(x)}, ${near(y)})`;
+        write(text, px + (px > board.width * 0.7 ? -8 : 8), py + 20);
+    }
+
+    /** Analyze Graph asks for the graphs and the bounds, one after the other. */
+    analyze(kind) {
+        this.follows(false);
+        const lines = this.lines.filter((line) => line.kind === 'function');
+        const two = kind === 'Intersection';
+        // With one function, or two for an intersection, there is nothing to choose
+        const line = lines.length === (two ? 2 : 1) ? lines[0] : null;
+        this.tool = { kind, line, other: line && two ? lines[1] : null, at: this.board.centre[0] };
+        this.board.used?.();
+        this.board.canvas.focus({ preventScroll: true });
+        this.prompt();
+    }
+
+    prompt() {
+        const { kind, line, other, lower } = this.tool;
+        this.asks.value = !line
+            ? 'graph?'
+            : kind === 'Intersection' && !other
+              ? '2nd graph?'
+              : kind === 'dy/dx'
+                ? 'position?'
+                : lower === undefined
+                  ? 'lower bound?'
+                  : 'upper bound?';
+        this.redraw();
+    }
+
+    /** The place under the pointer: its x, and the graph next to it. */
+    reach([px, py]) {
+        const [x] = this.board.at(px, py);
+        const away = (line) => Math.abs(this.board.px(x, line.entries.value(x))[1] - py);
+        const lines = this.lines.filter((line) => line.kind === 'function' && line !== this.tool.line);
+        this.tool.at = x;
+        this.tool.near = lines.sort((a, b) => (away(a) || 0) - (away(b) || 0))[0];
+        this.redraw();
+    }
+
+    /** A click or Enter answers the question. */
+    next() {
+        const { tool } = this;
+        const lines = this.lines.filter((line) => line.kind === 'function' && line !== tool.line);
+        if (!tool.line) tool.line = tool.near ?? lines[0];
+        else if (tool.kind === 'Intersection' && !tool.other) tool.other = tool.near ?? lines[0];
+        else if (tool.lower === undefined && tool.kind !== 'dy/dx') tool.lower = tool.at;
+        else {
+            const [lower, upper] = [tool.lower ?? tool.at, tool.at].sort((a, b) => a - b);
+            const one = { ...tool, lower, upper };
+            const { kind, line, other } = one;
+            const find = FINDS.indexOf(kind);
+            this.tool = null;
+            const none = find >= 0 && Number.isNaN(line.entries.locate(find, (other ?? line).entries, lower, upper));
+            this.asks.value = none ? `No ${kind.toLowerCase()} found within the specified bounds` : '';
+            if (!none) this.found.push(one);
+            this.redraw();
+            return;
+        }
+        this.prompt();
+    }
+
+    bounds(board) {
+        const { ctx, height } = board;
+        ctx.strokeStyle = board.ink;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        for (const x of [this.tool.lower, this.tool.at].filter((v) => v !== undefined)) {
+            const [px] = board.px(x, 0);
+            ctx.moveTo(px, 0);
+            ctx.lineTo(px, height);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    /** The table beside the graph: whole x from −50 to 100, first seen from 0. */
+    tabulate() {
+        const { table } = this;
+        table.hidden = !table.hidden;
+        this.stage.parentElement.classList.toggle('tabled', !table.hidden);
+        this.filled = '';
+        if (table.hidden) return;
+        this.fill();
+        table.scrollTop = 50 * (table.querySelector('tbody tr')?.offsetHeight ?? 0);
+    }
+
+    fill() {
+        const lines = this.lines.filter((line) => line.kind === 'function');
+        const key = JSON.stringify([lines.map((l) => [l.n, l.texts, l.colour]), this.knobs.map((k) => k.at)]);
+        if (key === this.filled) return;
+        this.filled = key;
+        const cells = this.table.querySelectorAll('td');
+        const xs = Array.from({ length: 151 }, (_, i) => i - 50);
+        const values = xs.flatMap((x) =>
+            lines.map(({ entries }) => {
+                const y = entries.value(x);
+                return Number.isNaN(y) ? 'undef' : digits(y, 6);
+            })
+        );
+        if (cells.length === values.length && this.columns === lines.map((l) => l.n).join()) {
+            cells.forEach((cell, i) => (cell.textContent = values[i]));
+            return;
+        }
+        this.columns = lines.map((l) => l.n).join();
+        const head = lines.map((line) => {
+            const th = make('th', {}, maths(`f${line.n}(x)`, 15));
+            th.style.color = shown(line.colour);
+            return th;
+        });
+        const rows = xs.map((x, i) =>
+            make(
+                'tr',
+                {},
+                make('th', { textContent: String(x).replace('-', '−') }),
+                ...lines.map((_, j) => make('td', { textContent: values[i * lines.length + j] }))
+            )
+        );
+        const { scrollTop } = this.table;
+        this.table.replaceChildren(
+            make(
+                'table',
+                {},
+                make('thead', {}, make('tr', {}, make('th', { textContent: 'x' }), ...head)),
+                make('tbody', {}, ...rows)
+            )
+        );
+        this.table.scrollTop = scrollTop;
+    }
+
+    /** Window Settings, and the window that a zoom item needs. */
+    show4([xmin, xmax, ymin, ymax]) {
+        const { board } = this;
+        const across = board.width / (xmax - xmin);
+        const half = (board.scale * board.half) / across;
+        this.view(half, [(xmin + xmax) / 2, (ymin + ymax) / 2], board.height / (ymax - ymin) / across);
+    }
+
+    async windowSettings() {
+        const [xmin, xmax, ymin, ymax] = this.board.window.map((v) => digits(v, 4).replace(/\.$/, ''));
+        const answer = await ask(this.win.el, 'Window Settings', {
+            fields: [
+                { label: 'XMin:', value: xmin },
+                { label: 'XMax:', value: xmax },
+                { label: 'YMin:', value: ymin },
+                { label: 'YMax:', value: ymax }
+            ]
+        });
+        if (!answer) return;
+        const [a, b, c, d] = answer.map((text) => Number(text.replaceAll('−', '-') || NaN));
+        if (a < b && c < d) this.show4([a, b, c, d]);
+        else
+            ask(this.win.el, 'Error', {
+                text: 'Invalid value(s). Minimums must be smaller than maximums'
+            });
+    }
+
+    zoomFit() {
+        const [xmin, xmax] = this.board.window;
+        const values = this.lines
+            .filter((line) => line.kind === 'function')
+            .flatMap(({ entries }) =>
+                Array.from({ length: 200 }, (_, i) => entries.value(xmin + ((xmax - xmin) * i) / 199))
+            )
+            .filter(Number.isFinite);
+        const [low, high] = [Math.min(...values), Math.max(...values)];
+        const more = (high - low) * 0.05 || 1;
+        this.show4([xmin, xmax, low - more, high + more]);
     }
 
     /** The trace point: a circle with a cross, and its place in words. */
@@ -858,6 +1091,7 @@ class Graphs extends Demo {
     }
 
     press(e) {
+        if (this.tool) return this.answers(e);
         const { board } = this;
         const across = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
         const up = { ArrowDown: -1, ArrowUp: 1 }[e.key];
@@ -879,13 +1113,33 @@ class Graphs extends Demo {
         e.preventDefault();
     }
 
+    /** Keys while Analyze Graph asks: the arrows move the line, Enter answers, Escape ends. */
+    answers(e) {
+        const { tool, board } = this;
+        const across = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+        if (across) tool.at += across * board.half * 0.03;
+        else if (e.key === 'Enter') this.next();
+        else if (e.key === 'Escape') {
+            this.tool = null;
+            this.asks.value = '';
+        } else return;
+        e.preventDefault();
+        this.redraw();
+    }
+
     zoom(by) {
         const now = Math.exp(this.glides.get('zoom')?.goal ?? Math.log(this.board.half));
         this.view(Math.min(Math.max(now * by, 0.01), 1e4));
     }
 
-    view(half, centre) {
+    view(half, centre, tall = centre ? 1 : (this.board.tall ?? 1)) {
         const { board } = this;
+        this.glide(
+            'tall',
+            () => Math.log(board.tall ?? 1),
+            (v) => (board.tall = Math.exp(v)),
+            Math.log(tall)
+        );
         this.glide(
             'zoom',
             () => Math.log(board.half),
@@ -921,6 +1175,7 @@ class Graphs extends Demo {
         });
         const window = (label, run) => ({ label, run });
         const { board, entry } = this;
+        const some = this.lines.some((l) => l.kind === 'function');
         return [
             {
                 label: 'Actions',
@@ -931,6 +1186,14 @@ class Graphs extends Demo {
                         label: 'Delete all',
                         enabled: this.lines.length > 0,
                         run: () => [...this.lines].forEach((line) => this.remove(line))
+                    },
+                    {
+                        label: 'Delete Results',
+                        enabled: this.found.length > 0,
+                        run: () => {
+                            this.found = [];
+                            this.redraw();
+                        }
                     },
                     no('Text'),
                     no('Insert Slider')
@@ -950,7 +1213,17 @@ class Graphs extends Demo {
                             this.redraw();
                         }
                     },
-                    no('Grid')
+                    {
+                        label: 'Grid',
+                        items: ['No Grid', 'Dot Grid', 'Lined Grid'].map((label) => ({
+                            label,
+                            checked: (board.grid ?? 'No Grid') === label,
+                            run: () => {
+                                board.grid = label;
+                                this.redraw();
+                            }
+                        }))
+                    }
                 ]
             },
             {
@@ -969,13 +1242,13 @@ class Graphs extends Demo {
             {
                 label: 'Window / Zoom',
                 items: [
-                    no('Window Settings...'),
+                    window('Window Settings...', () => this.windowSettings()),
                     window('Zoom – In', () => this.zoom(0.5)),
                     window('Zoom – Out', () => this.zoom(2)),
                     window('Zoom – Standard', () => this.view(10, [0, 0])),
                     window('Zoom – User', () => this.view(this.home.half, this.home.centre)),
                     window('Zoom – Trig', () => this.view(TURN, [0, 0])),
-                    no('Zoom – Fit')
+                    { label: 'Zoom – Fit', enabled: some, run: () => this.zoomFit() }
                 ]
             },
             {
@@ -983,7 +1256,7 @@ class Graphs extends Demo {
                 items: [
                     {
                         label: 'Graph Trace',
-                        enabled: this.lines.some((l) => l.kind === 'function'),
+                        enabled: some,
                         checked: Boolean(this.trace),
                         run: () => this.follows(!this.trace)
                     },
@@ -991,8 +1264,27 @@ class Graphs extends Demo {
                     no('Trace Step...')
                 ]
             },
-            no('Analyze Graph'),
-            no('Table'),
+            {
+                label: 'Analyze Graph',
+                enabled: some,
+                items: ['Zero', 'Minimum', 'Maximum', 'Intersection', 'Inflection', 'dy/dx', 'Integral'].map(
+                    (kind) => ({
+                        label: kind,
+                        enabled: kind !== 'Intersection' || this.lines.filter((l) => l.kind === 'function').length > 1,
+                        run: () => this.analyze(kind)
+                    })
+                )
+            },
+            {
+                label: 'Table',
+                items: [
+                    {
+                        label: this.table.hidden ? 'Split-screen Table' : 'Remove Table',
+                        enabled: some || !this.table.hidden,
+                        run: () => this.tabulate()
+                    }
+                ]
+            },
             no('Geometry'),
             no('Settings...')
         ];
@@ -1014,12 +1306,33 @@ function axes(board) {
     ctx.strokeStyle = ctx.fillStyle = ink;
     ctx.lineWidth = 1;
     ctx.beginPath();
+    // A page of the program is so many of its own pixels wide
+    const across = marks(xmin, xmax, width * 0.4);
+    const up = marks(ymin, ymax, height * 0.4);
+    if (board.grid === 'Lined Grid') {
+        ctx.globalAlpha = 0.15;
+        for (const v of across) {
+            const x = Math.round(board.px(v, 0)[0]) + 0.5;
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, height);
+        }
+        for (const v of up) {
+            const y = Math.round(board.px(0, v)[1]) + 0.5;
+            ctx.moveTo(0, y);
+            ctx.lineTo(width, y);
+        }
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.globalAlpha = 1;
+    } else if (board.grid === 'Dot Grid') {
+        ctx.globalAlpha = 0.5;
+        for (const v of across) for (const w of up) ctx.fillRect(...board.px(v, w).map((p) => p - 0.75), 1.5, 1.5);
+        ctx.globalAlpha = 1;
+    }
     ctx.moveTo(0, oy);
     ctx.lineTo(width, oy);
     ctx.moveTo(ox, 0);
     ctx.lineTo(ox, height);
-    const across = marks(xmin, xmax, width);
-    const up = marks(ymin, ymax, height);
     for (const v of across) {
         const x = Math.round(board.px(v, 0)[0]) + 0.5;
         ctx.moveTo(x, oy - 3.5);
@@ -1380,6 +1693,7 @@ class Program {
         // The exact algebra comes when somebody uses the window
         const use = () => {
             if (this.doc.sheet) return;
+            this.el.classList.add('awake');
             this.doc.load();
             // The columns of the sheet are variables on all pages, also before its page was open
             this.doc.sheet = import('../app/spreadsheet.js').then(({ sheetOf }) => sheetOf(this.doc));
