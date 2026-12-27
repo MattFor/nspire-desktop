@@ -133,12 +133,12 @@ const FOLDS = [
 const states = new WeakMap();
 
 class Page {
-    constructor(root, doc) {
+    constructor(root, doc, empty) {
         this.doc = doc;
-        this.first = !states.has(doc);
-        if (this.first)
-            states.set(doc, { items: structuredClone(FOLDS), notes: [], centre: [0, 0], half: 5.8, scale: true });
-        this.state = states.get(doc);
+        this.first = !empty && !states.has(doc);
+        const fresh = (items) => ({ items, notes: [], centre: [0, 0], half: 5.8, scale: true });
+        if (this.first) states.set(doc, fresh(structuredClone(FOLDS)));
+        this.state = empty ? fresh([]) : states.get(doc);
         this.steps = this.state.steps ??= new Steps(
             () => structuredClone([this.state.items, this.state.notes]),
             ([items, notes]) => Object.assign(this.state, { items, notes })
@@ -1082,8 +1082,9 @@ class Page {
     }
 }
 
-export function mount(root, doc) {
-    const page = new Page(root, doc);
+/** `empty`: a new page, not the first one of the document. */
+export function mount(root, doc, empty) {
+    const page = new Page(root, doc, empty);
     const go = (key) => () => page.key(new KeyboardEvent('keydown', { key, ctrlKey: true }));
     return {
         resize: () => page.resize(),

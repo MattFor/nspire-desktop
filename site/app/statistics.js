@@ -102,11 +102,11 @@ const first = () => ({
 });
 
 class Page {
-    constructor(root, doc) {
+    constructor(root, doc, empty) {
         this.doc = doc;
         this.sheet = sheetOf(doc);
         if (!states.has(doc)) states.set(doc, first());
-        this.state = states.get(doc);
+        this.state = empty ? { ...first(), x: null, y: null, kind: 'cases', objects: [] } : states.get(doc);
         this.canvas = make('canvas', { role: 'img', tabIndex: 0 });
         this.ctx = this.canvas.getContext('2d');
         const axis = (name, side) =>
@@ -1420,8 +1420,9 @@ class Page {
     }
 }
 
-export function mount(root, doc) {
-    const page = new Page(root, doc);
+/** `empty`: a new page, not the first one of the document. */
+export function mount(root, doc, empty) {
+    const page = new Page(root, doc, empty);
     return {
         resize: () => page.resize(),
         focus: () => page.canvas.focus({ preventScroll: true }),

@@ -68,7 +68,7 @@ const BOBS = 'steel steel brass steel wood brass steel wood steel brass wood'.sp
 
 /** The columns of a sheet and their values; it lives as long as its document, with or without a page. */
 class Sheet {
-    constructor(doc) {
+    constructor(doc, empty) {
         this.doc = doc;
         this.columns = Array.from({ length: COLUMNS }, blank);
         this.seen = {};
@@ -83,6 +83,13 @@ class Sheet {
                 this.changed();
             }
         );
+        if (!empty) this.pendulum();
+        doc.on('change', (name) => this.follow(name));
+        this.columns.forEach((_, c) => this.publish(c));
+    }
+
+    /** The first sheet of a document: the lengths and the periods of a pendulum. */
+    pendulum() {
         const [length, period, theory, words, answers, bob] = this.columns;
         length.name = 'length';
         length.cells = [, ...LENGTHS.map((v) => typed(String(v)))];
@@ -103,8 +110,6 @@ class Sheet {
         ];
         bob.name = 'bob';
         bob.cells = [, ...BOBS.map((v) => typed(`"${v}"`))];
-        doc.on('change', (name) => this.follow(name));
-        this.columns.forEach((_, c) => this.publish(c));
     }
 
     named(name) {
@@ -349,9 +354,12 @@ export function sheetOf(doc) {
     return sheets.get(doc);
 }
 
+let sheetsSeen = 0;
+
 class Page {
     constructor(root, sheet) {
         this.sheet = sheet;
+        this.id = `nd${++sheetsSeen}`;
         sheet.view = this;
         this.at = { c: 0, r: 1 };
         this.from = this.at;
@@ -408,7 +416,7 @@ class Page {
         Object.assign(head, { c: -1, r });
         this.heads.set(r, head);
         for (let c = 0; c < COLUMNS; c++) {
-            const cell = make('div', { role: r === NAME ? 'columnheader' : 'gridcell', id: `nd-${c}-${r}` });
+            const cell = make('div', { role: r === NAME ? 'columnheader' : 'gridcell', id: `${this.id}-${c}-${r}` });
             cell.style.width = `var(--c${c})`;
             Object.assign(cell, { c, r });
             if (r === NAME) {
@@ -1218,8 +1226,9 @@ class Page {
 
 const cellName = ({ c, r }) => (c < 0 ? String(r) : cell(c, r));
 
-export function mount(root, doc) {
-    const page = new Page(root, sheetOf(doc));
+/** `empty`: a new sheet, not the first one of the document. */
+export function mount(root, doc, empty) {
+    const page = new Page(root, empty ? new Sheet(doc, true) : sheetOf(doc));
     return {
         resize: () => {
             page.grow();

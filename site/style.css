@@ -1651,8 +1651,8 @@ footer {
 }
 
 .nw-small {
-    display: flex;
     flex: 1;
+    gap: 1px;
     aspect-ratio: 8 / 5;
     border: 1px solid var(--line);
     background: var(--page);
@@ -1663,14 +1663,10 @@ footer {
 
 .nw-small span {
     display: grid;
-    flex: 1;
     place-content: center;
     padding: 0.25rem;
+    outline: 1px solid var(--line);
     text-align: center;
-}
-
-.nw-small span + span {
-    border-left: 1px solid var(--line);
 }
 
 .nw-small img {
@@ -1771,22 +1767,91 @@ footer {
     display: none;
 }
 
-.nw-sheet {
+.nw-paper {
     position: relative;
     overflow: hidden;
     background: var(--line);
 }
 
+.nw-page,
+.nw-small {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(0, 1fr);
+    grid-template-areas: 'a';
+}
+
 .nw-page {
-    display: flex;
     gap: 0.25rem;
     height: 100%;
+}
+
+/* The program's layouts; the panes go clockwise */
+.nw-l1 {
+    grid-template-areas: 'a b';
+}
+
+.nw-l2 {
+    grid-template-areas: 'a' 'b';
+}
+
+.nw-l3 {
+    grid-template-areas: 'a a' 'c b';
+}
+
+.nw-l4 {
+    grid-template-areas: 'a b' 'c c';
+}
+
+.nw-l5 {
+    grid-template-areas: 'a b' 'c b';
+}
+
+.nw-l6 {
+    grid-template-areas: 'a b' 'a c';
+}
+
+.nw-l7 {
+    grid-template-areas: 'a b' 'd c';
+}
+
+[class*='nw-l'] > :nth-child(1) {
+    grid-area: a;
+}
+
+[class*='nw-l'] > :nth-child(2) {
+    grid-area: b;
+}
+
+[class*='nw-l'] > :nth-child(3) {
+    grid-area: c;
+}
+
+[class*='nw-l'] > :nth-child(4) {
+    grid-area: d;
+}
+
+.nw-add {
+    margin: auto;
+    padding: 0.5rem;
+    overflow: auto;
+    scrollbar-width: thin;
+}
+
+.nw-add button {
+    display: block;
+    padding: 0.3rem 0.8rem;
+    text-align: left;
+}
+
+.nw-add button span {
+    display: inline-block;
+    width: 1.8rem;
 }
 
 .nw-app {
     position: relative;
     display: flex;
-    flex: 1 1 0;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
@@ -1941,9 +2006,12 @@ footer {
     min-height: 0;
 }
 
+.nw canvas {
+    border: 0;
+}
+
 .nw .stage canvas {
     height: 100%;
-    border: 0;
     aspect-ratio: auto;
     color: var(--text);
     cursor: grab;
@@ -1981,6 +2049,13 @@ footer {
     right: 0.6rem;
     border: 1px solid var(--line);
     background: var(--bar);
+}
+
+/* Letters over the curves stand on paper */
+.nw-graphs .sliders,
+.nw-names button,
+.nw-point {
+    background: color-mix(in srgb, var(--page) 88%, transparent);
 }
 
 .nw-graphs .sliders {
@@ -2061,6 +2136,7 @@ footer {
 }
 
 .nw-app:not(.nw-graphs) .slider {
+    white-space: nowrap;
     flex: 1 1 11rem;
 }
 
@@ -2169,8 +2245,15 @@ footer {
 }
 
 @container (max-width: 40rem) {
+    /* One pane under the other */
     .nw-page {
+        display: flex;
         flex-direction: column;
+        overflow: hidden auto;
+    }
+
+    .nw-app {
+        flex: 1 0 11rem;
     }
 
     .nw-menubar {

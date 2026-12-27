@@ -326,11 +326,11 @@ class Calculator {
         Object.assign(this, { width: clientWidth, size: this.win.size });
         for (const row of this.rows) row.fit();
         this.field.draw();
-        this.end();
+        this.last();
     }
 
     /** The newest entry stands at the lower end. */
-    end() {
+    last() {
         this.list.scrollTop = this.list.scrollHeight;
     }
 
@@ -365,7 +365,7 @@ class Calculator {
         row.fit();
         this.rows.push(row);
         this.list.append(row.el);
-        this.end();
+        this.last();
         return row;
     }
 
@@ -388,7 +388,7 @@ class Calculator {
         for (const line of answer.warnings ?? []) row.told.append(make('small', { textContent: line }));
         for (const line of [...(answer.output ?? [])].reverse()) row.el.after(make('p', { textContent: line }));
         if (!calm.matches) row.told.animate({ opacity: [0, 1] }, SOFT);
-        this.end();
+        this.last();
     }
 
     take(text) {
@@ -1066,8 +1066,13 @@ function axes(board) {
 /** A page with one of the drawings of the website: a surface or a field of slopes. */
 class Drawing {
     constructor(win, place, { demo, menus }) {
-        DEMOS[demo](place).play();
+        this.demo = DEMOS[demo](place);
+        this.demo.play();
         this.menus = menus.map(no);
+    }
+
+    end() {
+        this.demo.end();
     }
 
     focus() {}
@@ -1077,8 +1082,17 @@ class Drawing {
 
 /** A page of ../app: `mount` gives its menus and its keys. */
 class Mounted {
-    constructor(win, place, { file }) {
-        this.ready = import(`../app/${file}.js`).then(({ mount }) => (this.page = mount(place, win.doc)));
+    constructor(win, place, { file, empty }) {
+        this.sized = new ResizeObserver(() => this.page?.resize());
+        this.ready = import(`../app/${file}.js`).then(({ mount }) => {
+            this.page = mount(place, win.doc, empty);
+            this.sized.observe(place);
+        });
+    }
+
+    end() {
+        this.sized.disconnect();
+        this.page?.destroy();
     }
 
     get menus() {
@@ -1086,7 +1100,7 @@ class Mounted {
     }
 
     focus() {
-        this.page?.focus();
+        this.ready.then(() => this.page.focus());
     }
 
     undo(again) {
@@ -1094,7 +1108,39 @@ class Mounted {
     }
 }
 
+/** A pane without an application: the list of what it can hold, with the number keys. */
+class Empty {
+    constructor(win, place) {
+        const can = win.apps((kind) => win.fill(this, kind));
+        this.menus = can;
+        this.list = make(
+            'div',
+            { className: 'nw-add' },
+            ...can.map(({ label, run }, i) =>
+                win.button(`Add ${label}`, [make('span', { textContent: '123456789A'[i] }), `Add ${label}`], run, {
+                    disabled: !run
+                })
+            )
+        );
+        place.append(this.list);
+        place.addEventListener('keydown', (e) => {
+            const { run } = can['123456789a'.indexOf(e.key.toLowerCase())] ?? {};
+            if (!run) return;
+            // The key is not the first letter of the new entry
+            e.preventDefault();
+            run();
+        });
+    }
+
+    focus() {
+        this.list.querySelector('button').focus({ preventScroll: true });
+    }
+
+    undo() {}
+}
+
 const APPS = {
+    empty: ['Empty pane', Empty],
     calculator: ['Calculator', Calculator],
     graphs: ['Graphs', Graphs],
     geometry: ['Geometry', Mounted],
@@ -1103,6 +1149,28 @@ const APPS = {
     sheet: ['Lists & Spreadsheet', Mounted],
     statistics: ['Data & Statistics', Mounted]
 };
+
+/** The pages of ../app as they are when they come new into the document. */
+const FRESH = {
+    geometry: { file: 'geometry', empty: true },
+    sheet: { file: 'spreadsheet', empty: true },
+    statistics: { file: 'statistics', empty: true }
+};
+
+/** The layouts of a page in the program's order, and how many panes each has. */
+const LAYOUTS = [
+    ['Full Page', 1],
+    ['Left and Right', 2],
+    ['Top and Bottom', 2],
+    ['Wide Top, Two Below', 3],
+    ['Two Above, Wide Bottom', 3],
+    ['Two Left, Tall Right', 3],
+    ['Tall Left, Two Right', 3],
+    ['Four Panes', 4]
+];
+
+/** The layout after an application has gone: by the layout before and by its pane. */
+const AFTER = { 3: [1, 2, 2], 4: [2, 2, 1], 5: [1, 2, 1], 6: [2, 1, 1], 7: [3, 3, 4, 4] };
 
 const GRAPH_MENUS = [
     'Actions',
@@ -1121,6 +1189,7 @@ const SURFACE_MENUS = ['Actions', 'View', '3D Graph Entry/Edit', 'Range / Zoom',
 const PAGES = [
     {
         name: 'Roots and waves',
+        still: 'waves',
         apps: [
             [
                 'calculator',
@@ -1172,8 +1241,8 @@ const PAGES = [
             ]
         ]
     },
-    { name: 'Pendulum', apps: [['sheet', { file: 'spreadsheet' }]] },
-    { name: 'Period of a pendulum', apps: [['statistics', { file: 'statistics' }]] }
+    { name: 'Pendulum', still: 'sheet', apps: [['sheet', { file: 'spreadsheet' }]] },
+    { name: 'Period of a pendulum', still: 'plot', apps: [['statistics', { file: 'statistics' }]] }
 ];
 
 const SIZE = 17;
@@ -1227,7 +1296,7 @@ class Program {
             gap(),
             button('Insert', [icon('insert'), 'Insert'], (b) => under(b, this.Insert())),
             button('Opens Variables menu', 'var', (b) => under(b, this.variables())),
-            button('Page Layout', icon('page-layout'), null, off),
+            button('Page Layout', icon('page-layout'), (b) => under(b, this.layouts())),
             gap(),
             button('Take Screen Capture', icon('camera'), null, off),
             button('Select document preview.', [icon('handheld'), 'Document Preview'], null, {
@@ -1255,7 +1324,7 @@ class Program {
             wrench,
             this.angles
         );
-        this.sheet = make('div', { className: 'nw-sheet' });
+        this.sheet = make('div', { className: 'nw-paper' });
         const tabs = make(
             'div',
             { className: 'nw-tabs' },
@@ -1314,8 +1383,14 @@ class Program {
         this.el.setAttribute('role', 'group');
         this.el.setAttribute('aria-label', 'Nspire Desktop');
         // The exact algebra comes when somebody uses the window
+        const use = () => {
+            if (this.doc.sheet) return;
+            this.doc.load();
+            // The columns of the sheet are variables on all pages, also before its page was open
+            this.doc.sheet = import('../app/spreadsheet.js').then(({ sheetOf }) => sheetOf(this.doc));
+        };
         for (const event of ['pointerdown', 'keydown'])
-            this.el.addEventListener(event, () => this.doc.load(), { once: true, capture: true });
+            this.el.addEventListener(event, use, { once: true, capture: true });
         this.el.addEventListener('focusout', (e) => {
             if (!e.relatedTarget?.closest('.nw-field')) this.el.classList.remove('typing');
         });
@@ -1355,47 +1430,172 @@ class Program {
         if (this.shown === 'Document Tools') this.toolbox(this.shown);
     }
 
-    show(at) {
+    /** Shows a page; `app` is the application that gets the frame. */
+    show(at, app) {
         const page = this.pages[at];
         if (!page) return;
         const by = Math.sign(at - (this.at ?? at));
         this.at = at;
-        page.el ??= make('div', { className: 'nw-page' });
-        this.sheet.replaceChildren(page.el);
-        page.made ??= page.apps.map(([kind, state]) => {
-            const [name, App] = APPS[kind];
-            const el = make('div', { className: `nw-app nw-${kind}` });
-            el.setAttribute('role', 'group');
-            el.setAttribute('aria-label', name);
-            page.el.append(el);
-            const made = { el, app: new App(this, el, state) };
-            made.app.ready?.then(() => this.shown === 'Document Tools' && this.toolbox(this.shown));
-            el.addEventListener('pointerdown', () => this.choose(made), true);
-            return made;
-        });
+        page.el ??= make('div');
+        if (page.el.parentElement !== this.sheet) this.sheet.replaceChildren(page.el);
+        if (!page.made) {
+            page.made = [];
+            for (const [kind, state] of page.apps) this.host(page, kind, state);
+            page.layout = page.made.length - 1;
+        }
+        page.el.className = `nw-page nw-l${page.layout}`;
         this.app = this.field = null;
-        this.choose(page.made[0]);
+        this.choose(page.made.find((made) => made.app === app) ?? page.made[0]);
         this.back.disabled = at === 0;
         this.on.disabled = at === this.pages.length - 1;
         this.place.value = this.where.textContent = `1.${at + 1}`;
-        this.title.textContent = page.name;
+        this.title.textContent = this.named(page);
         if (this.shown === 'Page Sorter') this.toolbox(this.shown);
         if (by && !calm.matches)
             page.el.animate({ opacity: [0, 1], transform: [`translateX(${by * 24}px)`, 'none'] }, SOFT);
     }
 
+    /** Puts an application into a pane of a page, the last one or the one at `at`. */
+    host(page, kind, state, at = page.made.length) {
+        const [name, App] = APPS[kind];
+        const el = make('div', { className: `nw-app nw-${kind}` });
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', name);
+        page.el.insertBefore(el, page.made[at]?.el ?? null);
+        const made = { kind, el, app: new App(this, el, state ?? FRESH[kind] ?? {}) };
+        made.app.ready?.then(() => this.shown === 'Document Tools' && this.toolbox(this.shown));
+        el.addEventListener('pointerdown', () => this.choose(made), true);
+        page.made.splice(at, 0, made);
+        return made;
+    }
+
+    /** Takes a pane away with its application. */
+    close(page, made) {
+        page.made.splice(page.made.indexOf(made), 1);
+        made.app.end?.();
+        made.el.remove();
+    }
+
+    /** A page that came new has the names of its applications. */
+    named(page) {
+        const kinds = (page.made ?? page.apps.map(([kind]) => ({ kind }))).map(({ kind }) => kind);
+        return page.name ?? kinds.map((kind) => APPS[kind][0]).join(', ');
+    }
+
     insert(kind) {
-        this.pages.splice(this.at + 1, 0, { name: APPS[kind][0], apps: [[kind, {}]] });
+        this.pages.splice(this.at + 1, 0, { apps: [[kind]] });
         this.show(this.at + 1);
         this.app.focus();
     }
 
     remove() {
         const [page] = this.pages.splice(this.at, 1);
-        for (const { app } of page.made) (app.end ?? app.page?.destroy)?.call(app);
+        for (const { app } of page.made) app.end?.();
         const at = Math.min(this.at, this.pages.length - 1);
         this.at = undefined;
         this.show(at);
+    }
+
+    // The layout of the page
+
+    /** The page has changed: its picture of before is not its picture now. */
+    laid(app) {
+        delete this.pages[this.at].still;
+        this.show(this.at, app);
+    }
+
+    fill(empty, kind) {
+        const page = this.pages[this.at];
+        const at = page.made.findIndex(({ app }) => app === empty);
+        const { app } = this.host(page, kind, undefined, at);
+        this.close(page, page.made[at + 1]);
+        this.laid(app);
+        app.focus();
+    }
+
+    layouts() {
+        const { made, layout } = this.pages[this.at];
+        const needs = made.filter(({ kind }) => kind !== 'empty').length;
+        return LAYOUTS.map(([label, panes], i) => ({
+            label,
+            checked: i === layout,
+            enabled: i !== layout && needs <= panes,
+            run: () => {
+                const page = this.pages[this.at];
+                while (made.length > panes)
+                    this.close(
+                        page,
+                        made.findLast(({ kind }) => kind === 'empty')
+                    );
+                while (made.length < panes) this.host(page, 'empty');
+                page.layout = i;
+                this.laid(this.app);
+            }
+        }));
+    }
+
+    /** Edit ▸ Page Layout. */
+    layoutMenu() {
+        const page = this.pages[this.at];
+        const { made } = page;
+        const next = this.pages[this.at + 1];
+        const now = made.findIndex(({ app }) => app === this.app);
+        return [
+            { label: 'Select Layout', items: this.layouts() },
+            '-',
+            no('Select Application'),
+            {
+                label: 'Swap Application',
+                enabled: made.length > 1,
+                run: () => {
+                    const to = (now + 1) % made.length;
+                    [made[now], made[to]] = [made[to], made[now]];
+                    page.el.append(...made.map(({ el }) => el));
+                    for (const { app } of made) if (app instanceof Calculator) app.last();
+                    this.laid(this.app);
+                }
+            },
+            {
+                label: 'Delete Application',
+                run: () => {
+                    this.close(page, made[now]);
+                    if (!made.length) this.host(page, 'empty');
+                    page.layout = AFTER[page.layout]?.[now] ?? 0;
+                    this.laid();
+                }
+            },
+            { label: 'Delete Page', enabled: this.pages.length > 1, run: () => this.remove() },
+            '-',
+            {
+                label: 'Group',
+                enabled: Boolean(next) && made.length + (next.made ?? next.apps).length <= 4,
+                run: () => {
+                    // The next page makes its applications when it is shown
+                    this.show(this.at + 1);
+                    this.pages.splice(this.at, 1);
+                    made.push(...next.made);
+                    page.el.append(...next.made.map(({ el }) => el));
+                    page.layout = [0, 1, 6, 7][made.length - 1];
+                    this.at = undefined;
+                    this.show(this.pages.indexOf(page));
+                    this.laid();
+                }
+            },
+            {
+                label: 'Ungroup',
+                enabled: made.length > 1,
+                run: () => {
+                    const rest = made.splice(1).map((one) => ({
+                        el: make('div', {}, one.el),
+                        made: [one],
+                        layout: 0
+                    }));
+                    page.layout = 0;
+                    this.pages.splice(this.at + 1, 0, ...rest);
+                    this.laid();
+                }
+            }
+        ];
     }
 
     turn(angle) {
@@ -1416,23 +1616,26 @@ class Program {
         this.shown = name;
         for (const side of this.sides) side.button.setAttribute('aria-pressed', side.name === name);
         this.pane.replaceChildren(...this.sides.find((side) => side.name === name).fill());
+        const now = this.pane.querySelector('[aria-current]');
+        if (now)
+            this.pane.scrollTop = now.offsetTop - this.pane.offsetTop - (this.pane.clientHeight - now.offsetHeight) / 2;
     }
 
     sorter() {
         const list = this.pages.map((page, i) => {
-            const picture = make('span', { className: 'nw-small' });
+            const picture = make('span', { className: `nw-small nw-l${page.still ? 0 : (page.layout ?? 0)}` });
             if (page.still) {
                 const dark = make('source', { srcset: `/images/stage/${page.still}-dark.webp` });
                 dark.media = '(prefers-color-scheme: dark)';
                 const light = make('img', { src: `/images/stage/${page.still}-light.webp`, alt: '' });
                 picture.append(make('picture', {}, dark, light));
-            } else picture.append(...page.apps.map(([kind]) => make('span', { textContent: APPS[kind][0] })));
+            } else picture.append(...page.made.map(({ kind }) => make('span', { textContent: APPS[kind][0] })));
             const b = this.button(
-                `Page 1.${i + 1}, ${page.name}`,
+                `Page 1.${i + 1}, ${this.named(page)}`,
                 [make('b', { textContent: `1.${i + 1}` }), picture],
                 () => this.show(i)
             );
-            b.title = page.name;
+            b.title = this.named(page);
             if (i === this.at) b.setAttribute('aria-current', 'page');
             return b;
         });
@@ -1534,8 +1737,7 @@ class Program {
             no('Copy'),
             no('Paste'),
             '-',
-            no('Page Layout'),
-            { label: 'Delete Page', enabled: this.pages.length > 1, run: () => this.remove() }
+            { label: 'Page Layout', items: this.layoutMenu() }
         ];
     }
 
@@ -1556,23 +1758,18 @@ class Program {
         ];
     }
 
-    Insert() {
+    /** The applications of the program in its order; those that are not here yet are grey. */
+    apps(run) {
+        const here = ['calculator', 'graphs', 'geometry', 'sheet', 'statistics'];
         return [
-            no('Problem'),
-            { label: 'Calculator', run: () => this.insert('calculator') },
-            { label: 'Graphs', run: () => this.insert('graphs') },
-            no('Geometry'),
-            no('Lists & Spreadsheet'),
-            no('Data & Statistics'),
-            no('Notes'),
-            no('Vernier DataQuest'),
-            no('Widget'),
-            '-',
-            no('Image...'),
-            no('Program Editor'),
-            no('Script Editor'),
-            no('Python')
+            ...here.map((kind) => ({ label: APPS[kind][0], run: () => run(kind) })),
+            ...['Notes', 'Vernier DataQuest', 'Widget', 'Program Editor', 'Python'].map(no)
         ];
+    }
+
+    Insert() {
+        const all = this.apps((kind) => this.insert(kind));
+        return [no('Problem'), ...all.slice(0, 8), '-', no('Image...'), all[8], no('Script Editor'), all[9]];
     }
 
     Tools() {
