@@ -71,6 +71,13 @@ impl GiacCas {
 			.iter()
 			.map(|a| self.expression(a, s))
 			.collect::<Result<Vec<_>, _>>()?;
+		// solve takes no list for t: the entry stays as typed.
+		let lists = (params.iter().zip(&args)).filter(|(_, a)| matches!(a, MathNode::List(_) | MathNode::Matrix(_)));
+		let lists: Vec<String> = lists.map(|(p, _)| name_key(p)).collect();
+		let asked = |c: &MathNode| solves_under_conditions(c) && free_names(c).iter().any(|v| lists.contains(v));
+		if !lists.is_empty() && calculus::holds(&body, &asked) {
+			return Err(CasError::Unsupported("engine result: solutions for a list".into()));
+		}
 		Ok(with_free_arguments(&body, &params, &args))
 	}
 

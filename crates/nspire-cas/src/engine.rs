@@ -777,7 +777,7 @@ impl GiacCas {
 						if !*opens
 							.entry(name_key(name))
 							.or_insert_with(|| self.states(params, body, &formula))
-							&& !args.iter().any(matrix)
+							&& (!args.iter().any(matrix) || calculus::holds(body, &solves_under_conditions))
 							|| self.calls_itself(name)
 						{
 							return None;
