@@ -532,7 +532,7 @@ class Page {
         const { selectionStart: from, selectionEnd: to, value } = input;
         if (e.isComposing) return;
         if (e.key === 'Enter') this.accept(el, control ? 'Approximate' : '');
-        else if (e.key === 'Tab' || e.key === 'Escape') this.leave(el, !e.shiftKey);
+        else if (e.key === 'Escape') this.leave(el, true);
         else if (e.key === 'ArrowRight' && from === value.length && !e.shiftKey) this.leave(el, true);
         else if (e.key === 'ArrowLeft' && to === 0) this.leave(el, false);
         else if (e.key === 'Backspace' && !value) this.remove(el);

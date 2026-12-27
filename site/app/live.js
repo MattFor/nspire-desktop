@@ -112,9 +112,11 @@ function button(label, icon, run) {
 export async function open(place) {
     const { apps, first, slider } = DOCUMENTS[place.dataset.page];
     // The typesetting of Notes measures with the real letters
-    const letters = ['', 'italic '].map((style) => document.fonts.load(`${style}17px 'DejaVu Serif Web'`));
+    const letters = (apps.includes('notes') ? ['', 'italic '] : []).map((style) =>
+        document.fonts.load(`${style}17px 'DejaVu Serif Web'`)
+    );
     const modules = await Promise.all(apps.map((name) => import(`./${name}.js`)));
-    await Promise.all(letters);
+    await Promise.allSettled(letters);
     const doc = Object.assign(new Doc(), { first });
 
     const title = make('span', { className: 'nd-of' });
@@ -139,6 +141,7 @@ export async function open(place) {
     root.append(bar);
     const body = make('div', { className: 'nd-panes' });
     root.append(body);
+    const empty = !place.firstElementChild;
     place.replaceChildren(root);
 
     let follow = () => {};
@@ -174,5 +177,5 @@ export async function open(place) {
         const all = active.page.menus.flatMap(({ items }) => items);
         all.find(({ label }) => label === 'Zoom – Data').run();
     };
-    if (!still.matches) root.animate({ opacity: [0, 1] }, { duration: 350, easing: 'ease-out' });
+    if (empty && !still.matches) root.animate({ opacity: [0, 1] }, { duration: 350, easing: 'ease-out' });
 }

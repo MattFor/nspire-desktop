@@ -30,6 +30,14 @@
         <meta property="og:image:alt" content="Nspire Desktop with exact answers on a Calculator page next to a graph with a slider" />
         <meta name="twitter:card" content="summary_large_image" />
         <script src="/page.js" defer></script>
+        <link rel="modulepreload" href="/demo/demo.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/demo/engine.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/demo/window.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/app/live.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/app/geometry.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/app/geo.js" fetchpriority="low" />
+        <link rel="preload" href="/demo/engine_bg.wasm" as="fetch" type="application/wasm" fetchpriority="low" crossorigin />
+        <link rel="preload" href="/app/geo_bg.wasm" as="fetch" type="application/wasm" fetchpriority="low" crossorigin />
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -70,6 +78,19 @@
                 #live [data-page] {
                     height: clamp(26rem, calc(100svh - 24rem), 44rem);
                 }
+                #live [data-page] > svg {
+                    width: 100%;
+                    height: 100%;
+                    padding-top: calc(2.3rem + 1px);
+                    background: var(--page);
+                    fill: none;
+                    stroke: var(--text);
+                    stroke-width: 1.5;
+                    stroke-linecap: round;
+                }
+                #live [data-page] > svg * {
+                    vector-effect: non-scaling-stroke;
+                }
                 #live p {
                     margin: 0.75rem 0 0;
                 }
@@ -86,7 +107,7 @@
             <link itemprop="license" href="https://github.com/MattFor/nspire-desktop/blob/master/LICENSE" />
             <link itemprop="url" href="https://nspire.mattfor.com/nspire-desktop/" />
             <h1 itemprop="name">Nspire Desktop</h1>
-            <p class="lead" itemprop="description">Open-source software for Linux that opens, edits and saves TI-Nspire documents, modelled on TI-Nspire Student Software.</p>
+            <p class="lead" itemprop="description">Free, open-source software for Linux that opens, edits and saves TI-Nspire documents, modelled on TI-Nspire Student Software.</p>
             <ul class="links">
                 <li><a class="main" href="/#download">Download</a></li>
                 <li><a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/guide.md">Guide</a></li>
@@ -103,7 +124,19 @@
                     <label><input type="radio" name="application" value="3" />Python</label>
                 </fieldset>
                 <div class="way">
-                    <div data-demo="page" data-page="triangle"></div>
+                    <div data-demo="page" data-page="triangle">
+                        <svg class="nw" viewBox="-5.8 -3.94 11.6 7.88" aria-hidden="true">
+                            <circle cx="-.002" cy=".002" r="3.397" stroke="#1e91ff" />
+                            <circle cx="-.734" cy=".044" r="1.699" stroke="#f93" />
+                            <path d="M-30 1.737L30 -1.733" stroke="green" />
+                            <path d="M-3.08 1.44L2.88 1.8L-1.27 -3.15z" />
+                            <path
+                                d="M-.1 1.62h0M.805 -.675h0M-2.175 -.855h0M-1.553 1.532h0M.243 -1.346h0M-2.401 -.282h0M-2.273 .763h0M.707 .943h0M-1.368 -1.532h0M-.002 .002h0M-1.465 .086h0M-.734 .044h0"
+                                stroke-width="8"
+                            />
+                            <path d="M-3.08 1.44h0M2.88 1.8h0M-1.27 -3.15h0" stroke-width="13" />
+                        </svg>
+                    </div>
                     <p>The nine-point circle and the Euler line of a triangle. Its corners can be dragged.</p>
                 </div>
                 <div class="way">

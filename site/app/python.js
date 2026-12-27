@@ -321,7 +321,12 @@ class Page {
         this.numbers = make('div', { className: 'nd-numbers', 'aria-hidden': true });
         this.colours = make('pre', { 'aria-hidden': true });
         const typed = { spellcheck: false, autocapitalize: 'off', autocomplete: 'off' };
-        this.area = make('textarea', { ...typed, wrap: 'off', 'aria-label': 'Python Editor' });
+        this.area = make('textarea', {
+            ...typed,
+            wrap: 'off',
+            'aria-label': 'Python Editor',
+            'aria-description': 'Escape, then Tab, leaves the editor'
+        });
         this.scroller = make('div', { className: 'nd-code' }, this.numbers, make('div', {}, this.colours, this.area));
         this.editor = make(
             'section',
@@ -605,6 +610,9 @@ class Page {
         this.moved = () => document.activeElement === area && this.placed();
         document.addEventListener('selectionchange', this.moved);
         area.addEventListener('keydown', (e) => this.key(e));
+        // Who comes with Tab goes on with Tab; after any other key it indents
+        area.addEventListener('focus', () => (this.fresh = true));
+        area.addEventListener('keyup', (e) => e.key === 'Tab' && this.fresh && (this.leaves = true));
         this.root.addEventListener('keydown', (e) => {
             const run = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r' && !e.shiftKey;
             if (run) {
@@ -655,6 +663,7 @@ class Page {
 
     key(e) {
         const { area } = this;
+        this.fresh = false;
         const control = (e.ctrlKey || e.metaKey) && !e.altKey;
         const key = e.key.toLowerCase();
         const work =

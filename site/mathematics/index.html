@@ -5,21 +5,12 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         <title>Mathematics in a free CAS: exact answers, graphs, 3D and geometry</title>
-        <meta
-            name="description"
-            content="Nine pieces of mathematics on real pages of Nspire Desktop, a free CAS for Linux, each with the entry to type: conics from folds, Kepler, Van der Pol, Collatz."
-        />
+        <meta name="description" content="Mathematics to try in the browser, as in Nspire Desktop, a free CAS for Linux: conics from folds, Kepler's law, Van der Pol, Collatz and a Python program." />
         <link rel="canonical" href="https://nspire.mattfor.com/mathematics/" />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="stylesheet" href="/style.css" />
-        <link rel="modulepreload" href="/demo/demo.js" />
-        <link rel="modulepreload" href="/demo/engine.js" />
-        <link rel="modulepreload" href="/demo/window.js" />
-        <link rel="modulepreload" href="/app/live.js" />
-        <link rel="modulepreload" href="/app/geometry.js" />
-        <link rel="preload" href="/demo/engine_bg.wasm" as="fetch" type="application/wasm" crossorigin />
         <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
         <meta property="og:type" content="website" />
@@ -36,6 +27,14 @@
         <meta property="og:image:alt" content="Blue lines that wrap an ellipse inside a circle" />
         <meta name="twitter:card" content="summary_large_image" />
         <script src="/page.js" defer></script>
+        <link rel="modulepreload" href="/demo/demo.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/demo/engine.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/demo/window.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/app/live.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/app/geometry.js" fetchpriority="low" />
+        <link rel="modulepreload" href="/app/geo.js" fetchpriority="low" />
+        <link rel="preload" href="/app/geo_bg.wasm" as="fetch" type="application/wasm" fetchpriority="low" crossorigin />
+        <link rel="preload" href="/demo/engine_bg.wasm" as="fetch" type="application/wasm" fetchpriority="low" crossorigin />
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -119,7 +118,7 @@
                 }
             </style>
             <h1>Mathematics</h1>
-            <p class="lead">Everything here is live. Points and sliders move, and entries, numbers and programs can be changed.</p>
+            <p class="lead">Pages of <a href="/nspire-desktop/">Nspire Desktop</a>, free mathematics software for Linux, live in the browser: points, sliders, entries and programs can be changed.</p>
             <div class="plates">
                 <figure id="folds" class="full">
                     <div data-demo="page" data-page="folds">
@@ -130,7 +129,7 @@
                                 width="848"
                                 height="576"
                                 alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
-                                loading="lazy"
+                                fetchpriority="high"
                         /></picture>
                     </div>
                     <figcaption>

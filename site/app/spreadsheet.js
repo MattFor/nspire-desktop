@@ -586,7 +586,7 @@ class Page {
         });
         cell.classList.add('nd-editing');
         cell.append(this.input);
-        this.input.value = this.entry.value = start;
+        this.input.value = this.entry.value = this.start = start;
         this.input.oninput = () => (this.entry.value = this.input.value);
         this.input.onkeydown = (e) => this.typing(e);
         this.input.onblur = (e) => e.relatedTarget !== this.entry && this.close(true);
@@ -598,6 +598,8 @@ class Page {
     typing(e) {
         const go = { Enter: [0, 1], Tab: [e.shiftKey ? -1 : 1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
         if (e.key !== 'Escape' && (!go || e.isComposing)) return;
+        // From an entry line without a change, Tab goes on through the page
+        if (e.key === 'Tab' && e.target === this.entry && this.entry.value === this.start) return this.close(false);
         e.preventDefault();
         e.stopPropagation();
         this.close(e.key !== 'Escape');
