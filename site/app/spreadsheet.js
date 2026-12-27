@@ -63,6 +63,8 @@ const reads = (refs, [c, r]) => refs.some((f) => c >= f.c0 && c <= f.c1 && (r ==
 // The table of a pendulum: the lengths in metres and the times that a watch gave, in seconds
 const LENGTHS = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2];
 const PERIODS = [0.91, 1.09, 1.28, 1.41, 1.57, 1.67, 1.81, 1.89, 2.02, 2.09, 2.21];
+const THEORY = '0.89714 1.09877 1.26875 1.4185 1.55389 1.6784 1.79428 1.90312 2.00607 2.10398 2.19754'.split(' ');
+const BOBS = 'steel steel brass steel wood brass steel wood steel brass wood'.split(' ');
 
 /** The columns of a sheet and their values; it lives as long as its document, with or without a page. */
 class Sheet {
@@ -81,7 +83,7 @@ class Sheet {
                 this.changed();
             }
         );
-        const [length, period, theory, words, answers] = this.columns;
+        const [length, period, theory, words, answers, bob] = this.columns;
         length.name = 'length';
         length.cells = [, ...LENGTHS.map((v) => typed(String(v)))];
         period.name = 'period';
@@ -89,13 +91,20 @@ class Sheet {
         theory.name = 'theory';
         theory.width = 150;
         theory.formula = '=2*π*√(length/9.81)';
+        // The answers of the engine, as a saved document keeps them
+        theory.list = THEORY;
         words.cells = [, ...['mean', 'median', 'longest', 'spread'].map((v) => typed(`"${v}"`))];
         answers.cells = [
             ,
-            ...['=mean(period)', '=median(period)', '=max(b1:b11)', '=e3-min(b1:b11)'].map((v) => typed(v))
+            { text: '=mean(period)', value: '1.63182' },
+            { text: '=median(period)', value: '1.67' },
+            { text: '=max(b1:b11)', value: '2.21' },
+            { text: '=e3-min(b1:b11)', value: '1.3' }
         ];
+        bob.name = 'bob';
+        bob.cells = [, ...BOBS.map((v) => typed(`"${v}"`))];
         doc.on('change', (name) => this.follow(name));
-        this.changed();
+        this.columns.forEach((_, c) => this.publish(c));
     }
 
     named(name) {
@@ -1066,6 +1075,16 @@ class Page {
                 enabled: this.rect.r0 >= 1 && !this.rect.columns && this.rect.r1 > this.rect.r0
             },
             { label: 'Clear Data', run: () => this.clear(), enabled: this.at.r !== NAME },
+            {
+                label: 'Random',
+                items: [
+                    call('Number', 'rand(▮)'),
+                    call('Integer', 'randInt(▮)'),
+                    call('Binomial', 'randBin(▮)'),
+                    call('Normal', 'randNorm(▮)'),
+                    call('Sample', 'randSamp(▮)')
+                ]
+            },
             {
                 label: 'List Math',
                 items: [
