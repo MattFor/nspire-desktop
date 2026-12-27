@@ -545,6 +545,7 @@ impl ScriptEditor {
 	fn hear(&self, note: &Note) {
 		match note {
 			Note::Print(text) => {
+				follow_end(&self.panels[0]);
 				let b = self.panels[0].buffer();
 				b.insert(&mut b.end_iter(), &format!("{}\n", text.replace('\0', "")));
 				let over = b.line_count() - MAX_CONSOLE;
@@ -553,9 +554,6 @@ impl ScriptEditor {
 				{
 					b.delete(&mut b.start_iter(), &mut end);
 				}
-				let end = b.create_mark(None, &b.end_iter(), false);
-				self.panels[0].scroll_mark_onscreen(&end);
-				b.delete_mark(&end);
 			}
 			Note::Stopped {
 				line,
@@ -928,6 +926,30 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 	}
 }
 
+/// Called before a line comes: keeps the end of `v` in sight if it is there now. GTK measures the lines a part at a
+/// time, so the end moves for some frames.
+fn follow_end(v: &gtk::TextView) {
+	let at_end = |a: gtk::Adjustment| a.value() + a.page_size() >= a.upper() - 1.0;
+	if v.has_css_class("follows") || !v.vadjustment().is_some_and(at_end) {
+		return;
+	}
+	v.add_css_class("follows");
+	let (last, still) = (Cell::new(f64::NAN), Cell::new(0));
+	v.add_tick_callback(move |v, _| {
+		let Some(a) = v.vadjustment() else {
+			return glib::ControlFlow::Break;
+		};
+		let end = a.upper() - a.page_size();
+		still.set(if last.replace(end) == end { still.get() + 1 } else { 0 });
+		a.set_value(end);
+		if still.get() < 5 {
+			return glib::ControlFlow::Continue;
+		}
+		v.remove_css_class("follows");
+		glib::ControlFlow::Break
+	});
+}
+
 /// A new editor window; the author may change the script.
 fn show(tab: &DocTab, pane: PaneId, script: &LuaScript, author: bool) -> Option<ScriptEditor> {
 	let parent = tab.window()?;
@@ -965,6 +987,8 @@ fn show(tab: &DocTab, pane: PaneId, script: &LuaScript, author: bool) -> Option<
 		.start_child(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build())
 		.end_child(&book)
 		.shrink_start_child(false)
+		// Cut at its end, the Console would hide its newest line.
+		.shrink_end_child(false)
 		.resize_end_child(false)
 		.vexpand(true)
 		.build();

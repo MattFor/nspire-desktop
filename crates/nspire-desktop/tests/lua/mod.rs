@@ -683,6 +683,15 @@ fn lua_editor(c: &Ctx) -> Result<(), String> {
 		text(&e.panels[0]).ends_with("again1\nscript:4: at the end\n")
 	})
 	.map_err(|m| format!("{m}: {:?}", text(&e.panels[0])))?;
+	b.set_text("for i=1,90 do print('line ' .. i) end\n");
+	c.w.activate("save");
+	let console = e.panels[0].vadjustment().ok_or("no Console")?;
+	c.wait("the last line in sight", || {
+		let end = console.value() + console.page_size() >= console.upper() - 1.0;
+		end && text(&e.panels[0]).ends_with("line 90\n")
+	})
+	.map_err(|m| format!("{m}: {} of {}", console.value(), console.upper()))?;
+	c.wait("saved again", || tab(c).is_ok_and(|t| !t.dirty()))?;
 	script_action(&e, "close")?;
 	drop((e, b));
 	close(c)
