@@ -4901,11 +4901,11 @@ impl Cas for GiacCas {
 		if settings.complex == ComplexFormat::Real && has_imaginary(entry) {
 			wide.complex = ComplexFormat::Rectangular;
 		}
-		let value = match self.entry(entry, &wide) {
+		let value = match self.entry(entry, &wide).and_then(public_names) {
 			// The entry stays as typed when the engine's answer has no form in TI's syntax.
 			Err(CasError::Unsupported(what)) if what.starts_with("engine result") && !stores => entry.clone(),
-			Err(CasError::Unsupported(what)) => return Err(CasError::Unsupported(what.replace('\u{1}', ""))),
-			value => shared_names(value?),
+			Err(CasError::Unsupported(what)) => return Err(CasError::Unsupported(what.replace(['\u{1}', HELD], ""))),
+			value => value?,
 		};
 		// After Break each part ends without an answer.
 		if self.brk.flag().load(std::sync::atomic::Ordering::Relaxed) {
@@ -4950,7 +4950,7 @@ impl Cas for GiacCas {
 	fn define(&mut self, name: &str, definition: Definition, settings: &DisplaySettings) -> Result<(), CasError> {
 		check_name(name)?;
 		let definition = match definition {
-			Definition::Value(v) => Definition::Value(shared_names(v)),
+			Definition::Value(v) => Definition::Value(public_names(v)?),
 			other => other,
 		};
 		if matches!(&definition, Definition::Value(v) if nested_list(v)) {
@@ -6345,7 +6345,7 @@ fn own_places(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 }
 
 /// `n` with the names back that [`own_places`] took.
-pub(crate) fn shared_names(n: MathNode) -> MathNode {
+fn shared_names(n: MathNode) -> MathNode {
 	fn shared(n: &MathNode) -> MathNode {
 		match n {
 			MathNode::Symbol(v) => MathNode::sym(v.trim_end_matches('\u{1}')),
@@ -6354,6 +6354,17 @@ pub(crate) fn shared_names(n: MathNode) -> MathNode {
 	}
 	let own = |c: &MathNode| matches!(c, MathNode::Symbol(v) if v.ends_with('\u{1}'));
 	if calculus::holds(&n, &own) { shared(&n) } else { n }
+}
+
+/// `n` as it leaves the engine. With a name in it that only the engine has, there is no answer.
+pub(crate) fn public_names(n: MathNode) -> Result<MathNode, CasError> {
+	let n = shared_names(n);
+	let own = |v: &str| v.contains(['\u{1}', '\u{2}', HELD]);
+	let inside = |c: &MathNode| matches!(c, MathNode::Symbol(v) | MathNode::Call { name: v, .. } if own(v));
+	match calculus::holds(&n, &inside) {
+		true => Err(CasError::Unsupported("engine result: a name of the engine".into())),
+		false => Ok(n),
+	}
 }
 
 /// The body of a function as it is worked out: what its conditions name can get a value in each call.

@@ -3323,6 +3323,43 @@ fn solutions_for_a_stored_variable_in_commands_and_functions() {
 	]);
 }
 
+/// A name that the engine makes for itself is in no answer, no stored value and no text.
+#[test]
+fn own_names_of_the_engine_stay_inside() {
+	let mut cas = GiacCas::new();
+	let entries = [
+		"f(x):=∫(sin(x)/x,x,0,x)",
+		"g(x):=Σ(1/x,x,1,x)",
+		"h(t):=∫(p(x)*t,x,0,1)",
+		"x:=2",
+		"solve(f(x)=3,x)",
+		"solve(f(x)=3,x)→q",
+		"q",
+		"string(solve(f(x)=3,x))",
+		"∫(f(x),x,0,b)",
+		"zeros(f(x)-3,x)",
+		"cSolve(f(x)=3,x)",
+		"fMin(f(x)*a,x)",
+		"solve(g(x)=3,x)",
+		"zeros(g(x)-3,x)",
+		"solve(Σ(p(x),x,1,x)=1,x)",
+		"string(solve(Σ(p(x),x,1,x)=1,x))",
+		"solve(∫(p(x)*x,x,0,x)=a,x)",
+		"h(b)→w",
+		"w",
+		"{h(b)}",
+	];
+	for entry in entries {
+		let node = nspire_math::parse(entry).expect(entry);
+		let shown = match cas.evaluate(&node, &DisplaySettings::default()) {
+			Ok(r) => format!("{:?} {:?} {:?}", r.value, r.display, r.full),
+			Err(e) => e.display(),
+		};
+		let inside = ["\\u{1}", "\\u{2}", "\\u{f8ff}", "\u{1}", "\u{2}", "\u{F8FF}"];
+		assert!(!inside.iter().any(|c| shown.contains(c)), "{entry}: {shown}");
+	}
+}
+
 /// A derivative and an integral without bounds have the value at the stored x.
 #[test]
 fn slopes_of_limits_and_integrals_at_a_stored_variable() {
