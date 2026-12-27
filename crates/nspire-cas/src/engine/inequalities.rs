@@ -100,6 +100,7 @@ impl GiacCas {
 			split_and(what, &mut parts);
 			let (equations, beside): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| is_equation(p));
 			if let [one] = equations.as_slice()
+				&& free_names(one).contains(&name_key(v))
 				&& holds(&answer, &|c| c == *one)
 				&& (beside.iter())
 					.all(|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) && *op != BinaryOp::Eq))

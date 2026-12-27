@@ -3011,3 +3011,12 @@ fn integrals_of_abs_under_a_condition_on_a_letter() {
 		("∫(abs(x^2-a^2),x,0,2*a)|a>0", "∫(abs(x^2-a^2),x,0,2*a)"),
 	]);
 }
+
+/// a=3 says nothing of x: it is no equation to solve.
+#[test]
+fn an_equation_of_a_letter_beside_an_inequality() {
+	auto(&[
+		("solve(x<a and a=3,x)", "x<a and a=3"),
+		("solve(√(x-9)<a and a=18,x)", "√(x-9)<a and a=18"),
+	]);
+}
