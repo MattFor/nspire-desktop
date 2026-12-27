@@ -34,6 +34,12 @@ impl GiacCas {
 		found
 	}
 
+	/// Whether [`Self::own_body`] opens a function with this body for its sums, integrals and solutions.
+	fn opens_for_names(&self, params: &[String], body: &MathNode) -> bool {
+		// solve(x^2=t,x)|x>0: the engine takes the condition for one on the answer.
+		self.runs_over_stored(body, params) || calculus::holds(body, &solves_under_conditions)
+	}
+
 	/// The body of a call to a user function with a command of our own in it, its arguments put in.
 	pub(super) fn own_body(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
 		let MathNode::Call { name, args } = n else {
@@ -48,16 +54,11 @@ impl GiacCas {
 			MathNode::Symbol(a) => matches!(self.find(a), Some(Definition::Value(MathNode::Matrix(_)))),
 			_ => false,
 		});
-		let runs = self.runs_over_stored(body, params);
-		// solve(x^2=t,x)|x>0: the engine takes the condition for one on the answer.
-		let asks = calculus::holds(body, &solves_under_conditions);
-		if params.len() != args.len() || !(matrix || self.calls_own(body) || runs || asks) {
+		if params.len() != args.len() || !(matrix || self.calls_own(body) || self.opens_for_names(params, body)) {
 			return Ok(None);
 		}
-		let (params, mut body) = (params.clone(), working_body(&read_texts(body)));
-		if runs {
-			body = own_places(&body, &|v| self.is_taken(v, &params));
-		}
+		let params = params.clone();
+		let body = own_places(&working_body(&read_texts(body)), &|v| self.is_taken(v, &params));
 		if !needs_engine(n) {
 			let place = self.random.place();
 			let fast = evaluate(n, &self.env(), s).is_ok();
@@ -103,7 +104,13 @@ impl GiacCas {
 		};
 		let vars = args.iter().skip(1).take(variable_arguments(name));
 		let vars: Vec<String> = vars.flat_map(free_names).collect();
-		if vars.is_empty() || !self.calls_own(&args[0]) {
+		let opens = |c: &MathNode| match c {
+			MathNode::Call { name, .. } => {
+				matches!(self.find(name), Some(Definition::Function { params, body }) if self.opens_for_names(params, body))
+			}
+			_ => false,
+		};
+		if vars.is_empty() || !self.calls_own(&args[0]) && !self.reaches_part(&args[0], &opens) {
 			return map_children(n, |c| self.pre_evaluate(c, s));
 		}
 		let mut held = Vec::new();
@@ -131,7 +138,8 @@ impl GiacCas {
 			let decimal = MathNode::call("nInt", parts);
 			return Ok(self.integral(&decimal, s)?.unwrap_or(decimal));
 		}
-		Ok(MathNode::call(name, parts))
+		let own = own_places(&MathNode::call(name, parts), &|v| self.is_taken(v, &[]));
+		self.slopes_first(&own, s)
 	}
 
 	/// The branch that a `when` or a `piecewise` takes. TI leaves the others alone: that ends a recursion, and

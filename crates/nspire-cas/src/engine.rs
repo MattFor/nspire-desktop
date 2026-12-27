@@ -690,6 +690,34 @@ impl GiacCas {
 		(own != *n).then_some(own)
 	}
 
+	/// `n` with the slopes of [`own_places`] worked out where the value must go in last: a list in x*x is one of
+	/// products, and the engine has no dominantTerm at a place.
+	pub(super) fn slopes_first(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let n = map_children(n, |c| self.slopes_first(c, s))?;
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = &n
+			&& let MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs: own,
+				rhs: x,
+			} = rhs.as_ref()
+			&& let (MathNode::Symbol(own), MathNode::Symbol(stored)) = (own.as_ref(), x.as_ref())
+			&& own.ends_with('\u{1}')
+			&& let Some(Definition::Value(value)) = self.find(stored)
+			&& (matches!(value, MathNode::List(_)) || top_call(lhs).as_deref() == Some("dominantterm"))
+		{
+			let slope = self.expression(lhs, s)?;
+			let open = |c: &MathNode| matches!(c, MathNode::Call { name, .. } if slopes(name) || !over(c).is_empty());
+			if !calculus::holds(&slope, &open) {
+				return Ok(substitute(&slope, own, x));
+			}
+		}
+		Ok(n)
+	}
+
 	fn is_taken(&self, v: &str, params: &[String]) -> bool {
 		self.find(v).is_some() || params.iter().any(|p| nspire_math::same_name(p, v))
 	}
@@ -1273,6 +1301,7 @@ impl GiacCas {
 		}
 		let mut n = not_too_tall(rewrite_constraint(self.resolve(n)?))?;
 		if let Some(own) = self.with_own_places(&n) {
+			let own = self.slopes_first(&own, s)?;
 			return Ok(shared_names(self.expression(&own, s)?));
 		}
 		if self.has_steps(&n)
@@ -6238,7 +6267,10 @@ fn over(n: &MathNode) -> Vec<&str> {
 			[_, v, ..] if solves(n) => named(v),
 			// The solutions name the variable that the list is for.
 			[_, v @ MathNode::Symbol(_)] if name.eq_ignore_ascii_case("exp\u{25B6}list") => named(v),
-			[f, v, ..] if slopes(name) && runs_inside(f, &named(v)) => named(v),
+			[f, vars @ ..] if slopes(name) || frees(name) => {
+				let vars: Vec<&str> = (vars.iter().take(variable_arguments(name)).flat_map(named)).collect();
+				if runs_inside(f, &vars) { vars } else { Vec::new() }
+			}
 			_ => Vec::new(),
 		},
 		_ => Vec::new(),
@@ -6271,11 +6303,25 @@ fn solves(n: &MathNode) -> bool {
 	matches!(n, MathNode::Call { name, .. } if COMMANDS.contains(&name.to_lowercase().as_str()))
 }
 
-/// Whether the call is a derivative or an integral without bounds, where [`over`] has seen those with bounds.
+/// Whether the answer of the call has the stored x in it: d(x^2,x) is 14 after x:=7. An integral has it without bounds,
+/// and [`over`] has seen those with bounds.
 fn slopes(name: &str) -> bool {
-	name == nspire_math::DERIVATIVE
-		|| calculus::is_integral(name)
-		|| ["derivative", "nderivative"].contains(&name.to_lowercase().as_str())
+	const COMMANDS: [&str; 8] = [
+		"derivative",
+		"dominantterm",
+		"nderivative",
+		"tangentline",
+		"normalline",
+		"taylor",
+		"series",
+		"impdif",
+	];
+	name == nspire_math::DERIVATIVE || calculus::is_integral(name) || COMMANDS.contains(&name.to_lowercase().as_str())
+}
+
+/// Whether the call takes its variable without a value and has none of it in the answer.
+fn frees(name: &str) -> bool {
+	["arclen", "domain", "nint"].contains(&name.to_lowercase().as_str())
 }
 
 /// Whether `f` has a call that is worked out by itself, with one of `names` in it: d(limit(x*t,t,2),x).
@@ -6290,6 +6336,13 @@ fn solves_under_conditions(n: &MathNode) -> bool {
 	matches!(n, MathNode::Binary { op: BinaryOp::With, lhs, .. } if solves(lhs))
 }
 
+/// Whether `n` is a difference at a place that `given` names: centralDiff(x^2,x)|x=3.
+fn at_place(n: &MathNode, given: &MathNode) -> bool {
+	let differs = |name: &str| between_places(name) || name.eq_ignore_ascii_case("nderivative");
+	let named = |c: &MathNode| condition(c).is_some_and(|(v, _)| over(n).iter().any(|x| nspire_math::same_name(x, v)));
+	matches!(n, MathNode::Call { name, .. } if differs(name)) && calculus::holds(given, &named)
+}
+
 fn between_places(name: &str) -> bool {
 	["centraldiff", "avgrc"].contains(&name.to_lowercase().as_str())
 }
@@ -6300,7 +6353,12 @@ fn own_places(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 	let free = |n: &MathNode, by: &MathNode| {
 		let taken = over(by).into_iter().filter(|v| stored(v));
 		taken.fold(n.clone(), |n, v| {
-			substitute(&n, v, &MathNode::Symbol(format!("{v}\u{1}")))
+			let mut own = format!("{v}\u{1}");
+			// In the body of h(t):=sum(seq(x*t,x,1,3)) t can be such a name already.
+			while calculus::holds(by, &|c| matches!(c, MathNode::Symbol(s) if *s == own)) {
+				own.push('\u{1}');
+			}
+			substitute(&n, v, &MathNode::Symbol(own))
 		})
 	};
 	let own = map_children(n, |c| Ok(own_places(c, stored))).unwrap_or_else(|_| n.clone());
@@ -6315,21 +6373,39 @@ fn own_places(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 				} => MathNode::binary(BinaryOp::Eq, free(lhs, n), rhs.as_ref().clone()),
 				a => free(a, n),
 			};
-			if let [f, v, ..] = args.as_mut_slice() {
+			let vars = 1..args.len().min(1 + variable_arguments(&name).max(1));
+			if let [f, rest @ ..] = args.as_mut_slice() {
 				*f = free(f, n);
-				*v = match &*v {
-					MathNode::List(all) => MathNode::List(all.iter().map(place).collect()),
-					v => place(v),
-				};
+				for v in &mut rest[..vars.len()] {
+					*v = match &*v {
+						MathNode::List(all) => MathNode::List(all.iter().map(place).collect()),
+						v => place(v),
+					};
+				}
 			}
-			let at_stored = args.get(1) != plain.get(1) && matches!(plain.get(1), Some(MathNode::Symbol(_)));
-			let at = |own: &MathNode| MathNode::binary(BinaryOp::Eq, own.clone(), plain[1].clone());
+			let at = |own: &MathNode, plain: &MathNode| match (own, plain) {
+				(MathNode::Symbol(v), MathNode::Symbol(x)) if v != x => {
+					Some(MathNode::binary(BinaryOp::Eq, own.clone(), plain.clone()))
+				}
+				_ => None,
+			};
 			// centralDiff(x^2,x) is the slope at the stored x.
-			if at_stored && (between_places(&name) || name.eq_ignore_ascii_case("nderivative")) {
-				args[1] = at(&args[1]);
-			} else if at_stored && slopes(&name) && args.len() < 4 {
-				let at = at(&args[1]);
-				return MathNode::binary(BinaryOp::With, MathNode::Call { name, args }, at);
+			if between_places(&name) || name.eq_ignore_ascii_case("nderivative") {
+				if let Some(at) = args.get(1).and_then(|own| at(own, &plain[1])) {
+					args[1] = at;
+				}
+			} else if slopes(&name) && !(calculus::is_integral(&name) && args.len() == 4) {
+				// Also in tangentLine(x^2,x=1).
+				let side = |n: &MathNode| match n {
+					MathNode::Binary {
+						op: BinaryOp::Eq, lhs, ..
+					} => lhs.as_ref().clone(),
+					n => n.clone(),
+				};
+				let stored = vars.filter_map(|i| at(&side(&args[i]), &side(&plain[i])));
+				if let Some(at) = stored.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+					return MathNode::binary(BinaryOp::With, MathNode::Call { name, args }, at);
+				}
 			}
 			MathNode::Call { name, args }
 		}
@@ -6337,10 +6413,19 @@ fn own_places(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 			MathNode::Binary {
 				op: BinaryOp::With,
 				lhs: by,
-				..
+				rhs: given,
 			},
-			MathNode::Binary { op, lhs, rhs },
-		) if solves(by) => MathNode::binary(op, *lhs, free(&rhs, by)),
+			MathNode::Binary { op, mut lhs, rhs },
+		) if solves(by) || at_place(by, given) => {
+			// The place of centralDiff(x^2,x)|x=3 is 3, not the stored x.
+			if let MathNode::Call { args, .. } = lhs.as_mut()
+				&& let Some(place) = args.get_mut(1).filter(|_| !solves(by))
+				&& let MathNode::Binary { lhs: own, .. } = &*place
+			{
+				*place = own.as_ref().clone();
+			}
+			MathNode::binary(op, *lhs, free(&rhs, by))
+		}
 		(_, own) => own,
 	}
 }

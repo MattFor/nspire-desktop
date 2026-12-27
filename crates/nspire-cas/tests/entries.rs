@@ -3323,6 +3323,44 @@ fn solutions_for_a_stored_variable_in_commands_and_functions() {
 	]);
 }
 
+/// A function of the document keeps the variable of the command and its own inner one apart from the stored values.
+#[test]
+fn functions_with_inner_variables_after_stored_names() {
+	auto(&[
+		("h(x):=Σ(k*x,k,1,3)", "Done"),
+		("g(x):=∫(x^2,x,0,x)", "Done"),
+		("l(x):=limit(k^2+k,k,x)", "Done"),
+		("e(x):=2*h(x)", "Done"),
+		("k:=5", "5"),
+		("x:=2", "2"),
+		("d(h(x),x)", "6"),
+		("d(h(x),x)|x=3", "6"),
+		("∫(h(x),x)", "12"),
+		("∫(h(x),x,0,b)", "3*b^2"),
+		("nDerivative(h(x),x=3)", "6"),
+		("centralDiff(h(x),x=3)", "6."),
+		("nInt(h(x),x,0,1)", "3."),
+		("nSolve(h(x)=12,x=1)", "2."),
+		("solve(h(x)=12,x)", "x=2"),
+		("fMin(h(x)^2,x)", "x=0"),
+		("d(e(x),x)", "12"),
+		("d(g(x),x)", "4"),
+		("arcLen(g(x),x,0,1)", "1.08943"),
+		("taylor(g(x),x,3,1)", "8/3"),
+		("d(l(x),x)", "5"),
+		("tangentLine(l(x),x,1)", "5"),
+		("normalLine(l(x),x,1)", "5/3"),
+		("dominantTerm(l(x),x)", "2"),
+		("impDif(l(x)+y^2=1,x,y)", "−5/(2*y)"),
+		("nDerivative(l(x),x=3)", "7"),
+		("nInt(l(x),x,0,1)", "0.833333"),
+		("limit(l(x),x,3)", "12"),
+		("x:={1,2}", "{1,2}"),
+		("d(g(x)*x,x)", "{4/3,32/3}"),
+		("x+d(∫(k^2,k,0,x)*x,x)", "{7/3,38/3}"),
+	]);
+}
+
 /// A name that the engine makes for itself is in no answer, no stored value and no text.
 #[test]
 fn own_names_of_the_engine_stay_inside() {
@@ -3381,6 +3419,12 @@ fn slopes_of_limits_and_integrals_at_a_stored_variable() {
 		("d(x^2,x)", "14"),
 		("∫(x^2,x)", "343/3"),
 		("d(limit(x^2*t,t,2),x)", "28"),
+		("tangentLine(limit(x^2*t,t,2),x,1)", "26"),
+		("normalLine(limit(x*t,t,2),x,1)", "−1"),
+		("dominantTerm(limit(x*t+1/x,t,2),x)", "1/7"),
+		("arcLen(limit(x*t,t,2),x,0,1)", "√(5)"),
+		("impDif(limit(x*t,t,2)=y^2,x,y)", "1/y"),
+		("centralDiff(∫(ℯ^(−t^2/2),t,−∞,x),x=3)", "0.011109"),
 		("1+x*d(limit(x*t,t,2),x)", "15"),
 		("∫(limit(x*t,t,2),x)", "49"),
 		("x:={1,2}", "{1,2}"),
