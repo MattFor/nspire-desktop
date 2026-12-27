@@ -86,6 +86,81 @@
                         }
                     }
                 }
+                .live-entry {
+                    min-height: 4.25rem;
+                    margin-top: 1.25rem;
+                    padding: 0.75rem 1rem;
+                    background: var(--code);
+                    font:
+                        0.9em/1.5 ui-monospace,
+                        'DejaVu Sans Mono',
+                        Menlo,
+                        Consolas,
+                        monospace;
+                    overflow-wrap: anywhere;
+                }
+                .live-entry i {
+                    color: var(--teal);
+                    font-style: normal;
+                    font-weight: 700;
+                }
+                .live-entry .out {
+                    display: block;
+                    white-space: pre-wrap;
+                }
+                .live-entry form {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: center;
+                    gap: 0.25rem 0.6rem;
+                }
+                .live-entry input {
+                    flex: 1 1 12rem;
+                    min-width: 0;
+                    min-height: 2.75rem;
+                    padding: 0 0.6rem;
+                    border: 1px solid var(--soft);
+                    border-radius: 0;
+                    background: var(--page);
+                    color: inherit;
+                    font: inherit;
+                }
+                .live-entry button {
+                    min-width: 6.5rem;
+                    min-height: 2.75rem;
+                    border: 0;
+                    background: var(--teal);
+                    color: var(--page);
+                    font:
+                        700 1rem Cantarell,
+                        sans-serif;
+                }
+                .live-entry ::selection {
+                    background: var(--teal);
+                    color: var(--page);
+                }
+                .live-entry button:disabled {
+                    opacity: 0.6;
+                }
+                .live-note {
+                    margin: 0.5rem 0 0;
+                    color: var(--soft);
+                    font-size: 0.95rem;
+                }
+                .live-entry [role='log'] > div {
+                    margin-bottom: 0.25rem;
+                }
+                @media (scripting: none) {
+                    .live-entry,
+                    .live-note {
+                        display: none;
+                    }
+                }
+                @media (prefers-reduced-motion: no-preference) {
+                    .live-entry [role='log'] > div {
+                        animation: appear 0.25s;
+                    }
+                }
             </style>
             <h1>Nspire Compute</h1>
             <p class="lead">TI-Nspire CX CAS answers on the Linux command line, for scripts and AI agents.</p>
@@ -140,6 +215,8 @@
                     </div>
                 </div>
                 <figcaption>Real output</figcaption>
+                <div class="live-entry" data-demo="entry"></div>
+                <p class="live-note">This line computes in the browser. The first entry loads the engine, about 7 MB.</p>
             </figure>
             <section class="download" id="install" aria-labelledby="install-title">
                 <h2 id="install-title">Install</h2>
