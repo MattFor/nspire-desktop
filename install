@@ -117,7 +117,18 @@ put 644 "$data/$id.metainfo.xml" "share/metainfo/$id.metainfo.xml"
 put 644 "$data/$id.svg" "share/icons/hicolor/scalable/apps/$id.svg"
 put 644 "$data/$id.mime.xml" "share/mime/packages/$id.xml"
 put 644 LICENSE share/licenses/nspire-desktop/LICENSE
-put 644 LICENSE-THIRD-PARTY share/licenses/nspire-desktop/LICENSE-THIRD-PARTY
+# A checkout names the bundled projects only, and cargo knows the crates. The file of a release tarball has both.
+third=LICENSE-THIRD-PARTY
+if [ -x packaging/licenses ] && command -v cargo >/dev/null; then
+    third=$(mktemp)
+    trap 'rm -f "$third"' EXIT
+    {
+        cat LICENSE-THIRD-PARTY
+        echo
+        packaging/licenses "$(rustc -vV | sed -n 's/^host: //p')" nspire-desktop nspire-lua
+    } >"$third"
+fi
+put 644 "$third" share/licenses/nspire-desktop/LICENSE-THIRD-PARTY
 
 if [ -n "$destdir" ]; then
     exit 0

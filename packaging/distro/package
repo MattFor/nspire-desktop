@@ -29,7 +29,8 @@ case $id in
     debian | ubuntu)
         root=$work/root
         ./install --destdir "$root" --prefix /usr --bin-dir "$bin"
-        cat LICENSE LICENSE-THIRD-PARTY >"$work/copyright"
+        third=$root/usr/share/licenses/nspire-desktop/LICENSE-THIRD-PARTY
+        cat LICENSE "$third" >"$work/copyright"
         install -Dm644 "$work/copyright" "$root/usr/share/doc/nspire-desktop/copyright"
         arch=$(dpkg --print-architecture)
         # dpkg-shlibdeps wants a debian/control in the folder it runs in.
@@ -58,7 +59,7 @@ EOF
         mkdir -p "$work/$t/bin" "$work/$t/data"
         cp "$bin/nspire-desktop" "$bin/nspire-lua-host" "$bin/nspire-micropython" "$work/$t/bin/"
         cp crates/nspire-desktop/data/com.mattfor.NspireDesktop.* "$work/$t/data/"
-        cp install LICENSE LICENSE-THIRD-PARTY README.md "$work/$t/"
+        cp install LICENSE "$third" README.md "$work/$t/"
         tar -C "$work" -czf "$out/$t.tar.gz" --owner=0 --group=0 "$t"
         ;;
     fedora | opensuse-tumbleweed)

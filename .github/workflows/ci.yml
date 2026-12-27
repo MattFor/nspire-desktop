@@ -46,6 +46,7 @@ jobs:
           sudo apt-get install -y libgtk-4-dev libglib2.0-dev-bin
           rustup component add rustfmt clippy
           curl -fsSL -o shfmt https://github.com/mvdan/sh/releases/download/v3.14.0/shfmt_v3.14.0_linux_amd64
+          echo "fe42021c7272ef2d67ea36cbc3031683c625d0badec733ef3a57b567246a0b66  shfmt" | sha256sum -c
           sudo install shfmt /usr/local/bin/
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -60,8 +61,12 @@ jobs:
 
       - name: Shell
         run: |
-          shellcheck .github/bump-version scripts/ci-container
-          shfmt -d -i 4 -ci -bn .github/bump-version scripts/ci-container
+          shellcheck .github/bump-version scripts/ci-container packaging/licenses
+          shfmt -d -i 4 -ci -bn .github/bump-version scripts/ci-container packaging/licenses
+
+      - name: Licences of the crates in the programs
+        # Fails here, not in a release, when a new crate comes without a licence text.
+        run: packaging/licenses x86_64-unknown-linux-gnu nspire-desktop nspire-lua >/dev/null
 
       - name: Prettier
         run: npx --yes prettier@3.9.6 --check .

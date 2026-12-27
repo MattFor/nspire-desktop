@@ -47,6 +47,8 @@ JOBS=%{?_smp_build_ncpus}%{!?_smp_build_ncpus:4} crates/nspire-python/micropytho
 %install
 cd nspire-desktop
 ./install --destdir %{buildroot} --prefix %{_prefix} --bin-dir "${CARGO_TARGET_DIR:-target}/release"
+# ./install added the crates to the list; %license below takes the file from here.
+cp %{buildroot}%{_datadir}/licenses/nspire-desktop/LICENSE-THIRD-PARTY .
 
 %files
 %license nspire-desktop/LICENSE nspire-desktop/LICENSE-THIRD-PARTY

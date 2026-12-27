@@ -62,7 +62,7 @@ rustPlatform.buildRustPackage {
 
   installPhase = ''
     runHook preInstall
-    patchShebangs install
+    patchShebangs install packaging/licenses
     ./install --prefix "$out" --destdir / --bin-dir ${releaseDir}
     runHook postInstall
   '';

@@ -29,6 +29,7 @@
 - F6 goes to Document Tools and back, and Alt with a letter opens a menu. Screen captures can be saved as GIF and TIFF.
 - Document Settings ▸ Make Default keeps the settings for new documents.
 - Preferences ▸ Advanced has a TI compatibility mode, off by default. It repeats known errors of TI's software.
+- Every package and the Flatpak hold the licences of the Rust crates in the programs.
 
 ### Changed
 
