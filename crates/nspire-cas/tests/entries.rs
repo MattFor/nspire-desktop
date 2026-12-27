@@ -3410,8 +3410,9 @@ fn functions_with_inner_variables_after_stored_names() {
 fn own_names_of_the_engine_stay_inside() {
 	let mut cas = GiacCas::new();
 	let entries = [
-		"f(x):=∫(sin(x)/x,x,0,x)",
+		"f(x):=∫(p(x)/x,x,0,x)",
 		"g(x):=Σ(1/x,x,1,x)",
+		"r(x):=∫(sin(x)/x,x,0,x)",
 		"h(t):=∫(p(x)*t,x,0,1)",
 		"x:=2",
 		"solve(f(x)=3,x)",
@@ -3421,7 +3422,9 @@ fn own_names_of_the_engine_stay_inside() {
 		"∫(f(x),x,0,b)",
 		"zeros(f(x)-3,x)",
 		"cSolve(f(x)=3,x)",
-		"fMin(f(x)*a,x)",
+		"string(solve(r(x)=3,x))",
+		"∫(r(x),x,0,b)",
+		"fMin(r(x)*a,x)",
 		"solve(g(x)=3,x)",
 		"zeros(g(x)-3,x)",
 		"solve(Σ(p(x),x,1,x)=1,x)",

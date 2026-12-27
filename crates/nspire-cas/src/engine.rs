@@ -6452,7 +6452,7 @@ pub(crate) fn public_names(n: MathNode, entry: &MathNode) -> Result<MathNode, Ca
 			&|c| matches!(c, MathNode::Symbol(s) if nspire_math::same_name(s, v)),
 		)
 	};
-	let own = |v: &str| v.contains(['\u{1}', '\u{2}', HELD]) && !given(v);
+	let own = |v: &str| v.contains(['\u{1}', HELD]) || v.contains('\u{2}') && !given(v);
 	let inside = |c: &MathNode| matches!(c, MathNode::Symbol(v) | MathNode::Call { name: v, .. } if own(v));
 	match calculus::holds(&n, &inside) {
 		true => Err(CasError::Unsupported("engine result: a name of the engine".into())),
