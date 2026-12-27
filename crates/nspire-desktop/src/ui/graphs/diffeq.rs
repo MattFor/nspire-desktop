@@ -356,7 +356,8 @@ impl GraphsView {
 		let count = de.equations.len();
 		let s = &de.settings;
 		match (s.field, drawn.as_slice()) {
-			(1, &[i]) if s.axes.is_none() => {
+			// Of several unknowns TI draws the field of the first.
+			(1, &[i, ..]) if s.axes.is_none() => {
 				let slope = |x: f64, y: f64| {
 					let mut at = vec![0.0; count];
 					at[i] = y;

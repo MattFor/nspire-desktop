@@ -156,6 +156,9 @@ pub fn editor_graphs_diff_eq(c: &Ctx) -> Result<(), String> {
 		de.name == "de1" && de.drawn() == [0, 1] && de.solutions.len() == 8,
 		|| format!("{de:?}"),
 	)?;
+	c.wait("the field of the first equation", || {
+		t.graphs_view().is_some_and(|v| v.field_size() > 100)
+	})?;
 	c.h.pump(150);
 	c.h.shot("graphs-diff-eq-system.png")?;
 	for _ in 0..4 {
