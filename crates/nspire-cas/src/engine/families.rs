@@ -16,6 +16,8 @@ type Curve = nspire_math::eval::CompiledFunction;
 pub(super) struct Test {
 	left: Curve,
 	right: Curve,
+	/// The terms of the sides.
+	terms: Vec<Curve>,
 	/// What a value of the entry divides by.
 	never_zero: Vec<Curve>,
 	/// Whether the sides may be complex: only a division by 0 tells then.
@@ -58,8 +60,19 @@ impl Test {
 			let change = [-step, step].map(|d| (f.eval(t + d) - f.eval(t)).abs());
 			let change = change.into_iter().fold(f64::NAN, f64::max);
 			let rounded = change.is_nan() || f.eval(t).abs() <= 8.0 * change;
-			rounded && Test::zero(&|t| f.eval(t), t, near) == Some(true)
+			rounded
+				&& Test::zero(&|t| f.eval(t), t, near) == Some(true)
+				&& !self.meets_beside(t, f.eval(t).abs() * step / change)
 		})
+	}
+
+	/// Whether the sides meet at `t` and part within its distance `gap` to a place without a value: 1/x=2*10^12 has the
+	/// solution 5*10^(−13), which is not 0.
+	fn meets_beside(&self, t: f64, gap: f64) -> bool {
+		let [before, after] = [t - 0.1 * gap, t + 0.1 * gap].map(|t| self.difference(t));
+		let size = self.terms.iter().map(|f| f.eval(t).abs()).fold(0.0, f64::max);
+		let apart = 1e-12 * size + 2.0 * self.difference(t).abs();
+		before.min(after) < -apart && before.max(after) > apart
 	}
 
 	/// Whether `f` is 0 at `t`, as its values at the distance `near` tell.
@@ -247,7 +260,20 @@ impl GiacCas {
 		let mut divisors = Vec::new();
 		visit(what, &mut |c| divisors.extend(divisor(c)));
 		divisors.retain(|d| free_names(d).contains(&name_key(x)));
+		fn terms<'a>(n: &'a MathNode, all: &mut Vec<&'a MathNode>) {
+			match n {
+				MathNode::Binary {
+					op: BinaryOp::Add | BinaryOp::Sub,
+					lhs,
+					rhs,
+				} => [lhs, rhs].into_iter().for_each(|n| terms(n, all)),
+				n => all.push(n),
+			}
+		}
+		let mut parts = Vec::new();
+		[lhs, rhs].into_iter().for_each(|n| terms(n, &mut parts));
 		Some(Test {
+			terms: parts.into_iter().map(curve).collect::<Option<_>>()?,
 			left: curve(lhs)?,
 			right: curve(rhs)?,
 			never_zero: divisors.iter().map(curve).collect::<Option<_>>()?,

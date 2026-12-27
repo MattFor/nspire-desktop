@@ -3158,6 +3158,25 @@ fn systems_with_very_small_and_very_large_numbers() {
 	]);
 }
 
+/// 6*10^(−14) is not 0, where the logarithm has no value.
+#[test]
+fn roots_next_to_a_place_without_a_value() {
+	auto(&[
+		("solve(−log(x,10)=13.2,x)", "x=6.30957ᴇ−14"),
+		("solve(ln(x)=−30,x)", "x=@e^(−30)"),
+		("solve(1/x=2*10^12,x)", "x=1/2000000000000"),
+		("solve(4ᴇ−12/x=0.5,x)", "x=8.ᴇ−12"),
+		("solve(1/x^2=4ᴇ24,x)", "x=−5.ᴇ−13 or x=5.ᴇ−13"),
+		("solve(1/(x-1)=2ᴇ12,x)", "x=1."),
+		("zeros(1/x-2ᴇ12,x)", "{5.ᴇ−13}"),
+		// Holes stay holes.
+		("solve(sin(x)/x=1,x)", "false"),
+		("solve(x^2/x=0,x)", "false"),
+		("solve(abs(x+3)*(x+3)/(x+3)=0,x)", "false"),
+		("solve((x^2-4)/(x-2)=4,x)", "false"),
+	]);
+}
+
 /// Large numbers for the letter hide an end at 0 by rounding.
 #[test]
 fn ends_at_zero_beside_large_letters() {
