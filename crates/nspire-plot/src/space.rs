@@ -779,6 +779,8 @@ impl Furniture<'_> {
 	fn frame(&mut self, show: Show) {
 		let half = self.space.half();
 		let signs = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
+		// The middle and half the width of the end values so far, in handheld pixels.
+		let mut ends: Vec<([f64; 2], f64)> = Vec::new();
 		for (axis, letter) in LETTERS.into_iter().enumerate() {
 			let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
 			let at = |s: [f64; 2], along: f64| {
@@ -797,9 +799,9 @@ impl Furniture<'_> {
 			let Some(side) = signs.into_iter().max_by(|a, b| place(a).total_cmp(&place(b))) else {
 				continue;
 			};
-			if self.heading(at(side, -half[axis]), at(side, half[axis])).is_none() {
+			let Some(along_side) = self.heading(at(side, -half[axis]), at(side, half[axis])) else {
 				continue;
-			}
+			};
 			// Marks point out of the box, square to their side: of the two such directions, the one that shows best.
 			let outwards = [[side[0], 0.0], [0.0, side[1]]].map(|d| {
 				let (a, b) = (self.view.project([0.0; 3]).0, self.view.project(at(d, 0.0)).0);
@@ -814,8 +816,24 @@ impl Furniture<'_> {
 			}
 			self.text(at(side, 0.0), out, 11.0, letter.into());
 			if show.ends {
-				self.text(at(side, -half[axis]), out, 9.0, end_label(self.space.min[axis]));
-				self.text(at(side, half[axis]), out, 9.0, end_label(self.space.max[axis]));
+				for (end, value) in [(-1.0, self.space.min[axis]), (1.0, self.space.max[axis])] {
+					let (corner, text) = (at(side, end * half[axis]), end_label(value));
+					// A little inwards or outwards: two sides that meet at a corner have their end values there.
+					let away = |by: f64| [0, 1].map(|i| out[i] * 9.0 - end * by * along_side[i]);
+					let (on, half) = (self.view.project(corner).0, 3.0 * text.chars().count() as f64);
+					let middle = |by: f64| {
+						let away = away(by);
+						[0, 1].map(|i| on[i] / self.px + away[i])
+					};
+					let free = |by: &f64| {
+						let m = middle(*by);
+						ends.iter()
+							.all(|(p, other)| (m[0] - p[0]).abs() >= half + other || (m[1] - p[1]).abs() >= 8.0)
+					};
+					let by = [6.0, -6.0, 14.0].into_iter().find(free).unwrap_or(6.0);
+					ends.push((middle(by), half));
+					self.text(corner, away(by), 1.0, text);
+				}
 			}
 			let step = self.space.step[axis];
 			let first = marks.iter().find(|(v, _)| (v - step).abs() < step * 1e-6);
@@ -1241,6 +1259,28 @@ mod tests {
 			"\u{2212}5",
 		];
 		assert_eq!(texts(TI), all);
+		// Two end values at one corner do not lie on each other: a digit is about 6 wide and 8 high.
+		for turn in 0..36 {
+			let camera = Camera {
+				theta: f64::from(turn) * 10f64.to_radians(),
+				..TI
+			};
+			let p = picture(&camera.view(318.0, 212.0), &Space::STANDARD, show, &[], None, 1.0);
+			let ends: Vec<_> = p
+				.items
+				.iter()
+				.filter_map(|i| match i {
+					Item::Text { at, text } if text.ends_with('5') => Some((*at, 3.0 * text.chars().count() as f64)),
+					_ => None,
+				})
+				.collect();
+			for (i, (a, half)) in ends.iter().enumerate() {
+				for (b, other) in &ends[..i] {
+					let apart = (a[0] - b[0]).abs() >= half + other || (a[1] - b[1]).abs() >= 8.0;
+					assert!(apart, "turn {turn}: {a:?} {b:?}");
+				}
+			}
+		}
 		// Down the z axis there is no z side to label.
 		let top = Camera {
 			theta: 0.0,
