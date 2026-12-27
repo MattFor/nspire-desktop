@@ -105,7 +105,7 @@ class Page {
     constructor(root, doc, empty) {
         this.doc = doc;
         this.sheet = sheetOf(doc);
-        if (!states.has(doc)) states.set(doc, first());
+        if (!states.has(doc)) states.set(doc, { ...first(), ...doc.first?.plot });
         this.state = empty ? { ...first(), x: null, y: null, kind: 'cases', objects: [] } : states.get(doc);
         this.canvas = make('canvas', { role: 'img', tabIndex: 0 });
         this.ctx = this.canvas.getContext('2d');
@@ -224,7 +224,12 @@ class Page {
         if (!cases.length || state.kind === 'cases' || state.kind === 'pie') return [0, 1, 0, 1];
         if (state.kind === 'histogram') {
             const { width } = this.bins;
-            return [bars[0].low - width / 2, bars.at(-1).high + width / 2, 0, 1.15 * top * this.per];
+            const normal = state.objects.find((o) => o.type === 'normal');
+            const peak = Math.max(
+                top * this.per,
+                (cases.length > 1 && normal && this.compute(normal).f(mean(xs))) || 0
+            );
+            return [bars[0].low - width / 2, bars.at(-1).high + width / 2, 0, 1.15 * peak];
         }
         if (NAMED.includes(state.kind)) return [0, bars.length, 0, 1.1 * top];
         if (state.kind === 'normal') return [...around(xs), ...around(cases.map((c) => c.level))];
@@ -391,8 +396,12 @@ class Page {
         const small = this.width < 520;
         const side = this.free || (this.bars.length && kind !== 'pie' && kind !== 'dots') || this.upright;
         const foot = kind !== 'cases' && kind !== 'pie';
+        // Room for the longest number beside the axis
+        const numbers =
+            side && !this.upright ? marks(...this.window.slice(2), this.height, 44).map((v) => shown(v)) : [];
+        const long = Math.max(0, ...numbers.map((text) => text.length)) * 7.5 + 14;
         return {
-            left: (small ? 26 : 32) + (side ? (small ? 34 : 42) : 0),
+            left: (small ? 26 : 32) + (side ? Math.max(small ? 34 : 42, long) : 0),
             right: this.width,
             foot:
                 this.height -
@@ -1286,7 +1295,13 @@ class Page {
             label: at < 0 ? 'Show Normal PDF' : 'Hide Normal PDF',
             enabled: this.state.kind === 'histogram' && this.cases.length > 1,
             run: () => {
-                if (at < 0) return this.add({ type: 'normal' });
+                if (at < 0) {
+                    this.add({ type: 'normal' });
+                    // The whole curve shows
+                    const all = this.whole();
+                    if (all[3] > this.window[3]) this.zoom([...this.window.slice(0, 3), all[3]]);
+                    return;
+                }
                 this.state.selected = at;
                 this.remove();
             }

@@ -83,9 +83,18 @@ class Sheet {
                 this.changed();
             }
         );
-        if (!empty) this.pendulum();
+        if (!empty && doc.first?.columns) this.fill(doc.first.columns);
+        else if (!empty) this.pendulum();
         doc.on('change', (name) => this.follow(name));
         this.columns.forEach((_, c) => this.publish(c));
+    }
+
+    /** Named columns: `{ name: [values] }`. */
+    fill(columns) {
+        Object.entries(columns).forEach(([name, values], c) => {
+            const cells = [, ...values.map((v) => typed(typeof v === 'string' ? `"${v}"` : String(v)))];
+            Object.assign(this.columns[c], { name, cells });
+        });
     }
 
     /** The first sheet of a document: the lengths and the periods of a pendulum. */

@@ -111,7 +111,9 @@ export function popup(home, x, y, items) {
     });
     menu.showPopover();
     const { offsetWidth, offsetHeight } = menu;
-    menu.style.left = `${Math.max(4, Math.min(x, innerWidth - offsetWidth - 4))}px`;
+    // Without the scroll bar of the page
+    const { clientWidth } = document.documentElement;
+    menu.style.left = `${Math.max(4, Math.min(x, clientWidth - offsetWidth - 4))}px`;
     menu.style.top = `${Math.max(4, Math.min(y, innerHeight - offsetHeight - 4))}px`;
     menu.querySelector('button:enabled')?.focus({ preventScroll: true });
     return menu;

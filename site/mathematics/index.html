@@ -14,6 +14,12 @@
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="stylesheet" href="/style.css" />
+        <link rel="modulepreload" href="/demo/demo.js" />
+        <link rel="modulepreload" href="/demo/engine.js" />
+        <link rel="modulepreload" href="/demo/window.js" />
+        <link rel="modulepreload" href="/app/live.js" />
+        <link rel="modulepreload" href="/app/geometry.js" />
+        <link rel="preload" href="/demo/engine_bg.wasm" as="fetch" type="application/wasm" crossorigin />
         <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
         <meta property="og:type" content="website" />
@@ -21,7 +27,7 @@
         <meta property="og:title" content="Mathematics in a free CAS: exact answers, graphs, 3D and geometry" />
         <meta
             property="og:description"
-            content="Nine pieces of mathematics on real pages of Nspire Desktop, a free CAS for Linux, each with the entry to type: conics from folds, Kepler, Van der Pol, Collatz."
+            content="Mathematics to try in the browser, as in Nspire Desktop, a free CAS for Linux: conics from folds, Kepler's law, Van der Pol, Collatz and a Python program."
         />
         <meta property="og:url" content="https://nspire.mattfor.com/mathematics/" />
         <meta property="og:image" content="https://nspire.mattfor.com/images/share.png" />
@@ -59,50 +65,122 @@
             >
         </header>
         <main id="main">
-            <h1>Mathematics in Nspire Desktop</h1>
-            <p class="lead">
-                Nine pages from the program. Each entry can be pasted into it as it stands, line by line. The films and pictures are screens of the program. The live drawings run in this page, with
-                the program's own code.
-            </p>
-            <ul class="links">
-                <li><a class="main" href="/#download">Download Nspire Desktop</a></li>
-            </ul>
+            <style>
+                .plates > .full {
+                    grid-column: 1 / -1;
+                }
+                .plates [data-page] {
+                    height: clamp(26rem, 66svh, 44rem);
+                }
+                .plates [data-page='ball'] {
+                    height: 36rem;
+                }
+                @media (max-width: 45rem) {
+                    .plates [data-page='ball'] {
+                        height: 44rem;
+                    }
+                }
+                .plates [data-page] > picture {
+                    height: 100%;
+                    padding: 0;
+                }
+                .plates [data-page] img {
+                    height: 100%;
+                    object-fit: contain;
+                }
+                .plates [data-demo='page']:not(.late) > picture {
+                    visibility: hidden;
+                }
+                @media (scripting: none) {
+                    .plates [data-demo='page'] > picture {
+                        visibility: visible;
+                    }
+                }
+                .plates .head {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: center;
+                    gap: 0.25rem 1.25rem;
+                }
+                .plates .head > * {
+                    margin: 0;
+                }
+                .plates .head p {
+                    font-size: 1.15rem;
+                }
+                .plates figcaption {
+                    display: flow-root;
+                }
+                .plates .head + p {
+                    margin-top: 0.35rem;
+                }
+                .plates details {
+                    margin-top: 0.6rem;
+                }
+            </style>
+            <h1>Mathematics</h1>
+            <p class="lead">Everything here is live. Points and sliders move, and entries, numbers and programs can be changed.</p>
             <div class="plates">
-                <figure id="folds" class="wide">
-                    <div>
-                        <div class="film" data-live="folds">
-                            <picture
-                                ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
-                                <img src="/images/folds-light.webp" width="848" height="576" alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
-                            /></picture>
-                            <video
+                <figure id="folds" class="full">
+                    <div data-demo="page" data-page="folds">
+                        <picture
+                            ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img
+                                src="/images/folds-light.webp"
                                 width="848"
                                 height="576"
-                                preload="none"
-                                muted
-                                loop
-                                playsinline
-                                aria-label="A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola"
-                            >
-                                <source src="/images/folds-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                                <source src="/images/folds-light.mp4" type="video/mp4" />
-                            </video>
-                        </div>
-                        <p class="switch">
-                            <button type="button" aria-label="Try it live: Conics from folds">Try it live</button
-                            ><button type="button" class="pause" aria-label="Play: A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola">Play</button>
-                        </p>
+                                alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
+                                loading="lazy"
+                        /></picture>
                     </div>
                     <figcaption>
-                        <h2>Conics from folds</h2>
-                        <p>
-                            Each line folds the circle so that its edge meets a fixed point. The folds wrap an ellipse. When the point leaves the circle, the ellipse becomes a hyperbola. In the live
-                            drawing, the large point can be dragged.
-                        </p>
-                        <p class="where">
-                            Geometry page: draw a circle, a point on it and a second point. Construction ▸ Perpendicular Bisector takes the two points. Construction ▸ Locus takes the line, then the
-                            point on the circle.
-                        </p>
+                        <div class="head">
+                            <h2>Conics from folds</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><mrow><mo stretchy="false">|</mo><mi>P</mi><mi>C</mi><mo stretchy="false">|</mo></mrow
+                                        ><mo>+</mo><mrow><mo stretchy="false">|</mo><mi>P</mi><mi>F</mi><mo stretchy="false">|</mo></mrow
+                                        ><mo>=</mo><mi>r</mi></mrow
+                                    ></math
+                                >
+                            </p>
+                        </div>
+                        <p>Each line folds the circle so that its edge meets the large point F. Outside the circle, F gives a hyperbola.</p>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div><p>Geometry: Construction ▸ Perpendicular Bisector, then Construction ▸ Locus</p></div>
+                        </details>
+                    </figcaption>
+                </figure>
+                <figure id="rose">
+                    <div data-demo="rose">
+                        <picture
+                            ><source srcset="/images/rose-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/rose-light.webp" width="848" height="576" alt="A blue rose curve with 24 petals" loading="lazy"
+                        /></picture>
+                    </div>
+                    <figcaption>
+                        <div class="head">
+                            <h2>Roses</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><mi>r</mi><mo>=</mo><mn>6</mn><mo>·</mo><mi>cos</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>k</mi><mi>θ</mi><mo>)</mo></mrow></mrow
+                                    ></math
+                                >
+                            </p>
+                        </div>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div>
+                                <p>Graphs: Graph Entry/Edit ▸ Polar, θ from 0 to 20·π</p>
+                                <div class="copy">
+                                    <pre><code>6*cos(k*θ)</code></pre>
+                                    <button type="button" aria-label="Copy: 6*cos(k*θ)">Copy</button>
+                                </div>
+                            </div>
+                        </details>
                     </figcaption>
                 </figure>
                 <figure id="exact">
@@ -193,6 +271,31 @@
                                     >
                                 </dd>
                             </div>
+                            <div data-entry="∫(√(tan(x)),x,0,π/2)">
+                                <dt>
+                                    <math displaystyle="true"
+                                        ><mrow
+                                            ><msubsup
+                                                ><mo>∫</mo><mrow><mn>0</mn></mrow
+                                                ><mrow><mi>π</mi><mo>/</mo><mn>2</mn></mrow></msubsup
+                                            ><msqrt
+                                                ><mi>tan</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></msqrt
+                                            ><mspace width="0.2em" /><mi mathvariant="normal">d</mi><mi>x</mi></mrow
+                                        ></math
+                                    >
+                                </dt>
+                                <dd>
+                                    <math displaystyle="true"
+                                        ><mrow
+                                            ><mfrac
+                                                ><mrow
+                                                    ><mi>π</mi><mo>·</mo><msqrt><mn>2</mn></msqrt></mrow
+                                                ><mrow><mn>2</mn></mrow></mfrac
+                                            ></mrow
+                                        ></math
+                                    >
+                                </dd>
+                            </div>
                             <div data-entry="solve(x^2-x-1=0,x)">
                                 <dt>
                                     <math displaystyle="true"
@@ -250,79 +353,191 @@
                                     >
                                 </dd>
                             </div>
+                            <div data-entry="[[1,1][1,0]]^10">
+                                <dt>
+                                    <math displaystyle="true"
+                                        ><mrow
+                                            ><msup
+                                                ><mrow
+                                                    ><mo>[</mo
+                                                    ><mtable
+                                                        ><mtr
+                                                            ><mtd><mn>1</mn></mtd
+                                                            ><mtd><mn>1</mn></mtd></mtr
+                                                        ><mtr
+                                                            ><mtd><mn>1</mn></mtd
+                                                            ><mtd><mn>0</mn></mtd></mtr
+                                                        ></mtable
+                                                    ><mo>]</mo></mrow
+                                                ><mrow><mn>10</mn></mrow></msup
+                                            ></mrow
+                                        ></math
+                                    >
+                                </dt>
+                                <dd>
+                                    <math displaystyle="true"
+                                        ><mrow
+                                            ><mrow
+                                                ><mo>[</mo
+                                                ><mtable
+                                                    ><mtr
+                                                        ><mtd><mn>89</mn></mtd
+                                                        ><mtd><mn>55</mn></mtd></mtr
+                                                    ><mtr
+                                                        ><mtd><mn>55</mn></mtd
+                                                        ><mtd><mn>34</mn></mtd></mtr
+                                                    ></mtable
+                                                ><mo>]</mo></mrow
+                                            ></mrow
+                                        ></math
+                                    >
+                                </dd>
+                            </div>
                         </dl>
                     </div>
                     <figcaption>
-                        <h2>Exact answers</h2>
-                        <p>
-                            Euler's sum, the Gaussian integral and the golden ratio, without decimals. The last line is the factorisation of 2<sup>67</sup>&nbsp;−&nbsp;1 that Frank Nelson Cole gave in
-                            1903. The answers come from Nspire Desktop.
-                        </p>
-                        <p class="where">Calculator page</p>
-                        <div class="copy">
-                            <pre><code>Σ(1/k^2,k,1,∞)
-∫(ℯ^(−x^2),x,−∞,∞)
+                        <div class="head"><h2>Exact answers</h2></div>
+                        <p>Frank Nelson Cole factorised 2<sup>67</sup>&nbsp;−&nbsp;1 in 1903.</p>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div>
+                                <p>Calculator</p>
+                                <div class="copy">
+                                    <pre><code>Σ(1/k^2,k,1,∞)
+∫(ℯ^(-x^2),x,-∞,∞)
 ∫(sin(x)/x,x,0,∞)
+∫(√(tan(x)),x,0,π/2)
 solve(x^2-x-1=0,x)
-factor(2^67-1)</code></pre>
-                            <button type="button" aria-label="Copy: Σ(1/k^2,k,1,∞)">Copy</button>
-                        </div>
+factor(2^67-1)
+[[1,1][1,0]]^10</code></pre>
+                                    <button type="button" aria-label="Copy: Σ(1/k^2,k,1,∞)">Copy</button>
+                                </div>
+                            </div>
+                        </details>
                     </figcaption>
                 </figure>
-                <figure id="rose">
-                    <div>
-                        <div class="film" data-live="rose">
-                            <picture
-                                ><source srcset="/images/rose-dark.webp" media="(prefers-color-scheme: dark)" />
-                                <img src="/images/rose-light.webp" width="848" height="576" alt="A blue rose curve with 24 petals, and a slider with k = 2.4" loading="lazy"
-                            /></picture>
-                            <video width="848" height="576" preload="none" muted loop playsinline aria-label="A slider changes k, and the rose gets more petals or fewer">
-                                <source src="/images/rose-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                                <source src="/images/rose-light.mp4" type="video/mp4" />
-                            </video>
-                        </div>
-                        <p class="switch">
-                            <button type="button" aria-label="Try it live: Roses with a slider">Try it live</button
-                            ><button type="button" class="pause" aria-label="Play: A slider changes k, and the rose gets more petals or fewer">Play</button>
-                        </p>
+                <figure id="kepler" class="full">
+                    <div data-demo="page" data-page="kepler">
+                        <picture
+                            ><source srcset="/images/planets-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/planets-light.webp" width="848" height="576" alt="Six points of years against distance on the curve y = 1.00029·x^1.49972" loading="lazy"
+                        /></picture>
                     </div>
                     <figcaption>
-                        <h2>Roses with a slider</h2>
-                        <p>The slider sets k, and k sets the petals: 8 for k&nbsp;=&nbsp;4, and 24 for k&nbsp;=&nbsp;2.4. The program offers a slider for each letter without a value.</p>
-                        <p class="where">Graphs page: Graph Entry/Edit ▸ Polar, θ from 0 to 20·π</p>
-                        <div class="copy">
-                            <pre><code>6*cos(k*θ)</code></pre>
-                            <button type="button" aria-label="Copy: 6*cos(k*θ)">Copy</button>
+                        <div class="head">
+                            <h2>Kepler's third law</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><msup
+                                            ><mi>T</mi><mrow><mn>2</mn></mrow></msup
+                                        ><mo>∝</mo
+                                        ><msup
+                                            ><mi>a</mi><mrow><mn>3</mn></mrow></msup
+                                        ></mrow
+                                    ></math
+                                >
+                            </p>
                         </div>
+                        <p>Distance from the Sun, with the Earth at 1, and years for one orbit. The regression finds the exponent 1.49972; the law says 3/2. A change in the table moves the curve.</p>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div>
+                                <p>Data &amp; Statistics: Analyze ▸ Regression ▸ Show Power</p>
+                                <div class="copy">
+                                    <pre><code>distance:={0.387,0.723,1,1.524,5.203,9.537}
+years:={0.241,0.615,1,1.881,11.862,29.457}</code></pre>
+                                    <button type="button" aria-label="Copy: distance:={0.387,0.723,1,1.524,5.203,9.537}">Copy</button>
+                                </div>
+                            </div>
+                        </details>
                     </figcaption>
                 </figure>
                 <figure id="strip">
-                    <div>
-                        <div class="film" data-live="strip">
-                            <picture
-                                ><source srcset="/images/moebius-dark.webp" media="(prefers-color-scheme: dark)" />
-                                <img src="/images/moebius-light.webp" width="848" height="576" alt="A blue Möbius strip with a net of lines" loading="lazy"
-                            /></picture>
-                            <video width="848" height="576" preload="none" muted loop playsinline aria-label="The Möbius strip turns once around its axis">
-                                <source src="/images/moebius-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                                <source src="/images/moebius-light.mp4" type="video/mp4" />
-                            </video>
-                        </div>
-                        <p class="switch">
-                            <button type="button" aria-label="Try it live: The Möbius strip">Try it live</button
-                            ><button type="button" class="pause" aria-label="Play: The Möbius strip turns once around its axis">Play</button>
-                        </p>
+                    <div data-demo="strip">
+                        <picture
+                            ><source srcset="/images/moebius-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/moebius-light.webp" width="848" height="576" alt="A blue Möbius strip with a net of lines" loading="lazy"
+                        /></picture>
                     </div>
                     <figcaption>
-                        <h2>The Möbius strip</h2>
-                        <p>A strip with a half turn has one side and one edge. In the program, the key A sets it turning. In the live drawing, a drag turns it.</p>
-                        <p class="where">Graphs page: View ▸ 3D Graphing, then 3D Graph Entry/Edit ▸ Parametric. A line for each of x, y and z, u from −1.5 to 1.5.</p>
-                        <div class="copy">
-                            <pre><code>(3.4+u*cos(t/2))*cos(t)
+                        <div class="head"><h2>The Möbius strip</h2></div>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div>
+                                <p>Graphs: View ▸ 3D Graphing, then 3D Graph Entry/Edit ▸ Parametric, u from −1.5 to 1.5</p>
+                                <div class="copy">
+                                    <pre><code>(3.4+u*cos(t/2))*cos(t)
 (3.4+u*cos(t/2))*sin(t)
 u*sin(t/2)</code></pre>
-                            <button type="button" aria-label="Copy: (3.4+u*cos(t/2))*cos(t)">Copy</button>
+                                    <button type="button" aria-label="Copy: (3.4+u*cos(t/2))*cos(t)">Copy</button>
+                                </div>
+                            </div>
+                        </details>
+                    </figcaption>
+                </figure>
+                <figure id="field">
+                    <div data-demo="field">
+                        <picture
+                            ><source srcset="/images/field-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/field-light.webp" width="848" height="576" alt="A field of grey arrows with two curves that end on the same closed curve" loading="lazy"
+                        /></picture>
+                    </div>
+                    <figcaption>
+                        <div class="head">
+                            <h2>Van der Pol oscillator</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><msup><mi>y</mi><mo>″</mo></msup
+                                        ><mo>=</mo
+                                        ><mrow
+                                            ><mo>(</mo><mn>1</mn><mo>−</mo
+                                            ><msup
+                                                ><mi>y</mi><mrow><mn>2</mn></mrow></msup
+                                            ><mo>)</mo></mrow
+                                        ><msup><mi>y</mi><mo>′</mo></msup
+                                        ><mo>−</mo><mi>y</mi></mrow
+                                    ></math
+                                >
+                            </p>
                         </div>
+                        <p>Each solution ends on the same closed curve.</p>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div>
+                                <p>Graphs: Graph Entry/Edit ▸ Diff Eq, a line for each of y1' and y2'</p>
+                                <div class="copy">
+                                    <pre><code>y2
+(1-y1^2)*y2-y1</code></pre>
+                                    <button type="button" aria-label="Copy: y2">Copy</button>
+                                </div>
+                            </div>
+                        </details>
+                    </figcaption>
+                </figure>
+                <figure id="pascal" class="full">
+                    <div data-demo="page" data-page="pascal">
+                        <picture><img src="/images/pascal.webp" width="848" height="576" alt="The Sierpinski triangle, drawn with small green bricks" loading="lazy" /></picture>
+                    </div>
+                    <figcaption>
+                        <div class="head">
+                            <h2>Pascal's triangle</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><mrow
+                                            ><mo>(</mo
+                                            ><mfrac linethickness="0"
+                                                ><mrow><mi>n</mi></mrow
+                                                ><mrow><mi>k</mi></mrow></mfrac
+                                            ><mo>)</mo></mrow
+                                        ><mo>≡</mo><mn>1</mn><mspace width="0.8em" /><mo>(</mo><mi mathvariant="normal">mod</mi><mspace width="0.3em" /><mn>2</mn><mo>)</mo></mrow
+                                    ></math
+                                >
+                            </p>
+                        </div>
+                        <p>The odd numbers of 64 rows make the Sierpinski triangle.</p>
                     </figcaption>
                 </figure>
                 <figure id="level">
@@ -333,89 +548,95 @@ u*sin(t/2)</code></pre>
                         /></picture>
                     </div>
                     <figcaption>
-                        <h2>An implicit curve</h2>
-                        <p>Every point where x·sin(x) equals y·sin(y). The diagonals belong to it, because y&nbsp;=&nbsp;x and y&nbsp;=&nbsp;−x are solutions.</p>
-                        <p class="where">Graphs page: Graph Entry/Edit ▸ Relation, x from −21 to 21</p>
-                        <div class="copy">
-                            <pre><code>x*sin(x)=y*sin(y)</code></pre>
-                            <button type="button" aria-label="Copy: x*sin(x)=y*sin(y)">Copy</button>
+                        <div class="head">
+                            <h2>An implicit curve</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><mi>x</mi><mo>·</mo><mi>sin</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow
+                                        ><mo>=</mo><mi>y</mi><mo>·</mo><mi>sin</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi>y</mi><mo>)</mo></mrow></mrow
+                                    ></math
+                                >
+                            </p>
                         </div>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div>
+                                <p>Graphs: Graph Entry/Edit ▸ Relation</p>
+                                <div class="copy">
+                                    <pre><code>x*sin(x)=y*sin(y)</code></pre>
+                                    <button type="button" aria-label="Copy: x*sin(x)=y*sin(y)">Copy</button>
+                                </div>
+                            </div>
+                        </details>
                     </figcaption>
                 </figure>
-                <figure id="field">
-                    <div data-demo="field">
+                <figure id="ball">
+                    <div data-demo="page" data-page="ball"></div>
+                    <figcaption>
+                        <div class="head">
+                            <h2>A ball goes up</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><mi>h</mi><mo>=</mo><mi>v</mi><mi>t</mi><mo>−</mo
+                                        ><mfrac
+                                            ><mrow
+                                                ><mrow
+                                                    ><mi>g</mi
+                                                    ><msup
+                                                        ><mi>t</mi><mrow><mn>2</mn></mrow></msup
+                                                    ></mrow
+                                                ></mrow
+                                            ><mrow><mn>2</mn></mrow></mfrac
+                                        ></mrow
+                                    ></math
+                                >
+                            </p>
+                        </div>
+                        <p>The slider sets the speed, and every result follows.</p>
+                    </figcaption>
+                </figure>
+                <figure id="collatz" class="full">
+                    <div data-demo="page" data-page="collatz">
                         <picture
-                            ><source srcset="/images/field-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img
-                                src="/images/field-light.webp"
-                                width="848"
-                                height="576"
-                                alt="A field of grey arrows. A blue curve from the middle and a red curve from the left end on the same closed curve."
-                                loading="lazy"
+                            ><source srcset="/images/collatz-dark.webp" media="(prefers-color-scheme: dark)" />
+                            <img src="/images/collatz-light.webp" width="848" height="576" alt="Blue dots climb in jumps to a peak near n = 78 and fall to 1" loading="lazy"
                         /></picture>
                     </div>
                     <figcaption>
-                        <h2>A differential equation and its field</h2>
-                        <p>The Van der Pol oscillator. A click sets the start of a solution. From inside or from outside, it ends on the same closed curve.</p>
-                        <p class="where">Graphs page: Graph Entry/Edit ▸ Diff Eq. A line for each of y1' and y2', starts at (0.1, 0) and (−4, 2.6), the axes y1 and y2, a direction field.</p>
-                        <div class="copy">
-                            <pre><code>y2
-(1-y1^2)*y2-y1</code></pre>
-                            <button type="button" aria-label="Copy: y2">Copy</button>
+                        <div class="head">
+                            <h2>Collatz sequence</h2>
+                            <p>
+                                <math displaystyle="true"
+                                    ><mrow
+                                        ><mi>n</mi><mo>↦</mo
+                                        ><mrow
+                                            ><mo>{</mo
+                                            ><mtable columnalign="left left"
+                                                ><mtr
+                                                    ><mtd><mi>n</mi><mo>/</mo><mn>2</mn></mtd
+                                                    ><mtd><mi>n</mi><mtext>&nbsp;even</mtext></mtd></mtr
+                                                ><mtr
+                                                    ><mtd><mn>3</mn><mi>n</mi><mo>+</mo><mn>1</mn></mtd
+                                                    ><mtd><mi>n</mi><mtext>&nbsp;odd</mtext></mtd></mtr
+                                                ></mtable
+                                            ></mrow
+                                        ></mrow
+                                    ></math
+                                >
+                            </p>
                         </div>
-                    </figcaption>
-                </figure>
-                <figure id="kepler">
-                    <picture
-                        ><source srcset="/images/planets-dark.webp" media="(prefers-color-scheme: dark)" />
-                        <img src="/images/planets-light.webp" width="1272" height="864" alt="Six points of years against distance on the curve y = 1.00029·x^1.49972" loading="lazy"
-                    /></picture>
-                    <figcaption>
-                        <h2>Kepler's third law</h2>
-                        <p>The six planets that Kepler knew: distance from the Sun, with the Earth at 1, and years for one orbit. The regression finds the exponent 1.49972. The law says 3/2.</p>
-                        <p class="where">Calculator page, then a Data &amp; Statistics page with Analyze ▸ Regression ▸ Show Power</p>
-                        <div class="copy">
-                            <pre><code>distance:={0.387,0.723,1,1.524,5.203,9.537}
-years:={0.241,0.615,1,1.881,11.862,29.457}</code></pre>
-                            <button type="button" aria-label="Copy: distance:={0.387,0.723,1,1.524,5.203,9.537}">Copy</button>
-                        </div>
-                    </figcaption>
-                </figure>
-                <figure id="collatz">
-                    <picture
-                        ><source srcset="/images/collatz-dark.webp" media="(prefers-color-scheme: dark)" />
-                        <img src="/images/collatz-light.webp" width="1272" height="864" alt="Blue dots climb in jumps to a peak near n = 78 and fall to 1" loading="lazy"
-                    /></picture>
-                    <figcaption>
-                        <h2>The Collatz sequence of 27</h2>
-                        <p>An even number is halved, an odd one is tripled and gets 1 more. From 27 the sequence climbs to 9232 and reaches 1 after 111 steps.</p>
-                        <p class="where">Graphs page: Graph Entry/Edit ▸ Sequence, initial term 27, n from 1 to 112</p>
-                        <div class="copy">
-                            <pre><code>when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)</code></pre>
-                            <button type="button" aria-label="Copy: when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)">Copy</button>
-                        </div>
-                    </figcaption>
-                </figure>
-                <figure id="pascal">
-                    <img src="/images/pascal.webp" width="1272" height="864" alt="The Sierpinski triangle, drawn with small green bricks" loading="lazy" />
-                    <figcaption>
-                        <h2>A program that draws</h2>
-                        <p>The odd numbers of Pascal's triangle, 64 rows, make the Sierpinski triangle.</p>
-                        <p class="where">Python page, with the whole program pasted at once</p>
-                        <div class="copy">
-                            <pre><code>from ti_draw import *
-
-set_color(33, 122, 107)
-row = [1]
-for y in range(6, 198, 3):
-  x = 159 - 2 * len(row)
-  for odd in row:
-    if odd:
-      fill_rect(x, y, 3, 2)
-    x += 4
-  row = [(a + b) % 2 for a, b in zip([0]+row, row+[0])]</code></pre>
-                            <button type="button" aria-label="Copy: from ti_draw import *">Copy</button>
-                        </div>
+                        <details>
+                            <summary>In Nspire Desktop</summary>
+                            <div>
+                                <p>Graphs: Graph Entry/Edit ▸ Sequence, initial term 27, n from 1 to 112</p>
+                                <div class="copy">
+                                    <pre><code>when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)</code></pre>
+                                    <button type="button" aria-label="Copy: when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)">Copy</button>
+                                </div>
+                            </div>
+                        </details>
                     </figcaption>
                 </figure>
             </div>

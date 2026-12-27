@@ -276,7 +276,7 @@ const all = new WeakMap();
 
 /** The programs of a document by name; all its pages have the same ones. */
 export function programsOf(doc) {
-    if (!all.has(doc)) all.set(doc, { ...PROGRAMS });
+    if (!all.has(doc)) all.set(doc, { ...doc.first?.programs, ...PROGRAMS });
     return all.get(doc);
 }
 
@@ -309,7 +309,7 @@ class Page {
         // The program "pendulum" reads the lists of the spreadsheet
         sheetOf(doc);
         const fresh = (program) => ({ files: programsOf(doc), name: program, shell: new Shell(doc) });
-        if (this.first) states.set(doc, fresh('sunflower'));
+        if (this.first) states.set(doc, fresh(Object.keys(doc.first?.programs ?? {})[0] ?? 'sunflower'));
         this.state = name === undefined ? states.get(doc) : fresh(name || Object.keys(programsOf(doc))[0]);
         this.shell = this.state.shell;
         this.shell.view = this;

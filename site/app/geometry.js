@@ -815,8 +815,9 @@ class Page {
         canvas.addEventListener(
             'touchstart',
             (e) => {
-                // A finger on an object drags it; elsewhere it scrolls the page
-                if (this.tool || this.grab(...place(e.touches[0]), 20)) e.preventDefault();
+                // A finger on an object that moves drags it; elsewhere it scrolls the page
+                const held = this.grab(...place(e.touches[0]), 20);
+                if (this.tool || (held && !held.fixed)) e.preventDefault();
             },
             { passive: false }
         );
