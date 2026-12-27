@@ -1523,6 +1523,23 @@ mod tests {
 		assert_eq!((step(11, false), step(2, false)), (Some(2), None));
 	}
 
+	/// The fractions of both limits of an integral stay apart.
+	#[test]
+	fn tall_limits_do_not_touch() {
+		let l = lay("∫(1/x,x,5/2,π/3)");
+		let at = |name: &str| {
+			l.items
+				.iter()
+				.find_map(|i| match i {
+					Item::Text { text, y, size, .. } if text == name => Some((*y, *size)),
+					_ => None,
+				})
+				.expect(name)
+		};
+		let ((three, _), (five, size)) = (at("3"), at("5"));
+		assert!(five - three > size, "{three} {five}");
+	}
+
 	#[test]
 	fn editor_rows_have_a_caret_stop_per_position() {
 		let e = edit("12/3");
