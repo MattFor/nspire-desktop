@@ -583,8 +583,9 @@ impl ProgramView {
 		params.add_css_class("program-params");
 		// As wide as its text, as TI's header field.
 		let fit = |e: &gtk::Entry| {
-			let n = i32::try_from(e.text().chars().count()).unwrap_or(0).max(1);
-			e.set_width_chars(1);
+			// An empty field is still wide enough to click.
+			let n = i32::try_from(e.text().chars().count()).unwrap_or(0).max(3);
+			e.set_width_chars(3);
 			e.set_max_width_chars(n);
 		};
 		fit(&params);
