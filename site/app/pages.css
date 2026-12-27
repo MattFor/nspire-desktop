@@ -1,0 +1,425 @@
+/* The pages of the live window. Colours and fonts are those of style.css. */
+.nd-page {
+    --tint: color-mix(in srgb, var(--text) 7%, var(--page));
+    --rule: color-mix(in srgb, var(--text) 22%, var(--page));
+    --mark: color-mix(in srgb, var(--teal) 18%, transparent);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--page);
+    color: var(--text);
+    font-size: 0.9375rem;
+    line-height: 1.3;
+}
+
+.nd-page button,
+.nd-page input,
+.nd-page select,
+.nd-page textarea,
+.nd-menu button,
+.nd-dialog button,
+.nd-dialog input,
+.nd-dialog select {
+    margin: 0;
+    border-radius: 0;
+    color: inherit;
+    font: inherit;
+}
+
+/* Menus */
+.nd-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0.25rem 0;
+    min-width: 11rem;
+    max-width: min(22rem, 96vw);
+    max-height: min(30rem, 92vh);
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 22%);
+    font-size: 0.9375rem;
+    outline: 0;
+}
+
+.nd-menu button {
+    display: block;
+    width: 100%;
+    padding: 0.35rem 1.75rem 0.35rem 0.9rem;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: default;
+}
+
+.nd-menu button:enabled:hover,
+.nd-menu button:focus-visible {
+    background: var(--teal);
+    color: var(--page);
+    outline: 0;
+}
+
+.nd-menu button:disabled {
+    color: color-mix(in srgb, var(--text) 40%, var(--page));
+}
+
+.nd-menu button[aria-checked='true'] {
+    box-shadow: inset 3px 0 var(--teal);
+}
+
+.nd-menu .nd-more {
+    position: relative;
+}
+
+.nd-menu .nd-more::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 4px);
+    right: 0.8rem;
+    border: 4px solid transparent;
+    border-left-color: currentColor;
+    transition: transform 0.15s ease-out;
+    transform-origin: 2px 50%;
+}
+
+.nd-menu .nd-more[aria-expanded='true']::after {
+    transform: rotate(90deg);
+}
+
+.nd-menu .nd-inner button {
+    padding-left: 1.9rem;
+}
+
+.nd-menu hr {
+    margin: 0.25rem 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+}
+
+/* Dialogs */
+.nd-dialog {
+    position: fixed;
+    margin: 0;
+    padding: 0;
+    width: min(22rem, 94vw);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 28%);
+    font-size: 0.9375rem;
+}
+
+.nd-dialog::backdrop {
+    background: none;
+}
+
+.nd-dialog h2 {
+    margin: 0;
+    padding: 0.45rem 0.8rem;
+    background: var(--code);
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+.nd-dialog form {
+    display: grid;
+    gap: 0.6rem;
+    padding: 0.8rem;
+}
+
+.nd-dialog p {
+    margin: 0;
+}
+
+.nd-dialog label {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.nd-dialog input,
+.nd-dialog select {
+    min-width: 0;
+    padding: 0.3rem 0.45rem;
+    border: 1px solid var(--line);
+    background: var(--page);
+}
+
+.nd-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.nd-dialog button {
+    min-width: 5.5rem;
+    padding: 0.35rem 0.8rem;
+    border: 1px solid var(--line);
+    background: var(--code);
+}
+
+.nd-dialog button:hover {
+    border-color: var(--teal);
+}
+
+.nd-dialog :focus-visible {
+    outline: 2px solid var(--teal);
+    outline-offset: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .nd-menu,
+    .nd-dialog {
+        animation: nd-open 0.13s ease-out;
+    }
+
+    @keyframes nd-open {
+        from {
+            opacity: 0;
+            transform: translateY(-5px);
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nd-page *,
+    .nd-menu * {
+        transition: none !important;
+        animation: none !important;
+    }
+}
+
+/* Lists & Spreadsheet */
+.nd-sheet {
+    --row: 27px;
+    --head: 44px;
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    outline: 0;
+    cursor: cell;
+    overscroll-behavior: contain;
+    scroll-padding: calc(2 * var(--row)) 0 0 var(--head);
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.nd-rows {
+    position: relative;
+    width: max-content;
+    min-width: 100%;
+}
+
+.nd-row {
+    display: flex;
+    height: var(--row);
+}
+
+.nd-row > * {
+    position: relative;
+    flex: none;
+    height: var(--row);
+    padding: 0 6px;
+    border-right: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    overflow: hidden;
+    line-height: calc(var(--row) - 1px);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nd-row > .nd-number {
+    text-align: right;
+}
+
+.nd-row > .nd-wrong {
+    color: color-mix(in srgb, #c01c28 75%, var(--text));
+}
+
+.nd-row > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    width: var(--head);
+    background: var(--tint);
+    color: var(--soft);
+    text-align: right;
+}
+
+.nd-names,
+.nd-formulas {
+    position: sticky;
+    z-index: 3;
+    background: var(--tint);
+}
+
+.nd-names {
+    top: 0;
+}
+
+.nd-formulas {
+    top: var(--row);
+}
+
+.nd-formulas > * {
+    border-bottom-color: color-mix(in srgb, var(--text) 50%, var(--page));
+}
+
+.nd-formulas > :first-child {
+    text-align: left;
+}
+
+.nd-letter {
+    display: inline-block;
+    margin: 0 7px 0 -6px;
+    padding: 0 6px;
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    color: var(--soft);
+}
+
+.nd-grip {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 9px;
+    height: 100%;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.nd-row > .nd-on {
+    background: color-mix(in srgb, var(--teal) 22%, var(--page));
+    color: var(--text);
+}
+
+.nd-row > .nd-at {
+    box-shadow: inset 0 0 0 2px var(--teal);
+}
+
+.nd-range,
+.nd-cursor {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    pointer-events: none;
+    transition:
+        transform 0.09s ease-out,
+        width 0.09s ease-out,
+        height 0.09s ease-out;
+}
+
+.nd-range {
+    background: var(--mark);
+}
+
+.nd-cursor {
+    border: 2px solid var(--teal);
+}
+
+.nd-sheet:not(:focus-within) .nd-cursor {
+    border-color: var(--soft);
+}
+
+/* The handle that fills the cells below */
+.nd-fill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    width: 9px;
+    height: 9px;
+    border: 1px solid var(--page);
+    background: var(--teal);
+    cursor: crosshair;
+    touch-action: none;
+}
+
+.nd-fill::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+}
+
+.nd-row > .nd-editing {
+    z-index: 4;
+    overflow: visible;
+}
+
+.nd-row input {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    width: 100%;
+    min-width: 100%;
+    padding: 0 6px;
+    border: 0;
+    background: var(--page);
+    box-shadow: 0 0 0 2px var(--teal);
+    field-sizing: content;
+    max-width: 22rem;
+    outline: 0;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.nd-line {
+    display: flex;
+    flex: none;
+    border-top: 1px solid var(--line);
+    background: var(--tint);
+}
+
+.nd-line input {
+    min-width: 0;
+    padding: 0.3rem 0.5rem;
+    border: 0;
+    background: var(--page);
+    outline-offset: -2px;
+}
+
+.nd-line input:focus-visible {
+    outline: 2px solid var(--teal);
+}
+
+.nd-line .nd-where {
+    width: 4.2rem;
+    border-right: 1px solid var(--line);
+    background: transparent;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.nd-line .nd-entry {
+    flex: 1;
+}
+
+@media (pointer: coarse) {
+    .nd-sheet {
+        --row: 34px;
+    }
+
+    .nd-fill {
+        width: 14px;
+        height: 14px;
+    }
+
+    .nd-menu button {
+        padding-block: 0.55rem;
+    }
+
+    /* A smaller entry makes iOS zoom in */
+    .nd-page input,
+    .nd-dialog input,
+    .nd-page textarea {
+        font-size: 16px;
+    }
+}
