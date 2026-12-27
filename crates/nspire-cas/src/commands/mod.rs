@@ -350,7 +350,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		}
 		"string" => {
 			let [a] = args else { return Err(arity(args, 1)) };
-			let v = host.evaluate(a)?;
+			let v = crate::engine::shared_names(host.evaluate(a)?);
 			Ok(Some(MathNode::Str(shown(&v, host.settings()))))
 		}
 		"sign" => {

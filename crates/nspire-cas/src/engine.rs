@@ -662,6 +662,32 @@ impl GiacCas {
 		calculus::holds(n, &|c| over(c).is_some_and(|v| self.is_taken(v, params)))
 	}
 
+	/// `n` with [`own_places`], in its stored values too: q|b=1 after ∫(sin(x)^x,x,0,b)→q.
+	fn with_own_places(&self, n: &MathNode) -> Option<MathNode> {
+		let runs = |c: &MathNode| match c {
+			MathNode::Symbol(v) => {
+				matches!(self.find(v), Some(Definition::Value(value)) if self.runs_over_stored(value, &[]))
+			}
+			_ => false,
+		};
+		let opened = if calculus::holds(n, &runs) {
+			let own = self.own_variables(n);
+			replaced_names(n, &mut |c, _| match c {
+				MathNode::Symbol(v) if runs(c) && !own.contains(&v.to_lowercase()) => match self.find(v) {
+					Some(Definition::Value(value)) => Some(value.clone()),
+					_ => None,
+				},
+				_ => None,
+			})
+		} else if self.runs_over_stored(n, &[]) {
+			n.clone()
+		} else {
+			return None;
+		};
+		let own = own_places(&opened, &|v| self.is_taken(v, &[]));
+		(own != *n).then_some(own)
+	}
+
 	fn is_taken(&self, v: &str, params: &[String]) -> bool {
 		self.find(v).is_some() || params.iter().any(|p| nspire_math::same_name(p, v))
 	}
@@ -1244,8 +1270,7 @@ impl GiacCas {
 			return Err(CasError::ti(670));
 		}
 		let mut n = not_too_tall(rewrite_constraint(self.resolve(n)?))?;
-		if self.runs_over_stored(&n, &[]) {
-			let own = own_places(&n, &|v| self.is_taken(v, &[]));
+		if let Some(own) = self.with_own_places(&n) {
 			return Ok(shared_names(self.expression(&own, s)?));
 		}
 		if self.has_steps(&n)
@@ -4877,6 +4902,7 @@ impl Cas for GiacCas {
 		let value = match self.entry(entry, &wide) {
 			// The entry stays as typed when the engine's answer has no form in TI's syntax.
 			Err(CasError::Unsupported(what)) if what.starts_with("engine result") && !stores => entry.clone(),
+			Err(CasError::Unsupported(what)) => return Err(CasError::Unsupported(what.replace('\u{1}', ""))),
 			value => shared_names(value?),
 		};
 		// After Break each part ends without an answer.
@@ -6209,7 +6235,7 @@ fn own_places(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
 }
 
 /// `n` with the names back that [`own_places`] took.
-fn shared_names(n: MathNode) -> MathNode {
+pub(crate) fn shared_names(n: MathNode) -> MathNode {
 	fn shared(n: &MathNode) -> MathNode {
 		match n {
 			MathNode::Symbol(v) => MathNode::sym(v.trim_end_matches('\u{1}')),
