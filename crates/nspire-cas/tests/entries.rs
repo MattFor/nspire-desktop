@@ -3193,7 +3193,7 @@ fn waves_and_roots_at_very_small_places() {
 	auto(&[("solve({y=sin(2*x),y=0},{x,y})|x≠0", "x=(@n1*π)/2 and y=0 and @n1≠0")]);
 	auto(&[(
 		"solve(sin(10^10*x)=1/2,x)|x>0",
-		"x=((12*@n1+1)*π)/60000000000 and @n1≥0 or x=((12*@n1+5)*π)/60000000000 and @n1≥0",
+		"x=(12*@n1*π+π)/60000000000 and @n1≥0 or x=(12*@n1*π+5*π)/60000000000 and @n1≥0",
 	)]);
 }
 
