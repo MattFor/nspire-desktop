@@ -56,6 +56,49 @@ fn on_screen(c: &Ctx, s: &Control, (x, y): (f64, f64)) -> Result<(i32, i32), Str
 	Ok((at("X=")? + p.x().round() as i32, at("Y=")? + p.y().round() as i32))
 }
 
+/// A press on a slider in a pane that was not active, away and back: the pane stays in its place, and the value too.
+pub fn editor_slider_inactive_pane(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Graphs);
+	c.wait("Graphs", || t.graphs_view().is_some())?;
+	let mut a = Slider::new("a");
+	(a.value, a.min, a.max, a.step) = ("3".into(), "0".into(), "5".into(), "0.05".into());
+	let edit = Edit::Slider {
+		pane: PANE,
+		edit: SliderEdit::Add(Box::new(a)),
+	};
+	check(t.apply(edit), || "no slider added".into())?;
+	w.activate("layout-left-right");
+	w.activate("insert-calculator");
+	c.wait("the Calculator active", || {
+		t.pane_count() == 2 && t.active_pane().pane == 1
+	})?;
+	focus_main(c)?;
+	c.h.pump(200);
+	t.set_active(0);
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	t.set_active(1);
+	c.h.pump(200);
+	let s = v.sliders.controls().into_iter().next().ok_or("no slider")?;
+	let from = s.thumb_at().ok_or("no thumb")?;
+	let (x, y) = on_screen(c, &s, from)?;
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "mousedown", "1"])?;
+	c.wait("the Graphs pane active", || t.active_pane().pane == 0)?;
+	c.h.pump(200);
+	check(on_screen(c, &s, from)? == (x, y), || {
+		"the page moved under the pointer".into()
+	})?;
+	for to in [x - 12, x] {
+		c.h.xdotool(&["mousemove", &to.to_string(), &y.to_string()])?;
+		c.h.pump(50);
+	}
+	c.h.shot("slider-inactive-pane.png")?;
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.h.pump(200);
+	check(s.label() == "a = 3.", || s.label())
+}
+
 /// Graphs: a function with an undefined name offers a slider for it, the slider's keys and a drag move the graph,
 /// a drag computes no value twice and queues none, each rest is one undo step, and the settings, the context
 /// menu's items and Delete are stored.
@@ -382,6 +425,7 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 
 pub(super) const TESTS: &[(&str, super::Test)] = &[
 	("editor_slider_graphs", editor_slider_graphs),
+	("editor_slider_inactive_pane", editor_slider_inactive_pane),
 	("editor_slider_notes", notes::editor_slider_notes),
 	("editor_slider_datastats", stats::editor_slider_datastats),
 	("editor_slider_geometry", figure::editor_slider_geometry),

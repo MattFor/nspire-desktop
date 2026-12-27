@@ -3507,8 +3507,10 @@ fn add_css() {
 	if let Some(display) = gtk::gdk::Display::default() {
 		let css = gtk::CssProvider::new();
 		css.load_from_string(
-			"frame.active-pane { border: 2px solid @theme_selected_bg_color; }\n\
-			 frame.selected-app { border: 2px solid @theme_fg_color; }",
+			// Beside the frame's own border an outline: a wider border would move the page under a pressed pointer.
+			"frame.active-pane, frame.selected-app { outline: 1px solid @theme_selected_bg_color; outline-offset: -2px;\n\
+			 border-color: @theme_selected_bg_color; }\n\
+			 frame.selected-app { outline-color: @theme_fg_color; border-color: @theme_fg_color; }",
 		);
 		gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	}
