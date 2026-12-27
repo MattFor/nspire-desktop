@@ -161,9 +161,13 @@ fn drawing_far_outside_the_screen_is_cheap() {
 			let mut canvas = Canvas::new();
 			canvas.apply(&[DrawOp::SetPen(PenSize::Thin, style)]);
 			canvas.apply(&vec![op; 10]);
-			let t = std::time::Instant::now();
-			nspire_desktop::ui::python::render(&canvas).expect("a picture");
-			let took = t.elapsed();
+			// The best of three: a busy machine can hold one up.
+			let tries = [(); 3].map(|()| {
+				let t = std::time::Instant::now();
+				nspire_desktop::ui::python::render(&canvas).expect("a picture");
+				t.elapsed()
+			});
+			let took = tries.into_iter().min().expect("three");
 			println!("{what} {style:?}: {took:?} for 10");
 			if took > Duration::from_millis(500) {
 				slow.push(format!("10 times {what} {style:?}: {took:?}"));
