@@ -633,17 +633,9 @@ impl Document {
 					}
 					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
 					drop_placeholders(card);
-					let layout = match card.elements().filter(|e| is_widget(e)).count() + moved.len() {
-						1 => Layout::SINGLE,
-						2 => Layout::LEFT_RIGHT,
-						3 => Layout::TALL_LEFT,
-						4 => Layout::FOUR,
-						_ => {
-							return Err(invalid(
-								"pages with more than four applications in all cannot be grouped",
-							));
-						}
-					};
+					let apps = card.elements().filter(|e| is_widget(e)).count() + moved.len();
+					let layout = Layout::of_group(apps)
+						.ok_or_else(|| invalid("pages with more than four applications in all cannot be grouped"))?;
 					let pos = card
 						.indexed_elements()
 						.filter(|(_, e)| is_widget(e))
@@ -1233,6 +1225,12 @@ impl Document {
 				taken[i] = taken[i].max(taken[i - 1] + 1);
 			}
 			set_places(card, &taken);
+			// TI drops what the page's layout does not show.
+			if Layout::of(card).slots().is_some_and(|n| n < taken.len())
+				&& let Some(layout) = Layout::of_group(taken.len())
+			{
+				layout.write(card);
+			}
 			fit_places(card, Layout::of(card));
 			Ok(())
 		})

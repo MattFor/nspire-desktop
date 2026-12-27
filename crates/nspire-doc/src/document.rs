@@ -264,6 +264,13 @@ impl Layout {
 		w2: 5000,
 	};
 
+	/// The layout that Group gives a page of `apps` applications; `None` above four.
+	pub(crate) fn of_group(apps: usize) -> Option<Layout> {
+		[Layout::SINGLE, Layout::LEFT_RIGHT, Layout::TALL_LEFT, Layout::FOUR]
+			.get(apps.saturating_sub(1))
+			.copied()
+	}
+
 	/// How many applications the layout shows; `None` for a number that TI does not write.
 	pub fn slots(self) -> Option<usize> {
 		match self.code {

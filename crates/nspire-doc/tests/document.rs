@@ -944,6 +944,8 @@ fn grouping_with_an_empty_page_keeps_the_layout() {
 		app: NewApp::Lists,
 	})
 	.unwrap();
+	// TI drops an application that the page's layout does not show.
+	assert_eq!(doc.problem(0).unwrap().page(0).unwrap().layout(), Layout::LEFT_RIGHT);
 	doc.apply(Edit::SetLayout {
 		page: page(0),
 		layout: Layout::TOP_BOTTOM,
