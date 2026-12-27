@@ -27,9 +27,12 @@ impl GiacCas {
 			return Ok(n);
 		}
 		let undef = MathNode::Constant(Constant::Undef);
+		if holds(&args[0], &sums::is_held) {
+			return self.limit_of_sums(args, s);
+		}
 		// limit(f(x),x,0) of an f without a definition is not f(0).
 		if holds(&args[0], &|c| self.undefined_call(c, s)) {
-			return Ok(MathNode::call(&format!("limit{HELD}"), args.clone()));
+			return Ok(held_limit(args));
 		}
 		if self.nowhere_real(args, s) {
 			return Err(CasError::ti(800));
@@ -64,7 +67,7 @@ impl GiacCas {
 		}
 		// limit((f(x+h)-f(x))/h,h,0) stays as typed.
 		if self.of_other_names(&args[0], &args[1], s) {
-			return Ok(MathNode::call(&format!("limit{HELD}"), args.clone()));
+			return Ok(held_limit(args));
 		}
 		if args.len() == 4 || error.code() == 800 {
 			return Ok(n);
@@ -114,6 +117,82 @@ impl GiacCas {
 	fn of_other_names(&self, f: &MathNode, x: &MathNode, s: &DisplaySettings) -> bool {
 		let MathNode::Symbol(x) = x else { return false };
 		free_names(f).iter().any(|v| *v != name_key(x)) || holds(f, &|c| self.undefined_call(c, s))
+	}
+
+	/// The limit of a sum that has no form in TI's syntax: limit(Σ(1/k^2,k,1,n),n,∞) is π²/6. The engine's answer
+	/// counts where the sum goes there; without one the entry stays as typed.
+	fn limit_of_sums(&mut self, args: &[MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
+		if matches!(&args[0], MathNode::List(_) | MathNode::Matrix(_)) || is_equation(&args[0]) {
+			let of = |f: &MathNode| MathNode::call("limit", [std::slice::from_ref(f), &args[1..]].concat());
+			return map_children(&args[0], |f| self.checked_limits(&of(f), s, false));
+		}
+		let plain: Vec<MathNode> = args.iter().map(sums::released).collect();
+		let typed = held_limit(args);
+		let answer = match self.engine_answer_unchecked(&MathNode::call("limit", plain.clone()), s) {
+			Err(e) if e.code() == 180 => return Err(e),
+			Err(_) => return Ok(typed),
+			Ok(r) => r,
+		};
+		let MathNode::Symbol(x) = &plain[1] else {
+			return Ok(typed);
+		};
+		// The engine makes a fraction of a decimal: 698741/648981 for the limit of Σ(1/(k^2+1),k,1,n).
+		let mut long = 0;
+		visit(&answer, &mut |n| {
+			long +=
+				usize::from(matches!(n, MathNode::Number(nspire_math::Number::Integer(i)) if i.to_string().len() > 4));
+		});
+		if long > 1 {
+			return Ok(typed);
+		}
+		let mut letters = open_names(&MathNode::List(vec![plain[0].clone(), answer.clone()]));
+		letters.retain(|v| *v != name_key(x) && self.find(v).is_none());
+		let values: &[f64] = if letters.is_empty() {
+			&[1.0]
+		} else {
+			&[0.731_058, 2.414_213, -1.370_812]
+		};
+		let mut seen = false;
+		for value in values {
+			let put = |n: &MathNode| {
+				let each = |n, v: &String| substitute(&n, v, &commands::float(*value));
+				letters.iter().fold(n.clone(), each)
+			};
+			let (f, there) = (put(&plain[0]), put(&answer));
+			let (end, l) = (sums::infinite(&there), self.number(&there, s).filter(|l| l.is_finite()));
+			let mut at = |n: &MathNode| self.sum_number(&substitute(&f, x, n), s);
+			let goes = match sums::infinite(&plain[2]) {
+				None => at(&plain[2]).map(|v| l.is_some_and(|l| (v - l).abs() <= 1e-9 * l.abs().max(1.0))),
+				Some(true) => at(&MathNode::int(40)).map(|near| {
+					at(&MathNode::int(400)).is_some_and(|next| match (l, end) {
+						(Some(l), _) => {
+							let (near, next) = ((near - l).abs(), (next - l).abs());
+							next <= 1e-9 * l.abs().max(1.0) || next < 0.9 * near
+						}
+						(None, Some(up)) => (if up { next - near } else { near - next }) > 1e-3,
+						_ => false,
+					})
+				}),
+				Some(false) => return Ok(typed),
+			};
+			match goes {
+				Some(false) => return Ok(typed),
+				goes => seen |= goes.is_some(),
+			}
+		}
+		Ok(if seen { answer } else { typed })
+	}
+
+	/// The number that `n` with Σ or ∏ in it is, from its terms or from the engine.
+	fn sum_number(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<f64> {
+		let n = sums::with_bounds(n, s);
+		let number = self.number(&n, s).or_else(|| {
+			let answer = self
+				.engine_answer_unchecked(&MathNode::call("approx", vec![n]), s)
+				.ok()?;
+			self.number(&answer, s)
+		});
+		number.filter(|v| v.is_finite())
 	}
 
 	/// Whether `f` goes to different numbers on the two sides of a number.
@@ -662,6 +741,11 @@ pub(super) fn derivative_of(n: &MathNode) -> Option<(&MathNode, &str)> {
 		}
 		_ => None,
 	}
+}
+
+/// The limit as typed, for the engine a function that it does not know.
+fn held_limit(args: &[MathNode]) -> MathNode {
+	MathNode::call(&format!("limit{HELD}"), args.iter().map(sums::named).collect())
 }
 
 /// Whether the second argument is a variable of the call alone.

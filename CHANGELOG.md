@@ -85,6 +85,7 @@
 - A value stored in `x` no longer goes into a definite integral over `x`: after `x:=7`, `∫(x^2,x,0,b)` was `49*b`. Nor
   does it change the solutions of a system, of `deSolve` and of some inequalities. The same is true in functions: with
   `h(t):=∫(x^2,x,0,t)`, `h(b)` was `49*b`.
+- The limit of a sum without an exact form stays as typed: `limit(Σ(1/(k^2+1),k,1,n),n,∞)` was a fraction near it.
 - `nInt`, `fMin` and `fMax` are right at narrow peaks, ends and breaks: `fMin(cos(x)+sin(x),x,0,2π)` was at an end.
 - A number is added to each element of a list that a function gives: `seq(y^i,i,1,3)+5` is `{y+5,y^2+5,y^3+5}`.
 - Decimals reach from 10^−999 to 10^1000: `ℯ^(1000.)` was 0.

@@ -395,17 +395,51 @@ fn constant_power(c: &MathNode, count: MathNode, s: &DisplaySettings) -> MathNod
 	)
 }
 
-/// The Σ or ∏ as typed, under a name the engine does not know. It makes undef of a call with ∞ in it, so ∞ goes as
-/// a name too.
-fn held(product: bool, args: &[MathNode]) -> MathNode {
-	fn named(n: &MathNode) -> MathNode {
-		match n {
-			MathNode::Constant(Constant::Infinity) => MathNode::Symbol(format!("∞{HELD}")),
-			other => map_children(other, |c| Ok(named(c))).unwrap_or_else(|_| other.clone()),
-		}
+/// `n` with a name for each ∞: the engine makes undef of a call with ∞ in it.
+pub(super) fn named(n: &MathNode) -> MathNode {
+	match n {
+		MathNode::Constant(Constant::Infinity) => MathNode::Symbol(format!("∞{HELD}")),
+		other => map_children(other, |c| Ok(named(c))).unwrap_or_else(|_| other.clone()),
 	}
+}
+
+/// The Σ or ∏ as typed, under a name the engine does not know.
+fn held(product: bool, args: &[MathNode]) -> MathNode {
 	let name = format!("{}{HELD}", if product { PRODUCT } else { SUM });
 	MathNode::call(&name, args.iter().map(named).collect())
+}
+
+/// Whether `n` is a Σ or ∏ of [`held`].
+pub(super) fn is_held(n: &MathNode) -> bool {
+	matches!(n, MathNode::Call { name, .. } if name.strip_suffix(HELD).and_then(sum_or_product).is_some())
+}
+
+/// `n` with each Σ and ∏ of [`held`] under its own name again.
+pub(super) fn released(n: &MathNode) -> MathNode {
+	match n {
+		MathNode::Symbol(v) if v.strip_suffix(HELD) == Some("∞") => MathNode::Constant(Constant::Infinity),
+		MathNode::Call { name, args } => {
+			let name = if is_held(n) { name.trim_end_matches(HELD) } else { name };
+			MathNode::call(name, args.iter().map(released).collect())
+		}
+		n => map_children(n, |c| Ok(released(c))).unwrap_or_else(|_| n.clone()),
+	}
+}
+
+/// `n` with the bounds of each Σ and ∏ worked out: a compiled sum takes whole numbers alone.
+pub(super) fn with_bounds(n: &MathNode, s: &DisplaySettings) -> MathNode {
+	let inner = map_children(n, |c| Ok(with_bounds(c, s))).unwrap_or_else(|_| n.clone());
+	match inner {
+		MathNode::Call { name, mut args } if args.len() == 4 && sum_or_product(&name).is_some() => {
+			for bound in &mut args[2..] {
+				if let Ok(v) = evaluate(bound, &NoEnvironment, s) {
+					*bound = v.to_node();
+				}
+			}
+			MathNode::Call { name, args }
+		}
+		other => other,
+	}
 }
 
 /// `value` for `v` in each Σ and ∏ of `n`.

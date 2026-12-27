@@ -3497,6 +3497,26 @@ fn numeric_commands_over_sums_and_limits() {
 	]);
 }
 
+/// A sum that has no form for n has its limit; one that the engine cannot tell leaves the entry as typed.
+#[test]
+fn limits_of_sums() {
+	let rows = [
+		("limit(Σ(1/k^2,k,1,n),n,∞)", "π^2/6"),
+		("limit(Σ(1/k,k,1,n),n,∞)", "∞"),
+		("limit(Σ(1/k,k,1,n)/n,n,∞)", "0"),
+		("limit(n*Σ(1/k^2,k,n,2*n),n,∞)", "1/2"),
+		("limit(n*Σ(1/k^2,k,n,∞),n,∞)", "1"),
+		("limit({Σ(1/k^2,k,1,n),1/n},n,∞)", "{π^2/6,0}"),
+		("limit(Σ(ln(a)/k^2,k,1,n),n,∞)", "π^2*ln(a)/6"),
+		("limit(Σ(1/k^2,k,1,n),n,3)", "49/36"),
+		("limit(Σ(1/k!,k,0,n),n,∞)", "limit(∑(1/k!,k,0,n),n,∞)"),
+		("limit(Σ(x^k/k,k,1,n),n,∞)", "limit(∑(x^k/k,k,1,n),n,∞)"),
+		("limit(Σ(1/(k^2+1),k,1,n),n,∞)", "limit(∑(1/(k^2+1),k,1,n),n,∞)"),
+	];
+	auto(&rows);
+	auto(&[&[("k:=5", "5"), ("n:=3", "3")], &rows[..]].concat());
+}
+
 /// A derivative and an integral without bounds have the value at the stored x.
 #[test]
 fn slopes_of_limits_and_integrals_at_a_stored_variable() {
