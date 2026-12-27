@@ -12,7 +12,10 @@
         <link rel="preload" href="/fonts/cantarell.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="stylesheet" href="/style.css" />
         <link rel="modulepreload" href="/demo/demo.js" />
+        <link rel="modulepreload" href="/demo/window.js" />
         <link rel="modulepreload" href="/demo/engine.js" />
+        <link rel="preload" href="/fonts/dejavu-serif.woff2" as="font" type="font/woff2" crossorigin />
+        <link rel="preload" href="/fonts/dejavu-serif-italic.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/demo/engine_bg.wasm" as="fetch" type="application/wasm" crossorigin />
         <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
@@ -60,45 +63,20 @@
         </header>
         <main id="main">
             <h1>Free mathematics software for <span class="whole">TI-Nspire</span></h1>
-            <section class="stage-box" id="try" aria-label="Live drawing">
-                <div class="show" data-demo="stage">
+            <section id="try" aria-label="Nspire Desktop to try">
+                <div class="nw-place" data-demo="window">
                     <picture
-                        ><source srcset="/images/stage/still-dark.webp" media="(prefers-color-scheme: dark)" />
-                        <img src="/images/stage/still-light.webp" width="2592" height="1080" alt="Level curves of x·sin(x) − y·sin(y): rings, waves and two diagonal lines" loading="lazy"
+                        ><source srcset="/images/stage/window-small-dark.webp" media="(max-width: 767px) and (prefers-color-scheme: dark)" />
+                        <source srcset="/images/stage/window-small-light.webp" media="(max-width: 767px)" />
+                        <source srcset="/images/stage/window-dark.webp" media="(prefers-color-scheme: dark)" />
+                        <img
+                            src="/images/stage/window-light.webp"
+                            width="2432"
+                            height="1368"
+                            alt="The window of Nspire Desktop: a Calculator with four exact answers beside the graph of a·sin(x) + sin(a·x)"
                     /></picture>
                 </div>
-                <div class="reel" role="group" aria-label="Drawings">
-                    <button type="button" data-open="level" aria-label="Level curves of x·sin(x) − y·sin(y)" title="Level curves of x·sin(x) − y·sin(y)" aria-pressed="true">
-                        <picture
-                            ><source srcset="/images/stage/level-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/stage/level-light.webp" width="240" height="150" alt=""
-                        /></picture>
-                    </button>
-                    <button type="button" data-open="folds" aria-label="Conics from folds" title="Conics from folds" aria-pressed="false">
-                        <picture
-                            ><source srcset="/images/stage/folds-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/stage/folds-light.webp" width="240" height="150" alt=""
-                        /></picture>
-                    </button>
-                    <button type="button" data-open="strip" aria-label="Möbius strip" title="Möbius strip" aria-pressed="false">
-                        <picture
-                            ><source srcset="/images/stage/strip-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/stage/strip-light.webp" width="240" height="150" alt=""
-                        /></picture>
-                    </button>
-                    <button type="button" data-open="field" aria-label="Van der Pol equation" title="Van der Pol equation" aria-pressed="false">
-                        <picture
-                            ><source srcset="/images/stage/field-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/stage/field-light.webp" width="240" height="150" alt=""
-                        /></picture>
-                    </button>
-                    <button type="button" data-open="rose" aria-label="Rose" title="Rose" aria-pressed="false">
-                        <picture
-                            ><source srcset="/images/stage/rose-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/stage/rose-light.webp" width="240" height="150" alt=""
-                        /></picture>
-                    </button>
-                </div>
+                <p>Nspire Desktop is for students and teachers on Linux. It opens, edits and saves TI-Nspire documents, and needs no calculator.</p>
             </section>
 
             <section aria-labelledby="gallery-title">
@@ -178,38 +156,6 @@
                     </figure>
                 </div>
                 <p><a href="/mathematics/">More mathematics</a></p>
-            </section>
-
-            <section class="program" aria-labelledby="program-title">
-                <h2 id="program-title">Nspire Desktop</h2>
-                <p>For students and teachers on Linux. It opens, edits and saves TI-Nspire documents, and needs no calculator.</p>
-                <figure>
-                    <div class="film window">
-                        <picture>
-                            <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img
-                                src="/images/calculator-light.webp"
-                                width="1640"
-                                height="920"
-                                alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
-                            />
-                        </picture>
-                        <video width="1640" height="920" preload="none" muted playsinline aria-label="Entries are typed and get exact answers, then the slider changes the graph">
-                            <source src="/images/phone-dark.mp4" type="video/mp4" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
-                            <source src="/images/phone-light.mp4" type="video/mp4" media="(max-width: 40rem)" />
-                            <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                            <source src="/images/hero-light.mp4" type="video/mp4" />
-                            <source src="/images/phone-dark.webm" type="video/webm" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
-                            <source src="/images/phone-light.webm" type="video/webm" media="(max-width: 40rem)" />
-                            <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)" />
-                            <source src="/images/hero-light.webm" type="video/webm" />
-                        </video>
-                    </div>
-                    <figcaption>
-                        <button type="button" class="pause" aria-label="Play: Entries are typed and get exact answers, then the slider changes the graph">Play</button>Real screens, but not the real
-                        speed.
-                    </figcaption>
-                </figure>
             </section>
 
             <section aria-labelledby="exact-title">

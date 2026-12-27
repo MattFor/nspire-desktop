@@ -1,0 +1,1673 @@
+// The window of the front page: Nspire Desktop with a document to use. engine.js holds the program's own entry line,
+// typesetting, numbers and graphs
+import { popup } from '../app/pages.js';
+import { DEMOS, Demo, SOFT, TURN, calm, make, shown, written } from './demo.js';
+import {
+    Entries,
+    Entry,
+    digits,
+    evaluate,
+    label,
+    marks,
+    names,
+    note,
+    spelled,
+    templates,
+    typeset,
+    value_of
+} from './engine.js';
+import icons from './icons.js';
+import prepared from './prepared.js';
+
+/** The algebra engine: '../app/engine.js', or null while the page answers with the program's numbers alone. */
+const ENGINE = null;
+
+const COLOURS = [0x0000ff, 0xff0000, 0x000000, 0xff00ff, 0x008000, 0xff8000, 0x993300];
+
+const icon = (name) => {
+    const box = make('span', { className: 'nw-icon' });
+    box.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${icons[name]}</svg>`;
+    return box;
+};
+
+/** An expression as the program sets it. */
+function maths(text, size, width = 0) {
+    const box = make('span', { className: 'nw-maths' });
+    box.innerHTML = typeset(text, size, width);
+    return box;
+}
+
+/** What a menu shows and the page cannot do: grey. */
+const no = (label) => ({ label, enabled: false });
+
+/** The document: its settings and its variables. */
+class Doc {
+    constructor() {
+        this.angle = 'Radian';
+        this.display = 'Float 6';
+        this.mode = 'Auto';
+        this.listeners = new Set();
+        this.lists = new Map();
+        this.pending = new Map();
+    }
+
+    on(_, listener) {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
+
+    off(_, listener) {
+        this.listeners.delete(listener);
+    }
+
+    /** The algebra engine, once ENGINE names it: only for somebody who uses the window, as it is large. */
+    load() {
+        if (!ENGINE) return null;
+        this.engine ??= import(ENGINE)
+            .then(async ({ engine }) => {
+                engine.onprogress = (part) => this.onprogress?.(part);
+                engine.load();
+                await engine.ready;
+                this.onprogress?.(1);
+                return engine;
+            })
+            .catch(() => {
+                this.onprogress?.(1);
+                return null;
+            });
+        return this.engine;
+    }
+
+    async evaluate(typed, settings = {}) {
+        const text = written(typed);
+        const all = { angle: this.angle, display: this.display, mode: this.mode, ...settings };
+        const engine = await this.load();
+        let answer;
+        if (engine) {
+            const stored = [...this.pending];
+            this.pending.clear();
+            for (const [name, value] of stored) await engine.define(name, value);
+            answer = await engine.evaluate(text, all);
+        } else {
+            answer = this.numbers(text, all);
+        }
+        if (answer.ok) this.learn(text, answer.linear);
+        return answer;
+    }
+
+    /** The answer of the program's own numbers, or a prepared one. An entry for the algebra engine says so. */
+    numbers(text, { angle, display, mode }) {
+        const [, form, many = 6] = /^(Float|Fix) ?(\d*)$/.exec(display) ?? [];
+        const modes = [
+            [1, (form === 'Fix' ? 14 : 1) + Number(many)],
+            [2, 1 + ['Radian', 'Degree', 'Gradian'].indexOf(angle)],
+            [5, 1 + ['Auto', 'Approximate', 'Exact'].indexOf(mode)]
+        ];
+        try {
+            return { ok: true, linear: evaluate(text, Uint8Array.from(modes.flat())) };
+        } catch (error) {
+            if (error !== 'CAS') return { ok: false, error: String(error) };
+            this.prepared ??= new Map(prepared.map(([entry, answer]) => [spelled(entry), answer]));
+            // The prepared answers are those of Radian, Auto and Float 6, and of letters without a value
+            const held = new Set([...this.held().keys()].map((name) => name.replace(/\(.*/, '')));
+            const used = text.toLowerCase().match(/[\p{L}_][\p{L}\p{N}_]*/gu) ?? [];
+            const usual =
+                angle === 'Radian' && mode === 'Auto' && display === 'Float 6' && !used.some((name) => held.has(name));
+            const linear = usual && this.prepared.get(spelled(text));
+            return linear ? { ok: true, linear } : { ok: false, error: 'Needs the algebra engine of Nspire Desktop' };
+        }
+    }
+
+    /** What an entry stored goes to the graphs and the other pages. */
+    learn(text, linear, from) {
+        const before = this.held();
+        note(text, linear);
+        const now = this.held();
+        for (const name of new Set([...before.keys(), ...now.keys()]))
+            if (before.get(name) !== now.get(name)) {
+                this.lists.delete(name);
+                for (const listener of [...this.listeners]) listener(name.replace(/\(.*/, ''), from);
+            }
+    }
+
+    /** The names, those of functions with their parameters, and what they hold. */
+    held() {
+        const all = names();
+        return new Map(all.flatMap((name, i) => (i % 2 ? [] : [[name.toLowerCase(), all[i + 1]]])));
+    }
+
+    names() {
+        return [...this.held().keys()].filter((name) => !name.includes('('));
+    }
+
+    /** A value that does not come from the Calculator: the engine learns it before the next entry. */
+    store(name, value, from) {
+        this.pending.set(name, value);
+        this.learn(`${name}:=${value}`, value, from);
+    }
+
+    define(head, body, from) {
+        this.pending.set(head, body);
+        this.learn(`Define ${head}=${body}`, 'Done', from);
+    }
+
+    get(name) {
+        const key = name.toLowerCase();
+        if (this.lists.has(key)) return this.lists.get(key);
+        const text = this.held().get(key);
+        if (!text?.startsWith('{')) return text;
+        const one = (v) =>
+            v.startsWith('"') ? v.slice(1, -1) : Number(v.replaceAll('−', '-').replaceAll('\u{F000}', 'e'));
+        return text.slice(1, -1).split(',').map(one);
+    }
+
+    set(name, value) {
+        if (value === undefined) {
+            this.pending.delete(name);
+            this.lists.delete(name.toLowerCase());
+            this.learn(`DelVar ${name}`, 'Done');
+            if (this.engine) this.evaluate(`DelVar ${name}`);
+            return;
+        }
+        const one = (v) => (v == null ? '_' : typeof v === 'number' ? digits(v, 12) : `"${v}"`);
+        this.store(name, Array.isArray(value) ? `{${value.map(one).join(',')}}` : one(value));
+        if (Array.isArray(value)) this.lists.set(name.toLowerCase(), value);
+    }
+}
+
+/** An entry line: the program's own editor, with a hidden text field for keys, touch keyboards and paste. */
+class Field {
+    constructor(owner, { name, enter, leave = () => false, wrap = false }) {
+        Object.assign(this, { owner, enter, leave, wrap, entry: new Entry() });
+        this.box = make('span', { className: 'nw-maths' });
+        this.area = make('textarea', { rows: 1, spellcheck: false, autocomplete: 'off' });
+        this.area.setAttribute('autocapitalize', 'off');
+        this.area.setAttribute('autocorrect', 'off');
+        this.area.setAttribute('aria-label', name);
+        this.el = make('div', { className: 'nw-field' }, this.box, this.area);
+        const { area, el } = this;
+        area.addEventListener('keydown', (e) => this.key(e));
+        area.addEventListener('input', (e) => this.typed(e));
+        area.addEventListener('compositionend', () => this.reset());
+        area.addEventListener('focus', () => {
+            this.owner.win.used(this);
+            this.reset();
+        });
+        for (const kind of ['copy', 'cut'])
+            area.addEventListener(kind, (e) => {
+                const text = kind === 'copy' ? this.entry.copy() : this.entry.cut();
+                e.preventDefault();
+                if (text) e.clipboardData.setData('text/plain', text);
+                this.draw();
+            });
+        const point = (e, select) => {
+            const svg = this.box.firstChild;
+            const at = svg.getBoundingClientRect();
+            const { x, y } = svg.viewBox.baseVal;
+            this.entry.point(e.clientX - at.left + x, e.clientY - at.top + y, select);
+            this.draw();
+        };
+        el.addEventListener('pointerdown', (e) => {
+            if (e.button) return;
+            e.preventDefault();
+            area.focus({ preventScroll: true });
+            point(e, e.shiftKey);
+            this.held = true;
+            el.setPointerCapture(e.pointerId);
+        });
+        el.addEventListener('pointermove', (e) => this.held && point(e, true));
+        for (const end of ['pointerup', 'pointercancel']) el.addEventListener(end, () => (this.held = false));
+        this.reset();
+    }
+
+    get text() {
+        return this.entry.text();
+    }
+
+    set text(text) {
+        this.entry.set(text);
+        this.draw();
+    }
+
+    /** Two blanks stand in the hidden field, so a touch keyboard has something to delete. */
+    reset() {
+        this.area.value = this.was = '\u00a0\u00a0';
+        this.area.setSelectionRange(2, 2);
+    }
+
+    typed({ isComposing, inputType }) {
+        const [before, now] = [this.was, this.area.value];
+        let same = 0;
+        while (same < before.length && before[same] === now[same]) same++;
+        for (let i = same; i < before.length; i++) this.entry.key('Backspace', false);
+        const text = now.slice(same);
+        const line = text.includes('\n') && inputType !== 'insertFromPaste';
+        this.owner.keys?.('');
+        if (inputType === 'insertFromPaste') this.entry.write(text.trim());
+        else for (const letter of text.replaceAll('\n', '')) this.entry.write(letter);
+        if (isComposing) this.was = now;
+        else this.reset();
+        this.draw();
+        if (line) this.enter();
+    }
+
+    key(e) {
+        const { key, shiftKey, altKey } = e;
+        const control = e.ctrlKey || e.metaKey;
+        const done = () => {
+            e.preventDefault();
+            this.draw();
+        };
+        if (e.isComposing || altKey) return;
+        if (key === 'Enter') {
+            e.preventDefault();
+            this.enter(control);
+        } else if (control) {
+            const letter = key.toLowerCase();
+            if (letter === 'a') this.entry.select_all();
+            else if (letter === 'z' || letter === 'y') this.entry.undo(letter === 'y' || shiftKey);
+            else return;
+            done();
+        } else if (key.length > 1 && this.owner.keys?.(key)) done();
+        else if (this.entry.key(key, shiftKey) || (/^Arrow(Up|Down)$/.test(key) && this.leave(key))) done();
+        // Home, End and the arrows stay in the line; Tab goes on when there is no field left
+        else if (/^(Arrow|Home|End|Backspace|Delete)/.test(key)) e.preventDefault();
+    }
+
+    /** Text as if typed; `back` steps before its end the caret stands. */
+    insert(text, back = 0) {
+        this.area.focus({ preventScroll: true });
+        this.entry.insert(text, back);
+        this.draw();
+    }
+
+    draw() {
+        const size = this.owner.win.size;
+        const { el } = this;
+        this.box.innerHTML = this.entry.draw(size, this.wrap ? Math.max(el.clientWidth - 24, 0) : 0);
+        el.classList.toggle('empty', this.entry.empty());
+        const caret = this.box.querySelector('.caret');
+        if (!caret || !el.clientWidth) return;
+        const { x } = caret.getBBox();
+        if (x < el.scrollLeft) el.scrollLeft = x - 20;
+        else if (x > el.scrollLeft + el.clientWidth - 24) el.scrollLeft = x - el.clientWidth + 40;
+        this.area.style.left = `${Math.max(x, 0)}px`;
+    }
+}
+
+/** The Calculator. */
+class Calculator {
+    constructor(win, place, { ready = [] } = {}) {
+        this.win = win;
+        this.doc = win.doc;
+        this.rows = [];
+        this.list = make('div', { className: 'nw-history' });
+        this.list.setAttribute('role', 'log');
+        this.list.setAttribute('aria-label', 'Entries and answers');
+        this.field = new Field(this, {
+            name: 'Entry line of the Calculator',
+            enter: (approximate) => this.enter(approximate),
+            leave: (key) => key === 'ArrowUp' && this.mark(this.items.length - 1),
+            wrap: true
+        });
+        place.append(this.list, this.field.el);
+        for (const [entry, answer] of ready) this.add(entry).answer(answer);
+        this.sized = new ResizeObserver(() => this.fit());
+        this.sized.observe(this.list);
+    }
+
+    get items() {
+        return this.rows.flatMap(({ asked, told }) => [asked, told]).filter((b) => b.dataset.text);
+    }
+
+    fit() {
+        const { clientWidth } = this.list;
+        if (!clientWidth || (clientWidth === this.width && this.win.size === this.size)) return;
+        Object.assign(this, { width: clientWidth, size: this.win.size });
+        for (const row of this.rows) row.fit();
+        this.field.draw();
+        this.end();
+    }
+
+    /** The newest entry stands at the lower end. */
+    end() {
+        this.list.scrollTop = this.list.scrollHeight;
+    }
+
+    add(entry) {
+        const button = (name) => {
+            const b = make('button', {
+                type: 'button',
+                className: name,
+                tabIndex: -1,
+                title: 'Copy to the entry line'
+            });
+            b.addEventListener('click', () => b.dataset.text && this.take(b.dataset.text));
+            return b;
+        };
+        const row = { asked: button('asked'), told: button('told') };
+        row.el = make('div', { className: 'nw-row' }, row.asked, row.told);
+        row.asked.dataset.text = entry;
+        const set = (b) => {
+            const width = Math.max(this.list.clientWidth - 24, 0);
+            if (b.dataset.text) b.replaceChildren(maths(b.dataset.text, this.win.size, width));
+        };
+        row.fit = () => [row.asked, row.told].forEach(set);
+        row.answer = (text) => {
+            row.told.dataset.text = text;
+            set(row.told);
+        };
+        row.fault = (text) => {
+            row.told.removeAttribute('title');
+            row.told.classList.add('fault');
+            row.told.textContent = text;
+        };
+        row.fit();
+        this.rows.push(row);
+        this.list.append(row.el);
+        this.end();
+        return row;
+    }
+
+    async enter(approximate) {
+        if (this.marked) {
+            this.take(this.marked.dataset.text);
+            return;
+        }
+        // An empty line takes the last entry again
+        const text = written(this.field.text) || this.rows.at(-1)?.asked.dataset.text;
+        if (!text) return;
+        this.field.text = '';
+        const row = this.add(text);
+        row.told.textContent = '…';
+        const answer = await this.doc
+            .evaluate(text, approximate ? { mode: 'Approximate' } : {})
+            .catch(() => ({ ok: false, error: 'The exact algebra did not load.' }));
+        if (answer.ok) row.answer(answer.linear);
+        else row.fault(answer.error);
+        for (const line of answer.warnings ?? []) row.told.append(make('small', { textContent: line }));
+        for (const line of [...(answer.output ?? [])].reverse()) row.el.after(make('p', { textContent: line }));
+        if (!calm.matches) row.told.animate({ opacity: [0, 1] }, SOFT);
+        this.end();
+    }
+
+    take(text) {
+        this.mark(-1);
+        this.field.area.focus({ preventScroll: true });
+        this.field.entry.write(text);
+        this.field.draw();
+    }
+
+    mark(at) {
+        this.marked?.classList.remove('marked');
+        this.marked = this.items[at];
+        const { list, marked } = this;
+        if (!marked) return true;
+        marked.classList.add('marked');
+        const [a, b] = [marked.getBoundingClientRect(), list.getBoundingClientRect()];
+        if (a.top < b.top) list.scrollTop += a.top - b.top - 8;
+        if (a.bottom > b.bottom) list.scrollTop += a.bottom - b.bottom + 8;
+        return true;
+    }
+
+    /** Keys while an entry or an answer of the history is marked; any other key ends that. */
+    keys(key) {
+        if (!this.marked) return false;
+        const at = this.items.indexOf(this.marked);
+        if (key === 'ArrowUp') return this.mark(Math.max(at - 1, 0));
+        if (key === 'ArrowDown') return this.mark(at + 1);
+        this.mark(-1);
+        return key === 'Escape';
+    }
+
+    clear() {
+        this.mark(-1);
+        this.list.replaceChildren();
+        this.rows = [];
+    }
+
+    focus() {
+        this.field.area.focus({ preventScroll: true });
+    }
+
+    get menus() {
+        const put = (label, text) => ({ label, run: () => this.field.insert(text) });
+        const call = (label, name) => put(label, `${name}(`);
+        const group = (label, ...items) => ({ label, items });
+        const plate = (label, number) => ({
+            label,
+            run: () => {
+                this.focus();
+                this.field.entry.template(number);
+                this.field.draw();
+            }
+        });
+        const after = (label, text) => ({
+            label,
+            run: () => this.field.insert(this.field.entry.empty() ? `Ans${text}` : text)
+        });
+        return [
+            group(
+                'Actions',
+                put('Define', 'Define '),
+                put('Delete Variable', 'DelVar '),
+                { label: 'Clear History', run: () => this.clear() },
+                no('Library'),
+                no('Lock')
+            ),
+            group(
+                'Number',
+                after('Convert to Decimal', '▶Decimal'),
+                call('Factor', 'factor'),
+                call('Least Common Multiple', 'lcm'),
+                call('Greatest Common Divisor', 'gcd'),
+                call('Remainder', 'remain'),
+                call('Round', 'round'),
+                call('Mod', 'mod'),
+                call('Floor', 'floor'),
+                call('Ceiling', 'ceiling'),
+                call('Complex Conjugate', 'conj'),
+                call('Real Part', 'real'),
+                call('Imaginary Part', 'imag'),
+                call('Polar Angle', 'angle')
+            ),
+            group(
+                'Algebra',
+                call('Solve', 'solve'),
+                call('Factor', 'factor'),
+                call('Expand', 'expand'),
+                call('Zeros', 'zeros'),
+                call('Complete the Square', 'completeSquare'),
+                call('Numerical Solve', 'nSolve'),
+                call('Real Roots of Polynomial', 'polyRoots'),
+                call('Complex Roots of Polynomial', 'cPolyRoots'),
+                call('Proper Fraction', 'propFrac'),
+                call('Common Denominator', 'comDenom'),
+                group('Trigonometry', call('Expand', 'tExpand'), call('Collect', 'tCollect')),
+                group('Complex', call('Solve', 'cSolve'), call('Factor', 'cFactor'), call('Zeros', 'cZeros'))
+            ),
+            group(
+                'Calculus',
+                plate('Derivative', 18),
+                plate('Integral', 21),
+                plate('Limit', 23),
+                plate('Sum', 16),
+                plate('Product', 17),
+                call('Function Minimum', 'fMin'),
+                call('Function Maximum', 'fMax'),
+                call('Tangent Line', 'tangentLine'),
+                call('Normal Line', 'normalLine'),
+                call('Arc Length', 'arcLen'),
+                group(
+                    'Series',
+                    call('Taylor Polynomial', 'taylor'),
+                    call('Generalized Series', 'series'),
+                    call('Dominant Term', 'dominantTerm')
+                ),
+                call('Differential Equation Solver', 'deSolve'),
+                call('Implicit Differentiation', 'impDif')
+            ),
+            group(
+                'Probability',
+                after('Factorial (!)', '!'),
+                call('Permutations', 'nPr'),
+                call('Combinations', 'nCr'),
+                call('Random Integer', 'randInt'),
+                call('Normal Cdf', 'normCdf'),
+                call('Binomial Pdf', 'binomPdf'),
+                call('Binomial Cdf', 'binomCdf')
+            ),
+            group(
+                'Statistics',
+                call('Mean', 'mean'),
+                call('Median', 'median'),
+                call('Sample Standard Deviation', 'stDevSamp'),
+                call('Sample Variance', 'varSamp'),
+                call('Sum of List Elements', 'sum')
+            ),
+            group(
+                'Matrix & Vector',
+                plate('2-by-2 Matrix', 12),
+                after('Transpose', 'ᵀ'),
+                call('Determinant', 'det'),
+                call('Reduced Row-Echelon Form', 'rref'),
+                call('Identity', 'identity'),
+                call('Eigenvalues', 'eigVl'),
+                call('Eigenvectors', 'eigVc'),
+                call('Dot Product', 'dotP'),
+                call('Cross Product', 'crossP')
+            ),
+            no('Finance'),
+            no('Functions & Programs')
+        ];
+    }
+
+    undo(again) {
+        this.field.entry.undo(again);
+        this.field.draw();
+    }
+}
+
+const KINDS = {
+    function: { heads: (n) => [`f${n}(x)`], read: (t) => Entries.function(t) },
+    relation: { heads: () => [''], read: (t) => Entries.relation(t) },
+    parametric: { heads: (n) => [`x${n}(t)`, `y${n}(t)`], read: (x, y) => Entries.parametric(x, y) },
+    polar: { heads: (n) => [`r${n}(θ)`], read: (t) => Entries.polar(t) }
+};
+
+/** Graphs. */
+class Graphs extends Demo {
+    constructor(win, place, { lines = [], half = 10, centre = [0, 0], letters = {} }) {
+        super(place, half);
+        Object.assign(this, { win, doc: win.doc, ranges: letters, lines: [], knobs: [], home: { half, centre } });
+        const { board } = this;
+        board.centre = [...centre];
+        // The letters of all graphs that have a slider
+        this.sliding = new Set();
+        const letter = () => [
+            ...new Set(this.lines.flatMap((line) => line.entries.letters()).filter((name) => this.sliding.has(name)))
+        ];
+        this.entries = {
+            letters: letter,
+            set: (i, v) => this.give(letter()[i], v),
+            curves: (...window) => this.lines[0].entries.curves(...window),
+            free: () => this.lines.forEach((line) => line.entries.free())
+        };
+        this.names = make('div', { className: 'nw-names' });
+        this.point = make('output', { className: 'nw-point' });
+        this.stage.append(this.names, this.point);
+        this.fields = [0, 1].map(
+            (i) =>
+                new Field(this, {
+                    name: 'Entry line of the graph',
+                    enter: () => this.enter(),
+                    leave: (key) => this.step(key === 'ArrowUp' ? -1 : 1, i)
+                })
+        );
+        this.heads = [0, 1].map(() => make('span', { className: 'nw-head' }));
+        this.entry = make('div', { className: 'nw-entry' });
+        this.fields.forEach((field, i) => this.entry.append(this.heads[i], field.el));
+        this.controls.append(this.entry, this.says);
+        for (const { kind = 'function', texts } of lines) this.put(kind, this.free(kind), texts);
+        this.edit(this.lines[0]?.kind ?? 'function', this.lines[0]?.n ?? this.free('function'));
+        this.off = this.doc.on('change', (name, from) => from !== this && this.follow(name));
+        board.axes = () => axes(board);
+        board.canvas.tabIndex = 0;
+        board.canvas.addEventListener('keydown', (e) => this.press(e));
+        const ways = (goals, time) =>
+            goals.forEach((goal, i) =>
+                this.glide(
+                    'xy'[i],
+                    () => board.centre[i],
+                    (v) => (board.centre[i] = v),
+                    goal,
+                    time
+                )
+            );
+        this.ways = ways;
+        board.drag({
+            move: (at, [dx, dy]) => {
+                if (this.trace) return this.aim(board.at(...at)[0]);
+                board.centre[0] -= dx / board.scale;
+                board.centre[1] += dy / board.scale;
+                this.redraw();
+            },
+            tap: (at) => this.trace && this.aim(board.at(...at)[0]),
+            fling: ([vx, vy]) =>
+                !this.trace &&
+                ways(
+                    [-vx, vy].map((v, i) => board.centre[i] + (v * 180) / board.scale),
+                    180
+                )
+        });
+        board.canvas.addEventListener(
+            'wheel',
+            (e) => {
+                if (!e.ctrlKey) return;
+                e.preventDefault();
+                this.zoom(e.deltaY > 0 ? 1.25 : 0.8);
+            },
+            { passive: false }
+        );
+        if (this.knobs.length) this.play();
+    }
+
+    get text() {
+        return this.lines[0]?.texts[0];
+    }
+
+    line(kind, n) {
+        return this.lines.find((line) => line.kind === kind && line.n === n);
+    }
+
+    /** The next name that neither the page nor the document uses. */
+    free(kind) {
+        const held = this.doc.held();
+        for (let n = 1; ; n++) {
+            const [head] = KINDS[kind].heads(n);
+            if (!this.line(kind, n) && !(head && held.has(head))) return n;
+        }
+    }
+
+    /** Draws an entry; throws its fault as text. */
+    put(kind, n, texts) {
+        const entries = KINDS[kind].read(...texts.map(written));
+        const old = this.line(kind, n);
+        old?.entries.free();
+        const line = old ?? { kind, n, colour: COLOURS[this.lines.length % COLOURS.length] };
+        Object.assign(line, { texts, entries });
+        if (!old) this.lines.push(line);
+        for (const name of entries.letters()) {
+            const value = value_of(name);
+            if (this.sliding.has(name)) continue;
+            if (Number.isNaN(value)) this.sliding.add(name);
+            else entries.set(entries.letters().indexOf(name), value);
+        }
+        KINDS[kind].heads(n).forEach((head, i) => head && this.doc.define(head, written(texts[i]), this));
+        this.letters(this.ranges);
+        this.tell();
+        this.show();
+        this.redraw();
+    }
+
+    /** A letter gets its value in every graph. */
+    give(name, v) {
+        for (const { entries } of this.lines) {
+            const at = entries.letters().indexOf(name);
+            if (at >= 0) entries.set(at, v);
+        }
+    }
+
+    /** The document learns the values of the sliders. */
+    tell() {
+        for (const knob of this.knobs) this.doc.store(knob.name, digits(knob.get(), 6), this);
+    }
+
+    changed() {
+        if (!this.moving && !this.following) this.tell();
+    }
+
+    rest() {
+        this.knobs.forEach((knob) => knob.go());
+    }
+
+    /** A variable of the document has changed. */
+    follow(name) {
+        const value = value_of(name);
+        const knob = this.knobs.find((k) => k.name.toLowerCase() === name);
+        if (knob && !Number.isNaN(value)) {
+            // The slider stops where it is, and that is no new value
+            this.following = true;
+            this.board.used?.();
+            this.following = false;
+            const { at, range } = knob;
+            this.ranges = {
+                ...this.ranges,
+                [knob.name]: [Math.min(range[0], value), Math.max(range[1], value), ...range.slice(2)]
+            };
+            this.values[knob.name] = value;
+            this.letters(this.ranges);
+            const now = this.knobs.find((k) => k.name === knob.name);
+            now.put(at);
+            this.glide(knob.name, () => now.at, now.put, value);
+        } else if (!knob) this.give(name, value);
+        const held = this.doc.held();
+        for (const { kind, n, texts } of [...this.lines]) {
+            const now = KINDS[kind].heads(n).map((head, i) => (head && held.get(head)) || texts[i]);
+            const uses = texts.some((text) => text.toLowerCase().includes(`${name}(`));
+            if (
+                !uses &&
+                now.every((text, i) => text === written(texts[i]) || !KINDS[kind].heads(n)[i].startsWith(name))
+            )
+                continue;
+            try {
+                this.put(kind, n, now);
+                if (this.at.kind === kind && this.at.n === n) this.edit(kind, n);
+            } catch {
+                // The Calculator holds something without a graph: the drawing stays
+            }
+        }
+        this.redraw();
+    }
+
+    /** The names of the graphs, in their colours. */
+    show() {
+        this.names.replaceChildren(
+            ...this.lines.map((line) => {
+                const button = make('button', { type: 'button', title: 'Edit' });
+                button.style.color = shown(line.colour);
+                KINDS[line.kind].heads(line.n).forEach((head, i) => {
+                    const text = written(line.texts[i]);
+                    button.append(maths(head ? `${head}=${text}` : text, this.win.size));
+                });
+                button.addEventListener('click', () => {
+                    this.edit(line.kind, line.n);
+                    this.focus();
+                });
+                return button;
+            })
+        );
+        this.describe(`Graph of ${this.lines.map((line) => line.texts.join(', ')).join('; ')}`);
+    }
+
+    /** The entry line shows a graph or a free name. */
+    edit(kind, n) {
+        this.at = { kind, n };
+        const heads = KINDS[kind].heads(n);
+        const line = this.line(kind, n);
+        this.fields.forEach((field, i) => {
+            field.el.hidden = this.heads[i].hidden = i >= heads.length;
+            if (i >= heads.length) return;
+            this.heads[i].replaceChildren(...(heads[i] ? [maths(heads[i], this.win.size), '='] : []));
+            this.heads[i].style.color = line ? shown(line.colour) : '';
+            field.area.setAttribute('aria-label', heads[i] ? `${heads[i]}=` : 'Relation');
+            field.text = line?.texts[i] ?? '';
+        });
+        this.says.textContent = '';
+    }
+
+    step(by, i) {
+        const { kind, n } = this.at;
+        if (kind === 'parametric' && i !== (by > 0 ? 1 : 0)) this.fields[i + by].area.focus({ preventScroll: true });
+        else if (n + by >= 1 && n + by <= 99) this.edit(kind, n + by);
+        return true;
+    }
+
+    enter() {
+        const { kind, n } = this.at;
+        const texts = this.fields.slice(0, KINDS[kind].heads(n).length).map((field) => field.text);
+        const old = this.line(kind, n);
+        if (texts.every((text) => !text)) {
+            if (old) this.remove(old);
+            return;
+        }
+        if (kind === 'parametric' && !texts[1]) {
+            this.fields[1].area.focus({ preventScroll: true });
+            return;
+        }
+        this.board.used?.();
+        this.settle();
+        try {
+            this.put(kind, n, texts);
+            this.edit(kind, n);
+        } catch (fault) {
+            this.says.textContent = typeof fault === 'string' ? fault : 'This entry has no graph.';
+        }
+    }
+
+    remove(line) {
+        line.entries.free();
+        this.lines = this.lines.filter((other) => other !== line);
+        this.trace = null;
+        this.letters(this.ranges);
+        this.show();
+        this.redraw();
+    }
+
+    draw(board, part) {
+        const { ctx, width, height } = board;
+        const quick = this.moving || this.glides.size > 0 || board.dragged;
+        board.axes();
+        if (this.lines[0]?.kind === 'relation' && this.knobs.length) this.map(board, part, quick);
+        for (const { kind, entries, colour } of this.lines) {
+            const paint = shown(colour);
+            if (kind === 'function') board.curves(entries.graph(...board.window, Math.ceil(width)), paint, part);
+            if (kind === 'relation')
+                board.curves(entries.curves(...board.window, width, height, quick ? 5 : 3), paint, part);
+            if (kind === 'parametric') board.curves(entries.path(TURN * part, 600), paint);
+            if (kind === 'polar') board.curves(entries.turn(10 * TURN * Math.max(part, 0.001), 4000), paint, 1, 1.75);
+        }
+        if (this.trace) this.cross(board);
+    }
+
+    /** The trace point: a circle with a cross, and its place in words. */
+    cross(board) {
+        const { ctx } = board;
+        const { line, x } = this.trace;
+        const y = line.entries.value(x);
+        this.point.style.color = ctx.strokeStyle = shown(line.colour);
+        this.point.value = `f${line.n}: ( ${digits(x, 4)} , ${Number.isNaN(y) ? 'undef' : digits(y, 4)} )`;
+        if (Number.isNaN(y)) return;
+        const [px, py] = board.px(x, y);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, TURN);
+        ctx.moveTo(px - 6, py - 6);
+        ctx.lineTo(px + 6, py + 6);
+        ctx.moveTo(px - 6, py + 6);
+        ctx.lineTo(px + 6, py - 6);
+        ctx.stroke();
+    }
+
+    follows(on) {
+        const line = this.lines.find((l) => l.kind === 'function');
+        this.trace = on && line ? { line, x: this.board.centre[0] } : null;
+        this.point.value = '';
+        if (this.trace) this.board.canvas.focus({ preventScroll: true });
+        this.redraw();
+    }
+
+    aim(x) {
+        this.glide(
+            'trace',
+            () => this.trace?.x ?? x,
+            (v) => this.trace && (this.trace.x = v),
+            x,
+            30
+        );
+    }
+
+    press(e) {
+        const { board } = this;
+        const across = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+        const up = { ArrowDown: -1, ArrowUp: 1 }[e.key];
+        if (this.trace && across)
+            this.aim((this.glides.get('trace')?.goal ?? this.trace.x) + across * board.half * 0.03);
+        else if (this.trace && up) {
+            const all = this.lines.filter((l) => l.kind === 'function');
+            this.trace.line = all.at((all.indexOf(this.trace.line) + up) % all.length);
+            this.redraw();
+        } else if (this.trace && e.key === 'Escape') this.follows(false);
+        else if (across || up)
+            this.ways(
+                [across ?? 0, up ?? 0].map(
+                    (by, i) => (this.glides.get('xy'[i])?.goal ?? board.centre[i]) + by * board.half * 0.2
+                )
+            );
+        else if (e.key === '+' || e.key === '-') this.zoom(e.key === '+' ? 0.5 : 2);
+        else return;
+        e.preventDefault();
+    }
+
+    zoom(by) {
+        const now = Math.exp(this.glides.get('zoom')?.goal ?? Math.log(this.board.half));
+        this.view(Math.min(Math.max(now * by, 0.01), 1e4));
+    }
+
+    view(half, centre) {
+        const { board } = this;
+        this.glide(
+            'zoom',
+            () => Math.log(board.half),
+            (v) => (board.half = Math.exp(v)),
+            Math.log(half)
+        );
+        if (centre) this.ways(centre);
+    }
+
+    /** Another size of the letters. */
+    fit() {
+        this.show();
+        this.edit(this.at.kind, this.at.n);
+    }
+
+    focus() {
+        this.entry.hidden = false;
+        this.fields[0].area.focus({ preventScroll: true });
+    }
+
+    end() {
+        this.off();
+        super.end();
+    }
+
+    get menus() {
+        const add = (label, kind) => ({
+            label,
+            run: () => {
+                this.edit(kind, this.free(kind));
+                this.focus();
+            }
+        });
+        const window = (label, run) => ({ label, run });
+        const { board, entry } = this;
+        return [
+            {
+                label: 'Actions',
+                items: [
+                    no('Pointer'),
+                    no('Attributes'),
+                    {
+                        label: 'Delete all',
+                        enabled: this.lines.length > 0,
+                        run: () => [...this.lines].forEach((line) => this.remove(line))
+                    },
+                    no('Text'),
+                    no('Insert Slider')
+                ]
+            },
+            {
+                label: 'View',
+                items: [
+                    {
+                        label: entry.hidden ? 'Show Entry Line' : 'Hide Entry Line',
+                        run: () => (entry.hidden = !entry.hidden)
+                    },
+                    {
+                        label: board.plain ? 'Show Axes' : 'Hide Axes',
+                        run: () => {
+                            board.plain = !board.plain;
+                            this.redraw();
+                        }
+                    },
+                    no('Grid')
+                ]
+            },
+            {
+                label: 'Graph Entry/Edit',
+                items: [
+                    add('Function', 'function'),
+                    add('Relation', 'relation'),
+                    no('Equation Templates'),
+                    add('Parametric', 'parametric'),
+                    add('Polar', 'polar'),
+                    no('Scatter Plot'),
+                    no('Sequence'),
+                    no('Diff Eq')
+                ]
+            },
+            {
+                label: 'Window / Zoom',
+                items: [
+                    no('Window Settings...'),
+                    window('Zoom – In', () => this.zoom(0.5)),
+                    window('Zoom – Out', () => this.zoom(2)),
+                    window('Zoom – Standard', () => this.view(10, [0, 0])),
+                    window('Zoom – User', () => this.view(this.home.half, this.home.centre)),
+                    window('Zoom – Trig', () => this.view(TURN, [0, 0])),
+                    no('Zoom – Fit')
+                ]
+            },
+            {
+                label: 'Trace',
+                items: [
+                    {
+                        label: 'Graph Trace',
+                        enabled: this.lines.some((l) => l.kind === 'function'),
+                        checked: Boolean(this.trace),
+                        run: () => this.follows(!this.trace)
+                    },
+                    no('Trace All'),
+                    no('Trace Step...')
+                ]
+            },
+            no('Analyze Graph'),
+            no('Table'),
+            no('Geometry'),
+            no('Settings...')
+        ];
+    }
+
+    undo(again) {
+        const field = this.fields.find((f) => f === this.win.field) ?? this.fields[0];
+        field.entry.undo(again);
+        field.draw();
+    }
+}
+
+/** Axes as in the program: ticks, the values of the first tick and of the ends, filled arrows. */
+function axes(board) {
+    if (board.plain) return;
+    const { ctx, width, height, ink, paper } = board;
+    const [xmin, xmax, ymin, ymax] = board.window;
+    const [ox, oy] = board.px(0, 0).map((v) => Math.round(v) + 0.5);
+    ctx.strokeStyle = ctx.fillStyle = ink;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, oy);
+    ctx.lineTo(width, oy);
+    ctx.moveTo(ox, 0);
+    ctx.lineTo(ox, height);
+    const across = marks(xmin, xmax, width);
+    const up = marks(ymin, ymax, height);
+    for (const v of across) {
+        const x = Math.round(board.px(v, 0)[0]) + 0.5;
+        ctx.moveTo(x, oy - 3.5);
+        ctx.lineTo(x, oy + 3.5);
+    }
+    for (const v of up) {
+        const y = Math.round(board.px(0, v)[1]) + 0.5;
+        ctx.moveTo(ox - 3.5, y);
+        ctx.lineTo(ox + 3.5, y);
+    }
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(width, oy);
+    ctx.lineTo(width - 10, oy - 4.5);
+    ctx.lineTo(width - 10, oy + 4.5);
+    ctx.moveTo(ox, 0);
+    ctx.lineTo(ox - 4.5, 10);
+    ctx.lineTo(ox + 4.5, 10);
+    ctx.fill();
+    ctx.font = `13px ${board.font}`;
+    ctx.strokeStyle = paper;
+    ctx.lineWidth = 4;
+    const write = (side, text, x, y) => {
+        ctx.textAlign = side;
+        ctx.strokeText(text, x, y);
+        ctx.fillText(text, x, y);
+    };
+    const row = Math.min(Math.max(oy + 17, 14), height - 6);
+    const column = Math.min(Math.max(ox - 7, 40), width - 4);
+    const [step, rise] = [across[1] - across[0], up[1] - up[0]];
+    const [sx] = board.px(step, 0);
+    const [, sy] = board.px(0, rise);
+    if (sx > 60 && sx < width - 60) write('center', label(step), sx, row);
+    if (sy > 40 && sy < height - 40) write('right', label(rise), column, sy + 4.5);
+    const end = (v) => digits(v, 3).replace(/\.$/, '');
+    write('left', end(xmin), 3, row);
+    write('right', end(xmax), width - 3, row);
+    write('right', end(ymax), column - 5, 13);
+    write('right', end(ymin), column, height - 5);
+    write('right', 'x', width - 4, oy - 9);
+    write('left', 'y', ox + 9, 13);
+}
+
+/** A page with one of the drawings of the website: a surface or a field of slopes. */
+class Drawing {
+    constructor(win, place, { demo, menus }) {
+        DEMOS[demo](place).play();
+        this.menus = menus.map(no);
+    }
+
+    focus() {}
+
+    undo() {}
+}
+
+/** A page of ../app: `mount` gives its menus and its keys. */
+class Mounted {
+    constructor(win, place, { file }) {
+        this.ready = import(`../app/${file}.js`).then(({ mount }) => (this.page = mount(place, win.doc)));
+    }
+
+    get menus() {
+        return this.page?.menus ?? [];
+    }
+
+    focus() {
+        this.page?.focus();
+    }
+
+    undo(again) {
+        this.page?.[again ? 'redo' : 'undo']?.();
+    }
+}
+
+const APPS = {
+    calculator: ['Calculator', Calculator],
+    graphs: ['Graphs', Graphs],
+    geometry: ['Geometry', Mounted],
+    surface: ['3D Graphing', Drawing],
+    slopes: ['Graphs', Drawing],
+    sheet: ['Lists & Spreadsheet', Mounted],
+    statistics: ['Data & Statistics', Mounted]
+};
+
+const GRAPH_MENUS = [
+    'Actions',
+    'View',
+    'Graph Entry/Edit',
+    'Window / Zoom',
+    'Trace',
+    'Analyze Graph',
+    'Table',
+    'Geometry',
+    'Settings...'
+];
+const SURFACE_MENUS = ['Actions', 'View', '3D Graph Entry/Edit', 'Range / Zoom', 'Trace', 'Settings...'];
+
+/** The document that stands open. A page has a name, its picture for the page sorter and its applications. */
+const PAGES = [
+    {
+        name: 'Roots and waves',
+        apps: [
+            [
+                'calculator',
+                {
+                    // Answers of the program, which stand there before the exact algebra loads
+                    ready: [
+                        ['solve(x^2-x=1,x)', 'x=(1-√(5))/2 or x=(√(5)+1)/2'],
+                        ['factor(x^6-1)', '(x-1)*(x+1)*(x^2-x+1)*(x^2+x+1)'],
+                        ['∫(1/(1+x^2),x,0,1)', 'π/4'],
+                        ['√(72)', '6*√(2)']
+                    ]
+                }
+            ],
+            [
+                'graphs',
+                {
+                    lines: [{ texts: ['a*sin(x)+sin(a*x)'] }],
+                    half: 10.5,
+                    centre: [3.5, 0],
+                    letters: { a: [0, 4, 0.1, 1.6, 20] }
+                }
+            ]
+        ]
+    },
+    {
+        name: 'Level curves',
+        still: 'level',
+        apps: [
+            [
+                'graphs',
+                {
+                    lines: [{ kind: 'relation', texts: ['x*sin(x)-y*sin(y)=c'] }],
+                    half: 16,
+                    letters: { c: [-12, 12, 0.1, 0, 60, [-9, -3, 3, 9]] }
+                }
+            ]
+        ]
+    },
+    { name: 'Conics from folds', still: 'folds', apps: [['geometry', { file: 'geometry' }]] },
+    { name: 'Möbius strip', still: 'strip', apps: [['surface', { demo: 'strip', menus: SURFACE_MENUS }]] },
+    { name: 'Van der Pol equation', still: 'field', apps: [['slopes', { demo: 'field', menus: GRAPH_MENUS }]] },
+    {
+        name: 'Rose',
+        still: 'rose',
+        apps: [
+            [
+                'graphs',
+                { lines: [{ kind: 'polar', texts: ['6*cos(k*θ)'] }], half: 10, letters: { k: [1, 5, 0.1, 2.4, 60] } }
+            ]
+        ]
+    },
+    { name: 'Pendulum', apps: [['sheet', { file: 'spreadsheet' }]] },
+    { name: 'Period of a pendulum', apps: [['statistics', { file: 'statistics' }]] }
+];
+
+const SIZE = 17;
+
+class Program {
+    constructor(place) {
+        this.doc = new Doc();
+        this.zoom = 100;
+        this.pages = PAGES.map((page) => ({ ...page }));
+        this.doc.onprogress = (part) => {
+            this.bar.hidden = part >= 1;
+            this.bar.value = part;
+        };
+        const { button } = this;
+        const off = { disabled: true };
+        const under = (b, items) => {
+            const { left, bottom } = b.getBoundingClientRect();
+            const menu = popup(this.el, left, bottom, items);
+            // The menu stands still in the view: it closes when the window goes away under it
+            const from = scrollY;
+            const away = new AbortController();
+            const leave = () => {
+                if (menu.isConnected && Math.abs(scrollY - from) < 60) return;
+                if (menu.isConnected) menu.hidePopover();
+                away.abort();
+            };
+            addEventListener('scroll', leave, { passive: true, signal: away.signal });
+        };
+        this.menubar = make(
+            'div',
+            { className: 'nw-menubar' },
+            ...['File', 'Edit', 'View', 'Insert', 'Tools', 'Window', 'Help'].map((name) => {
+                const b = button(name, name, () => under(b, this[name]()));
+                b.removeAttribute('title');
+                b.setAttribute('aria-haspopup', 'menu');
+                return b;
+            })
+        );
+        this.menubar.setAttribute('role', 'group');
+        this.menubar.setAttribute('aria-label', 'Menu bar');
+        const gap = () => make('hr');
+        this.tools = make(
+            'div',
+            { className: 'nw-tools' },
+            button('New document', icon('document-new'), null, off),
+            button('Opens a document', icon('document-open'), null, off),
+            button('Saves a document', icon('document-save'), null, off),
+            gap(),
+            button('Undo', icon('undo'), () => this.app.undo(false)),
+            button('Redo', icon('redo'), () => this.app.undo(true)),
+            gap(),
+            button('Insert', [icon('insert'), 'Insert'], (b) => under(b, this.Insert())),
+            button('Opens Variables menu', 'var', (b) => under(b, this.variables())),
+            button('Page Layout', icon('page-layout'), null, off),
+            gap(),
+            button('Take Screen Capture', icon('camera'), null, off),
+            button('Select document preview.', [icon('handheld'), 'Document Preview'], null, {
+                ...off,
+                className: 'nw-preview'
+            })
+        );
+        this.tools.setAttribute('role', 'toolbar');
+        this.tools.setAttribute('aria-label', 'Toolbar');
+        this.back = button('Go to previous page', icon('previous'), () => this.show(this.at - 1));
+        this.on = button('Go to next page', icon('next'), () => this.show(this.at + 1));
+        this.place = make('output');
+        this.title = make('span', { className: 'nw-title' });
+        this.angles = button('Angle', '', (b) => under(b, this.angleMenu()));
+        const wrench = button('Document Tools', icon('tools'), (b) => under(b, this.app.menus), {
+            className: 'nw-wrench'
+        });
+        const bar = make(
+            'div',
+            { className: 'nw-bar' },
+            this.back,
+            this.place,
+            this.on,
+            this.title,
+            wrench,
+            this.angles
+        );
+        this.sheet = make('div', { className: 'nw-sheet' });
+        const tabs = make(
+            'div',
+            { className: 'nw-tabs' },
+            make('span', { className: 'nw-off', textContent: 'Handheld' }),
+            make('span', { className: 'nw-tab' }, icon('document'), 'Mathematics')
+        );
+        this.pane = make('div', { className: 'nw-pane' });
+        this.sides = [
+            ['Document Tools', 'tools', () => this.toolPane()],
+            ['Page Sorter', 'page-sorter', () => this.sorter()],
+            ['Keypad', 'keypad'],
+            ['Utilities', 'utilities', () => this.utilities()],
+            ['Content Explorer', 'explorer']
+        ].map(([name, mark, fill]) => {
+            const b = button(name, icon(mark), () => this.toolbox(name), { disabled: !fill });
+            return { name, fill, button: b };
+        });
+        const side = make(
+            'div',
+            { className: 'nw-side' },
+            make('p', { textContent: 'Documents Toolbox' }),
+            make('div', { className: 'nw-sides' }, ...this.sides.map((s) => s.button)),
+            this.pane
+        );
+        this.bar = make('progress', { max: 1, value: 0, hidden: true });
+        this.bar.setAttribute('aria-label', 'The exact algebra loads');
+        this.where = make('span');
+        this.unit = button('Angle', '', (b) => under(b, this.angleMenu()));
+        this.scale = make('output');
+        const status = make(
+            'div',
+            { className: 'nw-status' },
+            make('span', { className: 'nw-first' }, 'Handheld: Nothing Connected', this.bar),
+            make('span', { className: 'nw-wide', textContent: 'Page Size: Computer' }),
+            this.where,
+            button('Settings', 'Settings', (b) => under(b, this.settingsMenu())),
+            this.unit,
+            make(
+                'span',
+                { className: 'nw-zoom' },
+                'Zoom: ',
+                this.scale,
+                button('Zoom Out', icon('zoom-out'), () => this.resize(this.zoom - 25)),
+                button('Zoom In', icon('zoom-in'), () => this.resize(this.zoom + 25))
+            )
+        );
+        this.el = make(
+            'div',
+            { className: 'nw' },
+            this.menubar,
+            this.tools,
+            make('div', { className: 'nw-body' }, side, make('div', { className: 'nw-work' }, bar, this.sheet, tabs)),
+            status,
+            this.keyRow()
+        );
+        this.el.setAttribute('role', 'group');
+        this.el.setAttribute('aria-label', 'Nspire Desktop');
+        // The exact algebra comes when somebody uses the window
+        for (const event of ['pointerdown', 'keydown'])
+            this.el.addEventListener(event, () => this.doc.load(), { once: true, capture: true });
+        this.el.addEventListener('focusout', (e) => {
+            if (!e.relatedTarget?.closest('.nw-field')) this.el.classList.remove('typing');
+        });
+        place.replaceChildren(this.el);
+        this.turn('Radian');
+        this.toolbox('Page Sorter');
+        this.show(0);
+        this.resize(100);
+    }
+
+    /** A button of the window. The entry line keeps the focus. */
+    button(name, inside, run, more = {}) {
+        const b = make('button', { type: 'button', title: name, ...more }, ...[inside].flat());
+        b.setAttribute('aria-label', name);
+        b.addEventListener('click', () => run?.(b));
+        b.addEventListener('pointerdown', (e) => e.preventDefault());
+        return b;
+    }
+
+    get size() {
+        return (SIZE * this.zoom) / 100;
+    }
+
+    /** The entry line that has the focus. */
+    used(field) {
+        this.field = field;
+        this.el.classList.add('typing');
+        const made = this.pages[this.at]?.made?.find((a) => a.app === field.owner);
+        if (made) this.choose(made);
+    }
+
+    /** The application that has the blue frame. */
+    choose(made) {
+        if (this.app === made.app) return;
+        for (const other of this.pages[this.at].made) other.el.classList.toggle('now', other === made);
+        this.app = made.app;
+        if (this.shown === 'Document Tools') this.toolbox(this.shown);
+    }
+
+    show(at) {
+        const page = this.pages[at];
+        if (!page) return;
+        const by = Math.sign(at - (this.at ?? at));
+        this.at = at;
+        page.el ??= make('div', { className: 'nw-page' });
+        this.sheet.replaceChildren(page.el);
+        page.made ??= page.apps.map(([kind, state]) => {
+            const [name, App] = APPS[kind];
+            const el = make('div', { className: `nw-app nw-${kind}` });
+            el.setAttribute('role', 'group');
+            el.setAttribute('aria-label', name);
+            page.el.append(el);
+            const made = { el, app: new App(this, el, state) };
+            made.app.ready?.then(() => this.shown === 'Document Tools' && this.toolbox(this.shown));
+            el.addEventListener('pointerdown', () => this.choose(made), true);
+            return made;
+        });
+        this.app = this.field = null;
+        this.choose(page.made[0]);
+        this.back.disabled = at === 0;
+        this.on.disabled = at === this.pages.length - 1;
+        this.place.value = this.where.textContent = `1.${at + 1}`;
+        this.title.textContent = page.name;
+        if (this.shown === 'Page Sorter') this.toolbox(this.shown);
+        if (by && !calm.matches)
+            page.el.animate({ opacity: [0, 1], transform: [`translateX(${by * 24}px)`, 'none'] }, SOFT);
+    }
+
+    insert(kind) {
+        this.pages.splice(this.at + 1, 0, { name: APPS[kind][0], apps: [[kind, {}]] });
+        this.show(this.at + 1);
+        this.app.focus();
+    }
+
+    remove() {
+        const [page] = this.pages.splice(this.at, 1);
+        for (const { app } of page.made) (app.end ?? app.page?.destroy)?.call(app);
+        const at = Math.min(this.at, this.pages.length - 1);
+        this.at = undefined;
+        this.show(at);
+    }
+
+    turn(angle) {
+        this.doc.angle = angle;
+        this.angles.textContent = this.unit.textContent = { Radian: 'RAD', Degree: 'DEG', Gradian: 'GRAD' }[angle];
+    }
+
+    resize(zoom) {
+        this.zoom = Math.min(Math.max(zoom, 75), 250);
+        this.scale.value = `${this.zoom}%`;
+        this.el.style.setProperty('--size', `${this.size}px`);
+        for (const { app } of this.pages.flatMap((page) => page.made ?? [])) app.fit?.();
+    }
+
+    // The toolbox at the left
+
+    toolbox(name) {
+        this.shown = name;
+        for (const side of this.sides) side.button.setAttribute('aria-pressed', side.name === name);
+        this.pane.replaceChildren(...this.sides.find((side) => side.name === name).fill());
+    }
+
+    sorter() {
+        const list = this.pages.map((page, i) => {
+            const picture = make('span', { className: 'nw-small' });
+            if (page.still) {
+                const dark = make('source', { srcset: `/images/stage/${page.still}-dark.webp` });
+                dark.media = '(prefers-color-scheme: dark)';
+                const light = make('img', { src: `/images/stage/${page.still}-light.webp`, alt: '' });
+                picture.append(make('picture', {}, dark, light));
+            } else picture.append(...page.apps.map(([kind]) => make('span', { textContent: APPS[kind][0] })));
+            const b = this.button(
+                `Page 1.${i + 1}, ${page.name}`,
+                [make('b', { textContent: `1.${i + 1}` }), picture],
+                () => this.show(i)
+            );
+            b.title = page.name;
+            if (i === this.at) b.setAttribute('aria-current', 'page');
+            return b;
+        });
+        return [make('p', { textContent: 'Problem 1' }), make('div', { className: 'nw-sorter' }, ...list)];
+    }
+
+    toolPane() {
+        const list = (items) =>
+            items.map((item) => {
+                if (item === '-') return make('hr');
+                const disabled = typeof item.enabled === 'function' ? !item.enabled() : item.enabled === false;
+                const inner = item.items && make('div', { hidden: true }, ...list(item.items));
+                const b = this.button(
+                    item.label,
+                    item.label,
+                    () => {
+                        if (!inner) return item.run();
+                        inner.hidden = !inner.hidden;
+                        b.setAttribute('aria-expanded', !inner.hidden);
+                    },
+                    { disabled }
+                );
+                b.removeAttribute('title');
+                if (!inner) return b;
+                b.className = 'nw-more';
+                b.setAttribute('aria-expanded', false);
+                return make('div', {}, b, inner);
+            });
+        return [make('div', { className: 'nw-toollist' }, ...list(this.app.menus))];
+    }
+
+    /** The entry line that a menu writes into. */
+    get line() {
+        return this.field ?? this.app.field ?? this.app.fields?.[0];
+    }
+
+    utilities() {
+        const all = templates(13);
+        const grid = make('div', { className: 'nw-grid' });
+        for (let i = 0; i < all.length; i += 2) {
+            const b = this.button(all[i], [], () => {
+                const { line } = this;
+                if (!line) return;
+                line.area.focus({ preventScroll: true });
+                line.entry.template(i / 2);
+                line.draw();
+            });
+            b.innerHTML = all[i + 1];
+            b.firstChild.setAttribute('aria-hidden', 'true');
+            grid.append(b);
+        }
+        return [make('p', { textContent: 'Math Templates' }), grid];
+    }
+
+    /** The keys of mathematics, which a touch keyboard hides. */
+    keyRow() {
+        const row = make('div', { className: 'nw-keys' });
+        const key = (name, text, run) => row.append(this.button(name, text, () => this.field && run(this.field)));
+        const press = (name) => (line) => line.key(new KeyboardEvent('keydown', { key: name }));
+        key('Left', '←', press('ArrowLeft'));
+        key('Right', '→', press('ArrowRight'));
+        key('Up', '↑', press('ArrowUp'));
+        key('Exponent', 'xⁿ', (line) => line.insert('^'));
+        key('Fraction', 'a/b', (line) => line.insert('/'));
+        key('Square root', '√', (line) => {
+            line.entry.template(2);
+            line.draw();
+        });
+        for (const text of ['(', ')', '=', ':=', ',', 'π', '*', '+', '-']) key(text, text, (line) => line.insert(text));
+        key('Enter', 'enter', press('Enter'));
+        return row;
+    }
+
+    // The menus
+
+    File() {
+        return [
+            no('New TI-Nspire Document'),
+            no('Open Document...'),
+            no('Close'),
+            '-',
+            no('Save Document'),
+            no('Save As...'),
+            no('Save to Handheld...'),
+            '-',
+            no('Print...'),
+            '-',
+            { label: 'Settings', items: this.settingsMenu() },
+            no('Recent Documents')
+        ];
+    }
+
+    Edit() {
+        return [
+            { label: 'Undo', run: () => this.app.undo(false) },
+            { label: 'Redo', run: () => this.app.undo(true) },
+            '-',
+            no('Cut'),
+            no('Copy'),
+            no('Paste'),
+            '-',
+            no('Page Layout'),
+            { label: 'Delete Page', enabled: this.pages.length > 1, run: () => this.remove() }
+        ];
+    }
+
+    View() {
+        return [
+            no('Document Preview'),
+            {
+                label: 'Zoom',
+                items: [75, 100, 125, 150, 200, 250].map((zoom) => ({
+                    label: `${zoom}%`,
+                    checked: zoom === this.zoom,
+                    run: () => this.resize(zoom)
+                }))
+            },
+            '-',
+            { label: 'Previous Page', enabled: this.at > 0, run: () => this.show(this.at - 1) },
+            { label: 'Next Page', enabled: this.at < this.pages.length - 1, run: () => this.show(this.at + 1) }
+        ];
+    }
+
+    Insert() {
+        return [
+            no('Problem'),
+            { label: 'Calculator', run: () => this.insert('calculator') },
+            { label: 'Graphs', run: () => this.insert('graphs') },
+            no('Geometry'),
+            no('Lists & Spreadsheet'),
+            no('Data & Statistics'),
+            no('Notes'),
+            no('Vernier DataQuest'),
+            no('Widget'),
+            '-',
+            no('Image...'),
+            no('Program Editor'),
+            no('Script Editor'),
+            no('Python')
+        ];
+    }
+
+    Tools() {
+        return [
+            no('Screen Capture'),
+            '-',
+            { label: 'Variables', items: this.variables() },
+            no('Refresh Libraries'),
+            no('Install OS')
+        ];
+    }
+
+    Window() {
+        return [
+            ...this.sides.map(({ name, fill }) => ({
+                label: name,
+                checked: name === this.shown,
+                enabled: Boolean(fill),
+                run: () => {
+                    this.el.classList.remove('alone');
+                    this.toolbox(name);
+                }
+            })),
+            '-',
+            {
+                label: 'Autohide Documents Toolbox',
+                checked: this.el.classList.contains('alone'),
+                run: () => this.el.classList.toggle('alone')
+            },
+            no('Show Documents in Tiles')
+        ];
+    }
+
+    Help() {
+        const go = (label, href) => ({ label, run: () => window.open(href, '_blank', 'noopener') });
+        return [
+            go('Documentation', 'https://github.com/MattFor/nspire-desktop#readme'),
+            go('Source code', 'https://github.com/MattFor/nspire-desktop'),
+            no('Check for OS Updates')
+        ];
+    }
+
+    variables() {
+        const all = [...this.doc.held().keys()];
+        if (!all.length) return [no('No variables')];
+        return all.map((name) => ({
+            label: name,
+            enabled: Boolean(this.line),
+            run: () => this.line.insert(name.replace(/\(.*/, '('))
+        }));
+    }
+
+    angleMenu() {
+        return ['Radian', 'Degree', 'Gradian'].map((angle) => ({
+            label: angle,
+            checked: angle === this.doc.angle,
+            run: () => this.turn(angle)
+        }));
+    }
+
+    settingsMenu() {
+        const choice = (name, key, values) => ({
+            label: name,
+            items: values.map((value) => ({
+                label: value,
+                checked: this.doc[key] === value,
+                run: () => (this.doc[key] = value)
+            }))
+        });
+        return [
+            choice('Display Digits', 'display', [
+                'Float',
+                'Float 3',
+                'Float 6',
+                'Float 9',
+                'Float 12',
+                'Fix 2',
+                'Fix 4'
+            ]),
+            { label: 'Angle', items: this.angleMenu() },
+            choice('Calculation Mode', 'mode', ['Auto', 'Exact', 'Approximate'])
+        ];
+    }
+}
+
+/** The width, the height and the depth of a text of 100 pixels, for the typesetting. */
+const pen = make('canvas').getContext('2d');
+globalThis.nspireMeasure = (text, italic, bold) => {
+    pen.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}100px 'DejaVu Serif Web'`;
+    const { width, fontBoundingBoxAscent, fontBoundingBoxDescent } = pen.measureText(text);
+    return Float64Array.of(width, fontBoundingBoxAscent, fontBoundingBoxDescent);
+};
+
+export async function open(place) {
+    // The typesetting measures with the real letters
+    await Promise.all(['', 'italic '].map((style) => document.fonts.load(`${style}17px 'DejaVu Serif Web'`)));
+    new Program(place);
+}

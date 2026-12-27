@@ -2,11 +2,13 @@
 //! relations, a system of differential equations, a surface and a construction. `../demo.js` draws the numbers.
 //! Points come as `x, y, x, y, …` in graph units, with NaN between two curves.
 
+mod calc;
+
 use std::cell::RefCell;
 use std::f64::consts::TAU;
 
 use nspire_geo::{Def, Figure, Pt, Shape};
-use nspire_math::eval::{CompiledFunction, Environment, Slot, Value, compile_with};
+use nspire_math::eval::{CompiledFunction, Environment, Slot, UserFunction, Value, compile_with};
 use nspire_math::format::AngleMode;
 use nspire_math::{BinaryOp, MathNode, parse, same_name};
 use nspire_plot::ode::{Method, solve};
@@ -25,6 +27,10 @@ impl Environment for Letters {
 			names.push(name.to_owned());
 		}
 		Some(Value::int(1))
+	}
+
+	fn function(&self, name: &str) -> Option<UserFunction> {
+		calc::function(name)
 	}
 }
 
@@ -119,6 +125,11 @@ impl Entries {
 		Entries::compile(&[read(text)?], "θ", &[])
 	}
 
+	/// `x(t)` and `y(t)`.
+	pub fn parametric(x: &str, y: &str) -> Result<Entries, String> {
+		Entries::compile(&[read(x)?, read(y)?], "t", &[])
+	}
+
 	/// An equation in x and y.
 	pub fn relation(text: &str) -> Result<Entries, String> {
 		let (lhs, rhs) = sides(read(text)?).map_err(|_| "A relation needs an equals sign.")?;
@@ -133,6 +144,21 @@ impl Entries {
 	/// x, y and z of t and u.
 	pub fn surface(x: &str, y: &str, z: &str) -> Result<Entries, String> {
 		Entries::compile(&[read(x)?, read(y)?, read(z)?], "t", &["u"])
+	}
+
+	/// The value of the first entry.
+	pub fn value(&self, x: f64) -> f64 {
+		self.at(0, x, &[])
+	}
+
+	/// A parametric graph from 0 to `end` in `steps` steps.
+	pub fn path(&self, end: f64, steps: usize) -> Vec<f64> {
+		joined([(0..=steps)
+			.map(|i| {
+				let t = end * i as f64 / steps as f64;
+				(self.at(0, t, &[]), self.at(1, t, &[]))
+			})
+			.collect()])
 	}
 
 	/// The names that want a value.

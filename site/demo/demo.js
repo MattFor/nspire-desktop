@@ -1,22 +1,22 @@
 // The demos of the website. engine.js holds the mathematics: the program's own code, built from src/lib.rs
 import init, { Entries, colour, folds, label, marks } from './engine.js';
 
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const dark = matchMedia('(prefers-color-scheme: dark)');
-const TURN = 2 * Math.PI;
+export const calm = matchMedia('(prefers-reduced-motion: reduce)');
+export const dark = matchMedia('(prefers-color-scheme: dark)');
+export const TURN = 2 * Math.PI;
 const BLUE = 0x0000ff;
 const SKY = 0x1e90ff;
 const css = (rgb) => `#${rgb.toString(16).padStart(6, '0')}`;
-const shown = (rgb) => css(colour(rgb, dark.matches));
+export const shown = (rgb) => css(colour(rgb, dark.matches));
 const number = (v) => label(v);
 
-function make(name, props = {}, ...children) {
+export function make(name, props = {}, ...children) {
     const node = Object.assign(document.createElement(name), props);
     node.append(...children);
     return node;
 }
 
-const SOFT = { duration: 350, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
+export const SOFT = { duration: 350, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
 
 /** The picture before fades out over the new one. */
 function blend({ canvas, width }, stage) {
@@ -92,7 +92,7 @@ class Board {
             from = to + 2;
         }
         ctx.strokeStyle = stroke;
-        ctx.lineWidth = width;
+        ctx.lineWidth = width * (this.bold ?? 1);
         ctx.lineJoin = 'round';
         ctx.stroke();
     }
@@ -227,8 +227,11 @@ class Board {
     }
 }
 
+/** The sheet of the faint curves is so much wider than the window. */
+const WIDER = 1.4;
+
 /** What every demo has: the drawing, the controls under or beside it, and one loop for everything that moves. */
-class Demo {
+export class Demo {
     constructor(place, half) {
         this.stage = place.appendChild(make('div', { className: 'stage' }));
         this.controls = place.appendChild(make('div', { className: 'controls' }));
@@ -340,6 +343,57 @@ class Demo {
         return Math.min(Math.max(next, min), max);
     }
 
+    /**
+     * The curves for other values of the letter `a`, faint, as on a map. They stand on a sheet wider than the window, which moves
+     * and grows with it. A new sheet comes when the window leaves the old one, or stands still at another size.
+     */
+    map(board, part, quick) {
+        const [knob] = this.knobs;
+        const others = this.ranges[knob?.name]?.[5];
+        if (!others) return;
+        const { ctx, width, height, half, centre } = board;
+        const key = [this.text, width, height, board.canvas.width, dark.matches].join();
+        const covers = () => {
+            const [xmin, xmax, ymin, ymax] = board.window;
+            const [left, right, low, high] = this.sheet.window;
+            return xmin >= left && xmax <= right && ymin >= low && ymax <= high;
+        };
+        if (this.sheet?.key !== key || !covers() || (!quick && this.sheet.half !== half * WIDER)) {
+            const canvas = this.sheet?.canvas ?? make('canvas');
+            canvas.width = board.canvas.width * WIDER;
+            canvas.height = board.canvas.height * WIDER;
+            const wide = {
+                ctx: canvas.getContext('2d'),
+                width: width * WIDER,
+                height: height * WIDER,
+                half: half * WIDER
+            };
+            this.sheet = Object.assign(Object.create(board), wide, { canvas, key, centre: [...centre] });
+            this.sheet.ctx.scale(canvas.width / wide.width, canvas.height / wide.height);
+            const now = knob.at;
+            for (const v of others) {
+                knob.put(v);
+                const curves = this.entries.curves(...this.sheet.window, wide.width, wide.height, 6);
+                this.sheet.curves(curves, shown(BLUE), 1, 1);
+            }
+            knob.put(now);
+        }
+        const [left, , , top] = this.sheet.window;
+        const size = board.scale / this.sheet.scale;
+        ctx.globalAlpha = (dark.matches ? 0.4 : 0.28) * part;
+        ctx.drawImage(this.sheet.canvas, ...board.px(left, top), this.sheet.width * size, this.sheet.height * size);
+        ctx.globalAlpha = 1;
+    }
+
+    /** The motion of a drawing with letters: the first one goes to and fro. */
+    move(passed) {
+        const [knob] = this.knobs;
+        if (!knob) return;
+        const v = this.sweep(knob.at, knob.range, knob.range[4] ?? 16, passed);
+        knob.put(v);
+        knob.set(v);
+    }
+
     /** After the motion: the drawing goes to what the sliders say. */
     rest() {}
 
@@ -410,9 +464,11 @@ class Demo {
 }
 
 /** An entry to type, with other entries to choose, its letters and the zoom. */
-const WIDER = 1.4;
-
 class Typed extends Demo {
+    get text() {
+        return this.input.value;
+    }
+
     constructor(place, { name, kind, choices, draw, note, axes = true }) {
         super(place, choices[0].half);
         Object.assign(this, { kind, draw: (board, part) => this.graph(board, part, draw, axes), note, ranges: {} });
@@ -499,14 +555,6 @@ class Typed extends Demo {
         this.redraw();
     }
 
-    move(passed) {
-        const [knob] = this.knobs;
-        if (!knob) return;
-        const v = this.sweep(knob.at, knob.range, knob.range[4] ?? 16, passed);
-        knob.put(v);
-        knob.set(v);
-    }
-
     rest() {
         this.knobs.forEach((knob) => knob.go());
         this.changed();
@@ -526,52 +574,10 @@ class Typed extends Demo {
         this.map(board, part, quick);
         draw(this.entries, board, part, quick);
     }
-
-    /**
-     * The curves for other values of the letter `a`, faint, as on a map. They stand on a sheet wider than the window, which moves
-     * and grows with it. A new sheet comes when the window leaves the old one, or stands still at another size.
-     */
-    map(board, part, quick) {
-        const [knob] = this.knobs;
-        const others = this.ranges[knob?.name]?.[5];
-        if (!others) return;
-        const { ctx, width, height, half, centre } = board;
-        const key = [this.input.value, width, height, board.canvas.width, dark.matches].join();
-        const covers = () => {
-            const [xmin, xmax, ymin, ymax] = board.window;
-            const [left, right, low, high] = this.sheet.window;
-            return xmin >= left && xmax <= right && ymin >= low && ymax <= high;
-        };
-        if (this.sheet?.key !== key || !covers() || (!quick && this.sheet.half !== half * WIDER)) {
-            const canvas = this.sheet?.canvas ?? make('canvas');
-            canvas.width = board.canvas.width * WIDER;
-            canvas.height = board.canvas.height * WIDER;
-            const wide = {
-                ctx: canvas.getContext('2d'),
-                width: width * WIDER,
-                height: height * WIDER,
-                half: half * WIDER
-            };
-            this.sheet = Object.assign(Object.create(board), wide, { canvas, key, centre: [...centre] });
-            this.sheet.ctx.scale(canvas.width / wide.width, canvas.height / wide.height);
-            const now = knob.at;
-            for (const v of others) {
-                knob.put(v);
-                const curves = this.entries.curves(...this.sheet.window, wide.width, wide.height, 6);
-                this.sheet.curves(curves, shown(BLUE), 1, 1);
-            }
-            knob.put(now);
-        }
-        const [left, , , top] = this.sheet.window;
-        const size = board.scale / this.sheet.scale;
-        ctx.globalAlpha = (dark.matches ? 0.4 : 0.28) * part;
-        ctx.drawImage(this.sheet.canvas, ...board.px(left, top), this.sheet.width * size, this.sheet.height * size);
-        ctx.globalAlpha = 1;
-    }
 }
 
 /** Common keyboard forms, as the program writes them. */
-const written = (text) =>
+export const written = (text) =>
     text
         .replace(/(?<![\p{L}\p{N}_])e(?=\s*\^)/gu, 'ℯ')
         .replaceAll('**', '^')
@@ -888,7 +894,7 @@ const WAVES = {
 };
 const CUBIC = { text: 'y^2=x^3-a*x+b', half: 6, letters: { a: [-2, 5, 0.1, 3, 18], b: [-5, 5, 0.1, 1] } };
 
-const DEMOS = {
+export const DEMOS = {
     folds: (place) => new Folds(place),
     strip: (place) => new Strip(place),
     field: (place) => new Field(place),
@@ -904,31 +910,6 @@ const DEMOS = {
     exact: (place) => new Exact(place)
 };
 
-/** The stage: one large drawing that the small pictures under it choose. */
-function stage(place, { slide, resize }) {
-    const pictures = [...place.parentElement.querySelectorAll('[data-open]')];
-    const panel = make('div', { className: 'live' });
-    let now;
-    const open = (picture) => {
-        const before = now;
-        const height = place.offsetHeight;
-        const marked = pictures.find((other) => other.getAttribute('aria-pressed') === 'true');
-        before?.end();
-        for (const other of pictures) other.setAttribute('aria-pressed', other === picture);
-        panel.replaceChildren();
-        now = DEMOS[picture.dataset.open](panel);
-        now.play();
-        if (!before || calm.matches) return;
-        blend(before.board, now.stage);
-        now.controls.animate({ opacity: [0, 1] }, SOFT);
-        resize(place, height);
-        slide(marked, picture);
-    };
-    for (const picture of pictures) picture.addEventListener('click', () => open(picture));
-    place.replaceChildren(panel);
-    open(pictures[0]);
-}
-
 // One engine for all demos of a page: a second init() would swap the memory under the first
 let engine;
 
@@ -936,7 +917,7 @@ let engine;
 export async function start(place, motion) {
     const name = place.dataset.demo;
     if (name !== 'exact') await (engine ??= init());
-    if (name === 'stage') return stage(place, motion);
+    if (name === 'window') return (await import('./window.js')).open(place, motion);
     if (name !== 'exact') {
         place.classList.add('live');
         place.replaceChildren();
