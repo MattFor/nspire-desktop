@@ -3158,6 +3158,19 @@ fn systems_with_very_small_and_very_large_numbers() {
 	]);
 }
 
+/// 9*10^(−16) is small, but not 0.
+#[test]
+fn small_constants_with_letters() {
+	auto(&[
+		("(3ᴇ−8+2ᴇ−8*a)^2", "(2.ᴇ−8*a+3.ᴇ−8)^2"),
+		("(1ᴇ−7*x+1ᴇ−7)^2/1ᴇ−14", "1.ᴇ14*(1.ᴇ−7*x+1.ᴇ−7)^2"),
+		("comDenom(1ᴇ−14/x+1ᴇ−14/y)", "(1.ᴇ−14*x+1.ᴇ−14*y)/(x*y)"),
+		("8.99ᴇ9*(1.6ᴇ−19)^2/r^2", "2.30144ᴇ−28/r^2"),
+		("0.1*a+0.2*a-0.3*a", "0"),
+		("1ᴇ−14*a+2ᴇ−14*a-3ᴇ−14*a", "0"),
+	]);
+}
+
 /// 6*10^(−14) is not 0, where the logarithm has no value.
 #[test]
 fn roots_next_to_a_place_without_a_value() {
