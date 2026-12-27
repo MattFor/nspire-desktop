@@ -116,11 +116,11 @@ pub fn ticks(min: f64, max: f64, step: f64) -> Vec<f64> {
 }
 
 /// A TI colour `0xRRGGBB` as a page draws it: unchanged on a light page; on a dark one mixed towards white until
-/// it has 3:1 contrast with a #242424 page (WCAG's minimum for graphics; darker pages get more). TI's blue has
-/// 2.3:1 on near black. The document keeps TI's value.
+/// it has 3:1 contrast with the #2d2d2d page of GTK's dark theme (WCAG's minimum for graphics; darker pages get
+/// more). TI's blue has 2.3:1 on near black. The document keeps TI's value.
 pub fn page_colour(rgb: u32, dark: bool) -> u32 {
-	// Relative luminance of #242424.
-	const PAGE: f64 = 0.0176;
+	// Relative luminance of #2d2d2d.
+	const PAGE: f64 = 0.0262;
 	let linear = |v: f64| {
 		if v <= 0.040_45 {
 			v / 12.92
@@ -254,10 +254,11 @@ mod tests {
 		for c in [0x0000FF, 0xFF0000, 0x000000, 0xFF00FF, 0x008000, 0xFF9933, 0x993300] {
 			assert_eq!(page_colour(c, false), c);
 		}
-		// Dark page: blue and brown lightened, the rest kept.
-		assert_eq!(page_colour(0x0000FF, true), 0x5959FF);
+		// Dark page: blue, brown and dark green lightened, the rest kept.
+		assert_eq!(page_colour(0x0000FF, true), 0x6666FF);
+		assert_eq!(page_colour(0x008000, true), 0x1A8D1A);
 		assert_ne!(page_colour(0x993300, true), 0x993300);
-		for c in [0xFF0000, 0xFF00FF, 0x008000, 0xFF9933] {
+		for c in [0xFF0000, 0xFF00FF, 0xFF9933] {
 			assert_eq!(page_colour(c, true), c);
 		}
 	}
