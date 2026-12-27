@@ -1,0 +1,154 @@
+--- a/py/map.c
++++ b/py/map.c
+@@ -40,6 +40,29 @@
+ #define DEBUG_printf(...) (void)0
+ #endif
+ 
++// Nspire Desktop: __eq__ and __hash__ are user code, which may empty the table that is searched.
++static void check_table(const void *table, const void *now, size_t used, size_t used_now) {
++    if (table != now || used != used_now) {
++        mp_raise_ValueError(MP_ERROR_TEXT("collection modified"));
++    }
++}
++
++static bool map_equal(mp_map_t *map, mp_obj_t key, mp_obj_t index) {
++    const void *table = map->table;
++    size_t used = map->used;
++    bool equal = mp_obj_equal(key, index);
++    check_table(table, map->table, used, map->used);
++    return equal;
++}
++
++static bool set_equal(mp_set_t *set, mp_obj_t elem, mp_obj_t index) {
++    const void *table = set->table;
++    size_t used = set->used;
++    bool equal = mp_obj_equal(elem, index);
++    check_table(table, set->table, used, set->used);
++    return equal;
++}
++
+ #if MICROPY_OPT_MAP_LOOKUP_CACHE
+ // MP_STATE_VM(map_lookup_cache) provides a cache of index to the last known
+ // position of that index in any map. On a cache hit, this allows
+@@ -191,7 +214,7 @@
+     // if the map is an ordered array then we must do a brute force linear search
+     if (map->is_ordered) {
+         for (mp_map_elem_t *elem = &map->table[0], *top = &map->table[map->used]; elem < top; elem++) {
+-            if (elem->key == index || (!compare_only_ptrs && mp_obj_equal(elem->key, index))) {
++            if (elem->key == index || (!compare_only_ptrs && map_equal(map, elem->key, index))) {
+                 #if MICROPY_PY_COLLECTIONS_ORDEREDDICT
+                 if (MP_UNLIKELY(lookup_kind == MP_MAP_LOOKUP_REMOVE_IF_FOUND)) {
+                     // remove the found element by moving the rest of the array down
+@@ -246,7 +269,10 @@
+     if (mp_obj_is_qstr(index)) {
+         hash = qstr_hash(MP_OBJ_QSTR_VALUE(index));
+     } else {
++        const void *table = map->table;
++        size_t used = map->used;
+         hash = MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, index));
++        check_table(table, map->table, used, map->used);
+     }
+ 
+     size_t pos = hash % map->alloc;
+@@ -275,7 +301,7 @@
+             if (avail_slot == NULL) {
+                 avail_slot = slot;
+             }
+-        } else if (slot->key == index || (!compare_only_ptrs && mp_obj_equal(slot->key, index))) {
++        } else if (slot->key == index || (!compare_only_ptrs && map_equal(map, slot->key, index))) {
+             // found index
+             // Note: CPython does not replace the index; try x={True:'true'};x[1]='one';x
+             if (lookup_kind == MP_MAP_LOOKUP_REMOVE_IF_FOUND) {
+@@ -357,7 +383,10 @@
+             return MP_OBJ_NULL;
+         }
+     }
++    const void *table = set->table;
++    size_t used = set->used;
+     mp_uint_t hash = MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, index));
++    check_table(table, set->table, used, set->used);
+     size_t pos = hash % set->alloc;
+     size_t start_pos = pos;
+     mp_obj_t *avail_slot = NULL;
+@@ -380,7 +409,7 @@
+             if (avail_slot == NULL) {
+                 avail_slot = &set->table[pos];
+             }
+-        } else if (mp_obj_equal(elem, index)) {
++        } else if (set_equal(set, elem, index)) {
+             // found index
+             if (lookup_kind & MP_MAP_LOOKUP_REMOVE_IF_FOUND) {
+                 // delete element
+--- a/py/objlist.c
++++ b/py/objlist.c
+@@ -108,6 +108,30 @@
+     }
+ }
+ 
++// Nspire Desktop: as mp_seq_cmp_objs, but a comparison runs user code, which may shorten the lists, so their lengths
++// are read again.
++static bool list_compare(mp_uint_t op, const mp_obj_list_t *a, const mp_obj_list_t *b) {
++    if (op == MP_BINARY_OP_EQUAL && a->len != b->len) {
++        return false;
++    }
++    if (op == MP_BINARY_OP_LESS || op == MP_BINARY_OP_LESS_EQUAL) {
++        const mp_obj_list_t *other = a;
++        a = b;
++        b = other;
++        op = op == MP_BINARY_OP_LESS ? MP_BINARY_OP_MORE : MP_BINARY_OP_MORE_EQUAL;
++    }
++    for (size_t i = 0; i < a->len && i < b->len; i++) {
++        mp_obj_t x = a->items[i], y = b->items[i];
++        if (!mp_obj_equal(x, y)) {
++            return op != MP_BINARY_OP_EQUAL && mp_binary_op(op, x, y) == mp_const_true;
++        }
++    }
++    if (op == MP_BINARY_OP_EQUAL || a->len != b->len) {
++        return op != MP_BINARY_OP_EQUAL ? a->len > b->len : a->len == b->len;
++    }
++    return op == MP_BINARY_OP_MORE_EQUAL;
++}
++
+ static mp_obj_t list_binary_op(mp_binary_op_t op, mp_obj_t lhs, mp_obj_t rhs) {
+     mp_obj_list_t *o = MP_OBJ_TO_PTR(lhs);
+     switch (op) {
+@@ -149,8 +173,7 @@
+             }
+ 
+             mp_obj_list_t *another = MP_OBJ_TO_PTR(rhs);
+-            bool res = mp_seq_cmp_objs(op, o->items, o->len, another->items, another->len);
+-            return mp_obj_new_bool(res);
++            return mp_obj_new_bool(list_compare(op, o, another));
+         }
+ 
+         default:
+@@ -375,13 +398,27 @@
+ static mp_obj_t list_count(mp_obj_t self_in, mp_obj_t value) {
+     mp_check_self(mp_obj_is_type(self_in, &mp_type_list));
+     mp_obj_list_t *self = MP_OBJ_TO_PTR(self_in);
+-    return mp_seq_count_obj(self->items, self->len, value);
++    size_t count = 0;
++    // Nspire Desktop: a comparison runs user code, which may shorten the list, so its length is read again.
++    for (size_t i = 0; i < self->len; i++) {
++        if (mp_obj_equal(self->items[i], value)) {
++            count++;
++        }
++    }
++    return MP_OBJ_NEW_SMALL_INT(count);
+ }
+ 
+ static mp_obj_t list_index(size_t n_args, const mp_obj_t *args) {
+     mp_check_self(mp_obj_is_type(args[0], &mp_type_list));
+     mp_obj_list_t *self = MP_OBJ_TO_PTR(args[0]);
+-    return mp_seq_index_obj(self->items, self->len, n_args, args);
++    size_t start = n_args >= 3 ? mp_get_index(&mp_type_list, self->len, args[2], true) : 0;
++    size_t stop = n_args >= 4 ? mp_get_index(&mp_type_list, self->len, args[3], true) : self->len;
++    for (size_t i = start; i < stop && i < self->len; i++) {
++        if (mp_obj_equal(self->items[i], args[1])) {
++            return MP_OBJ_NEW_SMALL_INT(i);
++        }
++    }
++    mp_raise_ValueError(MP_ERROR_TEXT("object not in sequence"));
+ }
+ 
+ static mp_obj_t list_insert(mp_obj_t self_in, mp_obj_t idx, mp_obj_t obj) {

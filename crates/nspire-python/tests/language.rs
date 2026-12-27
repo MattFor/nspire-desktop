@@ -330,6 +330,36 @@ fn lists_that_a_comparison_empties() {
 	);
 }
 
+/// A comparison or a hash may empty the list, dict or set that is searched.
+#[test]
+fn collections_that_a_comparison_empties() {
+	let out = output(
+		"import gc\nitems = []\nd = {}\ns = set()\n\
+		 class E:\n    def __init__(self, v):\n        self.v = v\n\
+		 \x20   def empty(self):\n        items.clear()\n        d.clear()\n        s.clear()\n        gc.collect()\n\
+		 \x20   def __hash__(self):\n        if self.v < 0:\n            self.empty()\n        return 1\n\
+		 \x20   def __eq__(self, other):\n        self.empty()\n        return False\n\
+		 \x20   def __gt__(self, other):\n        self.empty()\n        return False\n\
+		 def fill():\n    items.extend([E(i) for i in range(50)])\n    d[E(0)] = 1\n    s.add(E(0))\n\
+		 other = [E(i) for i in range(50)]\n\
+		 for work in (lambda: items.count(1), lambda: items.index(1), lambda: items.remove(1), lambda: items == other, \
+		 lambda: items < other, lambda: 1 in items, lambda: d.get(E(1)), lambda: d.get(E(-1)), lambda: E(1) in s, \
+		 lambda: s.add(E(-1))):\n\
+		 \x20   fill()\n    try:\n        print(work())\n    except Exception as e:\n        print(type(e).__name__, e)\n\
+		 a = [3, 1, 2]\n\
+		 print(a.count(1), a.index(2), a.index(2, 1, 9), a < [3, 2], a <= [3, 1, 2], a > [3, 1], a >= [4], a == [3, 1, 2], a != [3])\n",
+	);
+	let missing = "ValueError object not in sequence\n";
+	let modified = "ValueError collection modified\n";
+	assert_eq!(
+		out,
+		format!(
+			"0\n{missing}{missing}False\nFalse\nFalse\n{}1 2 2 True True True False True True\n",
+			modified.repeat(4)
+		)
+	);
+}
+
 /// TI's small modules that compute only.
 #[test]
 fn tis_helper_modules_are_there() {
