@@ -2961,6 +2961,10 @@ impl DocTab {
 		drop(doc);
 		// A row keeps its selected state outside the list, and then cannot be selected again.
 		list.unselect_all();
+		if rows.iter().all(|r| r.row.parent().is_none()) {
+			// Another document was in the list, which begins at its top now.
+			self.sorter_at.set(None);
+		}
 		let keep: HashSet<&gtk::ListBoxRow> = rows.iter().map(|r| &r.row).collect();
 		let mut c = list.first_child();
 		while let Some(w) = c {
@@ -3060,6 +3064,10 @@ impl DocTab {
 		let total = apps.len();
 		for (i, (id, app, table)) in apps.into_iter().enumerate() {
 			let view = self.view_of(id, app, table);
+			if let View::DataQuest(v) = &view {
+				// A picture takes no part in a collection.
+				v.detach();
+			}
 			let frame = gtk::Frame::builder()
 				.child(&view.widget())
 				.hexpand(true)
@@ -3098,26 +3106,47 @@ impl DocTab {
 			.build();
 		self.add_drop(&row);
 		let weak = self.downgrade();
-		entry.connect_activate(move |e| {
+		let shown = label.clone();
+		let store = Rc::new(move |e: &gtk::Entry| {
 			let Some(t) = weak.upgrade() else { return };
 			let name = e.text().trim().to_owned();
-			if name == label || name == stored {
-				end_rename(e.upcast_ref());
-			} else {
+			if name != shown && name != stored {
 				t.apply(Edit::RenameProblem { problem: index, name });
 			}
 		});
+		let enter = store.clone();
+		entry.connect_activate(move |e| {
+			if end_rename(e) {
+				enter(e);
+			}
+		});
 		let keys = gtk::EventControllerKey::new();
-		keys.connect_key_pressed(|c, key, _, _| {
+		keys.connect_key_pressed(move |c, key, _, _| {
 			if key != gtk::gdk::Key::Escape {
 				return glib::Propagation::Proceed;
 			}
-			if let Some(e) = c.widget() {
+			if let Some(e) = c.widget().and_downcast::<gtk::Entry>() {
+				e.set_text(&label);
 				end_rename(&e);
 			}
 			glib::Propagation::Stop
 		});
 		entry.add_controller(keys);
+		let focus = gtk::EventControllerFocus::new();
+		focus.connect_leave(move |c| {
+			let Some(e) = c.widget().and_downcast::<gtk::Entry>() else {
+				return;
+			};
+			let store = store.clone();
+			// The new focus is known after this signal. Not when only the window lost the keys, or for its own menu.
+			glib::idle_add_local_once(move || {
+				let kept = e.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(&e));
+				if !kept && show_name(&e) {
+					store(&e);
+				}
+			});
+		});
+		entry.add_controller(focus);
 		// TI's problem menu (ProblemTreeMenu); one clipboard holds a page or a problem, so Paste is shared.
 		self.add_menu(
 			&row,
@@ -3374,10 +3403,15 @@ pub(super) fn action_menu(items: &[crate::model::calcmenu::Item], action: &dyn F
 	m
 }
 
-fn end_rename(entry: &gtk::Widget) {
-	if let Some(stack) = entry.parent().and_downcast::<gtk::Stack>() {
-		stack.set_visible_child_name("label");
-	}
+/// The name of a problem in place of its field; `false` when it shows already.
+fn show_name(entry: &gtk::Entry) -> bool {
+	let stack = entry.parent().and_downcast::<gtk::Stack>();
+	let edited = stack.filter(|s| s.visible_child_name().as_deref() == Some("edit"));
+	edited.inspect(|s| s.set_visible_child_name("label")).is_some()
+}
+
+fn end_rename(entry: &gtk::Entry) -> bool {
+	let edited = show_name(entry);
 	if let Some(list) = entry
 		.ancestor(gtk::ListBox::static_type())
 		.and_downcast::<gtk::ListBox>()
@@ -3385,6 +3419,7 @@ fn end_rename(entry: &gtk::Widget) {
 	{
 		r.grab_focus();
 	}
+	edited
 }
 
 /// What a page shows, as a number: pages with the same one draw alike.
@@ -3459,17 +3494,18 @@ fn in_sight(w: &impl IsA<gtk::Widget>, content: &impl IsA<gtk::Widget>, a: &gtk:
 	})
 }
 
-/// Whether the Page Sorter draws `page` with its own views: what it stores of a graph or a plot has no picture, and
-/// that of a spreadsheet no grid.
+/// Whether the Page Sorter draws `page` with its own views: what it stores of a graph or a plot has no picture, that
+/// of a spreadsheet no grid, and a DataQuest or Shell page nothing at all.
 /// Pages that also run a program or a script keep the plain rendering.
 fn draws_itself(page: &PageRef) -> bool {
+	use AppKind::{Calculator, DataStats, Graphs, Lists, Notes, PythonShell, Vernier};
 	let mut kinds = page.panes().map(|p| p.kind());
 	page.panes()
-		.any(|p| matches!(p.kind(), AppKind::Graphs | AppKind::DataStats | AppKind::Lists))
+		.any(|p| matches!(p.kind(), Graphs | DataStats | Lists | Vernier | PythonShell))
 		&& kinds.all(|k| {
 			matches!(
 				k,
-				AppKind::Graphs | AppKind::DataStats | AppKind::Lists | AppKind::Calculator | AppKind::Notes
+				Graphs | DataStats | Lists | Vernier | PythonShell | Calculator | Notes
 			)
 		})
 }

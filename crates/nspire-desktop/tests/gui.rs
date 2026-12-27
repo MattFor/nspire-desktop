@@ -3482,7 +3482,22 @@ fn editor_read_only(c: &Ctx) -> Result<(), String> {
 	] {
 		check(w.action_enabled(action), || format!("{action} is off"))?;
 	}
-	t.go_to(PageId { problem: 0, page: 1 });
+	// A click in the Page Sorter shows the page and changes nothing.
+	w.show_toolbox("sorter");
+	focus_main(c)?;
+	for page in [2, 1] {
+		let row = sorter_row(c, &format!("page:0:{page}"))?;
+		c.wait("the row", || row.height() > 50)?;
+		let p = gtk::graphene::Point::new(30.0, 30.0);
+		let p = row.compute_point(&w.win, &p).ok_or("no place")?;
+		c.h.xdotool(&["mousemove", &p.x().to_string(), &p.y().to_string(), "click", "1"])?;
+		c.wait("the clicked page", || t.page().page == page)?;
+		c.h.pump(300);
+		check(!t.dirty() && t.bytes().is_ok_and(|b| b == original), || {
+			format!("a click on page {page} changed the document")
+		})?;
+	}
+	w.show_toolbox("explorer");
 	c.wait("Notes page", || t.notes_view().is_some())?;
 	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("my answer ");
 	t.flush();
@@ -3666,6 +3681,23 @@ fn editor_page_ops(c: &Ctx) -> Result<(), String> {
 	check(texts(w.sorter.upcast_ref()).iter().any(|s| s == "Intro"), || {
 		texts(w.sorter.upcast_ref()).join("\n")
 	})?;
+	// A name typed without Enter stays when a page is clicked, and Escape gives it up.
+	for (typed, key, want) in [("Part one", None, "Part one"), ("Lost", Some("Escape"), "Part one")] {
+		w.activate("rename-problem");
+		let entry = find_named(w.sorter.upcast_ref(), "problem-name")
+			.and_then(|e| e.downcast::<gtk::Entry>().ok())
+			.ok_or("problem name entry")?;
+		entry.set_text(typed);
+		match key {
+			Some(k) => drop(c.h.xdotool(&["key", k])?),
+			None => assert!(sorter_row(c, "page:0:1")?.grab_focus()),
+		}
+		c.h.pump(300);
+		let name = b.doc.borrow().problem(0).map(|p| p.name()).unwrap_or_default();
+		check(name == want && !entry.is_mapped(), || {
+			format!("{typed}: the name is {name:?}")
+		})?;
+	}
 	// Enter on an unchanged name stores nothing and closes the editor (an empty edit would leave it open).
 	w.activate("rename-problem");
 	let entry = find_named(w.sorter.upcast_ref(), "problem-name")
