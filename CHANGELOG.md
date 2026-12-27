@@ -109,6 +109,8 @@
   unit matrix, and `det(m)|k=0` could end the engine. A column times a row with letters, as in `[[x][y]]*[[a,b]]`, was
   a dimension error. `seq(norm([x,3]),x,2,4)` is a list; it was a matrix with one row.
 - A number is added to each element of a list that a function gives: `seq(y^i,i,1,3)+5` is `{y+5,y^2+5,y^3+5}`.
+- A power of a negative base loses the sign: `(−x)^2` is `x^2`, also in `f(−x)`. It stayed as typed.
+- A sum of two terms starts with the positive one: `x-x^2` was `−x^2+x`.
 - Decimals reach from 10^−999 to 10^1000: `ℯ^(1000.)` was 0.
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)`.
 - `isPrime` and `factor` answer for primes of more than 151 digits: `isPrime(2^521-1)` gave an internal error.

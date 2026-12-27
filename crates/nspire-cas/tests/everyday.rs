@@ -18,7 +18,12 @@ fn check(session: &[(&str, &str)]) {
 			Ok(o) => to_linear(&o.display),
 			Err(e) => e.display(),
 		};
-		if got.replace('−', "-") != *want {
+		let got = got
+			.replace('−', "-")
+			.replace('\u{F03F}', "@e")
+			.replace('\u{F041}', "@c")
+			.replace('\u{F000}', "E");
+		if got != *want {
 			wrong.push(format!("{entry} gives {got}, not {want}"));
 		}
 	}
@@ -81,4 +86,26 @@ fn the_four_roots_of_a_number_are_different() {
 	roots.sort_unstable();
 	roots.dedup();
 	assert_eq!(roots.len(), 4, "{text}");
+}
+
+#[test]
+fn powers_of_a_negative_base_lose_their_sign() {
+	check(&[
+		("(-x)^2", "x^2"),
+		("(-x)^4+(-x)^3", "x^4-x^3"),
+		("(-a*b)^2", "a^2*b^2"),
+		("(-k)^3+3*k^3", "2*k^3"),
+		("{(-x)^2,sin((-x)^3)}", "{x^2,-sin(x^3)}"),
+		("(-x)^(1/3)", "-x^(1/3)"),
+		("(-x)^n", "(-x)^n"),
+		("f(x):=x^4-2*x^2", "Done"),
+		("f(-x)", "x^4-2*x^2"),
+		("h(x):=x^3-2*x", "Done"),
+		("h(-x)", "2*x-x^3"),
+		("x-x^2", "x-x^2"),
+		("∫(x-x^2,x)", "x^2/2-x^3/3"),
+		("-x^2-2*x+3", "-x^2-2*x+3"),
+		("g(k,x):=x^3-3*k^2*x+2", "Done"),
+		("g(k,-k)", "2*k^3+2"),
+	]);
 }

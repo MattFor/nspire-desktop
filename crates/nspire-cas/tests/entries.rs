@@ -173,7 +173,7 @@ fn systems_with_a_cubic() {
 			"x=−0.682328 and y=−0.682328 and z=−1.46557",
 		),
 		("zeros({x^3+x+1,y-1/x},{x,y})", "[[−0.682328,−1.46557]]"),
-		("solve(x^3+a=0 and y=x^2,{x,y})", "x=(−a)^(1/3) and y=(−a)^(2/3)"),
+		("solve(x^3+a=0 and y=x^2,{x,y})", "x=−a^(1/3) and y=a^(2/3)"),
 		("solve(x^3+x+1=0 and y^2=x,{x,y})", "false"),
 		("solve(x^3+x+1=0 and y=a/x,{x,y})", "x=−0.682328 and y=−1.46557*a"),
 		(
@@ -1591,9 +1591,9 @@ fn integrals_in_degrees_have_their_pi_cancelled() {
 	session(
 		&degrees,
 		&[
-			("∫((sin(x))^2,x)", "−45*sin(2*x)/π+x/2"),
+			("∫((sin(x))^2,x)", "x/2-45*sin(2*x)/π"),
 			("∫((cos(2*x))^2,x)", "45*sin(4*x)/(2*π)+x/2"),
-			("∫((sin(a*x))^2,x)", "−45*sin(2*a*x)/(π*a)+x/2"),
+			("∫((sin(a*x))^2,x)", "x/2-45*sin(2*a*x)/(π*a)"),
 		],
 	);
 }
@@ -1613,7 +1613,7 @@ fn powers_of_sums_that_cancel() {
 		("f(x):=x^2", "Done"),
 		("f(x+1)-f(x)", "2*x+1"),
 		("(x+1)^2-y", "(x+1)^2-y"),
-		("1/(x+1)^2-1/x^2", "−1/x^2+1/(x+1)^2"),
+		("1/(x+1)^2-1/x^2", "1/(x+1)^2-1/x^2"),
 		("completeSquare(x^2-6*x+11,x)", "(x-3)^2+2"),
 	]);
 }
@@ -1910,7 +1910,7 @@ fn decimal_integrals_with_letters() {
 		&[
 			("∫(a*x+b,x,0,2)", "2.*a+2.*b"),
 			("∫(a*sin(x),x,0,π)", "2.*a"),
-			("∫(1/(x+a),x,0,1)", "−ln(abs(a))+ln(abs(a+1.))"),
+			("∫(1/(x+a),x,0,1)", "ln(abs(a+1.))-ln(abs(a))"),
 			("∫(g(x),x,0,1)", "∫(g(x),x,0.,1.)"),
 		],
 	);
@@ -3380,7 +3380,7 @@ fn integrals_with_a_corner_between_the_bounds() {
 	}
 	auto(&[
 		("∫(when(x<a,0,1),x,2,a)|−2<a<4", "∫(piecewise(0,a>x,1,a≤x),x,2,a)"),
-		("∫(abs(x^2-a^2),x,2,5)|a>5", "(-(6*a^2-8))/3+(15*a^2-125)/3"),
+		("∫(abs(x^2-a^2),x,2,5)|a>5", "(15*a^2-125)/3-(6*a^2-8)/3"),
 		(
 			"∫(√(x^2-4*x+4),x,0,a)|a>0",
 			"(a^2*sign(a-2)-4*a*sign(a-2)+4*sign(a-2))/2+2",

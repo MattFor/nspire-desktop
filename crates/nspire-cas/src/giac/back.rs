@@ -685,7 +685,6 @@ impl Back<'_> {
 			&& terms.first().is_some_and(leading_negative)
 			&& let Some(k) = terms.iter().position(|t| !leading_negative(t))
 			&& !(terms.iter().all(constant) && has_imaginary(&terms[k]) && !has_imaginary(&terms[0]))
-			&& (constant(&terms[k]) || main_variable(&terms[k]) != main_variable(&terms[0]))
 		{
 			let t = terms.remove(k);
 			terms.insert(0, t);
