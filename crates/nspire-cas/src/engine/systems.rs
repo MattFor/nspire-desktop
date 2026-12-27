@@ -137,7 +137,16 @@ impl GiacCas {
 		// Each x with its y, where it is, and after how much it comes again.
 		let mut rows: Vec<(MathNode, MathNode, f64, f64)> = Vec::new();
 		for a in alts {
-			let Some(at) = equal_to(a, x) else { return Ok(None) };
+			let open = is_equation(&a);
+			let Some(at) = equal_to(a, x) else {
+				// In degrees the engine has 0 and 360 for 1-cos(x)=tan(x), and says nothing of the root 237.06.
+				let partial = open && s.calculation == CalculationMode::Exact && s.angle != AngleMode::Radian;
+				return if partial {
+					Err(CasError::Unsupported("engine result rootof".into()))
+				} else {
+					Ok(None)
+				};
+			};
 			let own = periodic::count_in(&at);
 			let nth = |k: i32| match &own {
 				Some(c) if k < 0 => substitute(&at, c, &MathNode::negate(MathNode::int(u64::from(k.unsigned_abs())))),

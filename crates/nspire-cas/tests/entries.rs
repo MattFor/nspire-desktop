@@ -2526,6 +2526,41 @@ fn waves_keep_their_solutions_without_a_form() {
 	);
 }
 
+/// The engine has the solutions at 0 and 360 alone, in degrees and gradians without a word on the others.
+#[test]
+fn systems_in_degrees_keep_to_the_entry_when_a_solution_has_no_form() {
+	for angle in [AngleMode::Degree, AngleMode::Gradian] {
+		let exact = DisplaySettings {
+			calculation: CalculationMode::Exact,
+			angle,
+			..DisplaySettings::default()
+		};
+		let open = [
+			"solve({y=1-cos(x),y=tan(x)},{x,y})",
+			"solve({y=1-cos(x),y=tan(x)},{x,y})|0<x<400",
+			"zeros({y-(1-cos(x)),y-tan(x)},{x,y})|0<x<360",
+			"solve({y=sin(2*x),y=1-cos(x)},{x,y})|0≤x≤180",
+			"solve({y=cos(2*x),y=tan(x)},{x,y})",
+		];
+		session(&exact, &open.map(|e| (e, e)));
+	}
+	let exact = DisplaySettings {
+		calculation: CalculationMode::Exact,
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(
+		&exact,
+		&[
+			("solve(sin(x)=1/2,x)|0≤x≤360", "x=30 or x=150"),
+			(
+				"solve({y=1-cos(x),y=cos(x)},{x,y})|0≤x≤360",
+				"x=60 and y=1/2 or x=300 and y=1/2",
+			),
+		],
+	);
+}
+
 #[test]
 fn a_solution_at_an_open_end_is_none() {
 	auto(&[
