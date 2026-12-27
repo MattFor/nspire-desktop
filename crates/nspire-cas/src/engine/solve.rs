@@ -467,8 +467,13 @@ impl GiacCas {
 		]
 		.contains(&cmd)
 			|| s.calculation == CalculationMode::Exact
-			|| (s.calculation == CalculationMode::Auto && !contains_float(n))
 		{
+			return Ok(None);
+		}
+		// The 2.3ᴇ−28 of a stored g(r) becomes a fraction as one in the entry does.
+		let opened = self.with_decimals_of_functions(n);
+		let n = opened.as_ref().unwrap_or(n);
+		if s.calculation == CalculationMode::Auto && !contains_float(n) {
 			return Ok(None);
 		}
 		if let MathNode::Call { args, .. } = n
@@ -505,6 +510,34 @@ impl GiacCas {
 			Err(e) if e.code() == 180 => Err(e),
 			Err(_) => Ok(None),
 		}
+	}
+
+	/// solve(g(r)=1,r) with the body of g in, where that has decimals.
+	fn with_decimals_of_functions(&self, n: &MathNode) -> Option<MathNode> {
+		let MathNode::Call { name, args } = n else { return None };
+		let [what, unknown] = args.as_slice() else { return None };
+		let stored = |c: &MathNode| match c {
+			MathNode::Call { name, .. } => match self.find(name) {
+				Some(Definition::Function { body, .. }) => {
+					contains_float(&self.with_definitions(body, calculus::DEPTH))
+				}
+				_ => false,
+			},
+			_ => false,
+		};
+		if !["solve", "zeros", "csolve", "czeros"].contains(&name.to_lowercase().as_str())
+			|| !calculus::holds(what, &stored)
+		{
+			return None;
+		}
+		let what = match unknown {
+			MathNode::Symbol(x) => self.with_definitions_but(what, calculus::DEPTH, &name_key(x)),
+			_ if free_names(unknown).iter().all(|x| self.find(x).is_none()) => {
+				self.with_definitions(what, calculus::DEPTH)
+			}
+			_ => return None,
+		};
+		(!calculus::holds(&what, &stored)).then(|| MathNode::call(name, vec![what, unknown.clone()]))
 	}
 
 	/// `n` with decimals in each term, in the same order; the first coefficient of a denominator becomes 1.

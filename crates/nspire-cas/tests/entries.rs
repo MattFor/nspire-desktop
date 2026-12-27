@@ -2573,6 +2573,23 @@ fn waves_keep_their_solutions_without_a_form() {
 }
 
 #[test]
+fn stored_functions_with_small_decimals_are_solved() {
+	auto(&[
+		("g(r):=2.3ᴇ−28/r^2", "Done"),
+		("solve(g(r)=1ᴇ−8,r)", "r=−1.51658ᴇ−10 or r=1.51658ᴇ−10"),
+		("zeros(g(x)-1ᴇ−8,x)", "{−1.51658ᴇ−10,1.51658ᴇ−10}"),
+		("k:=8.99ᴇ9", "8.99ᴇ9"),
+		("c(r):=k*1.6ᴇ−19*1.6ᴇ−19/r^2", "Done"),
+		("solve(c(r)=1ᴇ−8,r)|r>0", "r=1.51705ᴇ−10"),
+		("f(x):=0.5*x^2-3*x+1.2", "Done"),
+		(
+			"solve({y=f(x),y=2},{x,y})",
+			"x=−0.255764 and y=2. or x=6.25576 and y=2.",
+		),
+	]);
+}
+
+#[test]
 fn poles_without_end_leave_no_limit() {
 	auto(&[
 		("limit(tan(3*x)/(5*x),x,∞)", "undef"),
