@@ -174,9 +174,14 @@ fn what_has_no_closed_form_stays_over_its_variable() {
 		"under(3)".into(),
 		block("roots(t)", "Func\nLocal z\nReturn zeros(z^5+z+t,z)\nEndFunc"),
 		"roots(a)".into(),
+		block(
+			"first(p)",
+			"Func\nLocal l\nl:=zeros(p,x)\nReturn {l[1],zeros(p,x)[1]}\nEndFunc",
+		),
+		"first(x^2-4)".into(),
 	]);
 	if !out.is_empty() {
-		let got: Vec<_> = [1, 3, 5, 7, 9, 11, 13].iter().map(|i| out[*i].as_str()).collect();
+		let got: Vec<_> = [1, 3, 5, 7, 9, 11, 13, 15].iter().map(|i| out[*i].as_str()).collect();
 		assert_eq!(
 			got,
 			[
@@ -187,6 +192,7 @@ fn what_has_no_closed_form_stays_over_its_variable() {
 				"∫(sin(c*z)/z,z,0,c)+c",
 				"p(3)+3",
 				"zeros(z^5+z+a,z)",
+				"{−2,−2}",
 			]
 		);
 	}

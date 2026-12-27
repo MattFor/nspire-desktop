@@ -121,7 +121,8 @@ impl GiacCas {
 			map_children(&n, |c| self.with_inner_solutions(c, s))?
 		};
 		if !matches!(&n, MathNode::Binary { op: BinaryOp::With, .. }) {
-			let rows = map_children(&n, |c| self.with_inner_rows(c, s))?;
+			let held = bound_names(&n);
+			let rows = map_children(&n, |c| self.with_inner_rows(c, &held, s))?;
 			if rows != n {
 				return self.expression(&rows, s).map(ControlFlow::Break);
 			}
@@ -178,12 +179,27 @@ impl GiacCas {
 		}
 	}
 
-	/// `n` with the zeros of a system in it answered: to the engine a row is a list, and it knows its own order only.
-	fn with_inner_rows(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+	/// `n` with its zeros( ) answered, but for the ones with a variable of a command around them (`held`): to the engine
+	/// a row is a list, and it adds {9} to {-2,2}.
+	fn with_inner_rows(&mut self, n: &MathNode, held: &[String], s: &DisplaySettings) -> Result<MathNode, CasError> {
 		match n {
 			MathNode::Binary { op: BinaryOp::With, .. } => Ok(n.clone()),
 			n if zeros_of_system(n) => self.expression(n, s),
-			_ => map_children(n, |c| self.with_inner_rows(c, s)),
+			MathNode::Call { name, .. } if ["zeros", "czeros"].contains(&name.to_lowercase().as_str()) => {
+				let inside = holds(n, &|c| matches!(c, MathNode::Symbol(v) if held.contains(&name_key(v))));
+				if inside || !self.assumed.is_empty() {
+					return Ok(n.clone());
+				}
+				match self.expression(n, s) {
+					Ok(list @ MathNode::List(_)) => Ok(list),
+					Err(e) if e.code() == 180 => Err(e),
+					_ => Ok(n.clone()),
+				}
+			}
+			_ => {
+				let held = [held, &bound_names(n)].concat();
+				map_children(n, |c| self.with_inner_rows(c, &held, s))
+			}
 		}
 	}
 
@@ -782,6 +798,17 @@ fn for_each_element(name: &str, args: &[MathNode]) -> Option<MathNode> {
 	};
 	let calls = (0..size).map(|i| MathNode::call(name, args.iter().map(|a| at(a, i)).collect()));
 	Some(MathNode::List(calls.collect()))
+}
+
+/// The variables of the command `n`: the k of seq(k^2,k,1,3).
+fn bound_names(n: &MathNode) -> Vec<String> {
+	match n {
+		MathNode::Call { name, args } => {
+			let variables = args.iter().skip(1).take(variable_arguments(name));
+			variables.flat_map(free_names).collect()
+		}
+		_ => Vec::new(),
+	}
 }
 
 fn zeros_of_system(n: &MathNode) -> bool {

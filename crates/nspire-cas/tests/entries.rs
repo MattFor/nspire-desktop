@@ -985,6 +985,52 @@ fn rows_of_the_zeros_of_a_system() {
 	]);
 }
 
+/// zeros( ) has the order of its answer inside an expression too, and a list of a command after `|` is one list.
+#[test]
+fn zeros_in_an_expression() {
+	auto(&[
+		("zeros(x^2-4,x)[1]", "−2"),
+		("zeros(x^3-6*x^2+11*x-6,x)[1]", "1"),
+		("zeros(x^2-4,x)-{1,2}", "{−3,0}"),
+		("sum(zeros(x^2-4,x)*{1,2})", "2"),
+		("mid(zeros(x^3-6*x^2+11*x-6,x),2)", "{2,3}"),
+		("augment(zeros(x^2-4,x),{1})", "{−2,2,1}"),
+		("Δlist(zeros(x^2-4,x))", "{4}"),
+		("cumulativeSum(zeros(x^2-4,x))", "{−2,0}"),
+		("abs(zeros(x^2-2*x-3,x))", "{1,3}"),
+		("√(zeros(x^2-5*x+4,x))", "{1,2}"),
+		("cZeros(x^3-x^2+x-1,x)[3]", "1"),
+		("zeros(x^2-4,x)[1]|x>0", "2"),
+		("zeros(x^2-4,x)+zeros(x-9,x)", "Error 240"),
+		// The letters keep the order that they have alone.
+		("zeros(x^2-a^2,x)", "{a,−a}"),
+		("zeros(x^2-a^2,x)[1]", "a"),
+		("zeros(x^2-a*x,x)[1]", "a"),
+		// A counter, and a function: the order of each number.
+		("seq(zeros(x^2-k*x,x)[1],k,−2,2)", "{−2,−1,0,0,0}"),
+		("seq(zeros(x^2-4,x)[k],k,1,2)", "{−2,2}"),
+		("Σ(zeros(x^2-k^2,x)[1],k,1,3)", "−6"),
+		("f(x):=x^3-3*x", "Done"),
+		("{zeros(d(f(x),x),x),f(zeros(d(f(x),x),x))}", "[[−1,1][2,−2]]"),
+		("d(f(x),x,2)|x=zeros(d(f(x),x),x)[1]", "−6"),
+		("f(x)|x=zeros(d(f(x),x),x)", "{2,−2}"),
+		("g(p):=zeros(p,x)[1]", "Done"),
+		("g(x^2-4)", "−2"),
+		("q(u):=zeros(t^2-u,t)[2]", "Done"),
+		("q(4)", "2"),
+		("q(x)", "√(x)"),
+		("d(q(x),x)|x=4", "1/4"),
+		// x+1 was {−2,3}: the engine added 1 to the last element.
+		("x+1|x=zeros(x^2-4,x)", "{−1,3}"),
+		("x^2-3*x+1|x=zeros(x^2-4,x)", "{11,−1}"),
+		("x+1|x=seq(k,k,1,3)", "{2,3,4}"),
+		("x+1|x=polyCoeffs(t^2+√(2)*t+3,t)", "{2,√(2)+1,4}"),
+		("x+1|x=newList(3)", "{1,1,1}"),
+		("h(t):=x^2-3*x+1|x=zeros(x^2-t,x)", "Done"),
+		("h(4)", "{11,−1}"),
+	]);
+}
+
 #[test]
 fn systems_with_real_points_among_complex_solutions() {
 	auto(&[

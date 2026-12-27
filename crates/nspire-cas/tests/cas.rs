@@ -3203,7 +3203,7 @@ fn a_number_goes_to_each_element_of_a_list_that_a_function_gives() {
 			("5-seq(y^i,i,1,3)", "{5-y,5-y^2,5-y^3}"),
 			("seq(y^i,i,1,3)^2", "{y^2,y^4,y^6}"),
 			("2/seq(y^i,i,1,3)", "{2/y,2/y^2,2/y^3}"),
-			("zeros(x^2-a,x)+y", "{y+√(a),y-√(a)}"),
+			("zeros(x^2-a,x)+y", "{y+piecewise(−√(a),a≥0),y+piecewise(√(a),a≥0)}"),
 			("polyRoots(x^2-3*x+2,x)+y", "{y+1,y+2}"),
 			("newList(3)+y", "{y,y,y}"),
 			("ΔList({y,2,5})+1", "{3-y,4}"),

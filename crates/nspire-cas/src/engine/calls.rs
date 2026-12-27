@@ -4,6 +4,12 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
+/// Whether `n` puts the list of a command into its expression: `x^2+x|x=zeros(x^2-t,x)`.
+fn puts_a_list(n: &MathNode) -> bool {
+	matches!(n, MathNode::Binary { op: BinaryOp::With, rhs, .. }
+		if calculus::holds(rhs, &|c| matches!(c, MathNode::Call { name, .. } if commands::answers_list(name))))
+}
+
 impl GiacCas {
 	/// Whether `n`, or a function that it calls, has a command of our own or a conversion in it.
 	pub(super) fn calls_own(&self, n: &MathNode) -> bool {
@@ -37,7 +43,7 @@ impl GiacCas {
 	/// Whether [`Self::own_body`] opens a function with this body for its sums, integrals and solutions.
 	fn opens_for_names(&self, params: &[String], body: &MathNode) -> bool {
 		// solve(x^2=t,x)|x>0: the engine takes the condition for one on the answer.
-		self.runs_over_stored(body, params) || calculus::holds(body, &solves_under_conditions)
+		self.runs_over_stored(body, params) || calculus::holds(body, &|c| solves_under_conditions(c) || puts_a_list(c))
 	}
 
 	/// The body of a call to a user function with a command of our own in it, its arguments put in.

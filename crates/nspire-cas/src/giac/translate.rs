@@ -878,6 +878,10 @@ impl<'a> Translator<'a> {
 				let x = self.decimal_polynomial(args).unwrap_or_default();
 				format!("ff__(\"{}\",{x})", self.fractions(&args[0])?)
 			}
+			// In an expression too the zeros have the order of the answer: zeros(x^2-4,x)[1] is -2.
+			"zeros" | "czeros" if n == 2 && matches!(args[1], MathNode::Symbol(_)) => {
+				format!("zo__({}({all}))", giac_case(&lower))
+			}
 			// Without a variable TI factors over the rationals: x^2-3 stays (collect does not bring in √3).
 			"factor" if n == 1 && crate::engine::free_names(&args[0]).is_empty() => format!("fi__({},co__)", a[0]),
 			"factor" if n == 1 => format!("co__({})", a[0]),

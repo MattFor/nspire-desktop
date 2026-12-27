@@ -18,7 +18,15 @@ const EACH: &[&str] = &[
 ];
 
 /// Functions whose answer is a list.
-const LISTS: &[&str] = &["seq", "zeros", "czeros", "polycoeffs", "polyroots", "cpolyroots"];
+const LISTS: &[&str] = &[
+	"seq",
+	"zeros",
+	"czeros",
+	"polycoeffs",
+	"polyroots",
+	"cpolyroots",
+	"newlist",
+];
 
 /// The answer of a command whose first argument is a list, a matrix or a relation, or TI's error for it.
 pub(super) fn each(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
@@ -43,7 +51,7 @@ pub(super) fn each(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result
 	}
 	let whole = if sides || matches!(first, MathNode::List(_) | MathNode::Matrix(_)) {
 		first.clone()
-	} else if gives_list(host, first, &mut Vec::new()) {
+	} else if gives_list(host, first) {
 		// The list needs its value here, and TI takes the command's variable free. While it holds a value it gets a name
 		// of its own, and the answer has the value.
 		let variable = rest.first().map(|at| match at {
@@ -80,7 +88,7 @@ pub(super) fn each(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result
 		match host.evaluate(first)? {
 			list @ (MathNode::List(_) | MathNode::Matrix(_)) => list,
 			// `∫(sum({x,x^2}),x,0,1)`: the engine's bounded integral has no answer while the list is in it.
-			value if bounded && !gives_list(host, &value, &mut Vec::new()) => {
+			value if bounded && !gives_list(host, &value) => {
 				let args = [&[value], rest].concat();
 				return host.evaluate(&MathNode::call(name, args)).map(Some);
 			}
@@ -113,9 +121,18 @@ fn is_relation(n: &MathNode) -> bool {
 	)
 }
 
-/// Whether a list or a matrix is part of `n`, as written, in a variable or as the answer of a function. `seen`: the
-/// document's functions that were looked into.
-fn gives_list(host: &dyn Host, n: &MathNode, seen: &mut Vec<String>) -> bool {
+/// Whether a list or a matrix is part of `n`, as written, in a variable or as the answer of a function.
+pub(crate) fn gives_list(host: &dyn Host, n: &MathNode) -> bool {
+	has_list(host, n, &mut Vec::new())
+}
+
+/// Whether the answer of this function is a list.
+pub(crate) fn answers_list(name: &str) -> bool {
+	LISTS.contains(&name.to_lowercase().as_str())
+}
+
+/// The same as `gives_list`; `seen`: the document's functions that were looked into.
+fn has_list(host: &dyn Host, n: &MathNode, seen: &mut Vec<String>) -> bool {
 	let (mut found, mut bodies) = (false, Vec::new());
 	visit(n, &mut |c| {
 		found |= match c {
@@ -127,10 +144,10 @@ fn gives_list(host: &dyn Host, n: &MathNode, seen: &mut Vec<String>) -> bool {
 					bodies.extend(host.body(name));
 					seen.push(key);
 				}
-				LISTS.contains(&name.to_lowercase().as_str())
+				answers_list(name)
 			}
 			_ => false,
 		}
 	});
-	found || bodies.iter().any(|b| gives_list(host, b, seen))
+	found || bodies.iter().any(|b| has_list(host, b, seen))
 }

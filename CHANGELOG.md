@@ -95,6 +95,8 @@
 - A function with too many or too few arguments gives an error: `sin(1,2)` was `sin(1)`.
 - `isPrime` and `factor` answer for primes of more than 151 digits: `isPrime(2^521-1)` gave an internal error.
 - `zeros` leaves out a place where the function has no value: `zeros((x^2-4)/(x-2),x)` was `{−2,2}`.
+- `zeros` and `cZeros` have the same order in an expression as alone: `zeros(x^2-4,x)[1]` was 2, and it is −2.
+- After `|`, the answer of a command such as `seq` or `zeros` is a list: `x+1|x=seq(k,k,1,3)` was `{1,2,4}`.
 - `√(x)*√(1/x)` stays as typed; it was 1, which is right for `x>0` only. `approx(−∞)` is `−∞`; it was undefined.
 - Decimal powers with a fraction as exponent are right to the last digit: `floor(64.^(1/3))` was 3.
 - Powers and roots of complex fractions are right: `approx((−3-𝒊/4)^(3-3/5*𝒊))` was a wrong number, and

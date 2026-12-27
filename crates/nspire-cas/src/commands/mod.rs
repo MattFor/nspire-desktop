@@ -25,6 +25,8 @@ pub mod stats;
 mod texts;
 mod tolerance;
 
+pub(crate) use elements::{answers_list, gives_list};
+
 use crate::error::CasError;
 use nspire_math::eval::{EvalError, Num, Value, decimal_value};
 use nspire_math::format::DisplaySettings;

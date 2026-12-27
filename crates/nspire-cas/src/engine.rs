@@ -2575,6 +2575,10 @@ impl GiacCas {
 			}
 			rows => t.expr(rows)?,
 		};
+		// A whole answer gets its order below, as TI has it with letters: {a,-a}.
+		if matches!(top.as_deref(), Some("zeros" | "czeros")) {
+			code = code.replacen("zo__", "", 1);
+		}
 		// d(), tangentLine and normalLine take their variable free, then put its stored value into the result (guide,
 		// d(): x:=3 then tangentLine(x^2,x,1) is 5). zeros and the like only take it free.
 		for (v, value, put_back) in &held {
@@ -4746,13 +4750,20 @@ impl GiacCas {
 		given.dedup();
 		let names_given = |value: &MathNode| free_names(value).iter().any(|k| given.contains(k));
 		let about = |c: &MathNode| condition(c).is_none() && free_names(c).iter().any(|v| given.contains(v));
-		if conds.len() == all
+		// The engine puts x=seq(k,k,1,3) into x+1 as one number.
+		let host = EngineHost { cas: self, settings: s };
+		let lists = conds
+			.iter()
+			.filter_map(|c| condition(c))
+			.any(|(_, value)| commands::gives_list(&host, value));
+		let plainly = conds.len() == all
 			&& given.len() == count
 			&& !conds.iter().any(|c| about(c))
 			&& hidden.is_empty()
 			&& !conds.iter().filter_map(|c| condition(c)).any(|(v, value)| {
 				first(v, value) || names_given(value) || matches!(self.find(v), Some(Definition::Value(_)))
-			}) {
+			});
+		if plainly && !lists {
 			return Ok(None);
 		}
 		let (mut rest, mut values) = (Vec::new(), Vec::<(&str, MathNode)>::new());
@@ -4781,6 +4792,9 @@ impl GiacCas {
 			} else {
 				return Err(CasError::ti(200));
 			}
+		}
+		if plainly && !values.iter().any(|(v, value)| first(v, value)) {
+			return Ok(None);
 		}
 		for i in 0..values.len() {
 			let put = values[i + 1..]
