@@ -180,7 +180,7 @@ pub(crate) fn mirrored(op: BinaryOp) -> BinaryOp {
 }
 
 /// A condition with every relation solved for its variable where that is linear, and `0<x<2` as two relations.
-fn isolated(c: &MathNode) -> MathNode {
+pub(crate) fn isolated(c: &MathNode) -> MathNode {
 	match c {
 		MathNode::Prefix { op: PrefixOp::Not, arg } => negated(&isolated(arg)),
 		MathNode::Binary { op, lhs, rhs } if comparison(*op) => {

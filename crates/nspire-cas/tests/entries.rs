@@ -3568,5 +3568,20 @@ fn distributions_from_minus_infinity_in_equations() {
 		("nSolve(normCdf(x,∞,100,15)=0.05,x=100)", "124.673"),
 		("solve(tCdf(−∞,x,10)=0.95,x)", "x=1.81246"),
 		("nInt(normCdf(−∞,x,0,1),x,0,1)", "0.684373"),
+		("limit(normPdf(x,0,1),x,∞)", "limit(normPdf(x,0,1),x,∞)"),
+	]);
+}
+
+/// The top of a piece at its open end is no solution.
+#[test]
+fn a_piece_does_not_reach_its_open_end() {
+	auto(&[
+		("solve(piecewise(2*x-x^2,x<1,−x)=1,x)", "false"),
+		("solve(piecewise(2*x-x^2,x<1,x-9)=1,x)", "x=10"),
+		("solve(piecewise(2*x-x^2,x>1,x+3)=1,x)", "x=−2"),
+		("zeros(piecewise(−x^2+4*x,x<2,−9)-4,x)", "{}"),
+		("solve(piecewise(2*x-x^2,x≤1,−x)=1,x)", "x=1"),
+		("solve(piecewise(2*x-x^2,x<1,x^2)=1,x)", "x=1"),
+		("solve(piecewise(x-0.9999999,x<1,9)=0,x)", "x=1."),
 	]);
 }

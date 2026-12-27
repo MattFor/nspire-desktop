@@ -955,6 +955,7 @@ impl GiacCas {
 				&& (flat || test.holds(t, near) == Some(true) && grows(t, near))
 				// (x^2-4)/(x-2)=4 comes near its place without a value.
 				&& !test.is_hole(t, 0.05)
+				&& !test.is_open_end(t)
 				&& !self.gives(&answer, e.x, t, e.unequal, s)
 		})))
 	}

@@ -34,6 +34,11 @@ impl GiacCas {
 		if holds(&args[0], &|c| self.undefined_call(c, s)) {
 			return Ok(held_limit(args));
 		}
+		// The engine does not know limit(normPdf(x,0,1),x,∞).
+		let known = |c: &MathNode| matches!(c, MathNode::Call { name, args } if crate::realfn::real(&name.to_lowercase(), args.len()).is_some());
+		if sums::infinite(&args[2]).is_some() && holds(&self.with_definitions(&args[0], DEPTH), &known) {
+			return Ok(held_limit(args));
+		}
 		if self.nowhere_real(args, s) {
 			return Err(CasError::ti(800));
 		}

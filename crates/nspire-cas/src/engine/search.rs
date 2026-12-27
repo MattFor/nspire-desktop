@@ -76,7 +76,7 @@ impl GiacCas {
 		// Nor has cos(x)/tan(x) one at π/2, where it comes to 0 too.
 		let zero = MathNode::binary(BinaryOp::Eq, f.clone(), MathNode::int(0));
 		if let Some(test) = self.test_of(&zero, &x, false, s) {
-			roots.retain(|r| !test.is_hole(*r, 0.05 * turn));
+			roots.retain(|r| !test.is_hole(*r, 0.05 * turn) && !test.is_open_end(*r));
 		}
 		// A root at 3*π/4 is found beside it, and x<3*π/4 would keep it.
 		for end in [self.range.0, self.range.1] {

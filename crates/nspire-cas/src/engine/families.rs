@@ -3,6 +3,7 @@
 use super::calculus::{AngleUse, angle_use, holds};
 use super::periodic::{Truth, compared, count_in, equal_to};
 use super::*;
+use crate::giac::conditions::isolated;
 
 /// The members on each side of 0 that are looked at one by one, and some far ones.
 const NEAR: i64 = 1000;
@@ -20,6 +21,8 @@ pub(super) struct Test {
 	size: Curve,
 	/// What a value of the entry divides by.
 	never_zero: Vec<Curve>,
+	/// Where the pieces of the entry end.
+	ends: Vec<f64>,
 	/// Whether the sides may be complex: only a division by 0 tells then.
 	complex: bool,
 }
@@ -40,6 +43,15 @@ impl Test {
 		let apart = |t: f64| Some(self.difference(t)).filter(|d| d.abs() > 0.5 * self.size.eval(t));
 		let around = [t - 1e-14 * t.abs(), t, t + 1e-14 * t.abs()].map(apart);
 		around.iter().all(|d| d.is_some_and(|d| d > 0.0)) || around.iter().all(|d| d.is_some_and(|d| d < 0.0))
+	}
+
+	/// Whether the sides only come to each other at the open end of a piece: 2*x-x^2 for x<1 does not reach 1.
+	pub(super) fn is_open_end(&self, t: f64) -> bool {
+		self.ends.iter().any(|end| {
+			let beside = (t - end).abs();
+			let crosses = self.difference(t - 0.5 * beside) * self.difference(t + 0.5 * beside) < 0.0;
+			beside <= 1e-6 * (1.0 + end.abs()) && !crosses && self.difference(*end).abs() > 1e-6 * self.size.eval(*end)
+		})
 	}
 
 	/// `near`: a distance that is small beside that to the next solution.
@@ -298,7 +310,21 @@ impl GiacCas {
 		let mut divisors = Vec::new();
 		visit(what, &mut |c| divisors.extend(divisor(c)));
 		divisors.retain(|d| free_names(d).contains(&name_key(x)));
+		let mut ends = Vec::new();
+		let mut end_of = |c: &MathNode| match c {
+			MathNode::Binary { op, lhs, rhs } if is_relation(*op) && **lhs == MathNode::sym(x) => {
+				ends.extend(value_of(rhs, s));
+			}
+			_ => {}
+		};
+		visit(what, &mut |c| match c {
+			MathNode::Call { name, args } if matches!(name.to_lowercase().as_str(), "piecewise" | "when") => {
+				args.iter().for_each(|a| visit(&isolated(a), &mut end_of));
+			}
+			_ => {}
+		});
 		Some(Test {
+			ends,
 			size: curve(&MathNode::binary(BinaryOp::Add, size_of(lhs), size_of(rhs)))?,
 			left: curve(lhs)?,
 			right: curve(rhs)?,
