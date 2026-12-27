@@ -384,6 +384,7 @@ ul {
 
 .main,
 .links .main,
+.get,
 .kofi {
     display: inline-block;
     padding: 0.6rem 1.1rem;
@@ -394,6 +395,7 @@ ul {
 }
 
 /* The heart has the colour of the frame, the cup that of the text */
+.get,
 .kofi {
     background: none;
     box-shadow: inset 0 0 0 2px var(--teal);
@@ -411,11 +413,11 @@ header .kofi {
     padding: 0.35rem 0.9rem;
 }
 
-.main:hover,
-.kofi:hover {
+.main:hover {
     background: color-mix(in srgb, var(--teal) 82%, var(--text));
 }
 
+.get:hover,
 .kofi:hover {
     background: var(--teal);
     color: var(--page);
@@ -460,17 +462,18 @@ details > div {
 }
 
 .copy button {
-    min-width: 5.5rem;
-    margin: 0;
-    padding: 0.7rem 1rem;
-    border: 0;
+    min-width: 5rem;
+    margin: 0.5rem;
+    padding: 0.25rem 0.9rem;
+    border: 1px solid var(--teal);
     color: var(--teal);
     font-size: 0.95rem;
     font-weight: 700;
 }
 
 .copy button:hover {
-    text-decoration: underline;
+    background: var(--teal);
+    color: var(--page);
 }
 
 /* The root sign of the app icon, with the content under its bar */
@@ -753,7 +756,7 @@ video {
 }
 
 main > section:not(.stage-box, .part, .row) {
-    margin-top: 6.5rem;
+    margin-top: 3.25rem;
 }
 
 .program > p {
@@ -761,29 +764,32 @@ main > section:not(.stage-box, .part, .row) {
     font-size: 1.25rem;
 }
 
-/* Equations in line on their signs */
 .equations {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    align-items: center;
-    gap: 1.9rem 0.45em;
-    margin: 2.5rem 0 0;
-    font-size: clamp(0.93rem, 3.4vw, 2.1rem);
+    grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr));
+    gap: 0 2rem;
+    margin: 1rem 0 0;
+    font-size: 1.1rem;
 }
 
+/* The signs of an entry and its answer stand on one line */
 .equations > div {
-    display: contents;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
+    align-items: baseline;
+    gap: 0 0.35em;
+    min-height: 4.25rem;
+    border-top: 1px solid var(--line);
 }
 
 .equations dt {
     position: relative;
     font-weight: 400;
-    text-align: right;
 }
 
-.equations .typed {
-    right: 0;
-    left: auto;
+.equations dd {
+    margin: 0;
 }
 
 .programs {
@@ -794,11 +800,22 @@ main > section:not(.stage-box, .part, .row) {
 
 .programs li {
     display: grid;
-    grid-template-columns: 13rem minmax(0, 1fr) auto;
-    align-items: baseline;
+    grid-template-columns: 13rem minmax(0, 1fr) 8rem;
+    align-items: center;
     gap: 0 2rem;
-    padding: 0.8rem 0;
+    padding: 0.55rem 0;
     border-top: 1px solid var(--line);
+}
+
+.programs :is(.main, .get) {
+    padding-block: 0.4rem;
+    text-align: center;
+}
+
+.files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
 }
 
 .programs :is(h3, p) {
@@ -1343,8 +1360,8 @@ footer {
     }
 
     .copy button {
-        padding-top: 0;
-        text-align: left;
+        justify-self: start;
+        margin-top: 0;
     }
 
     .show {
@@ -1364,11 +1381,6 @@ footer {
     .show .slider {
         flex-basis: 100%;
         max-width: none;
-    }
-
-    .equations {
-        grid-template-columns: auto auto;
-        justify-content: center;
     }
 
     /* A row to swipe: the cut picture shows that there are more */

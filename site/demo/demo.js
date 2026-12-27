@@ -835,7 +835,7 @@ class Field extends Demo {
     }
 }
 
-/** Entries that type themselves, each with its answer after it. */
+/** Entries that type themselves, three side by side, each with its answer after it. */
 class Exact {
     constructor(list) {
         if (calm.matches) return;
@@ -848,20 +848,24 @@ class Exact {
     async type() {
         this.seen.disconnect();
         const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-        for (const row of this.rows) {
-            const text = make('span', { className: 'typed' });
-            text.setAttribute('aria-hidden', 'true');
-            row.querySelector('dt').append(text);
-            for (const letter of row.dataset.entry) {
-                text.textContent += letter;
-                await wait(28);
+        const lane = async (first) => {
+            for (let i = first; i < this.rows.length; i += 3) {
+                const row = this.rows[i];
+                const text = make('span', { className: 'typed' });
+                text.setAttribute('aria-hidden', 'true');
+                row.querySelector('dt').append(text);
+                for (const letter of row.dataset.entry) {
+                    text.textContent += letter;
+                    await wait(28);
+                }
+                await wait(250);
+                text.remove();
+                row.classList.replace('waits', 'answers');
+                await wait(350);
+                row.classList.remove('answers');
             }
-            await wait(250);
-            text.remove();
-            row.classList.replace('waits', 'answers');
-            await wait(350);
-            row.classList.remove('answers');
-        }
+        };
+        [0, 1, 2].forEach(lane);
     }
 }
 
