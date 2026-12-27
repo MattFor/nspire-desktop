@@ -357,8 +357,154 @@ impl GiacCas {
 		match s.angle {
 			AngleMode::Radian => Ok(ControlFlow::Continue(n.clone())),
 			AngleMode::Gradian => Ok(ControlFlow::Break(self.through_radians(n, s)?)),
-			AngleMode::Degree if calculus(n) => Ok(ControlFlow::Break(self.through_radians(n, s)?)),
+			AngleMode::Degree if calculus(n) || self.leaves_the_reals(n, s) => {
+				Ok(ControlFlow::Break(self.through_radians(n, s)?))
+			}
 			AngleMode::Degree => Ok(ControlFlow::Continue(self.parts_through_radians(n, s)?)),
+		}
+	}
+
+	/// Whether a number in `n` may be complex: the engine's degree mode has the angle of ln(1+𝒊) in degrees, and
+	/// sinh(1+𝒊) with cos(1°).
+	fn leaves_the_reals(&self, n: &MathNode, s: &DisplaySettings) -> bool {
+		let leaves = |c: &MathNode| match c {
+			MathNode::Call { name, args } => {
+				let lower = name.to_lowercase();
+				let inverse = ["sin", "cos", "sec", "csc", "cosh", "tanh", "sech", "coth"]
+					.iter()
+					.any(|f| matches!(lower.strip_prefix(f), Some("\u{F005}" | "⁻¹")));
+				// cos⁻¹(cos(x)) is real.
+				inverse && !args.iter().any(|a| holds(a, &angular))
+					|| name == nspire_math::SQRT
+					|| ["ln", "log", "root"].contains(&lower.as_str())
+			}
+			MathNode::Binary {
+				op: BinaryOp::Pow, rhs, ..
+			} => !matches!(rhs.as_ref(), MathNode::Number(nspire_math::Number::Integer(_))),
+			_ => false,
+		};
+		s.complex != ComplexFormat::Real && {
+			let n = self.with_definitions(n, DEPTH);
+			has_imaginary(&n) || holds(&n, &leaves)
+		}
+	}
+
+	/// TI has no functions of complex numbers in degrees and gradians: ln(−3), ℯ^(𝒊*π) and sin(1+𝒊) are a domain error.
+	/// Roots, powers, angle(1+𝒊) and (2∠30) have their value.
+	pub(super) fn check_angle_unit(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<(), CasError> {
+		if s.angle == AngleMode::Radian {
+			return Ok(());
+		}
+		let n = self.with_definitions(n, DEPTH);
+		self.check_functions(&n, s)
+	}
+
+	fn check_functions(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<(), CasError> {
+		const SOLVERS: [&str; 6] = ["solve", "zeros", "csolve", "czeros", "nsolve", "desolve"];
+		let mut parts = Vec::new();
+		match n {
+			MathNode::Call { name, .. } if SOLVERS.contains(&name.to_lowercase().as_str()) => return Ok(()),
+			MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				rhs,
+			} => {
+				let mut conds = Vec::new();
+				split_and(rhs, &mut conds);
+				let mut body = lhs.as_ref().clone();
+				for c in conds {
+					if let MathNode::Binary {
+						op: BinaryOp::Eq,
+						lhs: x,
+						rhs: value,
+					} = c
+						&& let MathNode::Symbol(x) = x.as_ref()
+						&& !calculus(&body)
+						&& !matches!(top_call(&body).as_deref(), Some("\u{F008}" | "derivative" | "d"))
+					{
+						body = with_arguments(&body, std::slice::from_ref(x), std::slice::from_ref(value));
+					}
+				}
+				return self.check_functions(&body, s);
+			}
+			_ => drop(map_children(n, |c| {
+				parts.push(c.clone());
+				Ok(c.clone())
+			})),
+		}
+		for part in &parts {
+			self.check_functions(part, s)?;
+		}
+		let allowed: &dyn Fn(f64) -> bool = match n {
+			MathNode::Binary {
+				op: BinaryOp::Pow, rhs, ..
+			} => {
+				return if self.in_domain(rhs, &|_| true, s) {
+					Ok(())
+				} else {
+					Err(CasError::ti(260))
+				};
+			}
+			MathNode::Call { name, .. } => {
+				let lower = name.to_lowercase().replace("⁻¹", "\u{F005}");
+				match lower.as_str() {
+					"ln" | "log" => &|x| x >= 0.0,
+					"sin\u{F005}" | "cos\u{F005}" | "tanh\u{F005}" => &|x| x.abs() <= 1.0,
+					"sec\u{F005}" | "csc\u{F005}" | "coth\u{F005}" => &|x| x.abs() >= 1.0,
+					"cosh\u{F005}" => &|x| x >= 1.0,
+					"sech\u{F005}" => &|x| (0.0..=1.0).contains(&x),
+					"exp" | "sin" | "cos" | "tan" | "sec" | "csc" | "cot" | "sinh" | "cosh" | "tanh" | "sech"
+					| "csch" | "coth" | "tan\u{F005}" | "cot\u{F005}" | "sinh\u{F005}" | "csch\u{F005}" => &|_| true,
+					_ => return Ok(()),
+				}
+			}
+			_ => return Ok(()),
+		};
+		if parts.iter().all(|a| self.in_domain(a, allowed, s)) {
+			Ok(())
+		} else {
+			Err(CasError::ti(260))
+		}
+	}
+
+	/// Whether `n` is a real number that is `allowed`, as far as it is known: letters count as positive numbers.
+	fn in_domain(&mut self, n: &MathNode, allowed: &dyn Fn(f64) -> bool, s: &DisplaySettings) -> bool {
+		if let MathNode::List(items) = n {
+			return items.iter().all(|i| self.in_domain(i, allowed, s));
+		}
+		let letters = free_names(n);
+		if letters.is_empty()
+			&& let Some(x) = self.number(n, s)
+		{
+			return allowed(x);
+		}
+		if !has_imaginary(n) && (!letters.is_empty() || s.complex == ComplexFormat::Real) {
+			return true;
+		}
+		match self.complex_number(&at_samples(n, &letters, &|_| false), s) {
+			Some((re, im)) if im.abs() <= 1e-11 * re.abs().max(1e-300) => !letters.is_empty() || allowed(re),
+			Some(_) => false,
+			None => true,
+		}
+	}
+
+	/// The value of `n` in decimals.
+	fn complex_number(&mut self, n: &MathNode, s: &DisplaySettings) -> Option<(f64, f64)> {
+		let n = to_radians(n, &half_turn(s.angle));
+		let radian = DisplaySettings {
+			angle: AngleMode::Radian,
+			complex: ComplexFormat::Rectangular,
+			..*s
+		};
+		let code = Translator::new(&radian).expr(&n).ok()?;
+		let tree = self
+			.giac(&format!("[re(evalf({code})),im(evalf({code}))]"), &radian)
+			.ok()?;
+		match self.read_tree(&tree, &radian)? {
+			MathNode::List(parts) if parts.len() == 2 => {
+				Some((self.number(&parts[0], &radian)?, self.number(&parts[1], &radian)?))
+			}
+			_ => None,
 		}
 	}
 
@@ -478,6 +624,20 @@ impl GiacCas {
 			_ => n,
 		})
 	}
+}
+
+/// `n` with fractions for its letters, below 0 where they are `negative`.
+fn at_samples(n: &MathNode, letters: &[String], negative: &dyn Fn(usize) -> bool) -> MathNode {
+	let sample = |i: usize| {
+		let size = MathNode::binary(BinaryOp::Div, MathNode::int(5 + 2 * i as u64), MathNode::int(7));
+		if negative(i) {
+			MathNode::prefix(PrefixOp::Neg, size)
+		} else {
+			size
+		}
+	};
+	let samples: Vec<_> = (0..letters.len()).map(sample).collect();
+	with_arguments(n, letters, &samples)
 }
 
 /// What makes π in the angle unit.

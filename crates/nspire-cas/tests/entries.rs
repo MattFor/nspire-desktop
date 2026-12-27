@@ -3769,3 +3769,73 @@ fn complex_roots_and_inverse_functions_have_the_main_value() {
 		],
 	);
 }
+
+/// TI has no functions of complex numbers in degrees and gradians, only roots, powers and angles.
+#[test]
+fn degrees_have_no_functions_of_complex_numbers() {
+	for (angle, right) in [(AngleMode::Degree, "45"), (AngleMode::Gradian, "50")] {
+		for complex in [ComplexFormat::Real, ComplexFormat::Rectangular, ComplexFormat::Polar] {
+			let settings = DisplaySettings {
+				angle,
+				complex,
+				..DisplaySettings::default()
+			};
+			let rows: Vec<_> = [
+				"ln(−3)",
+				"ln(−3.)",
+				"ln(𝒊)",
+				"log(−4+2*𝒊,10)",
+				"(1+𝒊)^𝒊",
+				"(1.+𝒊)^𝒊",
+				"2^𝒊",
+				"x^𝒊",
+				"ℯ^(𝒊*π)",
+				"ℯ^(0.75*𝒊)",
+				"ℯ^(𝒊*x)",
+				"4*ℯ^(𝒊*π/3)▶Polar",
+				"sin(1+𝒊)",
+				"sin(1.+𝒊)",
+				"sin(x+𝒊)",
+				"sinh(1+𝒊)",
+				"sin⁻¹(2)",
+				"tanh⁻¹(2)",
+				"cosh⁻¹(0.5)",
+				"tan⁻¹(2*𝒊)",
+				"{1,ln(𝒊)}",
+				"[[ln(𝒊),1]]",
+				"ln(x)|x=−3",
+				"ln(ln(1/2))",
+				"∫(ℯ^(𝒊*x),x,0,1)",
+			]
+			.map(|entry| (entry, "Error 260"))
+			.into_iter()
+			.chain([("angle(1+𝒊)", right), ("sin(x)", "sin(x)"), ("sinh(2)", "sinh(2)")])
+			.collect();
+			session(&settings, &rows);
+		}
+	}
+	let rectangular = DisplaySettings {
+		angle: AngleMode::Degree,
+		complex: ComplexFormat::Rectangular,
+		..DisplaySettings::default()
+	};
+	session(
+		&rectangular,
+		&[
+			("(−8)^(1/3)", "1+√(3)*𝒊"),
+			("(1+𝒊)^(1/3)", "√(3)*2^(2/3)/4+2^(2/3)/4+(√(3)*2^(2/3)-2^(2/3))/4*𝒊"),
+			("(2∠30)^(1/2)", "√(3)/2+1/2+(√(3)-1)/2*𝒊"),
+			("√(sin(200.))", "0.584825*𝒊"),
+			("cos⁻¹(3/5)+sin⁻¹(3/5)", "90"),
+			("d(ln(x),x)|x=𝒊", "−𝒊"),
+			("cSolve(ln(x)=𝒊,x)", "x=cos(180/π)+sin(180/π)*𝒊"),
+			("∫(1/x,x,−2,−1)", "−ln(2)"),
+			("f(t):=ln(t)", "Done"),
+			("f(3)", "ln(3)"),
+			("f(−3)", "Error 260"),
+			("z:=1+𝒊", "1+𝒊"),
+			("angle(z)", "45"),
+			("sin(z)", "Error 260"),
+		],
+	);
+}

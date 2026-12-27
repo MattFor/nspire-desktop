@@ -625,6 +625,7 @@ impl GiacCas {
 			return Err(CasError::ti(190));
 		}
 		let n = &self.opened(n, false)?;
+		self.check_angle_unit(n, s)?;
 		if let Some(v) = self.unsolved_integral(n, s) {
 			return Ok(v);
 		}
