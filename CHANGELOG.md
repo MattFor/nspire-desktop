@@ -149,7 +149,15 @@
 - The Python Shell wraps a long line. Before, the end of an error message was out of sight. The empty fields of a menu
   command show their hint words there too.
 - In a spreadsheet, a number before a cell multiplies it, as in `=2a1`.
-- A graph window of very small numbers stays after a change; its ends became 0.
+- A graph window of very small numbers stays after a change; its ends became 0. The ends of an axis near 0 show two
+  digits, as in TI's software: 0.011 was `0.01`, and 0.000002 was `0`.
+- Relations with curves that cross, such as `sin(x^2+y^2)=cos(x*y)`, have no gaps and wrong turns there. The border of a
+  strict inequality has even dots.
+- Graph Trace goes along the line of a relation; it did nothing there.
+- Geometry: the arc of a directed angle is as large as in TI's software, and a chosen blue is lighter on a dark page. The
+  edge of the page no longer cuts the text of a measurement.
+- Tall limits of an integral, as in `∫(√(tan(x)),x,0,π/2)`, no longer touch.
+- The selected file of a list without the keyboard is no longer white on light grey.
 - Empty check boxes and option buttons show with every theme. Dark text of a Notes page shows in a dark theme.
 - Dead keys, Compose and input methods work in math fields, cells, point names and Lua pages.
 
