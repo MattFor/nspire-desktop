@@ -3,6 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
         <title>Nspire Compute: a free command-line CAS with TI-Nspire answers</title>
         <meta name="description" content="TI-Nspire CX CAS answers for scripts and AI agents: exact algebra, calculus, matrices, statistics and finance from Nspire Desktop's engine." />
         <link rel="canonical" href="https://nspire.mattfor.com/nspire-compute/" />
@@ -136,11 +137,17 @@
                 <h2 id="install-title">Install</h2>
                 <div>
                     <p>The static archives for x86_64 and aarch64 are on the page of the <a href="https://github.com/MattFor/nspire-compute/releases/latest">newest release</a>.</p>
-                    <pre><code>tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz
+                    <div class="copy">
+                        <pre><code>tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz
 install -Dm755 nspire-compute-x86_64-unknown-linux-musl-v*/nspire-compute <span>~/.local/bin/nspire-compute</span></code></pre>
+                        <button type="button" aria-label="Copy: tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz">Copy</button>
+                    </div>
                     <p>From source, with Rust 1.92 or newer:</p>
-                    <pre><code>git clone <span>https://github.com/MattFor/nspire-compute</span>
+                    <div class="copy">
+                        <pre><code>git clone <span>https://github.com/MattFor/nspire-compute</span>
 cargo install <span>--locked</span> <span>--path</span> nspire-compute</code></pre>
+                        <button type="button" aria-label="Copy: git clone https://github.com/MattFor/nspire-compute">Copy</button>
+                    </div>
                     <p>It needs <code>giac</code>: <code>apt install xcas</code> on Debian and Ubuntu, <code>xbps-install giac</code> on Void. Giac runs as a separate process and is never linked.</p>
                 </div>
             </section>
@@ -171,9 +178,13 @@ cargo install <span>--locked</span> <span>--path</span> nspire-compute</code></p
                 <h2 id="agents-title">AI agents</h2>
                 <div>
                     <h3>Claude Code</h3>
-                    <pre><code>claude mcp add nspire-compute -- nspire-compute mcp</code></pre>
+                    <div class="copy">
+                        <pre><code>claude mcp add nspire-compute -- nspire-compute mcp</code></pre>
+                        <button type="button" aria-label="Copy: claude mcp add nspire-compute -- nspire-compute mcp">Copy</button>
+                    </div>
                     <h3>Other MCP clients</h3>
-                    <pre><code>{
+                    <div class="copy">
+                        <pre><code>{
   "mcpServers": {
     "nspire-compute": {
       "command": "nspire-compute",
@@ -181,6 +192,8 @@ cargo install <span>--locked</span> <span>--path</span> nspire-compute</code></p
     }
   }
 }</code></pre>
+                        <button type="button" aria-label="Copy: {">Copy</button>
+                    </div>
                     <p>Every option, exit code and safety rule is in <a href="https://github.com/MattFor/nspire-compute/blob/master/docs/usage.md">the usage page</a>.</p>
                 </div>
             </section>

@@ -5,6 +5,89 @@
     font-display: swap;
 }
 
+/* System fonts with the measures of Cantarell: nothing moves when it arrives */
+@font-face {
+    font-family: 'Like Cantarell Noto';
+    src: local('Noto Sans'), local('Noto Sans Regular'), local('NotoSans-Regular');
+    font-weight: 100 599;
+    size-adjust: 93.8%;
+    ascent-override: 104.8%;
+    descent-override: 23.1%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Like Cantarell Noto';
+    src: local('Noto Sans Bold'), local('NotoSans-Bold');
+    font-weight: 600 900;
+    size-adjust: 93.3%;
+    ascent-override: 105.4%;
+    descent-override: 23.3%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Like Cantarell Arial';
+    src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'), local('Helvetica');
+    font-weight: 100 599;
+    size-adjust: 98.6%;
+    ascent-override: 99.7%;
+    descent-override: 22%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Like Cantarell Arial';
+    src:
+        local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold'),
+        local('Helvetica Bold');
+    font-weight: 600 900;
+    size-adjust: 96.8%;
+    ascent-override: 101.6%;
+    descent-override: 22.4%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Like Cantarell Roboto';
+    src: local('Roboto'), local('Roboto Regular'), local('Roboto-Regular');
+    font-weight: 100 599;
+    size-adjust: 99.3%;
+    ascent-override: 99%;
+    descent-override: 21.8%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Like Cantarell Roboto';
+    src: local('Roboto Bold'), local('Roboto-Bold');
+    font-weight: 600 900;
+    size-adjust: 102.4%;
+    ascent-override: 96%;
+    descent-override: 21.2%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Like Cantarell DejaVu';
+    src: local('DejaVu Sans'), local('DejaVuSans');
+    font-weight: 100 599;
+    size-adjust: 86.9%;
+    ascent-override: 113.1%;
+    descent-override: 25%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: 'Like Cantarell DejaVu';
+    src: local('DejaVu Sans Bold'), local('DejaVuSans-Bold');
+    font-weight: 600 900;
+    size-adjust: 80.9%;
+    ascent-override: 121.5%;
+    descent-override: 26.8%;
+    line-gap-override: 0%;
+}
+
 @font-face {
     font-family: 'DejaVu Math';
     src: url('fonts/dejavu-math.woff2') format('woff2');
@@ -48,9 +131,25 @@ body {
     color: var(--text);
     font:
         1.0625rem/1.55 Cantarell,
-        'Noto Sans',
+        'Like Cantarell Noto',
+        'Like Cantarell Arial',
+        'Like Cantarell Roboto',
+        'Like Cantarell DejaVu',
         sans-serif;
     overflow-wrap: break-word;
+}
+
+/* Firefox looks for the fonts like Cantarell only when something else asks for them */
+body::before,
+body::after {
+    content: 'a';
+    position: absolute;
+    visibility: hidden;
+    font-family: 'Like Cantarell Noto', 'Like Cantarell Arial', 'Like Cantarell Roboto', 'Like Cantarell DejaVu';
+}
+
+body::after {
+    font-weight: 700;
 }
 
 a {
@@ -103,9 +202,50 @@ nav a:hover {
     border-top-color: var(--line);
 }
 
+/* A stroke, not a bold font: the links beside it keep their place */
+nav a[aria-current],
+.tabs [aria-selected='true'] {
+    -webkit-text-stroke: 0.045em;
+}
+
 nav a[aria-current] {
     border-top-color: var(--teal);
-    font-weight: 700;
+}
+
+/* Firefox writes the alternative text while a picture loads: it waits one second */
+@keyframes no-text {
+    from {
+        color: transparent;
+    }
+}
+
+img {
+    animation: 1s step-end no-text;
+}
+
+/* From page to page */
+@keyframes appear {
+    from {
+        opacity: 0;
+    }
+}
+
+/* The new page fades in over the old one, which stays: the header does not change its brightness */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    ::view-transition-new(root) {
+        animation: 0.15s ease-out appear;
+    }
+}
+
+/* The page change puts the focus on the heading */
+[tabindex='-1']:not(button):focus {
+    outline: 0;
 }
 
 h1,
@@ -360,9 +500,22 @@ video {
 
 /* Without a script nothing starts a film, and its controls would cover the still */
 @media (prefers-reduced-motion: reduce), (scripting: none) {
-    .film video {
+    .film video,
+    .pause {
         display: none;
     }
+}
+
+@media (scripting: none) {
+    .copy button,
+    .switch {
+        display: none;
+    }
+}
+
+/* Pause and Play take the same room */
+.pause {
+    min-width: 4.9em;
 }
 
 main > .programs + figure {
@@ -393,9 +546,63 @@ main > .programs + figure {
     padding-left: 0;
 }
 
-.demos > img,
 .demos > picture {
+    display: block;
     padding-left: 10px;
+}
+
+/* The still stands where the live drawing comes, and the room of the controls is kept */
+@media (scripting: enabled) {
+    .demos {
+        min-height: 33.5rem;
+    }
+
+    /* The still shows only when the live drawing takes long */
+    .demos > picture {
+        width: calc((100% - 3.25rem) * 2 / 3);
+        margin: 3.98rem 0 0 1.25rem;
+        padding: 0;
+        animation: 0.3s 2s both appear;
+    }
+
+    /* Without this class the 2 seconds start again */
+    .demos.far > picture {
+        visibility: hidden;
+        animation: none;
+    }
+
+    .plates [data-demo] > picture {
+        display: block;
+        padding-bottom: 8.25rem;
+    }
+
+    .plates [data-demo='relation'] > picture {
+        padding-bottom: 14.1rem;
+    }
+}
+
+@media (scripting: enabled) and (max-width: 40rem) {
+    .demos {
+        min-height: calc(100vw + 28.2rem);
+    }
+
+    .demos > picture {
+        width: auto;
+        margin: 6.93rem 0 0;
+    }
+
+    .demos > picture img {
+        aspect-ratio: 1;
+        object-fit: cover;
+    }
+}
+
+/* The examples of the relation take two lines more in a narrow column */
+@media (scripting: enabled) and (max-width: 24rem),
+    (scripting: enabled) and (min-width: 40.01rem) and (max-width: 54rem) {
+    .plates [data-demo='relation'] > picture {
+        padding-bottom: 19.2rem;
+    }
 }
 
 .tabs {
@@ -418,7 +625,6 @@ main > .programs + figure {
 .tabs [aria-selected='true'],
 .tabs [aria-selected='true']:hover {
     border-color: var(--teal);
-    font-weight: 700;
 }
 
 .demos .live {

@@ -3,6 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
         <title>Nspire Driver: connect a TI-Nspire calculator to Linux</title>
         <meta
             name="description"
@@ -138,39 +139,57 @@ sent swing.txt -&gt; /Physics/swing.tns (as a Notes document)
                         <div>
                             <dt>Any distribution, from source</dt>
                             <dd>
-                                <pre><code>git clone <span>https://github.com/MattFor/nspire-driver</span>
+                                <div class="copy">
+                                    <pre><code>git clone <span>https://github.com/MattFor/nspire-driver</span>
 cd nspire-driver
 <span>./install</span></code></pre>
+                                    <button type="button" aria-label="Copy: git clone https://github.com/MattFor/nspire-driver">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Debian, Ubuntu and their relatives</dt>
                             <dd>
-                                <pre><code>sudo apt install <span>./nspire-driver_*_amd64.deb</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo apt install <span>./nspire-driver_*_amd64.deb</span></code></pre>
+                                    <button type="button" aria-label="Copy: sudo apt install ./nspire-driver_*_amd64.deb">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Fedora</dt>
                             <dd>
-                                <pre><code>sudo dnf install <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo dnf install <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                    <button type="button" aria-label="Copy: sudo dnf install ./nspire-driver-*.x86_64.rpm">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>openSUSE</dt>
                             <dd>
-                                <pre><code>sudo zypper install <span>--allow-unsigned-rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo zypper install <span>--allow-unsigned-rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                    <button type="button" aria-label="Copy: sudo zypper install --allow-unsigned-rpm ./nspire-driver-*.x86_64.rpm">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Nix</dt>
                             <dd>
-                                <pre><code>nix profile install github:MattFor/nspire-driver</code></pre>
+                                <div class="copy">
+                                    <pre><code>nix profile install github:MattFor/nspire-driver</code></pre>
+                                    <button type="button" aria-label="Copy: nix profile install github:MattFor/nspire-driver">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Rust users</dt>
                             <dd>
-                                <pre><code>cargo binstall nspire-cli nspired</code></pre>
+                                <div class="copy">
+                                    <pre><code>cargo binstall nspire-cli nspired</code></pre>
+                                    <button type="button" aria-label="Copy: cargo binstall nspire-cli nspired">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>

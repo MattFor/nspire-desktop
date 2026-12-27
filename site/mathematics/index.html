@@ -3,6 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
         <title>Mathematics in a free CAS: exact answers, graphs, 3D and geometry</title>
         <meta
             name="description"
@@ -29,7 +30,6 @@
         <meta property="og:image:alt" content="Blue lines that wrap an ellipse inside a circle" />
         <meta name="twitter:card" content="summary_large_image" />
         <script src="/page.js" defer></script>
-        <script src="/film.js" defer></script>
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -69,12 +69,7 @@
                         <div class="film" data-live="folds">
                             <picture
                                 ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
-                                <img
-                                    src="/images/folds-light.webp"
-                                    width="848"
-                                    height="576"
-                                    alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
-                                    loading="lazy"
+                                <img src="/images/folds-light.webp" width="848" height="576" alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
                             /></picture>
                             <video
                                 width="848"
@@ -83,13 +78,16 @@
                                 muted
                                 loop
                                 playsinline
-                                controls
                                 aria-label="A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola"
                             >
                                 <source src="/images/folds-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
                                 <source src="/images/folds-light.mp4" type="video/mp4" />
                             </video>
                         </div>
+                        <p class="switch">
+                            <button type="button" aria-label="Try it live: Conics from folds">Try it live</button
+                            ><button type="button" class="pause" aria-label="Pause: A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola">Pause</button>
+                        </p>
                     </div>
                     <figcaption>
                         <h2>Conics from folds</h2>
@@ -257,11 +255,14 @@
                             1903. The answers come from Nspire Desktop.
                         </p>
                         <p class="where">Calculator page</p>
-                        <pre><code>Σ(1/k^2,k,1,∞)
+                        <div class="copy">
+                            <pre><code>Σ(1/k^2,k,1,∞)
 ∫(ℯ^(−x^2),x,−∞,∞)
 ∫(sin(x)/x,x,0,∞)
 solve(x^2-x-1=0,x)
 factor(2^67-1)</code></pre>
+                            <button type="button" aria-label="Copy: Σ(1/k^2,k,1,∞)">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
                 <figure>
@@ -271,17 +272,24 @@ factor(2^67-1)</code></pre>
                                 ><source srcset="/images/rose-dark.webp" media="(prefers-color-scheme: dark)" />
                                 <img src="/images/rose-light.webp" width="848" height="576" alt="A blue rose curve with 24 petals, and a slider with k = 2.4" loading="lazy"
                             /></picture>
-                            <video width="848" height="576" preload="none" muted loop playsinline controls aria-label="A slider changes k, and the rose gets more petals or fewer">
+                            <video width="848" height="576" preload="none" muted loop playsinline aria-label="A slider changes k, and the rose gets more petals or fewer">
                                 <source src="/images/rose-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
                                 <source src="/images/rose-light.mp4" type="video/mp4" />
                             </video>
                         </div>
+                        <p class="switch">
+                            <button type="button" aria-label="Try it live: Roses with a slider">Try it live</button
+                            ><button type="button" class="pause" aria-label="Pause: A slider changes k, and the rose gets more petals or fewer">Pause</button>
+                        </p>
                     </div>
                     <figcaption>
                         <h2>Roses with a slider</h2>
                         <p>The slider sets k, and k sets the petals: 8 for k&nbsp;=&nbsp;4, and 24 for k&nbsp;=&nbsp;2.4. The program offers a slider for each letter without a value.</p>
                         <p class="where">Graphs page: Graph Entry/Edit ▸ Polar, θ from 0 to 20·π</p>
-                        <pre><code>6*cos(k*θ)</code></pre>
+                        <div class="copy">
+                            <pre><code>6*cos(k*θ)</code></pre>
+                            <button type="button" aria-label="Copy: 6*cos(k*θ)">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
                 <figure>
@@ -291,19 +299,26 @@ factor(2^67-1)</code></pre>
                                 ><source srcset="/images/moebius-dark.webp" media="(prefers-color-scheme: dark)" />
                                 <img src="/images/moebius-light.webp" width="848" height="576" alt="A blue Möbius strip with a net of lines" loading="lazy"
                             /></picture>
-                            <video width="848" height="576" preload="none" muted loop playsinline controls aria-label="The Möbius strip turns once around its axis">
+                            <video width="848" height="576" preload="none" muted loop playsinline aria-label="The Möbius strip turns once around its axis">
                                 <source src="/images/moebius-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
                                 <source src="/images/moebius-light.mp4" type="video/mp4" />
                             </video>
                         </div>
+                        <p class="switch">
+                            <button type="button" aria-label="Try it live: The Möbius strip">Try it live</button
+                            ><button type="button" class="pause" aria-label="Pause: The Möbius strip turns once around its axis">Pause</button>
+                        </p>
                     </div>
                     <figcaption>
                         <h2>The Möbius strip</h2>
                         <p>A strip with a half turn has one side and one edge. In the program, the key A sets it turning. In the live drawing, a drag turns it.</p>
                         <p class="where">Graphs page: View ▸ 3D Graphing, then 3D Graph Entry/Edit ▸ Parametric. A line for each of x, y and z, u from −1.5 to 1.5.</p>
-                        <pre><code>(3.4+u*cos(t/2))*cos(t)
+                        <div class="copy">
+                            <pre><code>(3.4+u*cos(t/2))*cos(t)
 (3.4+u*cos(t/2))*sin(t)
 u*sin(t/2)</code></pre>
+                            <button type="button" aria-label="Copy: (3.4+u*cos(t/2))*cos(t)">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
                 <figure>
@@ -317,7 +332,10 @@ u*sin(t/2)</code></pre>
                         <h2>An implicit curve</h2>
                         <p>Every point where x·sin(x) equals y·sin(y). The diagonals belong to it, because y&nbsp;=&nbsp;x and y&nbsp;=&nbsp;−x are solutions.</p>
                         <p class="where">Graphs page: Graph Entry/Edit ▸ Relation, x from −21 to 21</p>
-                        <pre><code>x*sin(x)=y*sin(y)</code></pre>
+                        <div class="copy">
+                            <pre><code>x*sin(x)=y*sin(y)</code></pre>
+                            <button type="button" aria-label="Copy: x*sin(x)=y*sin(y)">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
                 <figure>
@@ -336,8 +354,11 @@ u*sin(t/2)</code></pre>
                         <h2>A differential equation and its field</h2>
                         <p>The Van der Pol oscillator. A click sets the start of a solution. From inside or from outside, it ends on the same closed curve.</p>
                         <p class="where">Graphs page: Graph Entry/Edit ▸ Diff Eq. A line for each of y1' and y2', starts at (0.1, 0) and (−4, 2.6), the axes y1 and y2, a direction field.</p>
-                        <pre><code>y2
+                        <div class="copy">
+                            <pre><code>y2
 (1-y1^2)*y2-y1</code></pre>
+                            <button type="button" aria-label="Copy: y2">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
                 <figure>
@@ -349,8 +370,11 @@ u*sin(t/2)</code></pre>
                         <h2>Kepler's third law</h2>
                         <p>The six planets that Kepler knew: distance from the Sun, with the Earth at 1, and years for one orbit. The regression finds the exponent 1.49972. The law says 3/2.</p>
                         <p class="where">Calculator page, then a Data &amp; Statistics page with Analyze ▸ Regression ▸ Show Power</p>
-                        <pre><code>distance:={0.387,0.723,1,1.524,5.203,9.537}
+                        <div class="copy">
+                            <pre><code>distance:={0.387,0.723,1,1.524,5.203,9.537}
 years:={0.241,0.615,1,1.881,11.862,29.457}</code></pre>
+                            <button type="button" aria-label="Copy: distance:={0.387,0.723,1,1.524,5.203,9.537}">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
                 <figure>
@@ -362,7 +386,10 @@ years:={0.241,0.615,1,1.881,11.862,29.457}</code></pre>
                         <h2>The Collatz sequence of 27</h2>
                         <p>An even number is halved, an odd one is tripled and gets 1 more. From 27 the sequence climbs to 9232 and reaches 1 after 111 steps.</p>
                         <p class="where">Graphs page: Graph Entry/Edit ▸ Sequence, initial term 27, n from 1 to 112</p>
-                        <pre><code>when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)</code></pre>
+                        <div class="copy">
+                            <pre><code>when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)</code></pre>
+                            <button type="button" aria-label="Copy: when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
                 <figure>
@@ -371,7 +398,8 @@ years:={0.241,0.615,1,1.881,11.862,29.457}</code></pre>
                         <h2>A program that draws</h2>
                         <p>The odd numbers of Pascal's triangle, 64 rows, make the Sierpinski triangle.</p>
                         <p class="where">Python page, with the whole program pasted at once</p>
-                        <pre><code>from ti_draw import *
+                        <div class="copy">
+                            <pre><code>from ti_draw import *
 
 set_color(33, 122, 107)
 row = [1]
@@ -382,6 +410,8 @@ for y in range(6, 198, 3):
       fill_rect(x, y, 3, 2)
     x += 4
   row = [(a + b) % 2 for a, b in zip([0]+row, row+[0])]</code></pre>
+                            <button type="button" aria-label="Copy: from ti_draw import *">Copy</button>
+                        </div>
                     </figcaption>
                 </figure>
             </div>

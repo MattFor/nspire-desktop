@@ -3,6 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
         <title>Nspire Desktop: open and edit TI-Nspire .tns files on Linux</title>
         <meta
             name="description"
@@ -29,7 +30,6 @@
         <meta property="og:image:alt" content="Nspire Desktop with exact answers on a Calculator page next to a graph with a slider" />
         <meta name="twitter:card" content="summary_large_image" />
         <script src="/page.js" defer></script>
-        <script src="/film.js" defer></script>
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -84,7 +84,7 @@
                             fetchpriority="high"
                         />
                     </picture>
-                    <video width="1640" height="920" preload="none" muted loop playsinline controls aria-label="Entries are typed and get exact answers, then the slider changes the graph">
+                    <video width="1640" height="920" preload="none" muted loop playsinline aria-label="Entries are typed and get exact answers, then the slider changes the graph">
                         <source src="/images/phone-dark.mp4" type="video/mp4" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
                         <source src="/images/phone-light.mp4" type="video/mp4" media="(max-width: 40rem)" />
                         <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
@@ -96,6 +96,7 @@
                     </video>
                 </div>
                 <figcaption>
+                    <button type="button" class="pause" aria-label="Pause: Entries are typed and get exact answers, then the slider changes the graph">Pause</button>
                     Typed entries with exact answers, then a slider that changes the graph. The screens are real, the speed is not.
                     <a href="/#try">Try the mathematics</a> without an installation.
                 </figcaption>
@@ -118,45 +119,66 @@
                                     <a href="https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak">nspire-desktop-aarch64.flatpak</a>. The bundle brings
                                     Giac.
                                 </p>
-                                <pre><code>flatpak install <span>--user</span> nspire-desktop-x86_64.flatpak</code></pre>
+                                <div class="copy">
+                                    <pre><code>flatpak install <span>--user</span> nspire-desktop-x86_64.flatpak</code></pre>
+                                    <button type="button" aria-label="Copy: flatpak install --user nspire-desktop-x86_64.flatpak">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Debian 13, Ubuntu 24.04 and newer, Linux Mint 22</dt>
                             <dd>
-                                <pre><code>sudo apt install <span>./nspire-desktop_*_amd64.deb</span> <span>./nspire-driver_*_amd64.deb</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo apt install <span>./nspire-desktop_*_amd64.deb</span> <span>./nspire-driver_*_amd64.deb</span></code></pre>
+                                    <button type="button" aria-label="Copy: sudo apt install ./nspire-desktop_*_amd64.deb ./nspire-driver_*_amd64.deb">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Fedora</dt>
                             <dd>
-                                <pre><code>sudo dnf install <span>./nspire-desktop-*.x86_64.rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo dnf install <span>./nspire-desktop-*.x86_64.rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                    <button type="button" aria-label="Copy: sudo dnf install ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>openSUSE Tumbleweed</dt>
                             <dd>
-                                <pre><code>sudo zypper install <span>--allow-unsigned-rpm</span> <span>./nspire-desktop-*.x86_64.rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo zypper install <span>--allow-unsigned-rpm</span> <span>./nspire-desktop-*.x86_64.rpm</span> <span>./nspire-driver-*.x86_64.rpm</span></code></pre>
+                                    <button type="button" aria-label="Copy: sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Arch Linux</dt>
                             <dd>
                                 <p>The package <code>giac</code> adds exact answers.</p>
-                                <pre><code>sudo pacman -U <span>./nspire-desktop-*-x86_64.pkg.tar.zst</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo pacman -U <span>./nspire-desktop-*-x86_64.pkg.tar.zst</span></code></pre>
+                                    <button type="button" aria-label="Copy: sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Alpine Linux edge</dt>
                             <dd>
                                 <p>Alpine has no Giac package, so results are numeric.</p>
-                                <pre><code>doas apk add <span>--allow-untrusted</span> <span>./nspire-desktop-*.x86_64.apk</span></code></pre>
+                                <div class="copy">
+                                    <pre><code>doas apk add <span>--allow-untrusted</span> <span>./nspire-desktop-*.x86_64.apk</span></code></pre>
+                                    <button type="button" aria-label="Copy: doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
                             <dt>Nix</dt>
                             <dd>
-                                <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
+                                <div class="copy">
+                                    <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
+                                    <button type="button" aria-label="Copy: nix run github:MattFor/nspire-desktop">Copy</button>
+                                </div>
                             </dd>
                         </div>
                         <div>
@@ -169,9 +191,12 @@
                             <dt>Any other with GTK 4.12 and glibc 2.39 or newer</dt>
                             <dd>
                                 <p>The tarball installs into <code>~/.local</code>.</p>
-                                <pre><code>tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz
+                                <div class="copy">
+                                    <pre><code>tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz
 cd nspire-desktop-x86_64-unknown-linux-gnu-v*/
 <span>./install</span></code></pre>
+                                    <button type="button" aria-label="Copy: tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz">Copy</button>
+                                </div>
                             </dd>
                         </div>
                     </dl>

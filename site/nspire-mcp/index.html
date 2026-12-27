@@ -3,6 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
         <title>Nspire MCP: a TI-Nspire calculator for AI agents</title>
         <meta name="description" content="MCP server that lets AI agents use a TI-Nspire calculator: files, documents, Python programs, screenshots and key presses." />
         <link rel="canonical" href="https://nspire.mattfor.com/nspire-mcp/" />
@@ -117,22 +118,31 @@
             <section class="row" id="install" aria-labelledby="install-title">
                 <h2 id="install-title">Install</h2>
                 <div>
-                    <pre><code>cargo install <span>--locked</span> nspire-mcp</code></pre>
+                    <div class="copy">
+                        <pre><code>cargo install <span>--locked</span> nspire-mcp</code></pre>
+                        <button type="button" aria-label="Copy: cargo install --locked nspire-mcp">Copy</button>
+                    </div>
                     <p>
                         The <a href="https://github.com/MattFor/nspire-mcp/releases/latest">newest release</a> also has a static program for x86_64 and aarch64:
                         <a href="https://github.com/MattFor/nspire-mcp/blob/master/docs/install.md">how to install it</a>.
                     </p>
                     <p>It needs Linux, the udev rule of <a href="/nspire-driver/">Nspire Driver</a>, and a TI-Nspire with a USB link. Python needs a CX II. A build needs Rust 1.88 or newer.</p>
                     <h3>Claude Code</h3>
-                    <pre><code>claude mcp add nspire -- nspire-mcp</code></pre>
+                    <div class="copy">
+                        <pre><code>claude mcp add nspire -- nspire-mcp</code></pre>
+                        <button type="button" aria-label="Copy: claude mcp add nspire -- nspire-mcp">Copy</button>
+                    </div>
                     <h3>Other MCP clients</h3>
-                    <pre><code>{
+                    <div class="copy">
+                        <pre><code>{
   "mcpServers": {
     "nspire": {
       "command": "nspire-mcp"
     }
   }
 }</code></pre>
+                        <button type="button" aria-label="Copy: {">Copy</button>
+                    </div>
                 </div>
             </section>
             <section class="row" id="tools" aria-labelledby="tools-title">

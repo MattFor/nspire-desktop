@@ -3,6 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
         <title>Free CAS and graphing software for TI-Nspire on Linux</title>
         <meta name="description" content="Free, open-source mathematics for TI-Nspire on Linux: exact algebra and calculus, graphs, 3D, geometry and Python. Opens .tns files without a calculator." />
         <link rel="canonical" href="https://nspire.mattfor.com/" />
@@ -26,7 +27,6 @@
         <meta property="og:image:alt" content="Blue lines that wrap an ellipse inside a circle" />
         <meta name="twitter:card" content="summary_large_image" />
         <script src="/page.js" defer></script>
-        <script src="/film.js" defer></script>
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
@@ -95,7 +95,7 @@
                             alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
                         />
                     </picture>
-                    <video width="1640" height="920" preload="none" muted loop playsinline controls aria-label="Entries are typed and get exact answers, then the slider changes the graph">
+                    <video width="1640" height="920" preload="none" muted loop playsinline aria-label="Entries are typed and get exact answers, then the slider changes the graph">
                         <source src="/images/phone-dark.mp4" type="video/mp4" media="(max-width: 40rem) and (prefers-color-scheme: dark)" />
                         <source src="/images/phone-light.mp4" type="video/mp4" media="(max-width: 40rem)" />
                         <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
@@ -106,7 +106,10 @@
                         <source src="/images/hero-light.webm" type="video/webm" />
                     </video>
                 </div>
-                <figcaption>Nspire Desktop: typed entries with exact answers, then a slider that changes the graph. The screens are real, the speed is not.</figcaption>
+                <figcaption>
+                    <button type="button" class="pause" aria-label="Pause: Entries are typed and get exact answers, then the slider changes the graph">Pause</button>
+                    Nspire Desktop: typed entries with exact answers, then a slider that changes the graph. The screens are real, the speed is not.
+                </figcaption>
             </figure>
 
             <section class="part" id="download" aria-labelledby="download-title">
@@ -116,15 +119,21 @@
                 <section class="way" id="download-desktop" aria-labelledby="desktop-title">
                     <h3 id="desktop-title">Nspire Desktop</h3>
                     <p>The Flatpak runs on any distribution and contains everything the program needs. These two lines download and install it:</p>
-                    <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak</span>
+                    <div class="copy">
+                        <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak</span>
 flatpak install --user nspire-desktop-x86_64.flatpak</code></pre>
+                        <button type="button" aria-label="Copy: curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak">Copy</button>
+                    </div>
                     <p>Nspire Desktop is then in the applications menu. The packages below do the same for one distribution each.</p>
                     <div class="ways">
                         <details>
                             <summary>aarch64 computers <small>Flatpak</small></summary>
                             <div>
-                                <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak</span>
+                                <div class="copy">
+                                    <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak</span>
 flatpak install --user nspire-desktop-aarch64.flatpak</code></pre>
+                                    <button type="button" aria-label="Copy: curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak">Copy</button>
+                                </div>
                             </div>
                         </details>
                         <details>
@@ -135,7 +144,10 @@ flatpak install --user nspire-desktop-aarch64.flatpak</code></pre>
                                     <code>nspire-driver…_amd64.deb</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of the
                                     files:
                                 </p>
-                                <pre><code>sudo apt install ./nspire-desktop_*_amd64.deb ./nspire-driver_*_amd64.deb</code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo apt install ./nspire-desktop_*_amd64.deb ./nspire-driver_*_amd64.deb</code></pre>
+                                    <button type="button" aria-label="Copy: sudo apt install ./nspire-desktop_*_amd64.deb ./nspire-driver_*_amd64.deb">Copy</button>
+                                </div>
                                 <p>The files for aarch64 end in <code>_arm64.deb</code>.</p>
                             </div>
                         </details>
@@ -147,7 +159,10 @@ flatpak install --user nspire-desktop-aarch64.flatpak</code></pre>
                                     <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of
                                     the files:
                                 </p>
-                                <pre><code>sudo dnf install ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo dnf install ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
+                                    <button type="button" aria-label="Copy: sudo dnf install ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm">Copy</button>
+                                </div>
                                 <p>The files for aarch64 end in <code>.aarch64.rpm</code>.</p>
                             </div>
                         </details>
@@ -159,7 +174,10 @@ flatpak install --user nspire-desktop-aarch64.flatpak</code></pre>
                                     <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of
                                     the files:
                                 </p>
-                                <pre><code>sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
+                                <div class="copy">
+                                    <pre><code>sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
+                                    <button type="button" aria-label="Copy: sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm">Copy</button>
+                                </div>
                                 <p>The files for aarch64 end in <code>.aarch64.rpm</code>.</p>
                             </div>
                         </details>
@@ -170,8 +188,11 @@ flatpak install --user nspire-desktop-aarch64.flatpak</code></pre>
                                     Download <code>nspire-desktop…x86_64.pkg.tar.zst</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. The package
                                     <code>giac</code> gives the exact answers. In the folder of the file:
                                 </p>
-                                <pre><code>sudo pacman -S giac
+                                <div class="copy">
+                                    <pre><code>sudo pacman -S giac
 sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst</code></pre>
+                                    <button type="button" aria-label="Copy: sudo pacman -S giac">Copy</button>
+                                </div>
                                 <p>This package is for x86_64 only.</p>
                             </div>
                         </details>
@@ -181,14 +202,20 @@ sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst</code></pre>
                                 <p>
                                     Download <code>nspire-desktop…x86_64.apk</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. In the folder of the file:
                                 </p>
-                                <pre><code>doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk</code></pre>
+                                <div class="copy">
+                                    <pre><code>doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk</code></pre>
+                                    <button type="button" aria-label="Copy: doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk">Copy</button>
+                                </div>
                                 <p>Alpine has no Giac package, so the answers are decimal numbers only. The file for aarch64 ends in <code>.aarch64.apk</code>.</p>
                             </div>
                         </details>
                         <details>
                             <summary>Nix and NixOS</summary>
                             <div>
-                                <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
+                                <div class="copy">
+                                    <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
+                                    <button type="button" aria-label="Copy: nix run github:MattFor/nspire-desktop">Copy</button>
+                                </div>
                             </div>
                         </details>
                         <details>
@@ -204,9 +231,12 @@ sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst</code></pre>
                                     Download <code>nspire-desktop-x86_64…tar.gz</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. In the folder of the
                                     file:
                                 </p>
-                                <pre><code>tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz
+                                <div class="copy">
+                                    <pre><code>tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz
 cd nspire-desktop-x86_64-unknown-linux-gnu-v*/
 ./install</code></pre>
+                                    <button type="button" aria-label="Copy: tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz">Copy</button>
+                                </div>
                                 <p>It installs into <code>~/.local</code>.</p>
                             </div>
                         </details>
