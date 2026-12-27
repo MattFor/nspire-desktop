@@ -216,6 +216,38 @@ fn a_list_of_decimals_that_ends_early_has_a_warning() {
 	}
 }
 
+/// TI's warning for ln(x)-ln(x) and (x^2-1)/(x-1), none for the others.
+#[test]
+fn an_answer_with_values_at_more_places_has_a_warning() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let mut cas = GiacCas::new();
+	cas.show_warnings(true);
+	for (entry, value, wide) in [
+		("ln(x)-ln(x)", "0", true),
+		("(x^2-1)/(x-1)", "x+1", true),
+		("(x+1)*(x-1)/(x-1)+x-3", "2*x-2", true),
+		("√(x)^2", "x", true),
+		("(x^2-200*x+10000)/(x-100)^2", "1", true),
+		("√(x^2)", "abs(x)", false),
+		("(x^2+1)/(x^2+1)", "1", false),
+		("1/(x*y)", "1/(x*y)", false),
+		("a/b/c", "a/(b*c)", false),
+		("(sin(x))^2+(cos(x))^2", "1", false),
+		("k:=3", "3", false),
+		("ln(k)-ln(k)", "0", false),
+		("(k^2-1)/(k-1)", "4", false),
+	] {
+		let o = cas
+			.evaluate(&parse(entry).unwrap(), &DisplaySettings::default())
+			.unwrap();
+		assert_eq!(to_linear(&o.display), value, "{entry}");
+		assert_eq!(o.warnings, vec![10009; usize::from(wide)], "{entry}");
+	}
+}
+
 /// The value of an integral that does not settle comes with TI's warning, or not at all. mpmath: 0.504067061906928.
 #[test]
 fn a_doubtful_integral_has_a_warning() {

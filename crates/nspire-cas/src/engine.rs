@@ -4054,6 +4054,75 @@ impl GiacCas {
 				.any(|u| limit(u).is_ok_and(|v| v == MathNode::int(0)))
 	}
 
+	/// Whether the plain expression `entry` has no value at some place where its answer has one, as TI warns:
+	/// ln(x)-ln(x) is 0. Only an answer that asks nothing of its names counts, and only a proved place.
+	fn widens_domain(&self, entry: &MathNode, answer: &MathNode, s: &DisplaySettings) -> bool {
+		const PLACES: [f64; 14] = [
+			-1e6, -900.0, -40.3, -7.3, -2.6, -0.6, -0.2, 0.3, 0.7, 1.6, 8.1, 60.7, 1100.0, 1e6,
+		];
+		let mut plain = true;
+		visit(entry, &mut |n| {
+			use BinaryOp::{Add, Div, Mul, Pow, Sub};
+			plain &= match n {
+				MathNode::Number(_) | MathNode::Constant(_) => true,
+				MathNode::Symbol(x) => !x.eq_ignore_ascii_case("ans"),
+				MathNode::Prefix { op, .. } => *op == PrefixOp::Neg,
+				MathNode::Binary { op, .. } => matches!(op, Add | Sub | Mul | Div | Pow),
+				MathNode::Call { name, args } => {
+					let one = ["ln", "√", "sqrt", "abs", "sin", "cos", "tan", "exp"];
+					let name = name.to_lowercase();
+					args.len() == 1 && one.contains(&name.as_str()) || ["log", "root"].contains(&name.as_str())
+				}
+				_ => false,
+			}
+		});
+		if !plain || has_imaginary(answer) {
+			return false;
+		}
+		let open = |g: &MathNode| -> Vec<String> {
+			let names = free_names(g).into_iter();
+			names.filter(|k| self.find(k).is_none()).collect()
+		};
+		let asked = |n: &MathNode| {
+			let (mut nonzero, mut signs) = (Vec::new(), Vec::new());
+			visit(n, &mut |c| domain_conditions(c, &mut nonzero, &mut signs));
+			nonzero.retain(|g| !open(g).is_empty());
+			signs.retain(|(g, _)| s.complex == ComplexFormat::Real && !open(g).is_empty());
+			(nonzero, signs)
+		};
+		let (nonzero, signs) = asked(entry);
+		if nonzero.is_empty() && signs.is_empty() || asked(answer) != (Vec::new(), Vec::new()) {
+			return false;
+		}
+		let mut approx = *s;
+		approx.calculation = CalculationMode::Approximate;
+		let env = self.env();
+		let values = |g: &MathNode| -> Vec<f64> {
+			let names = open(g);
+			let at = |i: usize| {
+				let names = names.iter().enumerate();
+				let g = names.fold(g.clone(), |g, (k, name)| {
+					substitute(&g, name, &commands::float(PLACES[(i * (2 * k + 1) + k) % PLACES.len()]))
+				});
+				match evaluate(&g, &env, &approx) {
+					Ok(Value::Number(v)) => Some(v.to_f64()),
+					_ => None,
+				}
+			};
+			(0..PLACES.len()).filter_map(at).collect()
+		};
+		// A denominator with both signs is 0 somewhere between.
+		nonzero.iter().any(|g| {
+			let v = values(match g {
+				MathNode::Binary {
+					op: BinaryOp::Pow, lhs, ..
+				} => lhs,
+				g => g,
+			});
+			v.iter().any(|v| *v < 0.0) && v.iter().any(|v| *v > 0.0)
+		}) || signs.iter().any(|(g, _)| values(g).iter().any(|v| *v < 0.0))
+	}
+
 	/// `domain(f,x)` from what `f` asks of `x` as written (Giac's own domain fails in TI mode): denominators not 0,
 	/// even roots and logarithms of nonnegative or positive arguments. TI writes a one-sided bound with ∞
 	/// (`0≤x<∞`), excluded numbers as `x≠a and …`, one excluded expression as two intervals.
@@ -5094,6 +5163,9 @@ impl Cas for GiacCas {
 		}
 		if nested_list(&value) {
 			return Err(CasError::ti(INVALID_LIST));
+		}
+		if self.tells && self.widens_domain(entry, &value, &wide) {
+			self.env().warn(10009);
 		}
 		self.ans = Some(value.clone());
 		let as_it_is = converts(entry) || keeps_factors(entry);
