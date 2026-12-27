@@ -586,6 +586,13 @@ impl Ctx<'_> {
 		let gap = self.size * 0.1;
 		if side_limits {
 			let mut extra: f64 = 0.0;
+			let tall = |b: &Option<LBox>| b.as_ref().map_or(0.0, |b| b.a + b.d);
+			let sign = out.a + out.d;
+			// Limits too tall to stand beside each other: the one of more than half the sign goes past its end.
+			let over = (tall(&upper) + gap + tall(&lower) - sign).max(0.0);
+			let up = (tall(&upper) + gap / 2.0 - sign / 2.0).clamp(0.0, over);
+			out.a += up;
+			out.d += over - up;
 			if let Some(u) = upper {
 				u.place(sym.w, -out.a + u.a, &mut out);
 				extra = extra.max(u.w);
@@ -1392,6 +1399,27 @@ mod tests {
 				.expect("a bracket")
 		};
 		assert!(height(&tall) > height(&flat));
+	}
+
+	#[test]
+	fn tall_limits_of_an_integral_stay_apart() {
+		// The baseline and size of a text of one character.
+		let of = |l: &Layout, name: &str| {
+			l.items.iter().find_map(|i| match i {
+				Item::Text { text, y, size, .. } if text == name => Some((*y, *size)),
+				_ => None,
+			})
+		};
+		let apart = |text: &str, low: &str, high: &str| {
+			let l = lay(text);
+			let ((lower, small), (upper, size)) = (of(&l, low).expect("lower"), of(&l, high).expect("upper"));
+			assert!(lower - 0.75 * small > upper + 0.25 * size, "{text}: {lower} {upper}");
+			assert!(upper + l.ascent >= 0.0 && lower <= l.descent);
+		};
+		apart("∫(√(tan(x)),x,0,π/2)", "0", "2");
+		apart("∫(x,x,3/4,5)", "3", "5");
+		apart("∫(x,x,3/4,5/6)", "3", "6");
+		assert_eq!(lay("∫(x,x,0,1)").ascent, lay("∫(x,x)").ascent);
 	}
 
 	#[test]
