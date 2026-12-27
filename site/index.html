@@ -25,310 +25,267 @@
         <meta property="og:image:height" content="630" />
         <meta property="og:image:alt" content="Blue lines that wrap an ellipse inside a circle" />
         <meta name="twitter:card" content="summary_large_image" />
-        <script src="/film.js" defer></script>
+        <script src="/copy.js" defer></script>
     </head>
     <body>
         <a class="skip" href="#main">Skip to the content</a>
         <header>
             <nav aria-label="Pages">
                 <ul>
-                    <li><a href="/" aria-current="page">Mathematics</a></li>
-                    <li><a href="/nspire-desktop/">Nspire Desktop</a></li>
-                    <li><a href="/nspire-driver/">Nspire Driver</a></li>
-                    <li><a href="/nspire-mcp/">Nspire MCP</a></li>
-                    <li><a href="/nspire-compute/">Nspire Compute</a></li>
+                    <li><a href="/" aria-current="page">Overview</a></li>
+                    <li><a href="/mathematics/">Mathematics</a></li>
+                    <li>
+                        <a href="/nspire-desktop/"><span>Nspire </span>Desktop</a>
+                    </li>
+                    <li>
+                        <a href="/nspire-driver/"><span>Nspire </span>Driver</a>
+                    </li>
+                    <li>
+                        <a href="/nspire-mcp/"><span>Nspire </span>MCP</a>
+                    </li>
+                    <li>
+                        <a href="/nspire-compute/"><span>Nspire </span>Compute</a>
+                    </li>
                 </ul>
             </nav>
+            <a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a>
         </header>
         <main id="main">
             <h1>Free mathematics software for <span class="whole">TI-Nspire</span></h1>
-            <p class="lead">Exact algebra and calculus, graphs, geometry, statistics and Python on Linux. It opens TI-Nspire documents and works without a calculator.</p>
-            <p>Open source, version 1.1.0. Three smaller tools connect calculators, scripts and AI agents. This is not a product of Texas Instruments.</p>
-            <ul class="links">
-                <li><a class="main" href="/nspire-desktop/#download">Download</a></li>
-                <li><a href="#mathematics">The mathematics</a></li>
-                <li><a href="#programs">The four programs</a></li>
-                <li><a href="#questions">Questions</a></li>
-                <li><a href="https://github.com/MattFor/nspire-desktop">GitHub</a></li>
-                <li><a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a></li>
+            <p class="lead">Four open-source programs for Linux. Nspire Desktop is the one for nearly everybody. The other three connect calculators, AI agents and scripts.</p>
+            <ul class="programs">
+                <li class="root">
+                    <h2><a href="/nspire-desktop/">Nspire Desktop</a></h2>
+                    <p class="who">For nearly everybody</p>
+                    <p class="what">Exact algebra and calculus, graphs, geometry, statistics and Python in one window. It opens, edits and saves TI-Nspire documents. No calculator is needed.</p>
+                    <p class="get"><a class="main" href="#download-desktop" aria-label="Download Nspire Desktop">Download</a></p>
+                </li>
+                <li>
+                    <h2><a href="/nspire-driver/">Nspire Driver</a></h2>
+                    <p class="who">For a calculator in the file manager</p>
+                    <p class="what">Shows a calculator on the USB cable as a drive. The command <code>nspire</code> copies files, takes screenshots and makes backups.</p>
+                    <p class="get"><a href="#download-driver" aria-label="Install Nspire Driver">Install</a></p>
+                </li>
+                <li>
+                    <h2><a href="/nspire-mcp/">Nspire MCP</a></h2>
+                    <p class="who">For AI agents</p>
+                    <p class="what">Lets an AI agent work with a calculator on the USB cable: read and write files, press keys, see the screen.</p>
+                    <p class="get"><a href="#download-mcp" aria-label="Install Nspire MCP">Install</a></p>
+                </li>
+                <li>
+                    <h2><a href="/nspire-compute/">Nspire Compute</a></h2>
+                    <p class="who">For scripts</p>
+                    <p class="what">Gives the exact answers of Nspire Desktop on the command line, without a window.</p>
+                    <p class="get"><a href="#download-compute" aria-label="Install Nspire Compute">Install</a></p>
+                </li>
             </ul>
-            <figure>
+
+            <section class="part" id="download" aria-labelledby="download-title">
+                <h2 id="download-title">Download</h2>
+                <p>All four are for Linux. The commands are for x86_64 computers. For aarch64 there are files next to them, with <code>aarch64</code> or <code>arm64</code> in the name.</p>
+
+                <section class="way" id="download-desktop" aria-labelledby="desktop-title">
+                    <h3 id="desktop-title">Nspire Desktop</h3>
+                    <p>The Flatpak runs on any distribution and contains everything the program needs. These two lines download and install it:</p>
+                    <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak</span>
+flatpak install --user nspire-desktop-x86_64.flatpak</code></pre>
+                    <p>Nspire Desktop is then in the applications menu. The packages below do the same for one distribution each.</p>
+                    <div class="ways">
+                        <details>
+                            <summary>aarch64 computers <small>Flatpak</small></summary>
+                            <div>
+                                <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-aarch64.flatpak</span>
+flatpak install --user nspire-desktop-aarch64.flatpak</code></pre>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Debian 13, Ubuntu 24.04 or newer, Linux Mint 22 <small>.deb</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-desktop…_amd64.deb</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release of Nspire Desktop</a> and
+                                    <code>nspire-driver…_amd64.deb</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of the
+                                    files:
+                                </p>
+                                <pre><code>sudo apt install ./nspire-desktop_*_amd64.deb ./nspire-driver_*_amd64.deb</code></pre>
+                                <p>The files for aarch64 end in <code>_arm64.deb</code>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Fedora <small>.rpm</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-desktop….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release of Nspire Desktop</a> and
+                                    <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of
+                                    the files:
+                                </p>
+                                <pre><code>sudo dnf install ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
+                                <p>The files for aarch64 end in <code>.aarch64.rpm</code>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>openSUSE Tumbleweed <small>.rpm</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-desktop….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release of Nspire Desktop</a> and
+                                    <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release of Nspire Driver</a>. In the folder of
+                                    the files:
+                                </p>
+                                <pre><code>sudo zypper install --allow-unsigned-rpm ./nspire-desktop-*.x86_64.rpm ./nspire-driver-*.x86_64.rpm</code></pre>
+                                <p>The files for aarch64 end in <code>.aarch64.rpm</code>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Arch Linux, Manjaro, EndeavourOS <small>.pkg.tar.zst</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-desktop…x86_64.pkg.tar.zst</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. The package
+                                    <code>giac</code> gives the exact answers. In the folder of the file:
+                                </p>
+                                <pre><code>sudo pacman -S giac
+sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst</code></pre>
+                                <p>This package is for x86_64 only.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Alpine Linux edge <small>.apk</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-desktop…x86_64.apk</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. In the folder of the file:
+                                </p>
+                                <pre><code>doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk</code></pre>
+                                <p>Alpine has no Giac package, so the answers are decimal numbers only. The file for aarch64 ends in <code>.aarch64.apk</code>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Nix and NixOS</summary>
+                            <div>
+                                <pre><code>nix run github:MattFor/nspire-desktop</code></pre>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Void Linux</summary>
+                            <div>
+                                <p>The package is built from <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#void-linux">the template</a>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Any other with GTK 4.12 and glibc 2.39 or newer <small>.tar.gz</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-desktop-x86_64…tar.gz</code> from the <a href="https://github.com/MattFor/nspire-desktop/releases/latest">release</a>. In the folder of the
+                                    file:
+                                </p>
+                                <pre><code>tar -xzf nspire-desktop-x86_64-unknown-linux-gnu-v*.tar.gz
+cd nspire-desktop-x86_64-unknown-linux-gnu-v*/
+./install</code></pre>
+                                <p>It installs into <code>~/.local</code>.</p>
+                            </div>
+                        </details>
+                    </div>
+                    <p>
+                        To use a connected calculator, the computer also needs one file of Nspire Driver. The .deb and .rpm commands above install it. For the others:
+                        <a href="https://github.com/MattFor/nspire-desktop/blob/master/docs/install.md#calculator-access">calculator access</a>.
+                    </p>
+                </section>
+
+                <section class="way" id="download-driver" aria-labelledby="driver-title">
+                    <h3 id="driver-title">Nspire Driver</h3>
+                    <p>
+                        For any distribution, download <code>nspire-driver-x86_64…tar.gz</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder
+                        of the file:
+                    </p>
+                    <pre><code>tar -xzf nspire-driver-x86_64-unknown-linux-musl-v*.tar.gz
+cd nspire-driver-x86_64-unknown-linux-musl-v*/
+./install --bin-dir .</code></pre>
+                    <p>Log out and in again, then plug the calculator in. It appears in the file manager. The packages below do the same for one distribution each.</p>
+                    <div class="ways">
+                        <details>
+                            <summary>Debian, Ubuntu, Linux Mint <small>.deb</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-driver…_amd64.deb</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder of the file:
+                                </p>
+                                <pre><code>sudo apt install ./nspire-driver_*_amd64.deb</code></pre>
+                                <p>The file for aarch64 ends in <code>_arm64.deb</code>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Fedora <small>.rpm</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder of the file:
+                                </p>
+                                <pre><code>sudo dnf install ./nspire-driver-*.x86_64.rpm</code></pre>
+                                <p>The file for aarch64 ends in <code>.aarch64.rpm</code>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>openSUSE <small>.rpm</small></summary>
+                            <div>
+                                <p>
+                                    Download <code>nspire-driver….x86_64.rpm</code> from the <a href="https://github.com/MattFor/nspire-driver/releases/latest">release</a>. In the folder of the file:
+                                </p>
+                                <pre><code>sudo zypper install --allow-unsigned-rpm ./nspire-driver-*.x86_64.rpm</code></pre>
+                                <p>The file for aarch64 ends in <code>.aarch64.rpm</code>.</p>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Nix and NixOS</summary>
+                            <div>
+                                <pre><code>nix profile install github:MattFor/nspire-driver</code></pre>
+                            </div>
+                        </details>
+                        <details>
+                            <summary>Arch Linux, Alpine Linux, Void Linux</summary>
+                            <div>
+                                <p>The package is built from <a href="https://github.com/MattFor/nspire-driver/blob/master/docs/install.md#packages">the files in the repository</a>.</p>
+                            </div>
+                        </details>
+                    </div>
+                </section>
+
+                <section class="way" id="download-mcp" aria-labelledby="mcp-title">
+                    <h3 id="mcp-title">Nspire MCP</h3>
+                    <p>Download <code>nspire-mcp-x86_64…tgz</code> from the <a href="https://github.com/MattFor/nspire-mcp/releases/latest">release</a>. In the folder of the file:</p>
+                    <pre><code>tar -xzf nspire-mcp-x86_64-unknown-linux-musl-v*.tgz
+install -Dm755 nspire-mcp-x86_64-unknown-linux-musl-v*/nspire-mcp <span>~/.local/bin/nspire-mcp</span></code></pre>
+                    <p>Then add it to the agent, here Claude Code:</p>
+                    <pre><code>claude mcp add nspire -- nspire-mcp</code></pre>
+                    <p>It needs Nspire Driver for the access to the calculator. <a href="/nspire-mcp/#install">Other agents</a> take a few lines of JSON.</p>
+                </section>
+
+                <section class="way" id="download-compute" aria-labelledby="compute-title">
+                    <h3 id="compute-title">Nspire Compute</h3>
+                    <p>Download <code>nspire-compute-x86_64…tgz</code> from the <a href="https://github.com/MattFor/nspire-compute/releases/latest">release</a>. In the folder of the file:</p>
+                    <pre><code>tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz
+install -Dm755 nspire-compute-x86_64-unknown-linux-musl-v*/nspire-compute <span>~/.local/bin/nspire-compute</span></code></pre>
+                    <p>The exact answers need Giac. On Debian and Ubuntu it is in the package <code>xcas</code>:</p>
+                    <pre><code>sudo apt install xcas
+nspire-compute eval 'solve(x^2=2,x)'</code></pre>
+                </section>
+            </section>
+
+            <section class="row" id="support" aria-labelledby="support-title">
+                <h2 id="support-title">Support</h2>
+                <div>
+                    <p>The four programs cost nothing, and there is no paid version. MattFor takes voluntary payments for the work on them on Ko-fi.</p>
+                    <p><a class="kofi" href="https://ko-fi.com/mattfor">Support on Ko-fi</a></p>
+                </div>
+            </section>
+
+            <section class="part" id="look" aria-labelledby="look-title">
+                <h2 id="look-title">Nspire Desktop at work</h2>
+                <p>Exact answers on the left, a graph with a slider on the right. <a href="/mathematics/">Nine pieces of mathematics</a> show more, each with the entry to type.</p>
                 <div class="root film">
-                    <picture>
-                        <source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
+                    <picture
+                        ><source srcset="/images/calculator-dark.webp" media="(prefers-color-scheme: dark)" />
                         <img
                             src="/images/calculator-light.webp"
                             width="1640"
                             height="920"
                             alt="The program with a Calculator page next to a Graphs page. The entries solve, factor and integrate, with exact answers. A slider sets the value a of the graph."
-                            fetchpriority="high"
-                        />
-                    </picture>
-                    <video width="1640" height="920" autoplay muted loop playsinline controls aria-label="Entries are typed and get exact answers, then the slider changes the graph">
-                        <source src="/images/hero-light.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (min-width: 40.01rem)" />
-                        <source src="/images/hero-dark.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (min-width: 40.01rem)" />
-                        <source src="/images/hero-light.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (min-width: 40.01rem)" />
-                        <source src="/images/hero-dark.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (min-width: 40.01rem)" />
-                        <source src="/images/phone-light.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (max-width: 40rem)" />
-                        <source src="/images/phone-dark.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (max-width: 40rem)" />
-                        <source src="/images/phone-light.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (max-width: 40rem)" />
-                        <source src="/images/phone-dark.webm" type="video/webm" media="(prefers-reduced-motion: no-preference) and (prefers-color-scheme: dark) and (max-width: 40rem)" />
-                    </video>
-                </div>
-                <figcaption>Typed entries with exact answers, then a slider that changes the graph. The screens are real. The film does not show the real speed.</figcaption>
-            </figure>
-
-            <section class="part" id="mathematics" aria-labelledby="mathematics-title">
-                <h2 id="mathematics-title">The mathematics</h2>
-                <p>Every picture is a real screen of Nspire Desktop. The entries below can be pasted into the program as they stand, line by line.</p>
-                <div class="plates">
-                    <figure class="wide">
-                        <div class="film">
-                            <picture
-                                ><source srcset="/images/folds-dark.webp" media="(prefers-color-scheme: dark)" />
-                                <img
-                                    src="/images/folds-light.webp"
-                                    width="848"
-                                    height="576"
-                                    alt="Many blue lines inside and outside a circle. Together they leave an ellipse free around two points."
-                                    loading="lazy"
-                            /></picture>
-                            <video
-                                width="848"
-                                height="576"
-                                preload="none"
-                                muted
-                                loop
-                                playsinline
-                                controls
-                                aria-label="A point is dragged out of a circle and back, and the ellipse of lines becomes a hyperbola"
-                            >
-                                <source src="/images/folds-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                                <source src="/images/folds-light.mp4" type="video/mp4" />
-                            </video>
-                        </div>
-                        <figcaption>
-                            <h3>Conics from folds</h3>
-                            <p>Each line folds the circle so that its edge meets a fixed point. The folds wrap an ellipse. When the point leaves the circle, the ellipse becomes a hyperbola.</p>
-                            <p class="where">
-                                Geometry page: draw a circle, a point on it and a second point. Construction ▸ Perpendicular Bisector takes the two points. Construction ▸ Locus takes the line, then
-                                the point on the circle.
-                            </p>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <picture
-                            ><source srcset="/images/exact-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img
-                                src="/images/exact-light.webp"
-                                width="1272"
-                                height="864"
-                                alt="A Calculator page: the sum of 1/k² is π²/6, two integrals are √π and π/2, the golden ratio solves x²−x−1=0, and 2 to the 67 minus 1 has two factors"
-                                loading="lazy"
-                        /></picture>
-                        <figcaption>
-                            <h3>Exact answers</h3>
-                            <p>
-                                Euler's sum, the Gaussian integral and the golden ratio, without decimals. The last line is the factorisation of 2<sup>67</sup>&nbsp;−&nbsp;1 that Frank Nelson Cole
-                                gave in 1903.
-                            </p>
-                            <p class="where">Calculator page</p>
-                            <pre><code>Σ(1/k^2,k,1,∞)
-∫(ℯ^(−x^2),x,−∞,∞)
-∫(sin(x)/x,x,0,∞)
-solve(x^2-x-1=0,x)
-factor(2^67-1)</code></pre>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <div class="film">
-                            <picture
-                                ><source srcset="/images/rose-dark.webp" media="(prefers-color-scheme: dark)" />
-                                <img src="/images/rose-light.webp" width="848" height="576" alt="A blue rose curve with 24 petals, and a slider with k = 2.4" loading="lazy"
-                            /></picture>
-                            <video width="848" height="576" preload="none" muted loop playsinline controls aria-label="A slider changes k, and the rose gets more petals or fewer">
-                                <source src="/images/rose-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                                <source src="/images/rose-light.mp4" type="video/mp4" />
-                            </video>
-                        </div>
-                        <figcaption>
-                            <h3>Roses with a slider</h3>
-                            <p>The slider sets k, and k sets the petals: 8 for k&nbsp;=&nbsp;4, and 24 for k&nbsp;=&nbsp;2.4. The program offers a slider for each letter without a value.</p>
-                            <p class="where">Graphs page: Graph Entry/Edit ▸ Polar, θ from 0 to 20·π</p>
-                            <pre><code>6*cos(k*θ)</code></pre>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <div class="film">
-                            <picture
-                                ><source srcset="/images/moebius-dark.webp" media="(prefers-color-scheme: dark)" />
-                                <img src="/images/moebius-light.webp" width="848" height="576" alt="A blue Möbius strip with a net of lines" loading="lazy"
-                            /></picture>
-                            <video width="848" height="576" preload="none" muted loop playsinline controls aria-label="The Möbius strip turns once around its axis">
-                                <source src="/images/moebius-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)" />
-                                <source src="/images/moebius-light.mp4" type="video/mp4" />
-                            </video>
-                        </div>
-                        <figcaption>
-                            <h3>The Möbius strip</h3>
-                            <p>A strip with a half turn has one side and one edge. The key A sets it turning.</p>
-                            <p class="where">Graphs page: View ▸ 3D Graphing, then 3D Graph Entry/Edit ▸ Parametric. A line for each of x, y and z, u from −1.5 to 1.5.</p>
-                            <pre><code>(3.4+u*cos(t/2))*cos(t)
-(3.4+u*cos(t/2))*sin(t)
-u*sin(t/2)</code></pre>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <picture
-                            ><source srcset="/images/loops-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/loops-light.webp" width="1272" height="864" alt="Two diagonal lines cross wavy rings around the origin" loading="lazy"
-                        /></picture>
-                        <figcaption>
-                            <h3>An implicit curve</h3>
-                            <p>Every point where x·sin(x) equals y·sin(y). The diagonals belong to it, because y&nbsp;=&nbsp;x and y&nbsp;=&nbsp;−x are solutions.</p>
-                            <p class="where">Graphs page: Graph Entry/Edit ▸ Relation, x from −21 to 21</p>
-                            <pre><code>x*sin(x)=y*sin(y)</code></pre>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <picture
-                            ><source srcset="/images/field-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img
-                                src="/images/field-light.webp"
-                                width="1272"
-                                height="864"
-                                alt="A field of grey arrows. A blue curve from the middle and a red curve from the left end on the same closed curve."
-                                loading="lazy"
-                        /></picture>
-                        <figcaption>
-                            <h3>A differential equation and its field</h3>
-                            <p>The Van der Pol oscillator. One solution starts inside and one outside, and both end on the same closed curve.</p>
-                            <p class="where">Graphs page: Graph Entry/Edit ▸ Diff Eq. A line for each of y1' and y2', starts at (0.1, 0) and (−4, 2.6), the axes y1 and y2, a direction field.</p>
-                            <pre><code>y2
-(1-y1^2)*y2-y1</code></pre>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <picture
-                            ><source srcset="/images/planets-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/planets-light.webp" width="1272" height="864" alt="Six points of years against distance on the curve y = 1.00029·x^1.49972" loading="lazy"
-                        /></picture>
-                        <figcaption>
-                            <h3>Kepler's third law</h3>
-                            <p>The six planets that Kepler knew: distance from the Sun, with the Earth at 1, and years for one orbit. The regression finds the exponent 1.49972. The law says 3/2.</p>
-                            <p class="where">Calculator page, then a Data &amp; Statistics page with Analyze ▸ Regression ▸ Show Power</p>
-                            <pre><code>distance:={0.387,0.723,1,1.524,5.203,9.537}
-years:={0.241,0.615,1,1.881,11.862,29.457}</code></pre>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <picture
-                            ><source srcset="/images/collatz-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img src="/images/collatz-light.webp" width="1272" height="864" alt="Blue dots climb in jumps to a peak near n = 78 and fall to 1" loading="lazy"
-                        /></picture>
-                        <figcaption>
-                            <h3>The Collatz sequence of 27</h3>
-                            <p>An even number is halved, an odd one is tripled and gets 1 more. From 27 the sequence climbs to 9232 and reaches 1 after 111 steps.</p>
-                            <p class="where">Graphs page: Graph Entry/Edit ▸ Sequence, initial term 27, n from 1 to 112</p>
-                            <pre><code>when(mod(u1(n-1),2)=0,u1(n-1)/2,3*u1(n-1)+1)</code></pre>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <img src="/images/pascal.webp" width="1272" height="864" alt="The Sierpinski triangle, drawn with small green bricks" loading="lazy" />
-                        <figcaption>
-                            <h3>A program that draws</h3>
-                            <p>The odd numbers of Pascal's triangle, 64 rows, make the Sierpinski triangle.</p>
-                            <p class="where">Python page, with the whole program pasted at once</p>
-                            <pre><code>from ti_draw import *
-
-set_color(33, 122, 107)
-row = [1]
-for y in range(6, 198, 3):
-  x = 159 - 2 * len(row)
-  for odd in row:
-    if odd:
-      fill_rect(x, y, 3, 2)
-    x += 4
-  row = [(a + b) % 2 for a, b in zip([0]+row, row+[0])]</code></pre>
-                        </figcaption>
-                    </figure>
-                </div>
-            </section>
-
-            <section class="row" id="get" aria-labelledby="get-title">
-                <h2 id="get-title">Get it</h2>
-                <div>
-                    <p>On any Linux distribution with Flatpak:</p>
-                    <pre><code>curl -LO <span>https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak</span>
-flatpak install <span>--user</span> nspire-desktop-x86_64.flatpak</code></pre>
-                    <p>There are also <a href="/nspire-desktop/#download">packages</a> for Debian, Ubuntu, Linux Mint, Fedora, openSUSE, Arch Linux, Alpine Linux and Nix, and files for aarch64.</p>
-                </div>
-            </section>
-
-            <section class="part" id="programs" aria-labelledby="programs-title">
-                <h2 id="programs-title">The four programs</h2>
-                <div class="plates">
-                    <figure>
-                        <picture
-                            ><source srcset="/images/explorer-dark.webp" media="(prefers-color-scheme: dark)" />
-                            <img
-                                src="/images/explorer-light.webp"
-                                width="1700"
-                                height="1120"
-                                alt="The Content Explorer lists the documents of the computer above those of a handheld, next to an open Calculator page"
-                                loading="lazy"
-                        /></picture>
-                        <figcaption>
-                            <h3><a href="/nspire-desktop/">Nspire Desktop</a></h3>
-                            <p>The program in the pictures above. It opens, edits and saves TI-Nspire documents, and manages the files of a connected handheld.</p>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <img src="/images/file-manager.webp" width="765" height="486" alt="A file manager shows the folder Maths of a TI-Nspire CX II CAS" loading="lazy" />
-                        <figcaption>
-                            <h3><a href="/nspire-driver/">Nspire Driver</a></h3>
-                            <p>A plugged-in calculator becomes a drive in the file manager. The command <code>nspire</code> copies files and takes screenshots.</p>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <img src="/images/wave.webp" width="892" height="604" alt="A damped sine wave in blue on dotted grid lines" loading="lazy" />
-                        <figcaption>
-                            <h3><a href="/nspire-mcp/">Nspire MCP</a></h3>
-                            <p>A server that lets AI agents use a TI-Nspire calculator. An agent can write a program such as this plot, start it and look at the screen.</p>
-                        </figcaption>
-                    </figure>
-                    <figure>
-                        <dl class="history">
-                            <div>
-                                <dt>solve(x^2=2,x)</dt>
-                                <dd>x=−√(2) or x=√(2)</dd>
-                            </div>
-                            <div>
-                                <dt>factor(x^4-1)</dt>
-                                <dd>(x-1)*(x+1)*(x^2+1)</dd>
-                            </div>
-                            <div>
-                                <dt>∫(sin(x)^2,x,0,π)</dt>
-                                <dd>π/2</dd>
-                            </div>
-                            <div>
-                                <dt>Σ(1/k^2,k,1,∞)</dt>
-                                <dd>π^2/6</dd>
-                            </div>
-                            <div>
-                                <dt>[[1,2][3,4]]^(-1)</dt>
-                                <dd>[[−2,1][3/2,−1/2]]</dd>
-                            </div>
-                            <div>
-                                <dt>normCdf(-1,1,0,1)</dt>
-                                <dd>0.682689</dd>
-                            </div>
-                        </dl>
-                        <figcaption>
-                            <h3><a href="/nspire-compute/">Nspire Compute</a></h3>
-                            <p>The same exact answers on the command line, for scripts and AI agents.</p>
-                        </figcaption>
-                    </figure>
+                            loading="lazy"
+                    /></picture>
                 </div>
             </section>
 
@@ -376,7 +333,7 @@ flatpak install <span>--user</span> nspire-desktop-x86_64.flatpak</code></pre>
                 <div>
                     <ul>
                         <li>It runs on Linux only for now.</li>
-                        <li>It is not made or endorsed by Texas Instruments.</li>
+                        <li>It is not made or endorsed by <a href="https://education.ti.com/">Texas Instruments</a>.</li>
                         <li>
                             It does not do everything: Nspire Desktop covers about 99&nbsp;% of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and weighted by use. A
                             <a href="/nspire-desktop/#limits">list of what does not work yet</a> names the largest gaps.
@@ -387,10 +344,13 @@ flatpak install <span>--user</span> nspire-desktop-x86_64.flatpak</code></pre>
             </section>
         </main>
         <footer>
-            <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none of TI's artwork, fonts or prose.</p>
+            <p>
+                TI-Nspire is a trademark of <a href="https://education.ti.com/">Texas Instruments</a>. This project is not affiliated with or endorsed by TI, and uses none of TI's artwork, fonts or
+                prose.
+            </p>
             <p>
                 MIT licence. By <a href="https://mattfor.com">MattFor</a>. Source: <a href="https://github.com/MattFor/nspire-desktop">GitHub</a>,
-                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>.
+                <a href="https://codeberg.org/MattFor/nspire-desktop">Codeberg</a>. <a href="https://ko-fi.com/mattfor">Support on Ko-fi</a>.
             </p>
         </footer>
     </body>
